@@ -384,6 +384,17 @@ async fn run(cli: Cli) -> Result<(), String> {
             vec!["which Station each /v1/station request comes from".to_owned()],
         ));
     }
+    // Every gateway sharing the Registry holds this key; the first to start makes it.
+    let relay_key_path = settings
+        .located
+        .relay_key()
+        .map_err(|error| format!("[unex] relay_key: {error}"))?;
+    if let Some(directory) = relay_key_path.parent() {
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("[unex] relay_key: {}: {error}", directory.display()))?;
+    }
+    let relay_key = universal_exports::relay::RelayKey::open_or_create(&relay_key_path)?;
+    gateway = gateway.relay_key(relay_key);
     // The gateway owns its key files: what is open to other users is closed before they are used.
     let key_files = universal_exports::KeyFiles::new(
         settings
@@ -399,7 +410,8 @@ async fn run(cli: Cli) -> Result<(), String> {
             .located
             .pages_dir()
             .map_err(|error| format!("[unex.pages] dir: {error}"))?,
-    );
+    )
+    .with_relay_key(relay_key_path);
     let kept = key_files.keep_private();
     if let Some(report) = kept.report() {
         log("universal-exports", SettingsNotice::configured(report));
@@ -820,6 +832,18 @@ async fn follow_policy(
                         "universal-exports: gateway settings refused, keeping the ones it runs: {reason}"
                     ),
                 }
+                // A relay table that cannot work is refused, and the one the gateway runs by stays.
+                let running = match running.relay.validate() {
+                    Ok(()) => running,
+                    Err(reason) => {
+                        eprintln!(
+                            "universal-exports: relay settings refused, keeping the ones it runs: unex.{reason}"
+                        );
+                        let mut kept = running;
+                        kept.relay = unex_limits.relay.clone();
+                        kept
+                    }
+                };
                 if running != unex_limits {
                     let previous = unex_limits.weakenings();
                     for line in running

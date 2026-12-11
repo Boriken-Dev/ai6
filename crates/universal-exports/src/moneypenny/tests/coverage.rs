@@ -959,6 +959,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/oo-preferences",
         Cover::Propose("propose_oo_preferences"),
     ),
+    (
+        "GET",
+        "/v1/user/gateways",
+        Cover::Exempt(
+            "which gateway processes serve the site is for whoever runs the deployment, who reads the gateway's own settings; a conversation has no use for it",
+        ),
+    ),
     ("GET", "/v1/user/providers", Cover::Tool("providers")),
     ("GET", "/v1/user/reports/unassessed", Cover::Tool("reports")),
     ("GET", "/v1/user/resources", Cover::Tool("resources")),

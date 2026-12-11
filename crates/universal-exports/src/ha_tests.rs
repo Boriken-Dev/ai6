@@ -1,0 +1,774 @@
+//! Two gateways over one Registry: what each leaves for the other through it.
+//!
+//! Every case runs on the file Registry and SQLite, and on PostgreSQL when `AI6_TEST_POSTGRES_URL`
+//! names a server (each case in a schema of its own, dropped afterwards); without it the
+//! PostgreSQL legs pass without running and `skipped` says how many. `--lib ha_` runs them all.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ai6::UnexLimits;
+use ai6::directorates::registry::backend::*;
+use ai6::{TimeLimit, access_from_text};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::Value;
+
+use crate::controls::tests::People;
+use crate::relay::{MailBody, Presence, Relay, RelayError, RelayKey};
+use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits, issue_access_token_record};
+
+/// The roles the cases use: the operator may read the gateway's settings, the viewer may not.
+pub(crate) const ROLES: &str = r#"
+    [role.settings-reader]
+    actions = ["config.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:unex"
+    role = "settings-reader"
+"#;
+
+/// The Registry a pair shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Backing {
+    File,
+    Sqlite,
+    Postgres,
+}
+
+impl Backing {
+    fn name(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Sqlite => "sqlite",
+            Self::Postgres => "postgres",
+        }
+    }
+}
+
+/// What keeps a pair's Registry alive and drops it afterwards.
+#[allow(dead_code)]
+enum Keep {
+    Directory(tempfile::TempDir),
+    Schema(ai6::PostgresTestSchema),
+}
+
+/// One gateway process: its address, and the gateway itself.
+pub(crate) struct Node {
+    pub(crate) base: String,
+    pub(crate) gateway: Gateway,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Node {
+    pub(crate) fn relay(&self) -> &Arc<Relay> {
+        self.gateway.relay().expect("a gateway with a Registry")
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+/// Two gateways, each with a handle of its own on one Registry, as two processes would have.
+pub(crate) struct Pair {
+    pub(crate) backing: Backing,
+    pub(crate) a: Node,
+    pub(crate) b: Node,
+    /// A third handle on the Registry, to look at what the gateways left.
+    pub(crate) registry: Arc<dyn RegistryBackend>,
+    /// May read the gateway's settings.
+    pub(crate) operator: String,
+    /// May not.
+    pub(crate) viewer: String,
+    /// What the pair runs by.
+    pub(crate) limits: UnexLimits,
+    _keep: Keep,
+}
+
+/// The settings the cases run by: the relay asks every 50 ms and says it is up every 100 ms.
+pub(crate) fn test_limits() -> UnexLimits {
+    let mut limits = UnexLimits::default();
+    limits.relay.poll = ai6::Seconds(Duration::from_millis(50));
+    limits.relay.presence_every = ai6::Seconds(Duration::from_millis(100));
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(2));
+    limits.relay.frames_flush = ai6::Seconds(Duration::from_millis(50));
+    limits
+}
+
+fn key() -> RelayKey {
+    RelayKey::parse(&URL_SAFE_NO_PAD.encode([7u8; 32])).unwrap()
+}
+
+async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: RelayKey) -> Node {
+    let authorizer = access_from_text(
+        ai6::bootstrap::format::Format::Toml,
+        ROLES,
+        ai6::Limit::UNBOUNDED,
+    )
+    .unwrap();
+    let gateway = Gateway::with_registry(
+        GatewayConfig::new(
+            "https://localhost",
+            crate::controls::tests::STATION_TOKEN,
+            GatewayLimits::default(),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+        )
+        .unwrap()
+        .unex_limits(limits.clone()),
+        registry,
+    )
+    .access_providers(AccessProviders::new(
+        Arc::new(People),
+        Arc::new(People),
+        Arc::new(authorizer),
+    ))
+    .relay_key(key);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = gateway.clone().router();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    Node {
+        base,
+        gateway,
+        server,
+    }
+}
+
+/// A pair over `backing` running by `limits`, or `None` when PostgreSQL is asked for and no
+/// server is named.
+pub(crate) async fn pair(backing: Backing, limits: UnexLimits) -> Option<Pair> {
+    let (open, keep): (Box<dyn Fn() -> Arc<dyn RegistryBackend>>, Keep) = match backing {
+        Backing::File => {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().to_path_buf();
+            (
+                Box::new(move || Arc::new(ai6::FileRegistry::open(&path))),
+                Keep::Directory(directory),
+            )
+        }
+        Backing::Sqlite => {
+            let directory = tempfile::tempdir().unwrap();
+            let location = format!("sqlite:{}", directory.path().join("registry.db").display());
+            (
+                Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
+                Keep::Directory(directory),
+            )
+        }
+        Backing::Postgres => {
+            let server = std::env::var("AI6_TEST_POSTGRES_URL")
+                .ok()
+                .filter(|url| !url.trim().is_empty())?;
+            // A schema of its own, so what another case leaves, or is doing, is not counted.
+            let schema = ai6::PostgresTestSchema::create(&server)
+                .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
+            let location = schema.location();
+            (
+                Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
+                Keep::Schema(schema),
+            )
+        }
+    };
+    let registry = open();
+    let a = node(open(), &limits, key()).await;
+    let b = node(open(), &limits, key()).await;
+    let operator = issue_access_token_record(
+        registry.clone(),
+        "operator-007".to_owned(),
+        Duration::from_secs(600),
+        TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    let viewer = issue_access_token_record(
+        registry.clone(),
+        "viewer-007".to_owned(),
+        Duration::from_secs(600),
+        TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    Some(Pair {
+        backing,
+        a,
+        b,
+        registry,
+        operator,
+        viewer,
+        limits,
+        _keep: keep,
+    })
+}
+
+/// A pair over each Registry this build can reach, and a line saying what was skipped.
+pub(crate) async fn pairs(limits: UnexLimits) -> Vec<Pair> {
+    let mut all = Vec::new();
+    for backing in [Backing::File, Backing::Sqlite, Backing::Postgres] {
+        match pair(backing, limits.clone()).await {
+            Some(pair) => all.push(pair),
+            None => eprintln!(
+                "skipped the {} case of a two-gateway test: AI6_TEST_POSTGRES_URL is not set",
+                backing.name()
+            ),
+        }
+    }
+    all
+}
+
+async fn gateways(node: &Node, token: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(format!("{}/v1/user/gateways", node.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn instances(node: &Node, token: &str) -> Vec<String> {
+    let body: Value = gateways(node, token).await.json().await.unwrap();
+    let mut found: Vec<String> = body["gateways"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["instance"].as_str().unwrap().to_owned())
+        .collect();
+    found.sort();
+    found
+}
+
+fn note(text: &str) -> MailBody {
+    MailBody::Probe {
+        note: text.to_owned(),
+        secret: None,
+    }
+}
+
+fn said(delivered: &crate::relay::Delivered) -> &str {
+    match &delivered.body {
+        MailBody::Probe { note, .. } | MailBody::Echo { note } => note,
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_presence() {
+    for pair in pairs(test_limits()).await {
+        let started = Instant::now();
+        let mut want = vec![
+            pair.a.relay().instance().to_owned(),
+            pair.b.relay().instance().to_owned(),
+        ];
+        want.sort();
+        loop {
+            let (seen_by_a, seen_by_b) = (
+                instances(&pair.a, &pair.operator).await,
+                instances(&pair.b, &pair.operator).await,
+            );
+            if seen_by_a == want && seen_by_b == want {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "{}: A lists {seen_by_a:?}, B lists {seen_by_b:?}, wanted {want:?}",
+                pair.backing.name()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let body: Value = gateways(&pair.a, &pair.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let this: Vec<&Value> = body["gateways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["this"] == true)
+            .collect();
+        assert_eq!(this.len(), 1, "one entry is the gateway that answered");
+        assert_eq!(this[0]["instance"], pair.a.relay().instance());
+        assert_eq!(this[0]["public_origin"], "https://localhost");
+        // Whoever may not read the gateway's settings does not read who runs it.
+        for node in [&pair.a, &pair.b] {
+            let refused = gateways(node, &pair.viewer).await;
+            assert_eq!(refused.status(), 403, "{}", pair.backing.name());
+        }
+        let nobody = reqwest::Client::new()
+            .get(format!("{}/v1/user/gateways", pair.a.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(nobody.status(), 401);
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_gateway_that_stops_saying_it_is_up_is_no_longer_listed() {
+    let mut limits = test_limits();
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_millis(600));
+    for pair in pairs(limits).await {
+        let gone = pair.b.relay().instance().to_owned();
+        let kept = pair.a.relay().instance().to_owned();
+        let started = Instant::now();
+        while instances(&pair.a, &pair.operator).await.len() < 2 {
+            assert!(started.elapsed() < Duration::from_secs(2), "B never listed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // The second gateway ends: its poller stops with the last handle on its relay.
+        let Pair {
+            a,
+            b,
+            operator,
+            backing,
+            _keep,
+            ..
+        } = pair;
+        drop(b);
+        let pair = (a, operator, backing, _keep);
+        let started = Instant::now();
+        loop {
+            let listed = instances(&pair.0, &pair.1).await;
+            if listed == [kept.clone()] {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(6),
+                "{}: still lists {listed:?}, which should not hold {gone}",
+                pair.2.name()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_mail_wakes_the_other_gateway() {
+    for pair in pairs(test_limits()).await {
+        let poll = pair.limits.relay.poll.0;
+        let name = pair.backing.name();
+        // Two takers wait at B: of one piece of mail sent at A, exactly one gets it.
+        let takers: Vec<_> = (0..2)
+            .map(|_| {
+                let relay = pair.b.relay().clone();
+                tokio::spawn(async move {
+                    let taken = relay
+                        .take("station:worker", Duration::from_millis(1_500))
+                        .await;
+                    (taken, Instant::now())
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let sent = Instant::now();
+        pair.a
+            .relay()
+            .send("station:worker", &note("hello"))
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        for taker in takers {
+            let (taken, at) = taker.await.unwrap();
+            if let Some(delivered) = taken.unwrap() {
+                got.push((delivered, at.duration_since(sent)));
+            }
+        }
+        assert_eq!(got.len(), 1, "{name}: exactly one taker gets it");
+        assert_eq!(said(&got[0].0), "hello");
+        assert!(
+            got[0].1 <= 4 * poll + Duration::from_millis(150),
+            "{name}: taken after {:?}, more than 4 polls of {poll:?}",
+            got[0].1
+        );
+        assert_eq!(
+            pair.registry.mail_take_next("station:worker").unwrap(),
+            None,
+            "{name}: and it is gone from the Registry"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_mail_keeps_its_order_and_each_piece_goes_to_one_taker() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        for number in 0..30 {
+            pair.a
+                .relay()
+                .send("station:worker", &note(&format!("{number:02}")))
+                .await
+                .unwrap();
+        }
+        let taking: Vec<_> = [pair.a.relay().clone(), pair.b.relay().clone()]
+            .into_iter()
+            .map(|relay| {
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    while let Some(delivered) = relay
+                        .take("station:worker", Duration::from_millis(300))
+                        .await
+                        .unwrap()
+                    {
+                        got.push(said(&delivered).to_owned());
+                    }
+                    got
+                })
+            })
+            .collect();
+        let mut all = Vec::new();
+        for taker in taking {
+            let got = taker.await.unwrap();
+            assert!(
+                got.windows(2).all(|pair| pair[0] < pair[1]),
+                "{name}: one taker sees the order sent: {got:?}"
+            );
+            all.extend(got);
+        }
+        all.sort();
+        let wanted: Vec<String> = (0..30).map(|number| format!("{number:02}")).collect();
+        assert_eq!(all, wanted, "{name}: every piece once between the two");
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        let answering = tokio::spawn({
+            let b = b.clone();
+            async move {
+                let delivered = b
+                    .take("handler", Duration::from_secs(5))
+                    .await
+                    .unwrap()
+                    .expect("mail for the handler");
+                let MailBody::Probe {
+                    note,
+                    secret: Some(secret),
+                } = &delivered.body
+                else {
+                    panic!("a probe with a secret: {delivered:?}");
+                };
+                let opened = b.open("probe", secret).unwrap();
+                b.send(
+                    &delivered.reply_to(),
+                    &MailBody::Echo {
+                        note: format!("{note}:{opened}"),
+                    },
+                )
+                .await
+                .unwrap();
+            }
+        });
+        let sealed = a.seal("probe", "bearer-of-a-person").unwrap();
+        let answer = a
+            .ask(
+                "handler",
+                &MailBody::Probe {
+                    note: "ping".to_owned(),
+                    secret: Some(sealed),
+                },
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        answering.await.unwrap();
+        assert_eq!(
+            answer,
+            MailBody::Echo {
+                note: "ping:bearer-of-a-person".to_owned()
+            },
+            "{name}"
+        );
+        // Nobody answers an address that is never taken from.
+        let nobody = a
+            .ask("nobody", &note("anyone"), Duration::from_millis(200))
+            .await;
+        assert!(matches!(nobody, Err(RelayError::Timeout)), "{name}");
+        // What waits in the Registry holds the secret as ciphertext only.
+        let sealed = a.seal("probe", "bearer-of-a-person").unwrap();
+        a.send(
+            "left-alone",
+            &MailBody::Probe {
+                note: "kept".to_owned(),
+                secret: Some(sealed.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        let left = pair.registry.mail_take_next("left-alone").unwrap().unwrap();
+        assert!(
+            !left.body.contains("bearer-of-a-person"),
+            "{name}: {}",
+            left.body
+        );
+        // Sealed for one purpose, it opens for no other, and never under another key.
+        assert!(matches!(
+            a.open("elsewhere", &sealed),
+            Err(RelayError::Unreadable)
+        ));
+        let other = RelayKey::parse(&URL_SAFE_NO_PAD.encode([9u8; 32])).unwrap();
+        let stranger = node(pair.registry.clone(), &pair.limits, other).await;
+        assert!(matches!(
+            stranger.relay().open("probe", &sealed),
+            Err(RelayError::Unreadable)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_frames_reach_a_watcher() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        // Some frames are kept before anyone watches.
+        for seq in 1..=3u64 {
+            a.publish("run:one", seq, vec![seq as u8; 8]);
+        }
+        let mut watch = b.watch("run:one");
+        for seq in 4..=9u64 {
+            a.publish("run:one", seq, vec![seq as u8; 8]);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut seen = Vec::new();
+        while seen.len() < 9 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), watch.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: the frames stopped at {seen:?}"))
+                .unwrap();
+            assert_eq!(frame.stream, "run:one");
+            assert_eq!(frame.frame, vec![frame.seq as u8; 8]);
+            seen.push(frame.seq);
+        }
+        assert_eq!(
+            seen,
+            (1..=9).collect::<Vec<u64>>(),
+            "{name}: in sequence order"
+        );
+        // A stream nobody asked for is not written.
+        a.publish("run:other", 1, vec![1]);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            pair.registry
+                .frames_since(&["run:other"], 0, 100)
+                .unwrap()
+                .is_empty(),
+            "{name}"
+        );
+        // Ending the watch ends what is written.
+        drop(watch);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        a.publish("run:one", 10, vec![10; 8]);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let held = pair.registry.frames_since(&["run:one"], 0, 100).unwrap();
+        assert!(
+            held.iter().all(|row| row.seq <= 9),
+            "{name}: nothing after the watch ended: {:?}",
+            held.iter().map(|row| row.seq).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_alone_writes_no_frames() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        // The pair's second gateway is not watching, so no gateway has a reason to write.
+        let relay = pair.a.relay();
+        for seq in 1..=100u64 {
+            relay.publish("run:alone", seq, vec![0u8; 64]);
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(
+            pair.registry
+                .frames_since(&["run:alone"], 0, 1_000)
+                .unwrap()
+                .len(),
+            0,
+            "{name}: 100 frames published, 0 rows written"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_what_the_registry_is_asked_does_not_follow_the_traffic() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let relay = pair.a.relay();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let window = Duration::from_millis(1_000);
+        let (reads, writes) = (relay.stats().reads(), relay.stats().writes());
+        tokio::time::sleep(window).await;
+        let idle = (
+            relay.stats().reads() - reads,
+            relay.stats().writes() - writes,
+        );
+        // A burst of mail for an addressee nobody takes for, and frames nobody watches.
+        let (reads, writes) = (relay.stats().reads(), relay.stats().writes());
+        let busy = tokio::spawn({
+            let relay = relay.clone();
+            async move {
+                for number in 0..150 {
+                    relay.send("far", &note(&number.to_string())).await.ok();
+                }
+                for seq in 1..=500u64 {
+                    relay.publish("run:busy", seq, vec![0u8; 32]);
+                }
+            }
+        });
+        tokio::time::sleep(window).await;
+        busy.await.unwrap();
+        let sends = 150;
+        let traffic = (
+            relay.stats().reads() - reads,
+            relay.stats().writes() - writes - sends,
+        );
+        // Per second at poll 50 ms and presence every 100 ms: 20 mail reads, 10 presence writes and
+        // 10 presence reads; the burst adds its own sends and reads for the watches only while it
+        // publishes.
+        for (what, (reads, writes)) in [("idle", idle), ("busy", traffic)] {
+            assert!(
+                (15..=70).contains(&reads),
+                "{name} {what}: {reads} reads in {window:?}"
+            );
+            assert!(writes <= 15, "{name} {what}: {writes} writes in {window:?}");
+        }
+        assert!(
+            traffic.0 <= idle.0 * 3,
+            "{name}: reads {} idle, {} busy",
+            idle.0,
+            traffic.0
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_mirror_follows_a_family_and_sees_a_removal_at_the_resync() {
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(400));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let mirror = pair.b.relay().mirror::<Presence>("elsewhere", None);
+        let document = |note: &str| Presence {
+            instance: note.to_owned(),
+            started_at: 1.0,
+            seen: 2.0,
+            public_origin: "https://x".to_owned(),
+        };
+        let put = |key: &str, doc: &Presence| {
+            let text = serde_json::to_string(doc).unwrap();
+            pair.registry
+                .factor_update("elsewhere", key, &mut |_| {
+                    Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                        text.clone(),
+                    ))
+                })
+                .unwrap();
+        };
+        put("one", &document("first"));
+        let started = Instant::now();
+        while mirror.get("one").is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{name}: never saw it"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        put("one", &document("second"));
+        while mirror.get("one").map(|doc| doc.instance) != Some("second".to_owned()) {
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{name}: never saw the change"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        pair.registry
+            .factor_update("elsewhere", "one", &mut |_| {
+                Ok(ai6::directorates::registry::factors::FactorChange::Remove)
+            })
+            .unwrap();
+        while mirror.get("one").is_some() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{name}: never saw the removal"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(mirror.ready());
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_mail_past_the_waiting_limit_is_refused() {
+    let mut limits = test_limits();
+    limits.relay.mail_per_addressee = 3;
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        for number in 0..3 {
+            pair.a
+                .relay()
+                .send("full", &note(&number.to_string()))
+                .await
+                .unwrap();
+        }
+        let refused = pair.b.relay().send("full", &note("one more")).await;
+        assert!(
+            matches!(refused, Err(RelayError::Full)),
+            "{name}: {refused:?}"
+        );
+        pair.b.relay().send("another", &note("fits")).await.unwrap();
+    }
+}
+
+#[test]
+fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_no_relay_key_is_a_weakening() {
+    let mut limits = UnexLimits::default();
+    assert_eq!(limits.validate(), Ok(()));
+    assert_eq!(limits.weakenings(), Vec::<String>::new());
+    limits.relay.mail_page = 0;
+    assert_eq!(
+        limits.validate(),
+        Err("relay.mail_page: at least 1".to_owned())
+    );
+    limits.relay.mail_page = 1;
+    limits.relay.poll = ai6::Seconds(Duration::ZERO);
+    assert_eq!(limits.validate(), Err("relay.poll: more than 0".to_owned()));
+}
+
+#[tokio::test]
+async fn ha_relay_an_idle_gateway_at_the_defaults_reads_four_times_a_second_and_writes_rarely() {
+    for pair in pairs(UnexLimits::default()).await {
+        let name = pair.backing.name();
+        let relay = pair.a.relay();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (reads, writes) = (relay.stats().reads(), relay.stats().writes());
+        let window = Duration::from_secs(6);
+        tokio::time::sleep(window).await;
+        let (reads, writes) = (
+            relay.stats().reads() - reads,
+            relay.stats().writes() - writes,
+        );
+        eprintln!(
+            "{name}: an idle gateway read {reads} times and wrote {writes} times in {window:?}"
+        );
+        assert!(
+            (20..=32).contains(&reads),
+            "{name}: {reads} reads in {window:?}"
+        );
+        assert!(writes <= 3, "{name}: {writes} writes in {window:?}");
+    }
+}

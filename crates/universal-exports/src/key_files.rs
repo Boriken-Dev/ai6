@@ -24,6 +24,8 @@ pub struct KeyFiles {
     pub browser_link: PathBuf,
     /// The pages directory, whose `.key` signs page cookies and view tokens.
     pub pages_dir: PathBuf,
+    /// The key the gateways sharing a Registry seal their mail with, when the gateway has one.
+    pub relay_key: Option<PathBuf>,
 }
 
 impl KeyFiles {
@@ -40,18 +42,28 @@ impl KeyFiles {
             liaison: liaison.into(),
             browser_link: browser_link.into(),
             pages_dir: pages_dir.into(),
+            relay_key: None,
         }
+    }
+
+    /// These files with the relay key kept at `path`.
+    #[must_use]
+    pub fn with_relay_key(mut self, path: impl Into<PathBuf>) -> Self {
+        self.relay_key = Some(path.into());
+        self
     }
 
     /// Every file, whether it exists yet or not.
     #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
-        vec![
+        let mut paths = vec![
             self.agent_link.clone(),
             self.liaison.clone(),
             self.browser_link.clone(),
             self.pages_dir.join(PAGES_KEY_FILE),
-        ]
+        ];
+        paths.extend(self.relay_key.clone());
+        paths
     }
 
     /// Takes every access but the owner's off each file that has more and answers which. A file

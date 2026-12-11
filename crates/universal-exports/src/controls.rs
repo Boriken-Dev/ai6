@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
 
     pub(crate) const STATION_TOKEN: &str = "m-token-that-is-long-enough-for-testing";
 
-    struct People;
+    pub(crate) struct People;
 
     impl Authenticator for People {
         fn authenticate(&self, _attempt: Attempt) -> Result<Verdict, ProviderError> {

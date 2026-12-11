@@ -31,6 +31,8 @@ mod factor_seal;
 #[cfg(test)]
 mod follow_up_tests;
 mod green_ink;
+#[cfg(all(test, feature = "cli"))]
+mod ha_tests;
 mod held;
 mod input_queue;
 mod issues;
@@ -65,6 +67,7 @@ mod purge;
 mod purge_tests;
 mod quarantines;
 mod refused;
+pub mod relay;
 #[cfg(test)]
 mod rename_tests;
 mod reports;
@@ -906,6 +909,8 @@ pub struct Gateway {
     sightings: Arc<principals::Sightings>,
     /// Sign-ins that have waited for a next step, which paces the sweep of stale ones.
     pending_begun: Arc<std::sync::atomic::AtomicU64>,
+    /// What the gateways sharing the Registry send each other through it; none without a Registry.
+    relay: Option<Arc<relay::Relay>>,
 }
 
 /// A bearer the gateway makes for itself to read, in this process, as a person who proved who
@@ -1100,6 +1105,7 @@ impl Gateway {
             degraded: Arc::default(),
             sightings: Arc::default(),
             pending_begun: Arc::default(),
+            relay: None,
         }
     }
 
@@ -1168,8 +1174,29 @@ impl Gateway {
     /// Creates a gateway backed by the shared Registry for user access tokens.
     pub fn with_registry(config: GatewayConfig, registry: Arc<dyn RegistryBackend>) -> Self {
         let mut gateway = Self::new(config);
+        gateway.relay = Some(relay::Relay::start(
+            Arc::clone(&registry),
+            Arc::clone(&gateway.config),
+        ));
         gateway.registry = Some(registry);
         gateway
+    }
+
+    /// Seals what this gateway mails the others with `key`, which every gateway sharing the
+    /// Registry holds (`[unex] relay_key`). Without it nothing is sealed and nothing sealed opens.
+    #[must_use]
+    pub fn relay_key(self, key: relay::RelayKey) -> Self {
+        if let Some(relay) = &self.relay {
+            relay.set_key(key);
+        }
+        self
+    }
+
+    /// This gateway's end of the relay between the gateways sharing the Registry; none without a
+    /// Registry.
+    #[must_use]
+    pub fn relay(&self) -> Option<&Arc<relay::Relay>> {
+        self.relay.as_ref()
     }
 
     /// Serves user access through `access`, the configured sign-in providers, directory and
@@ -2670,6 +2697,7 @@ impl Gateway {
                 get(account_pins::pins_of).post(account_pins::change_pins),
             )
             .route("/v1/user/providers", get(providers::all))
+            .route("/v1/user/gateways", get(relay::list))
             .route(
                 "/v1/user/stations/{station_id}/providers",
                 get(providers::of_host),

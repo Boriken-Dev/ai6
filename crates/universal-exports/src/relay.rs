@@ -1,0 +1,1343 @@
+//! How the gateways sharing one Registry reach each other: through the Registry alone.
+//!
+//! A gateway puts mail and frames in the Registry and every gateway asks, at an interval, for what
+//! is newer than what it last saw ([`ai6::GatewayRelayStore`] and `factor_since`). There is no
+//! gateway-to-gateway connection and no address to know, so a replica can start and stop at any
+//! time and a load balancer may send a request and its follow-up to different gateways.
+//!
+//! One poller thread per gateway does all the asking, so the load a gateway puts on the Registry
+//! is fixed by `[unex.relay]` and does not grow with the traffic: per `poll`, one read of the new
+//! mail; per `presence_every`, one write saying the gateway is up and one read of who else is;
+//! per `resync`, one full read of each family it mirrors, which is how a removal is seen. A
+//! stream's frames are read and written only while a gateway shows or ingests one that another
+//! gateway ingests or shows.
+//!
+//! - **Mail** ([`Relay::send`], [`Relay::take`], [`Relay::ask`]): a wake-up plus an exactly-once
+//!   take. The poller wakes the local takers of an addressee when new mail for it appears; a taker
+//!   deletes the oldest piece of its addressee, so input stays in order and no two gateways
+//!   deliver one.
+//! - **Frames** ([`Relay::watch`], [`Relay::publish`]): a gateway that shows a stream it does not
+//!   ingest renews a watch document; the gateway that ingests it writes frames to the Registry only
+//!   while another gateway watches, and a gateway alone writes none.
+//! - **Mirrors** ([`Relay::mirror`]): a typed copy of a family of documents, kept current by delta
+//!   reads and replaced whole at each resync.
+//! - **Presence**: each gateway writes `gateway-presence/<instance>` every `presence_every`.
+//!
+//! Times in a document are the writer's wall clock, so gateways need synchronized clocks to the
+//! extent of `presence_ttl` and `watch_ttl`, as Stations do for leases.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use ai6::UnexRelayLimits;
+use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::directorates::registry::factors::FactorChange;
+use ai6::{FrameRow, GatewayMail};
+use axum::Json;
+use axum::extract::State;
+use axum::http::HeaderMap;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::{Notify, broadcast};
+
+use crate::{ApiError, Gateway, GatewayConfig, authorize_resource_action, bearer, resolve_user};
+
+/// The family a gateway's presence document is kept under.
+const PRESENCE_FAMILY: &str = "gateway-presence";
+
+/// The family a gateway's watch of a stream is kept under.
+const WATCH_FAMILY: &str = "gateway-watch";
+
+/// The most the poller sleeps between looks at what is due, so a changed setting is noticed.
+const LONGEST_SLEEP: Duration = Duration::from_secs(1);
+
+/// The least a wait is, so a setting of nearly zero cannot make the poller spin.
+const LEAST_SLEEP: Duration = Duration::from_millis(5);
+
+/// How many pages of new mail one look reads before it leaves the rest for the next.
+const PAGES_PER_LOOK: usize = 8;
+
+/// How long a failure of the Registry stays unsaid after it was said once.
+const SAY_EVERY: Duration = Duration::from_secs(30);
+
+/// Why mail did not go or come.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum RelayError {
+    /// The addressee already has as much waiting as `[unex.relay] mail_per_addressee` allows.
+    Full,
+    /// Nobody answered within the time asked.
+    Timeout,
+    /// No `[unex] relay_key` is loaded, so nothing can be sealed or opened.
+    NoKey,
+    /// A sealed field is not one this gateway's key opens.
+    Unreadable,
+    /// The Registry did not answer, or refused.
+    Registry(io::Error),
+}
+
+impl std::fmt::Display for RelayError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Full => formatter.write_str("the addressee has too much mail waiting"),
+            Self::Timeout => formatter.write_str("nobody answered in time"),
+            Self::NoKey => formatter.write_str("no [unex] relay_key is loaded"),
+            Self::Unreadable => formatter.write_str("a sealed field cannot be opened with the key"),
+            Self::Registry(error) => write!(formatter, "the Registry: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for RelayError {}
+
+impl From<io::Error> for RelayError {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::QuotaExceeded {
+            Self::Full
+        } else {
+            Self::Registry(error)
+        }
+    }
+}
+
+/// The key the gateways sharing a Registry seal what they mail with.
+pub struct RelayKey(LessSafeKey);
+
+impl std::fmt::Debug for RelayKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RelayKey(..)")
+    }
+}
+
+impl RelayKey {
+    /// The key a file's text holds: 32 bytes, base64.
+    ///
+    /// # Errors
+    ///
+    /// Says what is wrong with the text, never what it holds.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(text.trim())
+            .map_err(|_| "the relay key is not base64".to_owned())?;
+        let unbound = UnboundKey::new(&CHACHA20_POLY1305, &bytes)
+            .map_err(|_| "the relay key is not 32 bytes".to_owned())?;
+        Ok(Self(LessSafeKey::new(unbound)))
+    }
+
+    /// The key kept in the file at `path`, made there when there is none: 32 random bytes, written
+    /// readable by this user alone. Of gateways that start together, all end with the key written
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Says why the file cannot be read, made or parsed.
+    pub fn open_or_create(path: &std::path::Path) -> Result<Self, String> {
+        let at = |what: &str, error: &dyn std::fmt::Display| {
+            format!("the relay key {}: {what}: {error}", path.display())
+        };
+        let read = || match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(at("cannot be read", &error)),
+        };
+        ai6::private_file::open_or_create(
+            path,
+            read,
+            || {
+                let mut bytes = [0u8; 32];
+                SystemRandom::new()
+                    .fill(&mut bytes)
+                    .map_err(|_| "the system made no random bytes".to_owned())?;
+                let text = format!("{}\n", URL_SAFE_NO_PAD.encode(bytes));
+                Ok((Self::parse(&text)?, text))
+            },
+            |error| at("cannot be written", &error),
+        )
+    }
+
+    fn seal(&self, context: &str, plain: &str) -> Result<Sealed, RelayError> {
+        let mut nonce = [0u8; NONCE_LEN];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| RelayError::Unreadable)?;
+        let mut sealed = plain.as_bytes().to_vec();
+        self.0
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(context.as_bytes()),
+                &mut sealed,
+            )
+            .map_err(|_| RelayError::Unreadable)?;
+        let mut bytes = nonce.to_vec();
+        bytes.extend_from_slice(&sealed);
+        Ok(Sealed(format!(
+            "chacha20poly1305:{}",
+            URL_SAFE_NO_PAD.encode(bytes)
+        )))
+    }
+
+    fn open(&self, context: &str, sealed: &Sealed) -> Result<String, RelayError> {
+        let encoded = sealed
+            .0
+            .strip_prefix("chacha20poly1305:")
+            .ok_or(RelayError::Unreadable)?;
+        let mut bytes = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| RelayError::Unreadable)?;
+        if bytes.len() < NONCE_LEN {
+            return Err(RelayError::Unreadable);
+        }
+        let mut nonce = [0u8; NONCE_LEN];
+        nonce.copy_from_slice(&bytes[..NONCE_LEN]);
+        let plain = self
+            .0
+            .open_in_place(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(context.as_bytes()),
+                &mut bytes[NONCE_LEN..],
+            )
+            .map_err(|_| RelayError::Unreadable)?;
+        String::from_utf8(plain.to_vec()).map_err(|_| RelayError::Unreadable)
+    }
+}
+
+/// A field of a mail body that is sealed under the relay key, so the Registry holds none of it in
+/// the clear. It opens only for the context it was sealed for.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Sealed(String);
+
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Sealed(..)")
+    }
+}
+
+/// What a gateway mails another. One tagged enum the gateway owns: a phase that moves more state
+/// through mail adds its variants here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MailBody {
+    /// A note, with a secret when the sender has one to send along sealed.
+    Probe {
+        /// What the note says.
+        note: String,
+        /// A field sealed with [`Relay::seal`] under the context `probe`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret: Option<Sealed>,
+    },
+    /// What answers a [`Probe`](Self::Probe).
+    Echo {
+        /// What the note said.
+        note: String,
+    },
+}
+
+impl MailBody {
+    /// The word the mail is filed under.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Probe { .. } => "probe",
+            Self::Echo { .. } => "echo",
+        }
+    }
+}
+
+/// A piece of mail taken from an addressee's post.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Delivered {
+    /// The mail's identity.
+    pub id: String,
+    /// What it says.
+    pub body: MailBody,
+}
+
+impl Delivered {
+    /// Where an answer to this mail goes: [`Relay::ask`] takes its answer from there.
+    #[must_use]
+    pub fn reply_to(&self) -> String {
+        answer_address(&self.id)
+    }
+}
+
+fn answer_address(id: &str) -> String {
+    format!("answer:{id}")
+}
+
+/// What a gateway says of itself in the Registry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Presence {
+    /// The gateway process: new at each start.
+    pub instance: String,
+    /// When it started, in Unix seconds.
+    pub started_at: f64,
+    /// When it last said it was up.
+    pub seen: f64,
+    /// The origin people reach it at.
+    pub public_origin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WatchDoc {
+    instance: String,
+    stream: String,
+    /// When the watch stops holding, in Unix seconds; 0 once it ended.
+    expires: f64,
+}
+
+/// What `GET /v1/user/gateways` answers.
+#[derive(Debug, Serialize)]
+pub(crate) struct Gateways {
+    gateways: Vec<GatewayEntry>,
+}
+
+#[derive(Debug, Serialize)]
+struct GatewayEntry {
+    #[serde(flatten)]
+    presence: Presence,
+    /// Whether this is the gateway that answered.
+    this: bool,
+}
+
+/// How much the poller has asked of the Registry, for a test and an operator to see that the load
+/// does not follow the traffic.
+#[derive(Debug, Default)]
+pub struct RelayStats {
+    reads: AtomicU64,
+    writes: AtomicU64,
+}
+
+impl RelayStats {
+    /// The reads the relay has made.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    /// The writes the relay has made.
+    pub fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
+    fn read(&self) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn write(&self) {
+        self.writes.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn unix_now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+fn stream_digest(stream: &str) -> String {
+    Sha256::digest(stream.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A typed copy of a family of documents: what the poller has read of it.
+pub struct Mirror<T> {
+    inner: Arc<MirrorInner<T>>,
+}
+
+impl<T> std::fmt::Debug for Mirror<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Mirror")
+            .field("family", &self.inner.family)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Clone for Mirror<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+struct MirrorInner<T> {
+    family: String,
+    /// How often this copy asks; the relay's `poll` when `None`.
+    every: Option<Duration>,
+    /// Whether it asks as often as gateways say they are up, instead of as often as `poll`.
+    paced_by_presence: bool,
+    map: Mutex<BTreeMap<String, T>>,
+    cursor: AtomicU64,
+    ready: AtomicBool,
+    due: Mutex<Option<Instant>>,
+}
+
+impl<T: Clone> Mirror<T> {
+    /// The document under `key`.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<T> {
+        locked(&self.inner.map).get(key).cloned()
+    }
+
+    /// Every document, by key.
+    #[must_use]
+    pub fn entries(&self) -> Vec<(String, T)> {
+        locked(&self.inner.map)
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
+    /// Whether the Registry has answered at least once.
+    #[must_use]
+    pub fn ready(&self) -> bool {
+        self.inner.ready.load(Ordering::SeqCst)
+    }
+}
+
+/// What the poller does to a mirror, whatever it holds.
+trait Driver: Send + Sync {
+    fn every(&self, limits: &UnexRelayLimits) -> Duration;
+    fn due(&self) -> &Mutex<Option<Instant>>;
+    /// Reads what is newer than the cursor; true when a full page came back.
+    fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool>;
+    /// Replaces the copy with every document the family holds.
+    fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()>;
+}
+
+impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorInner<T> {
+    fn every(&self, limits: &UnexRelayLimits) -> Duration {
+        match self.every {
+            Some(every) => every,
+            None if self.paced_by_presence => limits.presence_every.0,
+            None => limits.poll.0,
+        }
+    }
+
+    fn due(&self) -> &Mutex<Option<Instant>> {
+        &self.due
+    }
+
+    fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool> {
+        let rows = registry.factor_since(&self.family, self.cursor.load(Ordering::SeqCst), page)?;
+        let full = rows.len() >= page;
+        let mut map = locked(&self.map);
+        for (key, text, revision) in rows {
+            match serde_json::from_str::<T>(&text) {
+                Ok(value) => {
+                    map.insert(key, value);
+                }
+                // A document that is not one of this type is no entry.
+                Err(_) => {
+                    map.remove(&key);
+                }
+            }
+            self.cursor.fetch_max(revision, Ordering::SeqCst);
+        }
+        self.ready.store(true, Ordering::SeqCst);
+        Ok(full)
+    }
+
+    fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()> {
+        let documents = registry.factor_documents(&self.family)?;
+        let mut map = locked(&self.map);
+        map.clear();
+        for (key, text) in documents {
+            if let Ok(value) = serde_json::from_str::<T>(&text) {
+                map.insert(key, value);
+            }
+        }
+        self.ready.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// What one flush writes: the stream, its frames, and the highest sequence number written before.
+type Flush = (String, Vec<(u64, Vec<u8>)>, u64);
+
+/// A stream this gateway shows that another ingests.
+struct Watched {
+    frames: broadcast::Sender<FrameRow>,
+    holders: usize,
+    /// What the Registry's frames were last read up to.
+    cursor: u64,
+    /// When the watch document was last written; `None` until it is.
+    renewed: Option<Instant>,
+}
+
+/// A stream this gateway ingests and keeps the latest of, to write when another gateway shows it.
+#[derive(Default)]
+struct Published {
+    ring: VecDeque<(u64, Vec<u8>)>,
+    bytes: usize,
+    /// The highest sequence number written to the Registry; 0 when none was.
+    flushed: u64,
+    /// The gateways that were watching at the last write.
+    known: HashSet<String>,
+}
+
+#[derive(Default)]
+struct Frames {
+    watched: HashMap<String, Watched>,
+    published: HashMap<String, Published>,
+    /// Who watches each stream, and until when, as the Registry last said.
+    watchers: HashMap<String, HashMap<String, f64>>,
+    /// What the watch documents were last read up to.
+    cursor: u64,
+    /// Until when a gateway that published something keeps looking at the watch documents.
+    looking_until: Option<Instant>,
+}
+
+/// When each kind of work is next due.
+#[derive(Default)]
+struct Schedule {
+    mail: Option<Instant>,
+    presence: Option<Instant>,
+    resync: Option<Instant>,
+    watch: Option<Instant>,
+    flush: Option<Instant>,
+}
+
+/// Wakes the poller before its sleep ends.
+#[derive(Default)]
+struct Kick {
+    flag: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl Kick {
+    fn kick(&self) {
+        *locked(&self.flag) = true;
+        self.wake.notify_all();
+    }
+
+    fn sleep(&self, wait: Duration) {
+        let mut flag = locked(&self.flag);
+        if !*flag {
+            flag = self
+                .wake
+                .wait_timeout(flag, wait)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        *flag = false;
+    }
+}
+
+/// One gateway's end of the relay: send and take mail, watch and publish frames, mirror families.
+pub struct Relay {
+    instance: String,
+    started_at: f64,
+    registry: Arc<dyn RegistryBackend>,
+    config: Arc<GatewayConfig>,
+    key: OnceLock<RelayKey>,
+    /// What the mail was last read up to.
+    cursor: AtomicU64,
+    /// The local takers of each addressee.
+    takers: Mutex<HashMap<String, Arc<Notify>>>,
+    drivers: Mutex<Vec<Arc<dyn Driver>>>,
+    presence: Mirror<Presence>,
+    frames: Mutex<Frames>,
+    kick: Arc<Kick>,
+    stats: RelayStats,
+    said_at: Mutex<Option<Instant>>,
+}
+
+impl std::fmt::Debug for Relay {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Relay")
+            .field("instance", &self.instance)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Relay {
+    /// Starts the relay of a gateway over `registry` and the poller that serves it, which ends
+    /// when the last handle to the relay is dropped.
+    pub(crate) fn start(
+        registry: Arc<dyn RegistryBackend>,
+        config: Arc<GatewayConfig>,
+    ) -> Arc<Self> {
+        let presence = Mirror {
+            inner: Arc::new(MirrorInner {
+                family: PRESENCE_FAMILY.to_owned(),
+                every: None,
+                paced_by_presence: true,
+                map: Mutex::default(),
+                cursor: AtomicU64::new(0),
+                ready: AtomicBool::new(false),
+                due: Mutex::new(None),
+            }),
+        };
+        let relay = Arc::new(Self {
+            instance: uuid::Uuid::new_v4().to_string(),
+            started_at: unix_now(),
+            registry,
+            config,
+            key: OnceLock::new(),
+            cursor: AtomicU64::new(0),
+            takers: Mutex::default(),
+            drivers: Mutex::default(),
+            presence,
+            frames: Mutex::default(),
+            kick: Arc::default(),
+            stats: RelayStats::default(),
+            said_at: Mutex::new(None),
+        });
+        locked(&relay.drivers).push(relay.presence.inner.clone());
+        let weak = Arc::downgrade(&relay);
+        let _ = std::thread::Builder::new()
+            .name("gateway-relay".to_owned())
+            .spawn(move || poll_forever(&weak));
+        relay
+    }
+
+    /// This gateway process.
+    #[must_use]
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    /// What the relay has asked of the Registry so far.
+    #[must_use]
+    pub fn stats(&self) -> &RelayStats {
+        &self.stats
+    }
+
+    /// Sets the key mail is sealed with; the first one set is the one kept.
+    pub(crate) fn set_key(&self, key: RelayKey) {
+        let _ = self.key.set(key);
+    }
+
+    fn limits(&self) -> Arc<ai6::UnexLimits> {
+        self.config.unex()
+    }
+
+    /// `plain` sealed for `context`, so the Registry holds it only as ciphertext.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::NoKey`] without a relay key.
+    pub fn seal(&self, context: &str, plain: &str) -> Result<Sealed, RelayError> {
+        self.key
+            .get()
+            .ok_or(RelayError::NoKey)?
+            .seal(context, plain)
+    }
+
+    /// What `sealed` holds, when it was sealed for `context` under this key.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::NoKey`] without a relay key; [`RelayError::Unreadable`] for what this key
+    /// does not open.
+    pub fn open(&self, context: &str, sealed: &Sealed) -> Result<String, RelayError> {
+        self.key
+            .get()
+            .ok_or(RelayError::NoKey)?
+            .open(context, sealed)
+    }
+
+    fn notifier(&self, addressee: &str) -> Arc<Notify> {
+        Arc::clone(
+            locked(&self.takers)
+                .entry(addressee.to_owned())
+                .or_default(),
+        )
+    }
+
+    fn wake(&self, addressees: impl IntoIterator<Item = impl AsRef<str>>) {
+        let takers = locked(&self.takers);
+        for addressee in addressees {
+            if let Some(notify) = takers.get(addressee.as_ref()) {
+                notify.notify_waiters();
+            }
+        }
+    }
+
+    /// Leaves `body` for `to` and returns the mail's identity. Takers on this gateway are woken at
+    /// once; those on others within a `poll`.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Full`] when `to` has `[unex.relay] mail_per_addressee` pieces waiting;
+    /// [`RelayError::Registry`] otherwise.
+    pub async fn send(self: &Arc<Self>, to: &str, body: &MailBody) -> Result<String, RelayError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.send_as(&id, to, body).await?;
+        Ok(id)
+    }
+
+    async fn send_as(
+        self: &Arc<Self>,
+        id: &str,
+        to: &str,
+        body: &MailBody,
+    ) -> Result<(), RelayError> {
+        let limits = self.limits().relay.clone();
+        let text = serde_json::to_string(body).map_err(|error| {
+            RelayError::Registry(io::Error::new(io::ErrorKind::InvalidData, error))
+        })?;
+        let mail = GatewayMail::new(
+            id,
+            to,
+            body.kind(),
+            text,
+            unix_now() + limits.mail_ttl.0.as_secs_f64(),
+        );
+        let relay = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            relay.stats.write();
+            relay.registry.mail_put(&mail, limits.mail_per_addressee)
+        })
+        .await
+        .map_err(|error| RelayError::Registry(io::Error::other(error)))??;
+        self.wake([to]);
+        Ok(())
+    }
+
+    /// Takes the oldest mail in `to`'s post, waiting up to `wait` for some to come. Of any number
+    /// of takers on any number of gateways, each piece goes to exactly one.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub async fn take(
+        self: &Arc<Self>,
+        to: &str,
+        wait: Duration,
+    ) -> Result<Option<Delivered>, RelayError> {
+        let deadline = tokio::time::Instant::now() + wait;
+        let notify = self.notifier(to);
+        loop {
+            // Listening starts before the post is looked at, so mail that comes between is not
+            // missed.
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(delivered) = self.take_now(to).await? {
+                return Ok(Some(delivered));
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// The oldest mail in the post now, if any is fit to deliver.
+    async fn take_now(self: &Arc<Self>, to: &str) -> Result<Option<Delivered>, RelayError> {
+        loop {
+            let (relay, addressee) = (Arc::clone(self), to.to_owned());
+            let taken = tokio::task::spawn_blocking(move || {
+                relay.stats.read();
+                relay.registry.mail_take_next(&addressee)
+            })
+            .await
+            .map_err(|error| RelayError::Registry(io::Error::other(error)))??;
+            let Some(mail) = taken else {
+                return Ok(None);
+            };
+            // Mail that outlived its time, or that no body reads as, is dropped; what is behind it
+            // is still in order.
+            if mail.expires < unix_now() {
+                continue;
+            }
+            if let Ok(body) = serde_json::from_str::<MailBody>(&mail.body) {
+                return Ok(Some(Delivered {
+                    id: mail.mail_id,
+                    body,
+                }));
+            }
+        }
+    }
+
+    /// Mails `body` to `to` and waits up to `wait` for the answer its taker sends to
+    /// [`Delivered::reply_to`].
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send); [`RelayError::Timeout`] when nobody answers in time.
+    pub async fn ask(
+        self: &Arc<Self>,
+        to: &str,
+        body: &MailBody,
+        wait: Duration,
+    ) -> Result<MailBody, RelayError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.send_as(&id, to, body).await?;
+        self.take(&answer_address(&id), wait)
+            .await?
+            .map(|delivered| delivered.body)
+            .ok_or(RelayError::Timeout)
+    }
+
+    /// A typed copy of the documents of `family`, kept current by the poller: one read of what is
+    /// newer per `poll` (per `every`, when given), and a full read per `resync`. A document that is
+    /// not a `T` is left out.
+    pub fn mirror<T>(&self, family: &str, every: Option<Duration>) -> Mirror<T>
+    where
+        T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+    {
+        let mirror = Mirror {
+            inner: Arc::new(MirrorInner {
+                family: family.to_owned(),
+                every,
+                paced_by_presence: false,
+                map: Mutex::default(),
+                cursor: AtomicU64::new(0),
+                ready: AtomicBool::new(false),
+                due: Mutex::new(None),
+            }),
+        };
+        locked(&self.drivers).push(mirror.inner.clone());
+        self.kick.kick();
+        mirror
+    }
+
+    /// The gateways that said they were up within `presence_ttl`, this one included, oldest start
+    /// first.
+    #[must_use]
+    pub fn gateways(&self) -> Vec<Presence> {
+        let ttl = self.limits().relay.presence_ttl.0.as_secs_f64();
+        let now = unix_now();
+        let mut found: Vec<Presence> = self
+            .presence
+            .entries()
+            .into_iter()
+            .map(|(_, presence)| presence)
+            .filter(|presence| presence.instance != self.instance && now - presence.seen <= ttl)
+            .collect();
+        found.push(self.own_presence(now));
+        found.sort_by(|left, right| {
+            left.started_at
+                .total_cmp(&right.started_at)
+                .then_with(|| left.instance.cmp(&right.instance))
+        });
+        found
+    }
+
+    fn own_presence(&self, seen: f64) -> Presence {
+        Presence {
+            instance: self.instance.clone(),
+            started_at: self.started_at,
+            seen,
+            public_origin: self.config.public_origin().to_owned(),
+        }
+    }
+
+    /// Shows `stream`, which another gateway ingests: the frames that gateway publishes arrive on
+    /// the guard in sequence order, the ones it kept first. Dropping the guard ends the watch.
+    #[must_use]
+    pub fn watch(self: &Arc<Self>, stream: &str) -> WatchGuard {
+        let capacity = usize::try_from(self.limits().relay.frames_rows)
+            .unwrap_or(usize::MAX)
+            .clamp(16, 1 << 16);
+        let receiver = {
+            let mut frames = locked(&self.frames);
+            let watched = frames
+                .watched
+                .entry(stream.to_owned())
+                .or_insert_with(|| Watched {
+                    frames: broadcast::channel(capacity).0,
+                    holders: 0,
+                    cursor: 0,
+                    renewed: None,
+                });
+            watched.holders += 1;
+            watched.frames.subscribe()
+        };
+        self.kick.kick();
+        WatchGuard {
+            relay: Arc::downgrade(self),
+            stream: stream.to_owned(),
+            receiver,
+        }
+    }
+
+    /// Offers frame `seq` of `stream`, which this gateway ingests, to the gateways that show it. It
+    /// is kept, to the bounds of `[unex.relay] frames_rows` and `frames_bytes`, and written to the
+    /// Registry only while another gateway watches; a gateway alone writes nothing. Never blocks.
+    pub fn publish(&self, stream: &str, seq: u64, bytes: Vec<u8>) {
+        let limits = self.limits().relay.clone();
+        let keep_rows = usize::try_from(limits.frames_rows).unwrap_or(usize::MAX);
+        let keep_bytes = usize::try_from(limits.frames_bytes).unwrap_or(usize::MAX);
+        {
+            let mut frames = locked(&self.frames);
+            let published = frames.published.entry(stream.to_owned()).or_default();
+            published.bytes += bytes.len();
+            published.ring.push_back((seq, bytes));
+            while published.ring.len() > keep_rows || published.bytes > keep_bytes {
+                let Some((_, dropped)) = published.ring.pop_front() else {
+                    break;
+                };
+                published.bytes -= dropped.len();
+            }
+            frames.looking_until = Instant::now().checked_add(limits.watch_ttl.0);
+        }
+        self.kick.kick();
+    }
+
+    /// Ends the offer of `stream`: what the Registry holds of it is removed.
+    pub fn unpublish(&self, stream: &str) {
+        let had = locked(&self.frames).published.remove(stream);
+        if had.is_some_and(|published| published.flushed > 0) {
+            self.registry.frames_forget(stream).ok();
+            self.stats.write();
+        }
+    }
+
+    fn say(&self, what: &str, error: &io::Error) {
+        let mut said = locked(&self.said_at);
+        if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+            *said = Some(Instant::now());
+            tracing::warn!("the gateway relay: {what}: {error}");
+        }
+    }
+}
+
+/// A watch of one stream. Frames come through [`next`](Self::next); dropping it ends the watch.
+pub struct WatchGuard {
+    relay: Weak<Relay>,
+    stream: String,
+    receiver: broadcast::Receiver<FrameRow>,
+}
+
+impl std::fmt::Debug for WatchGuard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WatchGuard")
+            .field("stream", &self.stream)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WatchGuard {
+    /// The next frame, or `None` once the relay is gone. A watcher that fell behind the bound
+    /// skips what it missed.
+    pub async fn next(&mut self) -> Option<FrameRow> {
+        loop {
+            match self.receiver.recv().await {
+                Ok(frame) => return Some(frame),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+}
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        let Some(relay) = self.relay.upgrade() else {
+            return;
+        };
+        if let Some(watched) = locked(&relay.frames).watched.get_mut(&self.stream) {
+            watched.holders = watched.holders.saturating_sub(1);
+        }
+        relay.kick.kick();
+    }
+}
+
+/// Runs the relay's work as it falls due until the relay is dropped.
+fn poll_forever(weak: &Weak<Relay>) {
+    let mut schedule = Schedule::default();
+    loop {
+        let Some(relay) = weak.upgrade() else {
+            return;
+        };
+        let wait = relay.work(&mut schedule);
+        // The relay is let go before the sleep, so dropping the gateway ends the poller within the
+        // longest sleep.
+        let kick = Arc::clone(&relay.kick);
+        drop(relay);
+        kick.sleep(wait);
+    }
+}
+
+impl Relay {
+    /// Does what is due and returns how long to wait for the next.
+    fn work(self: &Arc<Self>, schedule: &mut Schedule) -> Duration {
+        let limits = self.limits().relay.clone();
+        let now = Instant::now();
+        // A longer interval than the setting now says is cut to it.
+        let soon = |due: &mut Option<Instant>, every: Duration| -> bool {
+            let at = due.map_or(now, |at| at.min(now + every));
+            if at <= now {
+                *due = Some(now + every);
+                true
+            } else {
+                *due = Some(at);
+                false
+            }
+        };
+        if soon(&mut schedule.mail, limits.poll.0) {
+            self.poll_mail(&limits);
+        }
+        if soon(&mut schedule.presence, limits.presence_every.0) {
+            self.write_presence();
+        }
+        self.poll_mirrors(&limits);
+        let watching = self.watching();
+        if watching && soon(&mut schedule.watch, limits.poll.0) {
+            self.poll_watches(&limits);
+        }
+        if watching && soon(&mut schedule.flush, limits.frames_flush.0) {
+            self.flush_frames(&limits);
+        }
+        if soon(&mut schedule.resync, limits.resync.0) {
+            self.resync(&limits);
+        }
+        let mut dues = vec![schedule.mail, schedule.presence, schedule.resync];
+        if watching {
+            dues.extend([schedule.watch, schedule.flush]);
+        }
+        let now = Instant::now();
+        dues.into_iter()
+            .flatten()
+            .map(|due| due.saturating_duration_since(now))
+            .min()
+            .unwrap_or(LONGEST_SLEEP)
+            .clamp(LEAST_SLEEP, LONGEST_SLEEP)
+    }
+
+    /// Whether frames are being shown or offered, so the watch documents are worth reading.
+    fn watching(&self) -> bool {
+        let frames = locked(&self.frames);
+        !frames.watched.is_empty()
+            || frames
+                .looking_until
+                .is_some_and(|until| until > Instant::now())
+    }
+
+    fn poll_mail(&self, limits: &UnexRelayLimits) {
+        let page = usize::try_from(limits.mail_page).unwrap_or(usize::MAX);
+        for _ in 0..PAGES_PER_LOOK {
+            self.stats.read();
+            match self
+                .registry
+                .mail_since(self.cursor.load(Ordering::SeqCst), page)
+            {
+                Ok(heads) => {
+                    let full = heads.len() >= page;
+                    for head in &heads {
+                        self.cursor.fetch_max(head.revision, Ordering::SeqCst);
+                    }
+                    self.wake(heads.iter().map(|head| head.addressee.as_str()));
+                    if !full {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    self.say("reading new mail", &error);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn write_presence(&self) {
+        let now = unix_now();
+        let Ok(text) = serde_json::to_string(&self.own_presence(now)) else {
+            return;
+        };
+        self.stats.write();
+        if let Err(error) =
+            self.registry
+                .factor_update(PRESENCE_FAMILY, &self.instance, &mut |_| {
+                    Ok(FactorChange::Put(text.clone()))
+                })
+        {
+            self.say("saying this gateway is up", &error);
+        }
+    }
+
+    fn poll_mirrors(&self, limits: &UnexRelayLimits) {
+        let drivers: Vec<Arc<dyn Driver>> = locked(&self.drivers).clone();
+        let page = usize::try_from(limits.mail_page).unwrap_or(usize::MAX);
+        let now = Instant::now();
+        for driver in drivers {
+            let every = driver.every(limits);
+            {
+                let mut due = locked(driver.due());
+                if due.is_some_and(|at| at > now && at <= now + every) {
+                    continue;
+                }
+                *due = Some(now + every);
+            }
+            for _ in 0..PAGES_PER_LOOK {
+                self.stats.read();
+                match driver.poll(self.registry.as_ref(), page) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => {
+                        self.say("reading a mirrored family", &error);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Full reads of what is mirrored, and the tidying only a full read shows the need of.
+    fn resync(&self, limits: &UnexRelayLimits) {
+        let drivers: Vec<Arc<dyn Driver>> = locked(&self.drivers).clone();
+        for driver in drivers {
+            self.stats.read();
+            if let Err(error) = driver.resync(self.registry.as_ref()) {
+                self.say("reading a mirrored family in full", &error);
+            }
+        }
+        self.stats.read();
+        if let Err(error) = self.registry.mail_sweep(unix_now()) {
+            self.say("sweeping expired mail", &error);
+        }
+        // A gateway that stopped without saying so leaves a document that nothing renews.
+        let now = unix_now();
+        let stale = 4.0 * limits.presence_ttl.0.as_secs_f64();
+        for (key, presence) in self.presence.entries() {
+            if now - presence.seen > stale {
+                self.remove_if_stale(PRESENCE_FAMILY, &key, |text| {
+                    serde_json::from_str::<Presence>(text).is_ok_and(|held| now - held.seen > stale)
+                });
+            }
+        }
+        let stale = 4.0 * limits.watch_ttl.0.as_secs_f64();
+        {
+            let mut frames = locked(&self.frames);
+            for holders in frames.watchers.values_mut() {
+                holders.retain(|_, expires| *expires + stale > now);
+            }
+            frames.watchers.retain(|_, holders| !holders.is_empty());
+        }
+        self.stats.read();
+        match self.registry.factor_documents(WATCH_FAMILY) {
+            Ok(documents) => {
+                for (key, text) in documents {
+                    if serde_json::from_str::<WatchDoc>(&text)
+                        .is_ok_and(|doc| doc.expires + stale < now)
+                    {
+                        self.remove_if_stale(WATCH_FAMILY, &key, |text| {
+                            serde_json::from_str::<WatchDoc>(text)
+                                .is_ok_and(|doc| doc.expires + stale < now)
+                        });
+                    }
+                }
+            }
+            Err(error) => self.say("reading the watches", &error),
+        }
+        // A notifier nobody takes through is forgotten.
+        locked(&self.takers).retain(|_, notify| Arc::strong_count(notify) > 1);
+    }
+
+    fn remove_if_stale(&self, family: &str, key: &str, stale: impl Fn(&str) -> bool) {
+        self.stats.write();
+        let result = self.registry.factor_update(family, key, &mut |held| {
+            Ok(match held {
+                Some(text) if stale(text) => FactorChange::Remove,
+                _ => FactorChange::Keep,
+            })
+        });
+        if let Err(error) = result {
+            self.say("removing a stale document", &error);
+        }
+    }
+
+    /// Reads who watches what, renews this gateway's own watches, and reads the frames of the
+    /// streams it shows.
+    fn poll_watches(&self, limits: &UnexRelayLimits) {
+        let page = usize::try_from(limits.mail_page).unwrap_or(usize::MAX);
+        let cursor = locked(&self.frames).cursor;
+        self.stats.read();
+        match self.registry.factor_since(WATCH_FAMILY, cursor, page) {
+            Ok(rows) => {
+                let mut frames = locked(&self.frames);
+                for (_, text, revision) in rows {
+                    frames.cursor = frames.cursor.max(revision);
+                    let Ok(doc) = serde_json::from_str::<WatchDoc>(&text) else {
+                        continue;
+                    };
+                    if doc.instance == self.instance {
+                        continue;
+                    }
+                    let holders = frames.watchers.entry(doc.stream.clone()).or_default();
+                    if doc.expires > 0.0 {
+                        holders.insert(doc.instance, doc.expires);
+                    } else {
+                        holders.remove(&doc.instance);
+                    }
+                }
+            }
+            Err(error) => self.say("reading the watches", &error),
+        }
+        self.renew_watches(limits);
+        self.read_frames(limits);
+    }
+
+    fn renew_watches(&self, limits: &UnexRelayLimits) {
+        let every = limits.watch_ttl.0 / 3;
+        let jobs: Vec<(String, f64)> = {
+            let mut frames = locked(&self.frames);
+            let mut jobs = Vec::new();
+            let mut ended = Vec::new();
+            for (stream, watched) in &mut frames.watched {
+                let due = watched.renewed.is_none_or(|at| at.elapsed() >= every);
+                if watched.holders == 0 {
+                    ended.push(stream.clone());
+                    jobs.push((stream.clone(), 0.0));
+                } else if due {
+                    watched.renewed = Some(Instant::now());
+                    jobs.push((
+                        stream.clone(),
+                        unix_now() + limits.watch_ttl.0.as_secs_f64(),
+                    ));
+                }
+            }
+            for stream in ended {
+                frames.watched.remove(&stream);
+            }
+            jobs
+        };
+        for (stream, expires) in jobs {
+            let doc = WatchDoc {
+                instance: self.instance.clone(),
+                stream: stream.clone(),
+                expires,
+            };
+            let Ok(text) = serde_json::to_string(&doc) else {
+                continue;
+            };
+            let key = format!("{}~{}", self.instance, stream_digest(&stream));
+            self.stats.write();
+            if let Err(error) = self.registry.factor_update(WATCH_FAMILY, &key, &mut |_| {
+                Ok(FactorChange::Put(text.clone()))
+            }) {
+                self.say("renewing a watch", &error);
+            }
+        }
+    }
+
+    fn read_frames(&self, limits: &UnexRelayLimits) {
+        let page = usize::try_from(limits.frames_rows).unwrap_or(usize::MAX);
+        let streams: Vec<(String, u64)> = locked(&self.frames)
+            .watched
+            .iter()
+            .filter(|(_, watched)| watched.renewed.is_some())
+            .map(|(stream, watched)| (stream.clone(), watched.cursor))
+            .collect();
+        for (stream, cursor) in streams {
+            self.stats.read();
+            match self.registry.frames_since(&[stream.as_str()], cursor, page) {
+                Ok(rows) => {
+                    let mut frames = locked(&self.frames);
+                    let Some(watched) = frames.watched.get_mut(&stream) else {
+                        continue;
+                    };
+                    for row in rows {
+                        watched.cursor = watched.cursor.max(row.revision);
+                        // Nobody listening is no failure: the next guard starts from the Registry.
+                        let _ = watched.frames.send(row);
+                    }
+                }
+                Err(error) => self.say("reading frames", &error),
+            }
+        }
+    }
+
+    /// Writes the frames this gateway holds of a stream that another gateway watches.
+    fn flush_frames(&self, limits: &UnexRelayLimits) {
+        let now = unix_now();
+        let jobs: Vec<Flush> = {
+            let mut frames = locked(&self.frames);
+            let Frames {
+                published,
+                watchers,
+                ..
+            } = &mut *frames;
+            let mut jobs = Vec::new();
+            for (stream, held) in published.iter_mut() {
+                let live: HashSet<String> = watchers
+                    .get(stream)
+                    .map(|holders| {
+                        holders
+                            .iter()
+                            .filter(|(_, expires)| **expires > now)
+                            .map(|(instance, _)| instance.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if live.is_empty() {
+                    held.known.clear();
+                    continue;
+                }
+                // A gateway that starts to watch is given what is kept, not only what is new.
+                if live.iter().any(|instance| !held.known.contains(instance)) {
+                    held.flushed = 0;
+                }
+                held.known = live;
+                let rows: Vec<(u64, Vec<u8>)> = held
+                    .ring
+                    .iter()
+                    .filter(|(seq, _)| *seq > held.flushed)
+                    .cloned()
+                    .collect();
+                if let Some(last) = rows.last().map(|(seq, _)| *seq) {
+                    let before = held.flushed;
+                    held.flushed = last;
+                    jobs.push((stream.clone(), rows, before));
+                }
+            }
+            jobs
+        };
+        for (stream, rows, before) in jobs {
+            self.stats.write();
+            if let Err(error) =
+                self.registry
+                    .frames_append(&stream, &rows, limits.frames_rows, limits.frames_bytes)
+            {
+                self.say("writing frames", &error);
+                if let Some(held) = locked(&self.frames).published.get_mut(&stream) {
+                    held.flushed = held.flushed.min(before);
+                }
+            }
+        }
+    }
+}
+
+/// `GET /v1/user/gateways`: the gateways that are up, each with when it started and where it is
+/// reached. Needs `config.read` on `config:unex`.
+pub(crate) async fn list(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Json<Gateways>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(&gateway, person, "config:unex".to_owned(), "config.read").await?;
+    let relay = gateway.relay.clone().ok_or_else(ApiError::unavailable)?;
+    let this = relay.instance().to_owned();
+    Ok(Json(Gateways {
+        gateways: relay
+            .gateways()
+            .into_iter()
+            .map(|presence| GatewayEntry {
+                this: presence.instance == this,
+                presence,
+            })
+            .collect(),
+    }))
+}
