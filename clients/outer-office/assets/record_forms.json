@@ -10772,8 +10772,16 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Probe a failed Theater again after",
-              "description": "Seconds before a Theater the Station could not reach is probed again.",
+              "description": "Seconds before a Theater the Station could not reach, or found with a source unavailable, is probed again; each further miss doubles the wait, up to `reprobe_max`.",
               "default": 60.0
+            },
+            "reprobe_max": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait between probes of a failed Theater",
+              "description": "The longest wait, in seconds, between probes of a Theater that stays unreachable.",
+              "default": 600.0
             },
             "report_every": {
               "type": "number",
@@ -10789,6 +10797,7 @@
           "description": "`[transports]`: how often Theaters are looked over.",
           "default": {
             "reprobe_after": 60.0,
+            "reprobe_max": 600.0,
             "report_every": 300.0
           }
         },

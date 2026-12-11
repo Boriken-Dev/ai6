@@ -53,6 +53,8 @@ struct Probe {
     capabilities: Option<Capabilities>,
     error: Option<String>,
     last: Option<Instant>,
+    /// Probes in a row that found the Theater unreachable or with a source down.
+    misses: u32,
     running: bool,
     report: Option<ProbeReport>,
     reported: Option<Instant>,
@@ -538,16 +540,22 @@ impl Entry {
         let Ok(mut probe) = self.probe.lock() else {
             return Ok(static_capabilities);
         };
-        if let Some(known) = &probe.capabilities {
+        let degraded = probe
+            .capabilities
+            .as_ref()
+            .is_some_and(|known| lacks(&static_capabilities, known));
+        if let Some(known) = &probe.capabilities
+            && !degraded
+        {
             return Ok(known.clone());
         }
-        let due = probe
-            .last
-            .is_none_or(|last| last.elapsed() >= limits.transports.reprobe_after.0);
+        let wait = reprobe_wait(&limits.transports, probe.misses);
+        let due = probe.last.is_none_or(|last| last.elapsed() >= wait);
         if due && !probe.running {
             probe.running = true;
             probe.last = Some(Instant::now());
             let (client, state) = (client.clone(), self.probe.clone());
+            let declared = static_capabilities.clone();
             let spawned = std::thread::Builder::new()
                 .name("ai6-transport-probe".to_owned())
                 .spawn(move || {
@@ -557,10 +565,20 @@ impl Entry {
                         probe.last = Some(Instant::now());
                         match outcome {
                             Ok(capabilities) => {
+                                // A host that answered with a source down is asked again; a whole answer ends it.
+                                probe.misses = if lacks(&declared, &capabilities) {
+                                    probe.misses.saturating_add(1)
+                                } else {
+                                    0
+                                };
                                 probe.capabilities = Some(capabilities);
                                 probe.error = None;
                             }
-                            Err(error) => probe.error = Some(describe(&error)),
+                            Err(error) => {
+                                probe.misses = probe.misses.saturating_add(1);
+                                probe.capabilities = None;
+                                probe.error = Some(describe(&error));
+                            }
                         }
                     }
                 });
@@ -568,11 +586,31 @@ impl Entry {
                 probe.running = false;
             }
         }
+        if let Some(known) = &probe.capabilities {
+            return Ok(known.clone());
+        }
         match &probe.error {
             Some(error) => Err(format!("unreachable: {error}")),
             None => Ok(static_capabilities),
         }
     }
+}
+
+/// Whether a probe found a source the transport declares unavailable.
+fn lacks(declared: &Capabilities, probed: &Capabilities) -> bool {
+    (declared.run && !probed.run)
+        || (declared.files && !probed.files)
+        || (declared.terminal && !probed.terminal)
+}
+
+/// How long after a probe that missed the next one waits: `reprobe_after`, doubled for each further miss, up to
+/// `reprobe_max` (never below `reprobe_after`).
+fn reprobe_wait(limits: &crate::station::limits::TransportLimits, misses: u32) -> Duration {
+    let first = limits.reprobe_after.0;
+    let longest = limits.reprobe_max.0.max(first);
+    first
+        .saturating_mul(2u32.saturating_pow(misses.saturating_sub(1).min(16)))
+        .min(longest)
 }
 
 #[cfg(test)]
@@ -646,6 +684,76 @@ mod tests {
             Some("unreachable: connection refused")
         );
         assert!(summary.capabilities.is_none());
+    }
+
+    /// A host whose first probes find its programs unavailable, as a Theater whose VM is still off.
+    struct Waking {
+        declared: Capabilities,
+        probes: std::sync::atomic::AtomicUsize,
+        down_for: usize,
+    }
+
+    impl Transport for Waking {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(self.declared.clone())
+        }
+
+        fn probe(&self) -> Result<Capabilities, ProviderError> {
+            let seen = self
+                .probes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut probed = self.declared.clone();
+            probed.run = seen >= self.down_for;
+            probed.os = Some("linux".to_owned());
+            Ok(probed)
+        }
+    }
+
+    fn quick_limits(after_ms: u64, max_ms: u64) -> Arc<StationLimits> {
+        let mut limits = StationLimits::default();
+        limits.transports.reprobe_after = crate::bounds::Seconds(Duration::from_millis(after_ms));
+        limits.transports.reprobe_max = crate::bounds::Seconds(Duration::from_millis(max_ms));
+        Arc::new(limits)
+    }
+
+    #[test]
+    fn a_theater_probed_down_is_probed_again_and_the_reachable_answer_replaces_it() {
+        let declared = Capabilities {
+            run: true,
+            ..Capabilities::default()
+        };
+        let transports = Transports::none().limits(quick_limits(300, 600)).transport(
+            ssh_theater(),
+            Box::new(Waking {
+                declared,
+                probes: std::sync::atomic::AtomicUsize::new(0),
+                down_for: 1,
+            }),
+        );
+        let first = wait_for(&transports, |s| {
+            s.capabilities
+                .as_ref()
+                .is_some_and(|c| c.os.is_some() && !c.run)
+        });
+        assert!(first.capabilities.is_some());
+        let summary = wait_for(&transports, |s| {
+            s.capabilities
+                .as_ref()
+                .is_some_and(|c| c.os.is_some() && c.run)
+        });
+        assert!(summary.capabilities.unwrap().run);
+    }
+
+    #[test]
+    fn the_wait_between_probes_of_a_theater_that_stays_down_doubles_to_a_bound() {
+        let limits = quick_limits(1000, 5000);
+        let wait = |misses| reprobe_wait(&limits.transports, misses);
+        assert_eq!(wait(0), Duration::from_secs(1));
+        assert_eq!(wait(1), Duration::from_secs(1));
+        assert_eq!(wait(2), Duration::from_secs(2));
+        assert_eq!(wait(3), Duration::from_secs(4));
+        assert_eq!(wait(4), Duration::from_secs(5));
+        assert_eq!(wait(u32::MAX), Duration::from_secs(5));
     }
 
     #[test]

@@ -1431,7 +1431,8 @@ provider applied before it was a key; the provider's API header lists them with 
 <!-- schema:record.station.transports:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `reprobe_after` | 60 | **Probe a failed Theater again after.** Seconds before a Theater the Station could not reach is probed again. |
+| `reprobe_after` | 60 | **Probe a failed Theater again after.** Seconds before a Theater the Station could not reach, or found with a source unavailable, is probed again; each further miss doubles the wait, up to `reprobe_max`. |
+| `reprobe_max` | 600 | **Longest wait between probes of a failed Theater.** The longest wait, in seconds, between probes of a Theater that stays unreachable. |
 | `report_every` | 300 | **Look a Theater over every.** Seconds between looks over a Theater for its requirements and ambient credentials. |
 <!-- schema:record.station.transports:end -->
 

@@ -135,7 +135,8 @@
   },
   "transports": {
     "report_every": 300.0,
-    "reprobe_after": 60.0
+    "reprobe_after": 60.0,
+    "reprobe_max": 600.0
   },
   "vetting": {
     "detail_bytes": 256,

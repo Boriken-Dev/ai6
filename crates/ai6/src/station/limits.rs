@@ -593,10 +593,15 @@ impl Default for SourceLimits {
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct TransportLimits {
-    /// Seconds before a Theater the Station could not reach is probed again.
+    /// Seconds before a Theater the Station could not reach, or found with a source unavailable, is probed again;
+    /// each further miss doubles the wait, up to `reprobe_max`.
     #[schema(title = "Probe a failed Theater again after")]
     #[map(default = TransportLimits::default().reprobe_after)]
     pub reprobe_after: Seconds,
+    /// The longest wait, in seconds, between probes of a Theater that stays unreachable.
+    #[schema(title = "Longest wait between probes of a failed Theater")]
+    #[map(default = TransportLimits::default().reprobe_max)]
+    pub reprobe_max: Seconds,
     /// Seconds between looks over a Theater for its requirements and ambient credentials.
     #[schema(title = "Look a Theater over every")]
     #[map(default = TransportLimits::default().report_every)]
@@ -607,6 +612,7 @@ impl Default for TransportLimits {
     fn default() -> Self {
         Self {
             reprobe_after: Seconds::new(60),
+            reprobe_max: Seconds::new(600),
             report_every: Seconds::new(300),
         }
     }
