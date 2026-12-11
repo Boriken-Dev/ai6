@@ -7,15 +7,19 @@
 
 use std::collections::BTreeMap;
 
+use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::m::roster::{Operation, RosterError, clearance_rank};
+use crate::directorates::m::web::{hosts_within, reach};
 use crate::directorates::medical::usage::usd_text;
 
 /// The keys an Operation may list in `locked`, with what "tighter" means for each: a lower number
-/// (unset is no limit, the loosest), a lower clearance, or `private` on.
-pub const LOCKABLE: [&str; 7] = [
+/// (unset is no limit, the loosest), a lower clearance, `private` on, or less web: `denied`, then
+/// `limited` to fewer hosts, then `open`.
+pub const LOCKABLE: [&str; 8] = [
     "clearance",
     "max_concurrent",
     "private",
+    "web",
     "budget.run_tokens",
     "budget.mission_tokens",
     "budget.mission_cost_usd",
@@ -46,6 +50,8 @@ enum Held {
     Level(usize, String),
     /// Whether the key is on, where on is tighter.
     On(bool),
+    /// How far its Missions' web tools reach, and the hosts a `limited` one reaches.
+    Web(NetworkPolicy, Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,6 +73,10 @@ impl Held {
                 Unit::Count,
             ),
             "private" => Self::On(operation.private),
+            "web" => Self::Web(
+                reach(operation.web, &operation.web_hosts),
+                operation.web_hosts.clone(),
+            ),
             "budget.run_tokens" => Self::Limit(budget.run_tokens, Unit::Count),
             "budget.mission_tokens" => Self::Limit(budget.mission_tokens, Unit::Count),
             "budget.mission_cost_usd" => Self::Limit(budget.mission_cost_micro_usd, Unit::Usd),
@@ -85,6 +95,12 @@ impl Held {
             }
             (Self::Level(own, _), Self::Level(ceiling, _)) => own > ceiling,
             (Self::On(own), Self::On(ceiling)) => *ceiling && !own,
+            (Self::Web(own, hosts), Self::Web(ceiling, ceiling_hosts)) => {
+                own > ceiling
+                    || (*own == NetworkPolicy::Limited
+                        && *ceiling == NetworkPolicy::Limited
+                        && !hosts_within(hosts, ceiling_hosts))
+            }
             _ => false,
         }
     }
@@ -96,6 +112,8 @@ impl Held {
             Self::Limit(Some(value), Unit::Usd) => format!("${}", usd_text(*value)),
             Self::Level(_, name) => name.clone(),
             Self::On(on) => on.to_string(),
+            Self::Web(NetworkPolicy::Limited, hosts) => format!("limited to {}", hosts.join(", ")),
+            Self::Web(policy, _) => policy.as_str().to_owned(),
         }
     }
 }

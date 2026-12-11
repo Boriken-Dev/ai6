@@ -51,6 +51,12 @@
               "sandbox": null,
               "accepted": []
             },
+            "web": {
+              "policy": "denied",
+              "allowed_hosts": [],
+              "denied": [],
+              "locked": false
+            },
             "ledger": null,
             "handler": {
               "id": "stream-agent",

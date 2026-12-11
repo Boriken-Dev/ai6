@@ -50,7 +50,7 @@ use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 use crate::directorates::m::records;
-use crate::directorates::section_00::agent::AssistantNetwork;
+use crate::directorates::section_00::agent::RunNetwork;
 use crate::directorates::section_00::assistant::{
     AssistantReach, IDENTITY_BYTES, host_pattern, interpreter_name, valid_identity,
 };
@@ -416,7 +416,7 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
-    /// The policy a [`AssistantNetwork::policy`] spells; anything but `limited` and `open` is
+    /// The policy a [`RunNetwork::policy`] spells; anything but `limited` and `open` is
     /// `denied`.
     #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub(crate) fn from_reach(policy: &str) -> Self {
@@ -427,7 +427,7 @@ impl NetworkPolicy {
         }
     }
 
-    /// The policy as `[assistant]` and [`AssistantNetwork::policy`] spell it.
+    /// The policy as `[assistant]` and [`RunNetwork::policy`] spell it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Denied => "denied",
@@ -528,22 +528,25 @@ impl AssistantNarrowing {
                 .clone()
                 .unwrap_or_else(|| deployment.interpreters.clone()),
             network: match (network, hosts) {
-                (NetworkPolicy::Open, None) => AssistantNetwork {
+                (NetworkPolicy::Open, None) => RunNetwork {
                     policy: NetworkPolicy::Open.as_str().to_owned(),
                     allowed_hosts: Vec::new(),
                     denied,
+                    locked: false,
                 },
                 // A host list narrows the hosts; `limited` without one keeps the deployment's.
-                (NetworkPolicy::Open | NetworkPolicy::Limited, hosts) => AssistantNetwork {
+                (NetworkPolicy::Open | NetworkPolicy::Limited, hosts) => RunNetwork {
                     policy: NetworkPolicy::Limited.as_str().to_owned(),
                     allowed_hosts: hosts
                         .unwrap_or_else(|| deployment.network.allowed_hosts.clone()),
                     denied,
+                    locked: false,
                 },
-                (NetworkPolicy::Denied, _) => AssistantNetwork {
+                (NetworkPolicy::Denied, _) => RunNetwork {
                     policy: NetworkPolicy::Denied.as_str().to_owned(),
                     allowed_hosts: Vec::new(),
                     denied,
+                    locked: false,
                 },
             },
             unsandboxed_scripts: self.unsandboxed_scripts.unwrap_or(true),
@@ -914,10 +917,11 @@ impl AssistantSettings {
     pub fn deployment_reach(&self) -> AssistantReach {
         AssistantReach {
             interpreters: self.interpreters.clone(),
-            network: AssistantNetwork {
+            network: RunNetwork {
                 policy: self.network.as_str().to_owned(),
                 allowed_hosts: self.allowed_hosts.clone(),
                 denied: self.denied_networks.clone(),
+                locked: false,
             },
             unsandboxed_scripts: self.unsandboxed_scripts,
         }
@@ -1569,7 +1573,7 @@ mod tests {
             assert!(reach.network.reaches_nothing());
             assert!(!reach.network.open());
         }
-        assert_eq!(AssistantNetwork::default().policy, "denied");
+        assert_eq!(RunNetwork::default().policy, "denied");
         assert!(settings.weakenings().is_empty());
     }
 

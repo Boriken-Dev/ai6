@@ -1403,6 +1403,7 @@ impl Desk {
             assistant: Some(mode.clone()),
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         };
         let resume = previous
@@ -1424,6 +1425,7 @@ impl Desk {
                 initial_context,
                 overlays: Default::default(),
                 loadout: Default::default(),
+                web: Default::default(),
             });
         let launched = Launched {
             harness: self.harness.clone(),
@@ -5256,7 +5258,7 @@ auth_token = { secret = "gateway-key" }
         );
     }
 
-    use crate::directorates::section_00::agent::AssistantNetwork as NetOf;
+    use crate::directorates::section_00::agent::RunNetwork as NetOf;
 
     /// The network a pool's account hands the assistant's harness, for a pool whose record is
     /// `pool` (the keys after its handler), as the harness was asked to keep it.
@@ -5732,6 +5734,7 @@ auth_token = { secret = "gateway-key" }
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
             )
             .unwrap();
@@ -7572,7 +7575,7 @@ event_bytes = 7
         AssistantJob {
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: interpreters.iter().map(|name| (*name).to_owned()).collect(),
-                network: crate::directorates::section_00::agent::AssistantNetwork {
+                network: crate::directorates::section_00::agent::RunNetwork {
                     policy: policy.to_owned(),
                     allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
                     ..Default::default()
@@ -7780,7 +7783,7 @@ event_bytes = 7
             groups: Some(vec!["contractors".to_owned()]),
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned(), "node".to_owned()],
-                network: crate::directorates::section_00::agent::AssistantNetwork {
+                network: crate::directorates::section_00::agent::RunNetwork {
                     policy: "open".to_owned(),
                     allowed_hosts: Vec::new(),
                     ..Default::default()
@@ -7839,7 +7842,7 @@ event_bytes = 7
             person_id: None,
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned()],
-                network: crate::directorates::section_00::agent::AssistantNetwork {
+                network: crate::directorates::section_00::agent::RunNetwork {
                     policy: "open".to_owned(),
                     allowed_hosts: Vec::new(),
                     ..Default::default()
@@ -7877,7 +7880,7 @@ event_bytes = 7
             person_id: Some("eve".to_owned()),
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned()],
-                network: crate::directorates::section_00::agent::AssistantNetwork {
+                network: crate::directorates::section_00::agent::RunNetwork {
                     policy: "open".to_owned(),
                     allowed_hosts: Vec::new(),
                     ..Default::default()
@@ -7896,7 +7899,7 @@ event_bytes = 7
             person_id: Some("eve".to_owned()),
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: Vec::new(),
-                network: crate::directorates::section_00::agent::AssistantNetwork {
+                network: crate::directorates::section_00::agent::RunNetwork {
                     policy: "denied".to_owned(),
                     allowed_hosts: Vec::new(),
                     ..Default::default()

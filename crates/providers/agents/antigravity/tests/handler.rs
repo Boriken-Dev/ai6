@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ai6::directorates::m::identity::{MissionId, RunId};
 use ai6::directorates::q::terminal::{AgentTerminal, ExitInfo, READ_TIMED_OUT, Spec, TerminalRun};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, AssistantMode, AssistantNetwork, McpServerRef,
+    AgentHandler, AgentResume, AgentStart, AssistantMode, McpServerRef, RunNetwork,
 };
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Status, ToValue};
@@ -344,6 +344,7 @@ fn start_request(wd: &str, clearance: &str) -> AgentStart {
         assistant: None,
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
         ledger: None,
     }
 }
@@ -366,6 +367,7 @@ fn resume_request(wd: &str, id: &str, clearance: &str) -> AgentResume {
         initial_context: Vec::new(),
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
     }
 }
 
@@ -380,7 +382,7 @@ fn moneypenny() -> AssistantMode {
         skills: Vec::new(),
         skills_dir: None,
         skill_commands: false,
-        network: AssistantNetwork::default(),
+        network: RunNetwork::default(),
         files: Vec::new(),
         read_only: Vec::new(),
         context_file: None,

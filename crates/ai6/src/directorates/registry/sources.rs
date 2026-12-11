@@ -134,6 +134,7 @@ fn item_brief(
         // The labels reach the Agent in `body`, as data.
         tags: Vec::new(),
         stations: Vec::new(),
+        web: None,
         priority: 0,
         url: item.url.clone(),
         data,
@@ -917,6 +918,7 @@ mod tests {
             role: None,
             tags: Vec::new(),
             stations: Vec::new(),
+            web: None,
             priority: 0,
             url: None,
             data: crate::BriefData::default(),

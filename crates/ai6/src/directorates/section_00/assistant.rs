@@ -16,7 +16,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::agent::{AssistantMode, AssistantNetwork, McpServerRef};
+use super::agent::{AssistantMode, McpServerRef, RunNetwork};
 use crate::directorates::m::assistant::{AssistantLimits, RepoKind, file_safe, skill_ref};
 use crate::directorates::m::roster::RouteRef;
 
@@ -54,7 +54,7 @@ impl AssistantMode {
             skills: Vec::new(),
             skills_dir: None,
             skill_commands: false,
-            network: AssistantNetwork::default(),
+            network: RunNetwork::default(),
             files: Vec::new(),
             read_only: Vec::new(),
             context_file: None,
@@ -180,7 +180,7 @@ pub fn interpreter_name(name: &str) -> bool {
 
 /// Checks a network policy: `limited`, `denied` or `open`, with hosts as [`host_pattern`]
 /// accepts them.
-fn check_network(network: &AssistantNetwork) -> Result<(), String> {
+fn check_network(network: &RunNetwork) -> Result<(), String> {
     if !matches!(network.policy.as_str(), "limited" | "denied" | "open") {
         return Err(format!(
             "network policy {:?} is not limited, denied or open",
@@ -245,7 +245,7 @@ pub struct AssistantReach {
     /// The interpreters her scripts may run (`python3`); empty, she runs no script.
     pub interpreters: Vec<String>,
     /// What her web tools and scripts may reach.
-    pub network: AssistantNetwork,
+    pub network: RunNetwork,
     /// Whether her scripts may run without a sandbox where the harness has none; a weakening.
     pub unsandboxed_scripts: bool,
 }
@@ -271,9 +271,9 @@ impl AssistantReach {
             }
         }
         let mut network = match rank {
-            2 => AssistantNetwork {
+            2 => RunNetwork {
                 policy: "open".to_owned(),
-                ..AssistantNetwork::default()
+                ..RunNetwork::default()
             },
             1 => {
                 // An `open` side reaches every host the other lists.
@@ -287,15 +287,15 @@ impl AssistantReach {
                         .cloned()
                         .collect(),
                 };
-                AssistantNetwork {
+                RunNetwork {
                     policy: "limited".to_owned(),
                     allowed_hosts: hosts,
-                    ..AssistantNetwork::default()
+                    ..RunNetwork::default()
                 }
             }
-            _ => AssistantNetwork {
+            _ => RunNetwork {
                 policy: "denied".to_owned(),
-                ..AssistantNetwork::default()
+                ..RunNetwork::default()
             },
         };
         network.denied = denied;
@@ -1214,10 +1214,10 @@ mod tests {
     fn reach(interpreters: &[&str], policy: &str, hosts: &[&str]) -> AssistantReach {
         AssistantReach {
             interpreters: interpreters.iter().map(|name| (*name).to_owned()).collect(),
-            network: AssistantNetwork {
+            network: RunNetwork {
                 policy: policy.to_owned(),
                 allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
-                ..AssistantNetwork::default()
+                ..RunNetwork::default()
             },
             unsandboxed_scripts: false,
         }

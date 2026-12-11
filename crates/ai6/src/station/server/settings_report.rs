@@ -113,6 +113,13 @@ fn collect(state: &DaemonState) -> BTreeSet<SettingsNotice> {
     }
     for operation in roster.operations() {
         let scope = format!("Operation {:?}", operation.id);
+        notices.extend(operation.web_weakenings().into_iter().map(|line| {
+            if line.starts_with("web = \"limited\"") {
+                SettingsNotice::configured(line).in_context(&scope)
+            } else {
+                SettingsNotice::risk(line).in_context(&scope)
+            }
+        }));
         notices.extend(operation.harness.weakenings().into_iter().map(|line| {
             if line.starts_with("harness.project_settings") {
                 SettingsNotice::risk(line).in_context(&scope)

@@ -2,7 +2,7 @@
 //!
 //! An `open` network reaches everything the Station can reach, the Station itself included;
 //! `limited` reaches its listed hosts. Neither refuses anything else by default. A deployment
-//! that wants some of it kept out names it in [`AssistantNetwork::denied`]:
+//! that wants some of it kept out names it in [`RunNetwork::denied`]:
 //!
 //! - a category: `loopback` (`127.0.0.0/8`, `::1`, `0.0.0.0`, `::`, `localhost` and every name
 //!   under it, which is the Station's own machine), `private` (RFC 1918 `10.0.0.0/8`,
@@ -15,7 +15,7 @@
 //! A name is checked as given and by every address it resolves to; an IPv4-mapped or
 //! IPv4-compatible IPv6 address counts as its IPv4 address.
 //!
-//! [`AssistantNetwork::denied`]: super::agent::AssistantNetwork::denied
+//! [`RunNetwork::denied`]: super::agent::RunNetwork::denied
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

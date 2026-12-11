@@ -79,6 +79,10 @@ pub struct Brief {
     /// list, never widen it; empty adds no limit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<String>,
+    /// What the Mission's web tools may reach. It can only narrow the Operation's `web`, never
+    /// widen it; a brief that asks for more gets the Operation's value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<crate::directorates::m::web::BriefWeb>,
     /// Higher values sort first.
     #[serde(default)]
     pub priority: i64,
@@ -4561,6 +4565,7 @@ mod tests {
                 role: role.map(str::to_owned),
                 tags: Vec::new(),
                 stations: Vec::new(),
+                web: None,
                 priority: 0,
                 url: None,
                 data: crate::BriefData::default(),
@@ -5048,6 +5053,7 @@ mod tests {
             role: Some("implement".to_owned()),
             tags: vec!["ui".to_owned()],
             stations: Vec::new(),
+            web: None,
             priority: 0,
             url: None,
             data: crate::BriefData::default(),

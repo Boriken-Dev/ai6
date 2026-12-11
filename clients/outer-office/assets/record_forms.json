@@ -1439,6 +1439,50 @@
             "project_settings": "ignore"
           }
         },
+        "web": {
+          "type": "string",
+          "enum": [
+            "denied",
+            "limited",
+            "open"
+          ],
+          "x-enum-labels": {
+            "denied": "None: no web tools, and scripts reach no host",
+            "limited": "Limited: only the hosts listed",
+            "open": "Open: all the Station reaches, and web search"
+          },
+          "title": "Web",
+          "description": "What its Missions' web tools may reach: nothing (the default), only the hosts listed in Web hosts, or everything the Station reaches and web search, which is a weakening.",
+          "x-section": "safety",
+          "x-advanced": true,
+          "default": "denied"
+        },
+        "web_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Web hosts",
+          "description": "The hosts a Mission's WebFetch reaches when Web is limited: a name, or `*.name` for every name under it.",
+          "x-section": "safety",
+          "x-advanced": true,
+          "default": []
+        },
+        "web_denied": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Web denied",
+          "description": "What its Missions' web tools may never reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default keeps them off the Station's own machine and the cloud metadata service; an empty list is a weakening.",
+          "x-section": "safety",
+          "x-advanced": true,
+          "default": [
+            "loopback",
+            "link-local",
+            "metadata"
+          ]
+        },
         "promotion": {
           "type": "object",
           "properties": {

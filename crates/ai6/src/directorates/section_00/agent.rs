@@ -75,6 +75,12 @@ pub struct AgentStart {
     #[map(default)]
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// What the Run's web tools may reach: decided from the Operation's `web`, narrowed by
+    /// the Mission's brief, and `denied` unless one of them says otherwise. A handler offers
+    /// the web tools its policy calls for and no other.
+    #[map(default)]
+    #[serde(default)]
+    pub web: RunNetwork,
     /// A Mission's or charge's Run ledger to seed this Run from, when it continues an earlier one.
     #[serde(default)]
     pub ledger: Option<StartLedger>,
@@ -274,7 +280,7 @@ pub struct AssistantMode {
     /// What the harness's own web tools and its interpreters may reach besides the MCP
     /// servers, which are always reachable.
     #[serde(default)]
-    pub network: AssistantNetwork,
+    pub network: RunNetwork,
     /// Directories, relative to the working directory (`personal`), under which the harness
     /// may create and change files; it may read anything in the working directory. Empty
     /// means no file tool at all. A handler that cannot confine its file tools to them
@@ -296,11 +302,11 @@ pub struct AssistantMode {
     pub station_paths: Vec<String>,
 }
 
-/// The assistant's network policy. `denied`, the default, reaches nothing but its MCP servers; so
-/// does `limited` with no hosts.
+/// What a Run's web tools may reach: Moneypenny's network, and a Mission's `web`. `denied`, the
+/// default, reaches nothing but its MCP servers; so does `limited` with no hosts.
 #[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[map(crate = ::guatiao)]
-pub struct AssistantNetwork {
+pub struct RunNetwork {
     /// `denied` (nothing, the default), `limited` (only `allowed_hosts`) or `open` (everything the Station
     /// reaches, the Station itself included; a weakening).
     pub policy: String,
@@ -313,19 +319,24 @@ pub struct AssistantNetwork {
     /// from the harness's tools refuses to start.
     #[serde(default)]
     pub denied: Vec<String>,
+    /// Set when an ancestor Operation locks `web`: the policy is then a ceiling, and a handler
+    /// drops any rule of its own settings that would reach further than it.
+    #[serde(default)]
+    pub locked: bool,
 }
 
-impl Default for AssistantNetwork {
+impl Default for RunNetwork {
     fn default() -> Self {
         Self {
             policy: "denied".to_owned(),
             allowed_hosts: Vec::new(),
             denied: Vec::new(),
+            locked: false,
         }
     }
 }
 
-impl AssistantNetwork {
+impl RunNetwork {
     /// Whether the policy reaches nothing besides the MCP servers: `denied`, or `limited`
     /// with no host.
     pub fn reaches_nothing(&self) -> bool {
@@ -448,6 +459,12 @@ pub struct AgentResume {
     #[map(default)]
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// What the Run's web tools may reach: decided from the Operation's `web`, narrowed by
+    /// the Mission's brief, and `denied` unless one of them says otherwise. A handler offers
+    /// the web tools its policy calls for and no other.
+    #[map(default)]
+    #[serde(default)]
+    pub web: RunNetwork,
 }
 
 /// One model a harness says an account may use.

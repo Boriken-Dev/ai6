@@ -394,6 +394,7 @@ pub(super) fn resume_request(start: AgentStart, run_id: RunId) -> AgentResume {
         initial_context: start.initial_context,
         overlays: start.overlays,
         loadout: start.loadout,
+        web: start.web,
     }
 }
 

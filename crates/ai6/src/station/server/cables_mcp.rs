@@ -2732,6 +2732,7 @@ impl CableTools {
             role: args.role,
             tags: args.tags,
             stations: Vec::new(),
+            web: None,
             priority: args.priority,
             url: None,
             data,

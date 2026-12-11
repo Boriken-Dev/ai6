@@ -3331,6 +3331,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -3365,6 +3366,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3886,6 +3888,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         }
     }
@@ -4012,6 +4015,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4110,6 +4114,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4174,6 +4179,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4256,6 +4262,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4391,6 +4398,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.into_object(),
@@ -4543,6 +4551,7 @@ mod tests {
                         initial_context: Vec::new(),
                         overlays: Default::default(),
                         loadout: Default::default(),
+                        web: Default::default(),
                     },
                     ResumeTerminal {
                         spec: Arc::new(Mutex::new(None)),
@@ -4602,6 +4611,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4649,6 +4659,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -5209,6 +5220,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.into_object(),
@@ -5526,6 +5538,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -5552,6 +5565,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5700,6 +5714,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -5726,6 +5741,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6031,6 +6047,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -6190,6 +6207,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -6216,6 +6234,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6269,6 +6288,7 @@ denied_tools = [\"Bash(rm *)\"]
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         };
         for mode in [
@@ -6302,6 +6322,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6459,6 +6480,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -6485,6 +6507,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: vec!["You are Moneypenny.".to_owned()],
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6607,6 +6630,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(mode.clone()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -6633,6 +6657,7 @@ denied_tools = [\"Bash(rm *)\"]
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6939,7 +6964,7 @@ denied_tools = [\"Bash(rm *)\"]
             } else {
                 Vec::new()
             },
-            network: ai6::AssistantNetwork {
+            network: ai6::RunNetwork {
                 policy: policy.to_owned(),
                 allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
                 ..Default::default()
@@ -6994,6 +7019,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(mode),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -7267,7 +7293,7 @@ denied_tools = [\"Bash(rm *)\"]
     fn scripts_without_a_workspace_and_a_mode_with_nothing_built_in() {
         let mode = AssistantMode {
             interpreters: vec!["python3".to_owned(), "node".to_owned()],
-            network: ai6::AssistantNetwork {
+            network: ai6::RunNetwork {
                 policy: "limited".to_owned(),
                 allowed_hosts: vec!["docs.python.org".to_owned()],
                 ..Default::default()

@@ -1410,6 +1410,7 @@ pub fn panel_brief(
         role: None,
         tags: Vec::new(),
         stations: Vec::new(),
+        web: None,
         priority: 0,
         url: None,
         data,

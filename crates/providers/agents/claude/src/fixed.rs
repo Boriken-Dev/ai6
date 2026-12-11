@@ -143,7 +143,7 @@ fn assistant(policy: &str, hosts: &[&str], scripts: bool) -> AssistantMode {
         } else {
             Vec::new()
         },
-        network: ai6::AssistantNetwork {
+        network: ai6::RunNetwork {
             policy: policy.to_owned(),
             allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             ..Default::default()

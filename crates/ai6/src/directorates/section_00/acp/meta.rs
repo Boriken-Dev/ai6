@@ -16,7 +16,7 @@ use super::LAUNCH_META_KEY;
 use crate::ChosenSettings;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::section_00::agent::{
-    AgentResume, AgentStart, AssistantMode, RunOverlays, StartLedger,
+    AgentResume, AgentStart, AssistantMode, RunNetwork, RunOverlays, StartLedger,
 };
 use crate::directorates::section_00::loadout::RunLoadout;
 use crate::wire::OpaqueJson;
@@ -103,6 +103,9 @@ pub struct LaunchMeta {
     /// What the Run's loadout hands the harness.
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// What the Run's web tools may reach.
+    #[serde(default)]
+    pub web: RunNetwork,
     /// A Mission's or charge's Run ledger to seed the new Run from.
     #[serde(default)]
     pub ledger: Option<StartLedger>,
@@ -139,6 +142,7 @@ impl LaunchMeta {
             assistant: start.assistant.clone(),
             overlays: start.overlays.clone(),
             loadout: start.loadout.clone(),
+            web: start.web.clone(),
             ledger: start.ledger.clone(),
             handler: None,
             terminal: None,
@@ -194,6 +198,7 @@ impl LaunchMeta {
             assistant: self.assistant,
             overlays: self.overlays,
             loadout: self.loadout,
+            web: self.web,
             ledger: self.ledger,
         }
     }
@@ -268,6 +273,9 @@ pub struct ResumeMeta {
     /// What the Run's loadout hands the harness.
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// What the Run's web tools may reach.
+    #[serde(default)]
+    pub web: RunNetwork,
     /// The handler a field runner starts.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -302,6 +310,7 @@ impl ResumeMeta {
             initial_context: resume.initial_context.clone(),
             overlays: resume.overlays.clone(),
             loadout: resume.loadout.clone(),
+            web: resume.web.clone(),
             handler: None,
             terminal: None,
             key: None,
@@ -356,6 +365,7 @@ impl ResumeMeta {
             initial_context: self.initial_context,
             overlays: self.overlays,
             loadout: self.loadout,
+            web: self.web,
         }
     }
 }

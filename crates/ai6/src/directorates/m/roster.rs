@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bounds::{Limit, Seconds};
 use crate::directorates::m::approvals::{GreenInkDefinition, GreenInkPolicy};
-use crate::directorates::m::assistant::AssistantSettings;
+use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
 use crate::directorates::m::charges::{Charge, charges_from_records};
 use crate::directorates::m::config::StoredRecord;
 use crate::directorates::m::cover::{Cover, CoverError, Covers};
@@ -38,6 +38,7 @@ use crate::directorates::m::source_instance::SourceInstance;
 use crate::directorates::m::stewardship::StewardshipPolicy;
 use crate::directorates::m::subtree::{SubtreeCaps, SubtreeDefinition};
 use crate::directorates::m::vetting::{VettingPolicy, VettingSetting, policy_of};
+use crate::directorates::m::web;
 use crate::directorates::medical::exposure::{ExposureDefinition, ExposurePolicy};
 use crate::directorates::medical::quarantine::{QuarantineDefinition, QuarantinePolicy};
 use crate::directorates::medical::usage::{Budget, BudgetDefinition, utc_day};
@@ -52,6 +53,14 @@ use crate::provider_settings::ChosenSettings;
 const AGENTS_STEM: &str = "agents";
 /// The clearances, lowest first.
 pub(crate) const CLEARANCES: &[&str] = &["desk", "field", "00"];
+
+/// The default of `web_denied`.
+fn default_web_denied() -> Vec<String> {
+    web::DEFAULT_WEB_DENIED
+        .iter()
+        .map(|entry| (*entry).to_owned())
+        .collect()
+}
 
 /// A clearance as a person chooses it, lowest first.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -770,6 +779,14 @@ pub struct Operation {
     /// Whether a harness may load the settings its working directory carries; `ignore`
     /// unless configured.
     pub harness: HarnessPolicy,
+    /// What its Missions' web tools reach: `denied`, `limited` to `web_hosts`, or `open`.
+    /// A locked ancestor's value is a ceiling, and a Mission's brief may narrow it.
+    pub web: NetworkPolicy,
+    /// The hosts `WebFetch` reaches when `web` is `limited`.
+    pub web_hosts: Vec<String>,
+    /// What its web tools may not reach whatever `web` says: categories, networks, addresses
+    /// and host names ([`web::DEFAULT_WEB_DENIED`] unless configured).
+    pub web_denied: Vec<String>,
     /// When M asks a person to raise an Agent's clearance here.
     pub promotion: PromotionPolicy,
     /// What its scorecard covers.
@@ -1855,6 +1872,15 @@ impl Roster {
         lineage
     }
 
+    /// Whether an Operation above `key` locks `key`'s own `setting` (one of [`locks::LOCKABLE`]),
+    /// so that its value is a ceiling and not a choice.
+    pub fn locked_above(&self, key: &str, setting: &str) -> bool {
+        self.lineage(key).into_iter().any(|ancestor| {
+            self.operation(ancestor)
+                .is_ok_and(|ancestor| ancestor.locked.iter().any(|locked| locked == setting))
+        })
+    }
+
     /// The codename of `key` and of every Operation under it, depth first, children in
     /// codename order. Empty for an Operation that is not registered.
     pub fn subtree(&self, key: &str) -> Vec<&str> {
@@ -2351,6 +2377,23 @@ pub(crate) struct OperationDefinition {
     #[map(default)]
     #[form(form)]
     harness: HarnessPolicy,
+    /// What its Missions' web tools may reach: nothing (the default), only the hosts listed in
+    /// Web hosts, or everything the Station reaches and web search, which is a weakening.
+    #[schema(title = "Web", section = "safety", advanced)]
+    #[map(default)]
+    web: NetworkPolicy,
+    /// The hosts a Mission's WebFetch reaches when Web is limited: a name, or `*.name` for every
+    /// name under it.
+    #[schema(title = "Web hosts", section = "safety", advanced)]
+    #[map(default)]
+    web_hosts: Vec<String>,
+    /// What its Missions' web tools may never reach, however Web is set: categories (loopback,
+    /// private, link-local, metadata), networks, addresses and host names. The default keeps
+    /// them off the Station's own machine and the cloud metadata service; an empty list is a
+    /// weakening.
+    #[schema(title = "Web denied", section = "safety", advanced)]
+    #[map(default = default_web_denied())]
+    web_denied: Vec<String>,
     /// When M asks a person to raise an Agent's clearance here.
     #[schema(title = "Promotion", section = "safety", advanced)]
     #[map(default)]
@@ -2432,6 +2475,9 @@ impl Default for OperationDefinition {
             vetting: None,
             review: ReviewChoice::default(),
             harness: HarnessPolicy::default(),
+            web: NetworkPolicy::default(),
+            web_hosts: Vec::new(),
+            web_denied: default_web_denied(),
             promotion: PromotionDefinition::default(),
             scorecard: ScorecardDefinition::default(),
             retention: RetentionDefinition::default(),
@@ -2635,6 +2681,9 @@ impl OperationDefinition {
             pools: self.pools,
             overlays: self.overlays,
             harness: self.harness,
+            web: self.web,
+            web_hosts: self.web_hosts,
+            web_denied: self.web_denied,
             promotion,
             scorecard: self.scorecard.resolve(),
             stewardship,
@@ -2646,6 +2695,52 @@ impl OperationDefinition {
 }
 
 impl Operation {
+    /// The web policy its Missions' Runs start from, before a brief narrows it: `web`, with
+    /// `web_hosts` when it is `limited`, and `web_denied`.
+    pub fn web_network(&self) -> crate::directorates::section_00::agent::RunNetwork {
+        crate::directorates::section_00::agent::RunNetwork {
+            policy: self.web.as_str().to_owned(),
+            allowed_hosts: match self.web {
+                NetworkPolicy::Limited => self.web_hosts.clone(),
+                _ => Vec::new(),
+            },
+            denied: self.web_denied.clone(),
+            locked: false,
+        }
+    }
+
+    /// Each value of its web settings looser than the default, worded for a log line.
+    pub fn web_weakenings(&self) -> Vec<String> {
+        let mut weakened = Vec::new();
+        match web::reach(self.web, &self.web_hosts) {
+            NetworkPolicy::Denied => {}
+            NetworkPolicy::Limited => weakened.push(format!(
+                "web = \"limited\": its Missions' WebFetch reaches {} from the Station, outside \
+                 the Theater",
+                self.web_hosts.join(", ")
+            )),
+            NetworkPolicy::Open => weakened.push(
+                "web = \"open\": its Missions' WebFetch and WebSearch reach any host the Station \
+                 reaches, less web_denied"
+                    .to_owned(),
+            ),
+        }
+        if self.web != NetworkPolicy::Denied && self.web_denied != default_web_denied() {
+            let default = web::DEFAULT_WEB_DENIED
+                .iter()
+                .filter(|entry| !self.web_denied.iter().any(|kept| kept == *entry))
+                .copied()
+                .collect::<Vec<_>>();
+            if !default.is_empty() {
+                weakened.push(format!(
+                    "web_denied no longer names {}: its Missions' web tools may reach them",
+                    default.join(", ")
+                ));
+            }
+        }
+        weakened
+    }
+
     /// An Operation with every setting at the default a configuration file gives it: no
     /// path, clearance `field`, the `covert` cover, strict exposure and green ink.
     ///
@@ -2725,6 +2820,17 @@ impl Operation {
                  workspace.checkpoint_remote must not be empty"
             )));
         }
+        if let Some(host) = self
+            .web_hosts
+            .iter()
+            .find(|host| !crate::directorates::section_00::assistant::host_pattern(host))
+        {
+            return Err(error(format!(
+                "Operation {id:?}: web_hosts entry {host:?} is not a host name or *.name"
+            )));
+        }
+        crate::directorates::section_00::denied::DenyList::parse(&self.web_denied)
+            .map_err(|reason| error(format!("Operation {id:?}: web_denied: {reason}")))?;
         if self.limit_fallback_secs == 0 {
             return Err(error(format!(
                 "Operation {id:?}: limit_fallback_secs must be greater than zero"
@@ -4593,6 +4699,125 @@ sources = {{ jira = \"GUA\" }}\n",
             message.contains("\"D\"") && message.contains("\"P\""),
             "{message}"
         );
+    }
+
+    #[test]
+    fn web_is_denied_unless_an_operation_sets_it_and_each_mode_reads_back() {
+        let roster = read_operations(
+            "[operation.D]\n[operation.L]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\", \"*.example.org\"]\n\
+             [operation.O]\nweb = \"open\"\n[operation.K]\nparent = \"L\"\n[operation.N]\nparent = \"L\"\ninherit = false\n",
+        )
+        .unwrap();
+        let denied = roster.operation("D").unwrap();
+        assert_eq!(denied.web, NetworkPolicy::Denied);
+        assert!(denied.web_network().reaches_nothing());
+        assert!(denied.web_weakenings().is_empty());
+        assert_eq!(denied.web_denied, ["loopback", "link-local", "metadata"]);
+        let limited = roster.operation("L").unwrap().web_network();
+        assert_eq!(limited.policy, "limited");
+        assert_eq!(limited.allowed_hosts, ["docs.example.com", "*.example.org"]);
+        assert_eq!(limited.denied, ["loopback", "link-local", "metadata"]);
+        assert_eq!(roster.operation("O").unwrap().web_network().policy, "open");
+        assert_eq!(
+            roster.operation("K").unwrap().web_network(),
+            limited,
+            "a child takes its parent's web as it takes its clearance"
+        );
+        assert_eq!(roster.operation("N").unwrap().web, NetworkPolicy::Denied);
+    }
+
+    #[test]
+    fn web_other_than_denied_is_reported_and_so_is_a_weaker_deny_list() {
+        let roster = read_operations(
+            "[operation.L]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\"]\n[operation.E]\nweb = \"limited\"\n\
+             [operation.O]\nweb = \"open\"\nweb_denied = [\"metadata\"]\n",
+        )
+        .unwrap();
+        let limited = roster.operation("L").unwrap().web_weakenings();
+        assert_eq!(limited.len(), 1);
+        assert!(limited[0].starts_with("web = \"limited\""), "{limited:?}");
+        assert!(
+            roster.operation("E").unwrap().web_weakenings().is_empty(),
+            "limited with no host reaches nothing"
+        );
+        let open = roster.operation("O").unwrap().web_weakenings();
+        assert_eq!(open.len(), 2, "{open:?}");
+        assert!(open[0].starts_with("web = \"open\""));
+        assert!(open[1].contains("loopback, link-local"), "{open:?}");
+    }
+
+    #[test]
+    fn web_hosts_and_web_denied_must_be_readable() {
+        let message =
+            read_operations("[operation.G]\nweb = \"limited\"\nweb_hosts = [\"not a host\"]\n")
+                .unwrap_err();
+        assert!(
+            message.contains("web_hosts") && message.contains("not a host"),
+            "{message}"
+        );
+        let message = read_operations("[operation.G]\nweb_denied = [\"???\"]\n").unwrap_err();
+        assert!(message.contains("web_denied"), "{message}");
+    }
+
+    const WEB_PARENT: &str = "[operation.P]\nlocked = [\"web\"]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\", \"*.example.org\"]\n";
+
+    #[test]
+    fn a_child_wider_than_a_locked_parents_web_is_refused_naming_the_key() {
+        for child in [
+            "web = \"open\"\n",
+            "web = \"limited\"\nweb_hosts = [\"docs.example.com\", \"other.example.net\"]\n",
+            "web = \"limited\"\nweb_hosts = [\"example.org\"]\n",
+        ] {
+            let message = read_operations(&format!(
+                "{WEB_PARENT}[operation.C]\nparent = \"P\"\n{child}"
+            ))
+            .unwrap_err();
+            for named in [
+                "\"C\"",
+                "\"P\"",
+                "web is",
+                "locks it at limited to docs.example.com",
+            ] {
+                assert!(
+                    message.contains(named),
+                    "{child}: {named} missing from {message}"
+                );
+            }
+        }
+        // Under a parent that locks it at `denied`, any more is refused too.
+        let message = read_operations(
+            "[operation.P]\nlocked = [\"web\"]\n[operation.C]\nparent = \"P\"\nweb = \"limited\"\nweb_hosts = [\"a.example.com\"]\n",
+        )
+        .unwrap_err();
+        assert!(
+            message.contains("web") && message.contains("denied"),
+            "{message}"
+        );
+        // `inherit = false` is no way out of it either.
+        assert!(
+            read_operations(&format!(
+                "{WEB_PARENT}[operation.C]\nparent = \"P\"\ninherit = false\nweb = \"open\"\n"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_tighter_or_equal_web_under_a_locked_parent_is_accepted() {
+        let roster = read_operations(&format!(
+            "{WEB_PARENT}[operation.A]\nparent = \"P\"\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\", \"x.example.org\"]\n\
+             [operation.B]\nparent = \"P\"\nweb = \"denied\"\n[operation.D]\nparent = \"P\"\n\
+             [operation.E]\nparent = \"P\"\nweb = \"limited\"\n"
+        ))
+        .unwrap();
+        assert_eq!(roster.operation("D").unwrap().web, NetworkPolicy::Limited);
+        assert!(roster.locked_above("A", "web"));
+        assert!(!roster.locked_above("P", "web"));
+        // A parent that locks nothing leaves its child free.
+        read_operations(
+            "[operation.P]\nweb = \"limited\"\n[operation.C]\nparent = \"P\"\nweb = \"open\"\n",
+        )
+        .unwrap();
     }
 
     #[test]

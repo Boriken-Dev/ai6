@@ -203,6 +203,7 @@ fn brief(entry: &OutboxEntry, request: &ReviewRequest, id: String) -> Brief {
         role: Some(request.instructions.role.clone()),
         tags: Vec::new(),
         stations: Vec::new(),
+        web: None,
         priority: 0,
         url: None,
         data: Default::default(),

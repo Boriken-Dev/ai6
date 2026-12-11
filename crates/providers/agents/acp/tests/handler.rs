@@ -78,6 +78,7 @@ fn start(environment: BTreeMap<String, String>) -> AgentStart {
         assistant: None,
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
         ledger: None,
     }
 }
@@ -498,6 +499,7 @@ fn a_run_resumes_when_the_agent_can() {
         initial_context: Vec::new(),
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
     };
     let run = handler("").resume(request, terminal()).unwrap();
     let events = until(&run, &["completed", "failed"]);
@@ -520,6 +522,7 @@ fn a_run_resumes_when_the_agent_can() {
         initial_context: Vec::new(),
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
     };
     let error = handler("")
         .resume(request, terminal())
@@ -552,6 +555,7 @@ fn launched(clearance: &str, extra: &str) -> [Result<(), String>; 2] {
         initial_context: Vec::new(),
         overlays: Default::default(),
         loadout: Default::default(),
+        web: Default::default(),
     };
     let handler = handler(extra);
     [

@@ -301,8 +301,8 @@ pub use directorates::registry::tracker::{
 };
 pub use directorates::registry::vetting::{Clearance, HeldBrief};
 pub use directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, AssistantNetwork, ChoiceInfo,
-    ConfigInfo, McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE, RunHook, RunOverlays,
+    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ConfigInfo,
+    McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE, RunHook, RunNetwork, RunOverlays,
     RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartLedger, StartOptions,
     clearance_reads_only, clearance_runs_commands,
 };

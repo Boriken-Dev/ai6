@@ -3066,6 +3066,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -3101,6 +3102,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3219,6 +3221,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 ProcessTerminal::new().into_object(),
@@ -3553,6 +3556,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -3579,6 +3583,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3838,6 +3843,7 @@ mod tests {
                 assistant: None,
                 overlays: Default::default(),
                 loadout: Default::default(),
+                web: Default::default(),
                 ledger: None,
             },
             terminal.into_object(),
@@ -4351,6 +4357,7 @@ mod tests {
                 initial_context: Vec::new(),
                 overlays: Default::default(),
                 loadout: Default::default(),
+                web: Default::default(),
             },
             terminal.into_object(),
         ) else {
@@ -4407,6 +4414,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4483,6 +4491,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4693,6 +4702,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4739,6 +4749,7 @@ mod tests {
                 initial_context: Vec::new(),
                 overlays: Default::default(),
                 loadout: Default::default(),
+                web: Default::default(),
             },
             terminal.into_object(),
         );
@@ -4961,6 +4972,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: Some(ledger),
         };
         assert!(handler.start(request, terminal.into_object()).is_err());
@@ -5178,6 +5190,7 @@ mod tests {
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: None,
                 },
                 terminal.clone().into_object(),
@@ -5204,6 +5217,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5358,6 +5372,7 @@ mod tests {
             assistant: Some(mode),
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         }
     }
@@ -5474,6 +5489,7 @@ mod tests {
                     initial_context: Vec::new(),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5531,6 +5547,7 @@ mod tests {
                         initial_context: Vec::new(),
                         overlays: Default::default(),
                         loadout: Default::default(),
+                        web: Default::default(),
                     },
                     terminal.into_object(),
                 )
@@ -5615,6 +5632,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         }
     }
@@ -6621,6 +6639,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    web: Default::default(),
                     ledger: Some(ledger),
                 },
                 terminal.into_object(),

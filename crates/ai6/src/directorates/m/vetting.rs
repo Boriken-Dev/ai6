@@ -840,6 +840,7 @@ pub fn review_brief(
         role: Some(CHIEF_OF_STAFF_ROLE.to_owned()),
         tags: Vec::new(),
         stations: Vec::new(),
+        web: None,
         priority: reviewed.priority,
         url: None,
         data,

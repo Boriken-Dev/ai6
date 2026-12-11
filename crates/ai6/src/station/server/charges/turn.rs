@@ -507,6 +507,7 @@ fn open(
             initial_context: context.clone(),
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
         };
         let why = match crate::station::acp::resume_deciding(
             built,
@@ -549,6 +550,7 @@ fn open(
                 assistant: None,
                 overlays: Default::default(),
                 loadout: Default::default(),
+                web: Default::default(),
                 ledger: seeded,
             },
             scope,
@@ -586,6 +588,7 @@ fn open(
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: seeded,
         },
         Some(decider(state, scope)),

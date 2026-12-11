@@ -81,6 +81,9 @@ mod usage_reads;
 mod verdicts;
 mod verification;
 mod vetting;
+mod web_run;
+#[cfg(test)]
+mod web_run_tests;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
 
@@ -6570,6 +6573,13 @@ async fn start_mission(
         state.intake.limits().runs.prompt_excerpt_chars.or_max(),
     );
     let resumed_from = resume_from.as_ref().map(|id| id.as_str().to_owned());
+    // What its web tools may reach: the Operation's, narrowed by its brief; none for a review,
+    // a plan stage or a trial.
+    let run_web = if trial.is_some() || review || plan_stage {
+        Default::default()
+    } else {
+        web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
+    };
     let mut start_request = AgentStart {
         mission_id: mission.mission_id,
         agent_id: agent.id,
@@ -6590,6 +6600,7 @@ async fn start_mission(
         assistant: None,
         overlays: issued_overlays,
         loadout: run_loadout,
+        web: run_web,
         ledger: seed_ledger,
     };
     let resuming = resume_from.is_some();
@@ -7515,6 +7526,12 @@ async fn resume_mission(
         )
         .map_err(|reason| conflict(&reason))?
     };
+    // Its web policy is read again: a change to the Operation or the brief applies at once.
+    let resumed_web = if review || plan_stage {
+        Default::default()
+    } else {
+        web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
+    };
     #[cfg(feature = "cables-mcp")]
     let cables_reason = optional_cables_reason(&state, &resume_theater, resume_wrapped);
     #[cfg(feature = "cables-mcp")]
@@ -7732,6 +7749,7 @@ async fn resume_mission(
         },
         overlays: resumed_overlays,
         loadout: resumed_loadout,
+        web: resumed_web,
     };
     let attachment = runner.as_ref().map(|_| RunnerAttachment {
         key: reattach.as_ref().map_or_else(
@@ -15690,6 +15708,7 @@ handler = \"mock-agent\"
             role: None,
             tags: Vec::new(),
             stations: Vec::new(),
+            web: None,
             priority: 0,
             url: None,
             data: crate::BriefData::default(),
@@ -15721,6 +15740,7 @@ handler = \"mock-agent\"
             role: Some("case-officer".to_owned()),
             tags: Vec::new(),
             stations: Vec::new(),
+            web: None,
             priority: 0,
             url: None,
             data: crate::BriefData::default(),

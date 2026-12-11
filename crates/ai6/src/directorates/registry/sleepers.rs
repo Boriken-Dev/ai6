@@ -632,6 +632,7 @@ fn labelled_brief(
         role: sleeper.role.clone(),
         tags: Vec::new(),
         stations: sleeper.stations.clone(),
+        web: None,
         priority: sleeper.priority,
         url: None,
         data,

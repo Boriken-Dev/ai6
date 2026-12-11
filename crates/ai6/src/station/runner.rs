@@ -1298,6 +1298,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            web: Default::default(),
             ledger: None,
         }
     }
