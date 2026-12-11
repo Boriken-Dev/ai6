@@ -575,7 +575,8 @@ path = "~/projects/fortitude-south"
   is written, as a cycle does, naming the key and both Operations (`Operation "FORTITUDE":
   max_concurrent is 9 but its ancestor "BODYGUARD" locks it at 4`). A parent with no value for a
   listed key sets no ceiling. Only keys with an order of strictness can be listed: `clearance`,
-  `max_concurrent`, `private` (on is tighter), `budget.run_tokens`, `budget.mission_tokens`,
+  `max_concurrent`, `private` (on is tighter), `web` (`denied`, then `limited` to fewer hosts, then
+  `open`), `budget.run_tokens`, `budget.mission_tokens`,
   `budget.mission_cost_usd` and `budget.operation_cost_usd_per_day`; any other key in `locked`
   is refused naming it. `locked` itself is not inherited. Removing a lock or raising a locked
   value on the parent loosens it.

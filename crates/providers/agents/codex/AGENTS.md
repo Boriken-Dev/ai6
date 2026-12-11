@@ -154,6 +154,10 @@ path (its repository root, a canonical form), that project has no entry at all i
 replaced table: it gets Codex's default for an unlisted project, never a trust the user
 granted it. That the default is untrusted for an app-server run is not confirmed from
 the Codex documentation. Not exercised against a live Codex.
+A Mission's app server gets `-c web_search="..."` from `AgentStart::web` (`RunNetwork`, the
+Operation's `web` narrowed by the brief): `live` when it is `open`, otherwise `disabled`, since a
+search takes no host list, so `limited` has none. A thread held to `desk` keeps its
+`web_search="disabled"` of the no-built-in-tool list, and a trial's is `disabled` whatever the policy.
 When `AgentStart::answer_only` (or `AgentResume::answer_only`) is `true`, which AI6 sets for
 a Chief of Staff review, app-server receives `-c mcp_servers={}`, `-c` for
 `features.shell_tool=false`, `web_search="disabled"`, `features.multi_agent=false`,

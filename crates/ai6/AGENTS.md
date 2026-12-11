@@ -746,6 +746,9 @@ pub struct Operation {
     pub workspace: Workspace,
     pub subtree: SubtreeCaps,                     // `[operation.X.subtree] max_concurrent`, cost_micro_usd_per_day; off unless set; never inherited
     pub locked: Vec<String>,                      // keys whose value here is a ceiling for descendants; empty locks none
+    pub web: NetworkPolicy,                       // its Missions' web tools: denied (default), limited to web_hosts, or open; lockable
+    pub web_hosts: Vec<String>,                   // the hosts a limited web reaches: a name or `*.name`
+    pub web_denied: Vec<String>,                  // what no web reaches (default loopback, link-local, metadata); emptying it is a weakening
     pub station_labels: BTreeMap<String, String>,
     pub stations: Vec<String>,                    // Stations allowed to run it; empty allows all
     pub cover: String,
@@ -1094,7 +1097,7 @@ its own children take nothing from above it either; it stays in the tree for acc
 and Cables. A child cannot return a parent's key to unset except that way. Counters
 (`max_concurrent`, budgets, vetting rates) stay per Operation; `[operation.X.subtree]` (`max_concurrent`,
 `cost_usd_per_day`) caps X and everything under it, off unless set. `[operation.X] locked` (`ai6::directorates::m::locks::LOCKABLE`: `clearance`,
-`max_concurrent`, `private`, `budget.{run_tokens,mission_tokens,mission_cost_usd,operation_cost_usd_per_day}`) makes X's value a ceiling for every
+`max_concurrent`, `private`, `web`, `budget.{run_tokens,mission_tokens,mission_cost_usd,operation_cost_usd_per_day}`) makes X's value a ceiling for every
 descendant: a looser resolved value, `inherit = false` included, refuses the roster naming the key and both Operations; not inherited. A record built in code takes
 nothing from its parent. Weakening reports read the resolved records.
 
@@ -5527,6 +5530,12 @@ pub struct AgentEvent { pub kind: String, pub text: Option<String>, pub data: Op
                         pub report: Option<UsageReport> }
 // AgentHandler::usage_support() -> UsageSupport  (default: none; needs_turn / needs_run say it is
 //   not read between turns) and usage(environment) -> UsageReport (default: unsupported), read with no turn.
+// AgentStart and AgentResume carry `web: RunNetwork` (default `denied`): what a Mission's web tools
+// may reach, the Operation's `web` narrowed by `Brief::web` (`m::web::BriefWeb { policy, hosts }`,
+// never wider; `m::web::narrowed`), read again at every start and resume. `RunNetwork::locked` is set
+// when an ancestor locks `web`. The Claude handler offers `WebFetch` (and, at `open`, `WebSearch`)
+// behind the `assistant web-gate` hook; the Codex handler sets `web_search` to `live` at `open` and
+// `disabled` otherwise.
 // AgentStart and AgentResume carry `overlays: RunOverlays` (default empty), what a Run's
 // overlays hand its harness beside their environment and `initial_context`:
 pub struct RunOverlays { pub roots: Vec<String>, pub skills: Vec<OverlaySkill>, pub plugin_dir: Option<String>, pub hooks: Vec<RunHook> }
@@ -5579,13 +5588,13 @@ pub struct AssistantMode { pub mcp_servers: Vec<McpServerRef>,
                            pub skills: Vec<String> /* serde default */,
                            pub skills_dir: Option<String> /* serde default; absolute; required with skills */,
                            pub skill_commands: bool /* serde default; false: injected commands off */,
-                           pub network: AssistantNetwork /* serde default */,
+                           pub network: RunNetwork /* serde default */,
                            pub files: Vec<String> /* serde default; directories it may write */,
                            pub read_only: Vec<String> /* serde default; relative paths scripts may not write */,
                            pub context_file: Option<String> /* serde default; absolute, outside the working directory */ }
 pub struct McpServerRef { pub name: String /* moneypenny */,
                           pub env_prefix: String /* AI6_MONEYPENNY_MCP: <prefix>_URL, <prefix>_TOKEN */ }
-pub struct AssistantNetwork { pub policy: String /* denied (default) | limited | open */,
+pub struct RunNetwork { pub policy: String /* denied (default) | limited | open */,
                               pub allowed_hosts: Vec<String>,
                               pub denied: Vec<String> /* serde default; denied::DenyEntry
                                                          strings; empty denies nothing */ }
@@ -5635,7 +5644,7 @@ pub fn denied_station_paths(cwd: &Path, open: &[PathBuf], station: &[PathBuf],
 impl AssistantMode { pub fn moneypenny() -> Self; pub fn validate(&self) -> Result<(), String>;
                      pub fn cables(self) -> Self; } // adds server `cables`,
                                                          // prefix AI6_ASSISTANT_CABLE_MCP
-impl AssistantNetwork { pub fn reaches_nothing(&self) -> bool;   // denied, or limited with no host
+impl RunNetwork { pub fn reaches_nothing(&self) -> bool;   // denied, or limited with no host
                         pub fn open(&self) -> bool; }
 // Claude Code: `--restricted --tools= --disallowedTools <its shell, file, web, sub-agent and
 // Skill tools, no mcp__> --allowedTools mcp__<name>,… --setting-sources user
@@ -5775,7 +5784,7 @@ impl TurnFacts { pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) ->
                                                      // Debug redacts the token
 impl AssistantJob { pub fn validate(&self, limits: &AssistantLimits) -> Result<(), String>; }
 #[derive(Default)] // serde: every key default, unknown keys refused
-pub struct AssistantReach { pub interpreters: Vec<String>, pub network: AssistantNetwork,
+pub struct AssistantReach { pub interpreters: Vec<String>, pub network: RunNetwork,
                             pub unsandboxed_scripts: bool }
 impl AssistantReach {
     /// The interpreters both name, the stricter policy (denied < limited < open; unknown is

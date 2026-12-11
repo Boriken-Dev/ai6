@@ -156,7 +156,7 @@ in the first two rows (`--tools`), so anything else is not there to call.
 | --- | --- |
 | Allowed | Reading and searching: `Read`, `Glob`, `Grep`, anywhere the Station's user can read |
 | Allowed | Editing inside the working directory: `Edit`, `Write`, `NotebookEdit`, by the one rule `Edit(/**)`; `.git` and `.claude` stay refused to these tools. A checklist: `TodoWrite` and the `Task` tools that replace it. AI6's own MCP servers. At `field` and `00` clearance, commands: `Bash`, `PowerShell` |
-| Not allowed | `WebFetch`, `WebSearch`, `Agent` sub-agents, skills, any other MCP server, every other built-in tool, and writing outside the working directory through the file tools. At `desk` clearance, or a clearance the handler does not know, `Bash` and `PowerShell` too |
+| Not allowed | `WebFetch` and `WebSearch` unless the Operation's `web` offers them ([Web tools](#web-tools-of-a-mission)), `Agent` sub-agents, skills, any other MCP server, every other built-in tool, and writing outside the working directory through the file tools. At `desk` clearance, or a clearance the handler does not know, `Bash` and `PowerShell` too |
 
 `PowerShell` is allowed but only there when Claude Code has it on: set
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` in the Agent's `env`. [Green ink](missions.md#green-ink) stays
@@ -175,6 +175,41 @@ Station's user, so a command reaches whatever the Station can, inside the workin
 not, and a harness can read its own environment, the model credential among them. A deny rule
 matches the command Claude writes, not the program it runs. Where that matters, isolate the work
 with a [container Theater](theaters.md); no list of tools does it.
+
+### Web tools of a Mission
+
+A Mission's Run has no web by default. An Operation's `web` gives it some, and it is the same
+policy on every handler:
+
+```toml
+[operation.G]
+web = "limited"                                    # denied (the default), limited or open
+web_hosts = ["docs.example.com", "*.example.org"]  # the hosts a limited web reaches
+web_denied = ["loopback", "link-local", "metadata"] # the default; what no web reaches
+```
+
+| `web` | Claude Code | Codex |
+| --- | --- | --- |
+| `denied` | no `WebFetch` or `WebSearch` (`No such tool available`) | `web_search="disabled"` |
+| `limited` | `WebFetch` to `web_hosts` only, behind the `assistant web-gate` hook, which also refuses a host that names an address of `web_denied`; no `WebSearch`, since a search takes no host list | `web_search="disabled"`, since Codex's search cannot be limited to hosts |
+| `open` | `WebFetch(domain:*)` and `WebSearch`; the hook still refuses `web_denied` | `web_search="live"` |
+
+`WebFetch` runs on the Station, not on the Theater: the Run's shell reaches what the Theater's
+network allows, as before, and a Station tool proxied over the transport is not offered. `limited`
+with no host is `denied`. The gate resolves a listed host and refuses it when the name does not
+resolve or resolves to a `web_denied` address, so a listed name that only resolves on the Theater is
+not fetched. `limited`, `open` and an emptied `web_denied` are weakenings, reported in
+the Operation's settings notices, and a Run that starts at `open` says so on its Mission's timeline.
+
+A locked ancestor's `web` (`locked = ["web"]`) is a ceiling: a child may set it tighter (`denied`
+under `limited`, fewer hosts, each within the ancestor's hosts), never looser, and the roster is
+refused otherwise. A Mission's brief may narrow `web` too, with `"web": {"policy": "limited", "hosts":
+[...]}` in its record, and never widen it: a brief that asks for more runs at the Operation's value and its
+timeline records `the brief asked for web … which is more than the Operation's`. The value is
+read again at every start and resume, so a change applies to the next Run. A trial has no web tool
+whatever the Operation says. On the `claude` handler, a rule of the Agent's `allowed_tools` for
+`WebFetch` or `WebSearch` is lifted as a weakening in an Operation that is not locked; under a
+locked ancestor, a rule that reaches further than the ceiling is dropped and the handler logs it.
 
 An Agent's `handler_settings` change the list. They take `allowed_tools` and `denied_tools` and nothing
 else: `executable`, the program a Station runs, is the Station's, set in the `station` record's
@@ -805,8 +840,8 @@ the Operation's `theater`, and is refused when that template's `run_args` carry 
 `-v`, `--volume` or `--mount`, which would reach the Operation's files or secrets; the refusal
 names them. AI6 withholds loadout secrets, project settings and MCP, and limits the handler's tools to
 the trial workspace with no network: a trial ignores the Agent's `allowed_tools`, denies
-`WebFetch` and `WebSearch`, and turns Claude Code's web fetch off, and Codex runs with web search
-off. The Station refuses tracker writes, Cables, safe-house
+`WebFetch` and `WebSearch` (whatever the Operation's `web`), and turns Claude Code's web fetch
+off, and Codex runs with web search off. The Station refuses tracker writes, Cables, safe-house
 checkpoints and Source reports. It destroys the container, then grades and discards the
 workspace; the grader opens the answer without following a link or waiting on a pipe. A Station
 that restarts during a trial gives it up instead of resuming it: the Run is stopped, the container

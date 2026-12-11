@@ -177,11 +177,20 @@ A field Run, one neither answer-only nor an assistant, on start and resume gets,
 `field` and `00`:
 
 ```text
---tools Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the tool of each allowed_tools rule]
+--tools Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,WebFetch[,WebSearch]][,the tool of each allowed_tools rule]
 --permission-mode dontAsk
---disallowedTools WebFetch,WebSearch,Agent[,denied_tools]
---allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read,Glob,Grep,Edit(/**),Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,allowed_tools]
+--disallowedTools [WebFetch,][WebSearch,]Agent[,denied_tools]
+--allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read,Glob,Grep,Edit(/**),Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the web rules][,allowed_tools]
 ```
+
+The web entries are `AgentStart::web` (`RunNetwork`, the Operation's `web` narrowed by the Mission's
+brief); `denied`, the default, has none of them. `limited` with hosts adds `WebFetch` and
+`WebFetch(domain:<host>)` per host; `open` adds `WebFetch`, `WebSearch`, `WebFetch(domain:*)` and
+`WebSearch`; each also puts the `assistant web-gate` hook of Moneypenny's network in the Run's one
+`--settings` (`--hosts` the listed hosts, `--deny` the policy's `denied`). A trial gets none, and
+neither does a Run when no program can run the hook. When `RunNetwork::locked` is set (an ancestor
+Operation locks `web`), an `allowed_tools` rule for `WebFetch` or `WebSearch` that reaches further
+than the policy is dropped and logged on standard error.
 
 At `desk` and any clearance that is not one of the three (`ai6::clearance_runs_commands`), an empty
 one included:
