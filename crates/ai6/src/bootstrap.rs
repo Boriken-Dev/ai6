@@ -658,6 +658,12 @@ pub struct UnexSettings {
     /// the gateway's state directory.
     #[schema(title = "The gateway's key for agent links")]
     pub agent_link_identity: Option<PathBuf>,
+    /// The key file every gateway sharing a Registry seals what it mails with, so the database
+    /// holds no bearer or secret of a person in the clear. Made the first time, readable by its
+    /// owner alone; gateways behind one address must share it, or a gateway cannot open what
+    /// another sealed. Default: `relay-key` in the gateway's state directory.
+    #[schema(title = "The gateway's key for mail between gateways")]
+    pub relay_key: Option<PathBuf>,
     /// The Noise key used on browser links. Default: `browser-link-identity` in the gateway's
     /// state directory. Replicas behind one origin share this key.
     #[schema(title = "The gateway's key for browser links")]
@@ -835,6 +841,19 @@ impl Located<Bootstrap> {
                 .unex_state_dir()?
                 .join("moneypenny")
                 .join("agent-link-identity")),
+        }
+    }
+
+    /// The key file gateways seal their mail with: `[unex] relay_key`, else `relay-key` in the
+    /// gateway's state directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`unex_state_dir`](Self::unex_state_dir).
+    pub fn relay_key(&self) -> Result<PathBuf, BootstrapError> {
+        match &self.value.unex.relay_key {
+            Some(path) => Ok(path.clone()),
+            None => Ok(self.unex_state_dir()?.join("relay-key")),
         }
     }
 
@@ -1472,6 +1491,7 @@ impl Bootstrap {
             .map(|secret| secret.relative_to(dir));
         unex.factor_key = unex.factor_key.take().map(|key| key.relative_to(dir));
         unex.state_dir = unex.state_dir.take().map(|state| beside(dir, &state));
+        unex.relay_key = unex.relay_key.take().map(|key| beside(dir, &key));
         unex.agent_link_identity = unex
             .agent_link_identity
             .take()
@@ -2206,6 +2226,10 @@ mod tests {
         (
             ".unex.agent_link_identity",
             "the key the gateway proves itself with to relays, read when it starts",
+        ),
+        (
+            ".unex.relay_key",
+            "the key the gateway seals its mail with, read when it starts",
         ),
         (
             ".unex.browser_link_identity",

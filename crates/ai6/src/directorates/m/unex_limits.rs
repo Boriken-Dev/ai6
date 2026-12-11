@@ -36,6 +36,8 @@ pub struct UnexLimits {
     pub pairing: UnexPairingLimits,
     /// `[secret_prompts]`: the device keys of the people who answer secret prompts.
     pub secret_prompts: UnexSecretPromptLimits,
+    /// `[relay]`: how gateways sharing a Registry send each other mail and frames.
+    pub relay: UnexRelayLimits,
 }
 
 /// `[gateway]`.
@@ -674,6 +676,133 @@ impl Default for UnexSecretPromptLimits {
     }
 }
 
+/// `[relay]`: how the gateways that share a Registry send each other mail and frames through it.
+///
+/// Every key paces the relay or bounds what one gateway holds for it, so none is a weakening. What
+/// the Registry is asked is fixed by these and not by the traffic: per gateway, one read of the
+/// new mail per `poll`, one write of its presence per `presence_every`, and a full read of each
+/// family it mirrors per `resync`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct UnexRelayLimits {
+    /// Seconds between a gateway's reads of what other gateways left for it in the Registry, more
+    /// than 0. Shorter answers sooner and asks the Registry more often.
+    #[schema(title = "The Registry is read every")]
+    #[map(default = UnexRelayLimits::default().poll)]
+    pub poll: Seconds,
+    /// Seconds between a gateway's full reads of what it mirrors, more than 0: the one way it
+    /// sees a removal.
+    #[schema(title = "A full read every")]
+    #[map(default = UnexRelayLimits::default().resync)]
+    pub resync: Seconds,
+    /// Seconds between the writes that say a gateway is up, more than 0.
+    #[schema(title = "A gateway says it is up every")]
+    #[map(default = UnexRelayLimits::default().presence_every)]
+    pub presence_every: Seconds,
+    /// Seconds after its last presence a gateway still counts as up, at least `presence_every`.
+    #[schema(title = "A gateway counts as up for")]
+    #[map(default = UnexRelayLimits::default().presence_ttl)]
+    pub presence_ttl: Seconds,
+    /// Seconds a piece of mail waits for its taker before it is dropped, more than 0.
+    #[schema(title = "Mail waits")]
+    #[map(default = UnexRelayLimits::default().mail_ttl)]
+    pub mail_ttl: Seconds,
+    /// Pieces of new mail one read asks for, at least 1; more are read at once the next time.
+    #[schema(title = "Mail read at once")]
+    #[map(default = UnexRelayLimits::default().mail_page)]
+    pub mail_page: u64,
+    /// Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused.
+    #[schema(title = "Mail waiting per addressee")]
+    #[map(default = UnexRelayLimits::default().mail_per_addressee)]
+    pub mail_per_addressee: u64,
+    /// Seconds between the writes of the frames a gateway holds for another that shows them, more
+    /// than 0.
+    #[schema(title = "Frames are written every")]
+    #[map(default = UnexRelayLimits::default().frames_flush)]
+    pub frames_flush: Seconds,
+    /// Frames the Registry keeps of one stream, and a gateway keeps to write when another starts
+    /// to watch, at least 1.
+    #[schema(title = "Frames kept per stream")]
+    #[map(default = UnexRelayLimits::default().frames_rows)]
+    pub frames_rows: u64,
+    /// Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none.
+    #[schema(title = "Frame bytes kept per stream", format = "bytes")]
+    #[map(default = UnexRelayLimits::default().frames_bytes)]
+    pub frames_bytes: u64,
+    /// Seconds a gateway's watch of a stream holds without being renewed, more than 0.
+    #[schema(title = "A watch holds for")]
+    #[map(default = UnexRelayLimits::default().watch_ttl)]
+    pub watch_ttl: Seconds,
+    /// Seconds a gateway's hold on a conversation holds without being renewed, more than 0.
+    #[schema(title = "A hold lasts")]
+    #[map(default = UnexRelayLimits::default().hold_ttl)]
+    pub hold_ttl: Seconds,
+}
+
+impl Default for UnexRelayLimits {
+    fn default() -> Self {
+        Self {
+            poll: Seconds(std::time::Duration::from_millis(250)),
+            resync: Seconds::new(60),
+            presence_every: Seconds::new(5),
+            presence_ttl: Seconds::new(15),
+            mail_ttl: Seconds::new(60),
+            mail_page: 256,
+            mail_per_addressee: 256,
+            frames_flush: Seconds(std::time::Duration::from_millis(100)),
+            frames_rows: 2_000,
+            frames_bytes: 4 * MIB,
+            watch_ttl: Seconds::new(15),
+            hold_ttl: Seconds::new(30),
+        }
+    }
+}
+
+impl UnexRelayLimits {
+    /// Checks what cannot work: a zero where nothing could pass, a zero pace, a presence that
+    /// lapses before it is renewed.
+    ///
+    /// # Errors
+    ///
+    /// Names the first key that is not acceptable.
+    pub fn validate(&self) -> Result<(), String> {
+        for (key, value) in [
+            ("mail_page", self.mail_page),
+            ("mail_per_addressee", self.mail_per_addressee),
+            ("frames_rows", self.frames_rows),
+        ] {
+            if value == 0 {
+                return Err(format!("relay.{key}: at least 1"));
+            }
+        }
+        for (key, value) in [
+            ("poll", self.poll),
+            ("resync", self.resync),
+            ("presence_every", self.presence_every),
+            ("presence_ttl", self.presence_ttl),
+            ("mail_ttl", self.mail_ttl),
+            ("frames_flush", self.frames_flush),
+            ("watch_ttl", self.watch_ttl),
+            ("hold_ttl", self.hold_ttl),
+        ] {
+            if value.0.is_zero() {
+                return Err(format!("relay.{key}: more than 0"));
+            }
+            // A wait the clock cannot add to now would panic where it is used.
+            if std::time::Instant::now().checked_add(value.0).is_none()
+                || std::time::SystemTime::now().checked_add(value.0).is_none()
+            {
+                return Err(format!("relay.{key}: too long to add to the time"));
+            }
+        }
+        if self.presence_ttl.0 < self.presence_every.0 {
+            return Err("relay.presence_ttl: at least presence_every".to_owned());
+        }
+        Ok(())
+    }
+}
+
 /// The keys of each table that pace work, not bound it: they are not weakenings.
 const PACE: &[&str] = &[
     "poll_wait",
@@ -697,6 +826,18 @@ const PACE: &[&str] = &[
     "station_link_heartbeat",
     "station_link_heartbeat_misses",
     "seen_every",
+    "poll",
+    "resync",
+    "presence_every",
+    "presence_ttl",
+    "mail_ttl",
+    "mail_page",
+    "mail_per_addressee",
+    "frames_flush",
+    "frames_rows",
+    "frames_bytes",
+    "watch_ttl",
+    "hold_ttl",
 ];
 
 /// One line per bound of `current` looser than its default, its pace keys left out.
@@ -867,6 +1008,7 @@ impl UnexLimits {
                 return Err(format!("secret_prompts.{key}: too long to add to the time"));
             }
         }
+        self.relay.validate()?;
         Ok(())
     }
 
@@ -882,6 +1024,7 @@ impl UnexLimits {
         found.extend(looser("unex.text", &self.text));
         found.extend(looser("unex.pairing", &self.pairing));
         found.extend(looser("unex.secret_prompts", &self.secret_prompts));
+        found.extend(looser("unex.relay", &self.relay));
         found
     }
 }
@@ -930,6 +1073,52 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("pending_per_station 128"))
         );
+    }
+
+    #[test]
+    fn the_relay_table_has_strict_defaults_no_weakening_and_refuses_what_cannot_work() {
+        let read = crate::directorates::m::records::from_toml::<UnexRecord>;
+        let defaults = UnexRelayLimits::default();
+        assert_eq!(
+            defaults.poll,
+            Seconds(std::time::Duration::from_millis(250))
+        );
+        assert_eq!(defaults.mail_per_addressee, 256);
+        assert!(UnexLimits::default().weakenings().is_empty());
+        let limits = read("[relay]\npoll = 0.05\nmail_page = 8\nframes_bytes = 0\n")
+            .unwrap()
+            .limits();
+        assert_eq!(limits.relay.mail_page, 8);
+        assert_eq!(limits.relay.frames_bytes, 0, "no frames kept is a choice");
+        assert!(limits.validate().is_ok());
+        assert!(
+            limits.weakenings().is_empty(),
+            "pacing and bounding what one gateway holds is no weakening"
+        );
+        assert!(read("[relay]\nno_such = 1\n").is_err());
+        for (key, table, wanted) in [
+            ("mail_page", "mail_page = 0", "relay.mail_page: at least 1"),
+            (
+                "mail_per_addressee",
+                "mail_per_addressee = 0",
+                "relay.mail_per_addressee: at least 1",
+            ),
+            (
+                "frames_rows",
+                "frames_rows = 0",
+                "relay.frames_rows: at least 1",
+            ),
+            ("poll", "poll = 0", "relay.poll: more than 0"),
+            ("mail_ttl", "mail_ttl = 0", "relay.mail_ttl: more than 0"),
+            (
+                "presence_ttl",
+                "presence_every = 5\npresence_ttl = 1",
+                "relay.presence_ttl: at least presence_every",
+            ),
+        ] {
+            let zero = read(&format!("[relay]\n{table}\n")).unwrap().limits();
+            assert_eq!(zero.validate(), Err(wanted.to_owned()), "{key}");
+        }
     }
 
     #[test]

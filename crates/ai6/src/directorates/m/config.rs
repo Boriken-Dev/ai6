@@ -1195,6 +1195,10 @@ pub struct UnexRecord {
     #[schema(title = "Secret prompts")]
     #[map(default)]
     pub secret_prompts: super::unex_limits::UnexSecretPromptLimits,
+    /// `[relay]`: how the gateways that share a Registry send each other mail and frames.
+    #[schema(title = "Relay between gateways")]
+    #[map(default)]
+    pub relay: super::unex_limits::UnexRelayLimits,
 }
 
 impl Default for UnexRecord {
@@ -1233,6 +1237,7 @@ impl Default for UnexRecord {
             text: Default::default(),
             pairing: Default::default(),
             secret_prompts: Default::default(),
+            relay: Default::default(),
         }
     }
 }
@@ -1252,6 +1257,7 @@ impl UnexRecord {
         running.text = latest.text.clone();
         running.pairing = latest.pairing.clone();
         running.secret_prompts = latest.secret_prompts.clone();
+        running.relay = latest.relay.clone();
         running.assistant = latest.assistant;
         running.assistant_agent = latest.assistant_agent.clone();
         running.route_text_bytes = latest.route_text_bytes;
@@ -1382,6 +1388,7 @@ impl UnexRecord {
             text: self.text.clone(),
             pairing: self.pairing.clone(),
             secret_prompts: self.secret_prompts.clone(),
+            relay: self.relay.clone(),
         }
     }
 

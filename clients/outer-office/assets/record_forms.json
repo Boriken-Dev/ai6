@@ -9814,6 +9814,125 @@
             "message_bytes": 81920,
             "seen_every": 15.0
           }
+        },
+        "relay": {
+          "type": "object",
+          "properties": {
+            "poll": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "The Registry is read every",
+              "description": "Seconds between a gateway's reads of what other gateways left for it in the Registry, more than 0. Shorter answers sooner and asks the Registry more often.",
+              "default": 0.25
+            },
+            "resync": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A full read every",
+              "description": "Seconds between a gateway's full reads of what it mirrors, more than 0: the one way it sees a removal.",
+              "default": 60.0
+            },
+            "presence_every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A gateway says it is up every",
+              "description": "Seconds between the writes that say a gateway is up, more than 0.",
+              "default": 5.0
+            },
+            "presence_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A gateway counts as up for",
+              "description": "Seconds after its last presence a gateway still counts as up, at least `presence_every`.",
+              "default": 15.0
+            },
+            "mail_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Mail waits",
+              "description": "Seconds a piece of mail waits for its taker before it is dropped, more than 0.",
+              "default": 60.0
+            },
+            "mail_page": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Mail read at once",
+              "description": "Pieces of new mail one read asks for, at least 1; more are read at once the next time.",
+              "default": 256
+            },
+            "mail_per_addressee": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Mail waiting per addressee",
+              "description": "Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused.",
+              "default": 256
+            },
+            "frames_flush": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Frames are written every",
+              "description": "Seconds between the writes of the frames a gateway holds for another that shows them, more than 0.",
+              "default": 0.1
+            },
+            "frames_rows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Frames kept per stream",
+              "description": "Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, at least 1.",
+              "default": 2000
+            },
+            "frames_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "format": "bytes",
+              "title": "Frame bytes kept per stream",
+              "description": "Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none.",
+              "default": 4194304
+            },
+            "watch_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A watch holds for",
+              "description": "Seconds a gateway's watch of a stream holds without being renewed, more than 0.",
+              "default": 15.0
+            },
+            "hold_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A hold lasts",
+              "description": "Seconds a gateway's hold on a conversation holds without being renewed, more than 0.",
+              "default": 30.0
+            }
+          },
+          "additionalProperties": false,
+          "title": "Relay between gateways",
+          "description": "`[relay]`: how the gateways that share a Registry send each other mail and frames.",
+          "default": {
+            "poll": 0.25,
+            "resync": 60.0,
+            "presence_every": 5.0,
+            "presence_ttl": 15.0,
+            "mail_ttl": 60.0,
+            "mail_page": 256,
+            "mail_per_addressee": 256,
+            "frames_flush": 0.1,
+            "frames_rows": 2000,
+            "frames_bytes": 4194304,
+            "watch_ttl": 15.0,
+            "hold_ttl": 30.0
+          }
         }
       },
       "additionalProperties": false

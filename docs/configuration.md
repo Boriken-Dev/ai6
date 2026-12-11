@@ -1134,6 +1134,11 @@ reconnects, and each keeps its own owner-only copy of the same key in `browser_l
 Moneypenny's pages `.key` and `agent_link_identity`. A gateway that finds another host's gateway has
 recorded a different link key reports a `gateway-link-key` degradation.
 
+Gateways that share a Registry also share `[unex] relay_key`, the file they seal what they mail each other
+with (a person's bearer never enters the Registry in the clear). The first gateway to start makes it, readable by its
+user alone (default `relay-key` in the state directory); copy it to every replica before they start, or each seals
+what the others cannot open.
+
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
 [Limits](#limits) rules: a count or size is a whole number and `null` or `"none"` takes the
 bound away, seconds may be fractional, a value looser than its default is reported at start,
@@ -1303,6 +1308,33 @@ pending_per_station = 8
 | `message_bytes` | 80 KiB | **Largest prompt answer.** Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
 | `seen_every` | 15 | **A claimant's read is recorded every.** Seconds between the writes that record a claimant's reads of a Run's prompts (their `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It paces writes and bounds nothing, but a Station counts a claimant as present for its own `presence` after the last write, so keep this well below that (a quarter of it). |
 <!-- schema:record.unex.secret_prompts:end -->
+
+`[relay]`
+
+Gateways that share a Registry reach each other through it alone: mail, frames and presence rows that each gateway
+reads at an interval, one delta read per `poll`, so what the Registry is asked is fixed by these keys and does not
+grow with the traffic. Per gateway at the defaults that is about four reads a second and one write every five
+seconds while nothing happens. Every key paces the relay or bounds what one gateway holds for it, so none is a
+weakening; a table that cannot work is refused (a count of 0 where nothing could pass, a duration of 0, a
+`presence_ttl` shorter than `presence_every`). It applies live. The gateways that are up are listed at
+`GET /v1/user/gateways` (`config.read` on `config:unex`).
+
+<!-- schema:record.unex.relay:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `poll` | 0.25 | **The Registry is read every.** Seconds between a gateway's reads of what other gateways left for it in the Registry, more than 0. Shorter answers sooner and asks the Registry more often. |
+| `resync` | 60 | **A full read every.** Seconds between a gateway's full reads of what it mirrors, more than 0: the one way it sees a removal. |
+| `presence_every` | 5 | **A gateway says it is up every.** Seconds between the writes that say a gateway is up, more than 0. |
+| `presence_ttl` | 15 | **A gateway counts as up for.** Seconds after its last presence a gateway still counts as up, at least `presence_every`. |
+| `mail_ttl` | 60 | **Mail waits.** Seconds a piece of mail waits for its taker before it is dropped, more than 0. |
+| `mail_page` | 256 | **Mail read at once.** Pieces of new mail one read asks for, at least 1; more are read at once the next time. |
+| `mail_per_addressee` | 256 | **Mail waiting per addressee.** Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused. |
+| `frames_flush` | 0.1 | **Frames are written every.** Seconds between the writes of the frames a gateway holds for another that shows them, more than 0. |
+| `frames_rows` | 2,000 | **Frames kept per stream.** Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, at least 1. |
+| `frames_bytes` | 4 MiB | **Frame bytes kept per stream.** Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none. |
+| `watch_ttl` | 15 | **A watch holds for.** Seconds a gateway's watch of a stream holds without being renewed, more than 0. |
+| `hold_ttl` | 30 | **A hold lasts.** Seconds a gateway's hold on a conversation holds without being renewed, more than 0. |
+<!-- schema:record.unex.relay:end -->
 
 ### Station runtime limits
 
