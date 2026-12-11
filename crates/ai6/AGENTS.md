@@ -5740,6 +5740,21 @@ impl SessionChange { pub fn event(&self, kind: &str, text: Option<String>) -> Ag
 //   (default: none; a new method of the handler kind, so its floor hash moved: 313360543, rebuild every handler plugin). A session that is sent a
 //   command it cannot carry out refuses it with GUATIAO_ERR_UNSUPPORTED; it is never given to the model as
 //   words. After a `cleared` event `AgentSession::session_id` may answer a new id (Claude Code's `/clear`).
+// What a harness says of a turn: TURN_FACTS_EVENT "turn_facts" carries a TurnFacts as `data`, whole each time (a later one
+// replaces an earlier one). The Run ledger keeps the last on the line that ends the turn, in `_meta`
+// "dev.coqui.ai6/turn" as a `coqui_acp_history::TurnRecord` whose tags are the harness's keys under `acp:`
+// (`acp:claude:subagents`, `acp:claude:compactions`, `acp:claude:model_switch`, `acp:claude:stop_error`,
+// `acp:claude:quota_auto_resume`); a key it does not name is kept in `other` and tagged `acp:<key>`.
+#[derive(Default)] // serde; an empty field is left out
+pub struct TurnFacts { pub subagents: Vec<Subagent>, pub compactions: Vec<Compaction>, pub model_switch: Option<ModelSwitch>,
+    pub stop_error: Option<StopError>, pub quota_auto_resume: Option<String>, pub other: BTreeMap<String, serde_json::Value> }
+pub struct Subagent { pub agent_id: Option<String>, pub agent_type: Option<String>, pub text: Option<String> }
+pub struct Compaction { pub trigger: Option<String> }
+pub struct ModelSwitch { pub from: Option<String>, pub to: Option<String>, pub source: Option<String> }
+pub struct StopError { pub error: String, pub details: Option<String> }
+impl TurnFacts { pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self;  // keys as the harness gives them (`claude:subagents`)
+                 pub fn is_empty(&self) -> bool;  pub fn event(&self) -> AgentEvent;
+                 pub fn of(event: &AgentEvent) -> Option<Self>;  pub fn tags(&self) -> BTreeMap<String, serde_json::Value>; }
                                                      // Debug redacts the token
 impl AssistantJob { pub fn validate(&self, limits: &AssistantLimits) -> Result<(), String>; }
 #[derive(Default)] // serde: every key default, unknown keys refused

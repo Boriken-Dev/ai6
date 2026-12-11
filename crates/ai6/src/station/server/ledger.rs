@@ -12,10 +12,11 @@
 //! its input. A handler's own record (the Run context) keeps the rest.
 
 use crate::TimelineDetailKey;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::directorates::section_00::turn_facts::TURN_FACTS_EVENT;
 use coqui_acp_history::conversation::{derived_uuid, is_uuid};
 use coqui_acp_history::{
     Body, Header, Line, Origin, RedactionSettings, Redactor, Stop, StopReason, Trigger,
@@ -30,10 +31,28 @@ use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::StartLedger;
 use crate::directorates::section_00::session_command::{COMPACTED_EVENT, SessionChange};
+use crate::directorates::section_00::turn_facts::TurnFacts;
 use crate::station::limits::{CompactionMode, LedgerSettings};
 
 /// The `_meta` key of a line that names the Run it belongs to.
+#[cfg(test)]
 pub(super) const RUN_META: &str = "dev.coqui.ai6/run";
+
+/// The `_meta` key of the line that ends a turn, which holds what the harness said of the turn: a turn record whose
+/// tags are the harness's facts (`acp:claude:subagents`, ...).
+#[cfg(test)]
+pub(super) const TURN_META: &str = "dev.coqui.ai6/turn";
+
+/// A history line's `_meta` as this ledger writes it.
+#[derive(Serialize)]
+struct LineMeta<'a> {
+    /// The Run the line belongs to.
+    #[serde(rename = "dev.coqui.ai6/run", skip_serializing_if = "Option::is_none")]
+    run: Option<&'a str>,
+    /// On the line that ends a turn, what the harness said of it, as a turn record.
+    #[serde(rename = "dev.coqui.ai6/turn", skip_serializing_if = "Option::is_none")]
+    turn: Option<&'a coqui_acp_history::TurnRecord>,
+}
 
 /// The harness name a Station's ledger header carries.
 const ORIGIN: &str = "ai6";
@@ -72,6 +91,8 @@ pub(super) struct MissionLedger {
     /// added to it.
     broken: bool,
     redactions: Option<u64>,
+    /// What the harness said of the turn that is open, for the line that ends it.
+    facts: Option<TurnFacts>,
 }
 
 impl MissionLedger {
@@ -109,6 +130,7 @@ impl MissionLedger {
             settings: settings.clone(),
             broken: false,
             redactions: None,
+            facts: None,
         };
         ledger.header.created_at = Some(stamp(unix_now()));
         match store.run_ledger(mission) {
@@ -217,6 +239,12 @@ impl MissionLedger {
                 ),
                 at,
             ),
+            TURN_FACTS_EVENT => {
+                // Each report holds all the harness knows of the turn so far: the last one stands.
+                if let Some(facts) = TurnFacts::of(event) {
+                    self.facts = Some(facts);
+                }
+            }
             COMPACTED_EVENT => {
                 let change = SessionChange::of(event);
                 let trigger = change
@@ -242,20 +270,40 @@ impl MissionLedger {
     }
 
     fn end(&mut self, run: Option<&str>, stop: Stop, error: Option<String>, at: f64) {
+        let facts = self.facts.take();
         if self.open {
-            self.push(run, Line::new(Body::TurnEnd { stop, error }), at);
+            let record = facts
+                .filter(|facts| !facts.is_empty())
+                .map(|facts| facts.record(at as i64));
+            self.push_with(
+                run,
+                Line::new(Body::TurnEnd { stop, error }),
+                record.as_ref(),
+                at,
+            );
         }
     }
 
     /// Redacts, bounds and queues `line`; a line the redaction or the bound refuses is
     /// replaced by one of its kind that says so, so the turns keep their order.
-    fn push(&mut self, run: Option<&str>, mut line: Line, at: f64) {
+    fn push(&mut self, run: Option<&str>, line: Line, at: f64) {
+        self.push_with(run, line, None, at);
+    }
+
+    /// [`MissionLedger::push`] of a line whose `_meta` also holds what the harness said of the turn it ends.
+    fn push_with(
+        &mut self,
+        run: Option<&str>,
+        mut line: Line,
+        turn: Option<&coqui_acp_history::TurnRecord>,
+        at: f64,
+    ) {
         if self.broken {
             return;
         }
         line.at = Some(stamp(at));
-        if let Some(run) = run {
-            line.meta = serde_json::to_value(BTreeMap::from([(RUN_META, run)])).ok();
+        if run.is_some() || turn.is_some() {
+            line.meta = serde_json::to_value(LineMeta { run, turn }).ok();
         }
         self.lines_seen += 1;
         if let Some(redactor) = &mut self.redactor
@@ -1088,6 +1136,61 @@ mod tests {
             .unwrap();
         lines.push(withheld(update, "redaction refused it").to_json().unwrap());
         crate::golden::check("ledger_lines.txt", &(lines.join("\n") + "\n"));
+    }
+
+    #[test]
+    fn what_the_harness_said_of_a_turn_is_kept_on_the_line_that_ends_it_and_on_no_other_turn() {
+        use crate::directorates::section_00::turn_facts::{Compaction, Subagent, TurnFacts};
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &settings(32));
+        ledger.prompt(Some("run-1"), "first", 1.0);
+        let first = TurnFacts {
+            subagents: vec![Subagent {
+                agent_id: Some("a1".into()),
+                agent_type: Some("explore".into()),
+                text: None,
+            }],
+            ..TurnFacts::default()
+        };
+        // A later report of the turn holds all the harness knew by then and replaces the earlier one.
+        ledger.event(Some("run-1"), &first.event(), 2.0);
+        let facts = TurnFacts {
+            compactions: vec![Compaction {
+                trigger: Some("auto".into()),
+            }],
+            ..first
+        };
+        ledger.event(Some("run-1"), &facts.event(), 2.0);
+        ledger.event(Some("run-1"), &done(), 3.0);
+        ledger.prompt(Some("run-1"), "second", 4.0);
+        ledger.event(Some("run-1"), &done(), 5.0);
+        ledger.write(&registry, 6.0);
+        let document = stored(&registry);
+        let ends: Vec<_> = document
+            .lines
+            .iter()
+            .filter(|line| matches!(line.body, Body::TurnEnd { .. }))
+            .collect();
+        assert_eq!(ends.len(), 2);
+        let first = ends[0]
+            .meta
+            .as_ref()
+            .expect("the first turn's end has meta");
+        assert_eq!(first[RUN_META], json!("run-1"), "the Run is still named");
+        let tags = &first[TURN_META]["tags"];
+        assert_eq!(
+            tags["acp:claude:subagents"][0]["agent_type"],
+            json!("explore")
+        );
+        assert_eq!(tags["acp:claude:compactions"][0]["trigger"], json!("auto"));
+        assert!(
+            ends[1]
+                .meta
+                .as_ref()
+                .is_some_and(|meta| meta.get(TURN_META).is_none()),
+            "the next turn starts with no facts"
+        );
     }
 
     #[test]

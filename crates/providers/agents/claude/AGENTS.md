@@ -28,6 +28,8 @@ milliseconds.
 | `initialize_wait_ms` | 30000 | How long a starting Run waits for Claude Code to answer `initialize`, which it does after its `SessionStart` hooks have run |
 | `allowed_tools` | empty | Permission rules added to the allow list; an Agent sets them in `handler_settings` |
 | `denied_tools` | empty | Rules added to the deny list; a deny rule beats an allow rule |
+| `hook_plugin` | false | Loads `coqui-acp`'s hook plugin into each Run, so the error that ended a failed turn, a turn's subagents and compactions and a model switch reach the Station. A billing or authentication failure the plugin reports makes the failed turn a limit, so the pool moves the Run to another account; the facts go to the Run ledger (`ai6::TurnFacts`, event `turn_facts`). A Station setting only (an Agent may not set it). The plugin's hooks load whatever the Run's settings say and post to a loopback listener of the Station's process, so it reaches only a Claude Code on the Station's own host; turning it on is reported as a weakening |
+| `hook_wait_ms` | 500 | How long the end of a failed turn waits for the plugin's report of why it failed |
 
 Only `allowed_tools` and `denied_tools` (schema section `agent`) may be set in an Agent's
 `handler_settings`; every other key, `executable` among them, is refused there as a Station setting.

@@ -45,7 +45,7 @@ use ai6::{
     LimitHit, Refill, SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport,
     infer_limit,
 };
-use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent};
+use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, TurnEnd};
 use coqui_acp_claude::harness::mode::Mode as NeutralMode;
 use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,
@@ -110,6 +110,17 @@ pub struct ClaudeConfig {
     #[schema(section = "agent")]
     #[map(default)]
     pub denied_tools: Vec<String>,
+    /// Loads `coqui-acp`'s hook plugin into each Run, so Claude Code's own events reach the Station: the error that ended
+    /// a failed turn (a billing or authentication failure counts as a limit and moves the Run to another account), the
+    /// subagents and compactions of a turn and a model switch, which the Run ledger keeps on the line that ends the turn.
+    /// Off by default. The plugin's hooks are loaded whatever the Run's settings say, and they post to a loopback listener
+    /// of the Station's process, so it reaches only a Claude Code that runs on the Station's own host; elsewhere no hook
+    /// fires and the Run behaves as without it. Turning it on is reported as a weakening.
+    #[map(default)]
+    pub hook_plugin: bool,
+    /// Milliseconds the end of a failed turn waits for the plugin's report of why it failed. Default 500.
+    #[map(default = 500)]
+    pub hook_wait_ms: u64,
 }
 
 impl Default for ClaudeConfig {
@@ -126,6 +137,8 @@ impl Default for ClaudeConfig {
             initialize_wait_ms: 30_000,
             allowed_tools: Vec::new(),
             denied_tools: Vec::new(),
+            hook_plugin: false,
+            hook_wait_ms: 500,
         }
     }
 }
@@ -383,24 +396,30 @@ impl AgentHandler for ClaudeHandler {
     /// the Agent is configured, since any Agent can come to work at `desk`.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
         let denied = &self.settings.denied_tools;
-        Ok(self
-            .settings
-            .allowed_tools
-            .iter()
-            .filter(|rule| !denied.contains(rule))
-            .filter_map(|rule| {
-                if DESK_DENIED.contains(&rule_tool(rule)) {
-                    Some(format!(
-                        "allowed_tools adds {rule} to what its desk Runs may call"
-                    ))
-                } else if FIELD_ALLOWED.contains(&rule.as_str()) {
-                    None
-                } else {
-                    Some(format!(
-                        "allowed_tools adds {rule} to what its field Runs may call"
-                    ))
-                }
-            })
+        let plugin = self.config.hook_plugin.then(|| {
+            "hook_plugin loads coqui-acp's plugin into each Run: its hooks run whatever the Run's settings say, and report to a loopback listener of the Station's process".to_owned()
+        });
+        Ok(plugin
+            .into_iter()
+            .chain(
+                self.settings
+                    .allowed_tools
+                    .iter()
+                    .filter(|rule| !denied.contains(rule))
+                    .filter_map(|rule| {
+                        if DESK_DENIED.contains(&rule_tool(rule)) {
+                            Some(format!(
+                                "allowed_tools adds {rule} to what its desk Runs may call"
+                            ))
+                        } else if FIELD_ALLOWED.contains(&rule.as_str()) {
+                            None
+                        } else {
+                            Some(format!(
+                                "allowed_tools adds {rule} to what its field Runs may call"
+                            ))
+                        }
+                    }),
+            )
             .collect())
     }
 
@@ -1938,6 +1957,12 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
     settings.close_wait = Duration::from_millis(config.close_wait_ms);
     settings.version_wait = Duration::ZERO;
     settings.initialize_timeout = Duration::from_millis(config.initialize_wait_ms);
+    if config.hook_plugin {
+        let mut hooks = coqui_acp_claude::HookSettings::new();
+        hooks.wait = Duration::from_millis(config.hook_wait_ms);
+        settings.hooks = Some(hooks);
+        shared.holds_failures.store(true, Ordering::Release);
+    }
     {
         let shared = Arc::clone(&shared);
         settings.on_line = Some(Arc::new(move |raw| {
@@ -2060,6 +2085,11 @@ struct Shared {
     tripped: AtomicBool,
     /// Set once the end of Claude Code was reported as a `failed` event, or needs none.
     ended_reported: AtomicBool,
+    /// Set when the hook plugin is on: a turn that failed is not reported until the plugin has said why, since the
+    /// reason may be a limit.
+    holds_failures: AtomicBool,
+    /// The `failed` event of the turn that ended in an error, until the driver reports how the turn ended.
+    held: Mutex<Option<AgentEvent>>,
     link: Arc<Link>,
 }
 
@@ -2075,6 +2105,8 @@ impl Shared {
             restricted,
             tripped: AtomicBool::new(false),
             ended_reported: AtomicBool::new(false),
+            holds_failures: AtomicBool::new(false),
+            held: Mutex::new(None),
             link,
         }
     }
@@ -2192,9 +2224,39 @@ impl Shared {
             if let Some(denied) = decode_denials(line) {
                 self.push(denied);
             }
-            self.push(event);
+            if event.kind == "failed"
+                && line.kind_text() == Some("result")
+                && self.holds_failures.load(Ordering::Acquire)
+                && let Ok(mut held) = self.held.lock()
+            {
+                // The turn's reason arrives with the plugin's `StopFailure`, and may make it a limit.
+                *held = Some(event);
+            } else {
+                self.push(event);
+            }
         }
         true
+    }
+
+    /// Reports the turn that failed as the driver now says it ended: a limit when the plugin's `StopFailure` states
+    /// one (a billing or authentication failure, a context window), the failure the line said otherwise.
+    fn settle(&self, end: &TurnEnd) {
+        let held = self.held.lock().ok().and_then(|mut held| held.take());
+        let (Some(failed), TurnEnd::Limited(hit)) = (held.clone(), end) else {
+            if let Some(failed) = held {
+                self.push(failed);
+            }
+            return;
+        };
+        let (limit, text) = stated_limit(hit.clone());
+        self.push(AgentEvent {
+            kind: LIMIT_EVENT.to_owned(),
+            text: text.or(failed.text),
+            data: failed.data,
+            limit: Some(limit),
+            tools: Vec::new(),
+            report: failed.report,
+        });
     }
 
     /// Ends the Run on a line it should not have written; the caller of `next_event` is told why.
@@ -2221,7 +2283,20 @@ impl Shared {
                 tools: Vec::new(),
                 report: None,
             }),
-            ClaudeEvent::Exited(reason) => self.ended(&reason),
+            ClaudeEvent::TurnMeta(meta) => {
+                let facts = ai6::TurnFacts::from_meta(&meta);
+                if !facts.is_empty() {
+                    self.push(facts.event());
+                }
+            }
+            ClaudeEvent::TurnEnd(end) => self.settle(&end),
+            ClaudeEvent::Exited(reason) => {
+                // A turn held for its reason ends with what its line said, before the Run does.
+                if let Some(failed) = self.held.lock().ok().and_then(|mut held| held.take()) {
+                    self.push(failed);
+                }
+                self.ended(&reason);
+            }
             _ => {}
         }
         true
@@ -4775,6 +4850,137 @@ mod tests {
             .is_none(),
             "another status is no limit"
         );
+    }
+
+    /// A payment refusal is a credit limit that another account may meet, and a conversation too long for the model is
+    /// the limit that follows the work, which no account gets past.
+    #[test]
+    fn a_payment_refusal_and_a_prompt_too_long_are_limits_of_their_own_kind() {
+        let (credit, _) = decode_limit(&json!({
+            "type": "result",
+            "is_error": true,
+            "api_error_status": 402,
+            "result": "API Error: 402 payment required",
+        }))
+        .expect("a 402 is a limit");
+        assert_eq!(credit.kind, Some(LimitKind::Credit));
+        assert!(credit.can_continue(), "another account may have credit");
+        let too_long = decoded(
+            &json!({
+                "type": "result",
+                "subtype": "error_during_execution",
+                "is_error": true,
+                "terminal_reason": "prompt_too_long",
+                "result": "Prompt is too long",
+            }),
+            b"{}".to_vec(),
+        )
+        .unwrap();
+        assert_eq!(too_long.kind, LIMIT_EVENT);
+        let window = too_long.limit.expect("a limit");
+        assert_eq!(window.kind, Some(LimitKind::ContextWindow));
+        assert!(
+            !window.can_continue(),
+            "a longer wait or another account does not help"
+        );
+    }
+
+    fn failed_result() -> Value {
+        json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "API Error: 400"})
+    }
+
+    fn shared_with_plugin(plugin: bool) -> Arc<Shared> {
+        let shared = Arc::new(Shared::new(None, None, Arc::new(Link::default())));
+        shared.holds_failures.store(plugin, Ordering::Release);
+        shared
+    }
+
+    fn feed(shared: &Shared, value: &Value) {
+        let line = read_line(value);
+        shared.line(&line, || coqui_acp_claude::limit_of_line(value), || None);
+    }
+
+    fn kinds(shared: &Shared) -> Vec<String> {
+        shared
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.kind.clone())
+            .collect()
+    }
+
+    /// With the plugin on, the reason a turn failed arrives after its `result` line; a limit the plugin states makes
+    /// the turn a limit, and any other reason leaves the failure the line said.
+    #[test]
+    fn a_turn_that_failed_is_a_limit_when_the_plugin_says_so_and_a_failure_when_it_does_not() {
+        let shared = shared_with_plugin(true);
+        feed(&shared, &failed_result());
+        assert!(kinds(&shared).is_empty(), "held for the plugin's word");
+        let mut hit = LimitHit::new(0);
+        hit.kind = Some(LimitKind::Credit);
+        shared.tell(ClaudeEvent::TurnEnd(TurnEnd::Limited(hit)));
+        let events: Vec<_> = shared.events.lock().unwrap().drain(..).collect();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].kind, LIMIT_EVENT);
+        assert_eq!(
+            events[0].limit.as_ref().and_then(|hit| hit.kind.clone()),
+            Some(LimitKind::Credit)
+        );
+        assert!(
+            events[0]
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("API Error: 400")),
+            "the line's words stay: {:?}",
+            events[0].text
+        );
+        // No reason that is a limit: the failure the line said.
+        feed(&shared, &failed_result());
+        shared.tell(ClaudeEvent::TurnEnd(TurnEnd::Failed("x".to_owned())));
+        assert_eq!(kinds(&shared), ["failed"]);
+        // A Claude Code that exits before the plugin answers still reports the turn.
+        shared.events.lock().unwrap().clear();
+        feed(&shared, &failed_result());
+        shared.tell(ClaudeEvent::Exited("exit 1".to_owned()));
+        assert_eq!(kinds(&shared), ["failed", "failed"]);
+        // Without the plugin nothing is held.
+        let plain = shared_with_plugin(false);
+        feed(&plain, &failed_result());
+        assert_eq!(kinds(&plain), ["failed"]);
+    }
+
+    /// The facts the plugin reports of a turn reach the Run as an event, whole each time.
+    #[test]
+    fn the_facts_of_a_turn_reach_the_run_as_an_event() {
+        let shared = shared_with_plugin(true);
+        let meta = BTreeMap::from([
+            (
+                "claude:subagents".to_owned(),
+                json!([{"agent_id": "a1", "agent_type": "explore"}]),
+            ),
+            (
+                "claude:compactions".to_owned(),
+                json!([{"trigger": "auto"}]),
+            ),
+        ]);
+        shared.tell(ClaudeEvent::TurnMeta(meta));
+        shared.tell(ClaudeEvent::TurnMeta(BTreeMap::new()));
+        let events: Vec<_> = shared.events.lock().unwrap().drain(..).collect();
+        assert_eq!(events.len(), 1, "an empty report says nothing: {events:?}");
+        let facts = ai6::TurnFacts::of(&events[0]).expect("a facts event");
+        assert_eq!(facts.subagents[0].agent_type.as_deref(), Some("explore"));
+        assert_eq!(facts.compactions[0].trigger.as_deref(), Some("auto"));
+    }
+
+    #[test]
+    fn the_hook_plugin_is_off_by_default_and_turning_it_on_is_a_weakening() {
+        let handler = |text: &str| ClaudeHandler::try_from(config(text)).unwrap();
+        assert!(!ClaudeConfig::default().hook_plugin);
+        assert!(handler("").weakenings().unwrap().is_empty());
+        let on = handler("hook_plugin = true").weakenings().unwrap();
+        assert_eq!(on.len(), 1, "{on:?}");
+        assert!(on[0].starts_with("hook_plugin "), "{on:?}");
     }
 
     /// Claude Code reports each retry of a gateway's refusal as `system`/`api_retry`; a token-cap
