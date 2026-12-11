@@ -42,8 +42,8 @@ use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::micro_usd;
 use ai6::{
     AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, DENIED_EVENT, LIMIT_EVENT,
-    LimitHit, LimitKind, Refill, SessionChange, SessionCommand, Spend, UsageReport, UsageSource,
-    UsageSupport, infer_limit,
+    LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend, UsageReport,
+    UsageSource, UsageSupport, infer_limit,
 };
 use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, TurnEnd};
 use coqui_acp_claude::harness::mode::Mode as NeutralMode;
@@ -496,6 +496,7 @@ impl AgentHandler for ClaudeHandler {
             answer_only: request.answer_only,
             commands: clearance_runs_commands(&request.clearance),
             reads_only: clearance_reads_only(&request.clearance),
+            web: &request.web,
         };
         add_settings(
             &mut argv,
@@ -615,6 +616,7 @@ impl AgentHandler for ClaudeHandler {
             answer_only: request.answer_only,
             commands: clearance_runs_commands(&request.clearance),
             reads_only: clearance_reads_only(&request.clearance),
+            web: &request.web,
         };
         add_settings(
             &mut argv,
@@ -949,7 +951,7 @@ const SKILL_TOOL: &str = "Skill";
 
 /// What AI6 decided about the Run's settings.
 #[derive(Clone, Copy)]
-struct Mode {
+struct Mode<'a> {
     project_settings: bool,
     project_mcp: bool,
     answer_only: bool,
@@ -957,6 +959,8 @@ struct Mode {
     commands: bool,
     /// Whether the Run is held to reading until its plan passes ([`clearance_reads_only`]).
     reads_only: bool,
+    /// What the Run's web tools may reach (a Mission's; `denied` for any other Run).
+    web: &'a RunNetwork,
 }
 
 /// Every built-in tool an assistant Run is denied by name, besides `--tools=` turning the
@@ -990,7 +994,7 @@ fn add_settings(
     argv: &mut Vec<String>,
     environment: &BTreeMap<String, String>,
     working_directory: &str,
-    mode: Mode,
+    mode: Mode<'_>,
     settings: &ClaudeSettings,
     assistant: Option<&AssistantMode>,
     overlays: &RunOverlays,
@@ -1004,13 +1008,13 @@ fn add_settings(
         add_read_only_tools(argv, environment);
         add_mcp(argv, environment);
         add_overlay_skills(argv, overlays);
-        add_mission_settings(argv, environment, overlays);
+        add_mission_settings(argv, environment, overlays, mode.web);
     } else {
         add_project_settings(argv, mode.project_settings, mode.project_mcp);
-        add_field_tools(argv, environment, settings, mode.commands);
+        add_field_tools(argv, environment, settings, mode.commands, mode.web);
         add_mcp(argv, environment);
         add_overlay_skills(argv, overlays);
-        add_mission_settings(argv, environment, overlays);
+        add_mission_settings(argv, environment, overlays, mode.web);
     }
     Ok(())
 }
@@ -1053,15 +1057,19 @@ fn add_overlay_skills(argv: &mut Vec<String>, overlays: &RunOverlays) {
     argv.extend(["--plugin-dir".to_owned(), dir.clone()]);
 }
 
-/// The one `--settings` a Mission's Run gets: the green ink gate when it has a Station to ask,
-/// and, with overlay skills, no skill's injected command: a skill Claude Code ships or the user's
+/// The one `--settings` a Mission's Run gets: the green ink gate when it has a Station to ask, the
+/// WebFetch gate when its web policy reaches a host, and, with overlay skills, no skill's injected command: a skill Claude Code ships or the user's
 /// directory holds is not one the Station checked, and its command would run before the gate saw it.
 fn add_mission_settings(
     argv: &mut Vec<String>,
     environment: &BTreeMap<String, String>,
     overlays: &RunOverlays,
+    web: &RunNetwork,
 ) {
     let mut settings = gate_of(environment).unwrap_or_default();
+    if let Some(web_gate) = mission_web_gate(environment, web) {
+        settings.merge(web_gate);
+    }
     add_overlay_hooks(&mut settings, environment, overlays);
     if loads_overlay_skills(overlays) {
         settings.disable_skill_shell_execution();
@@ -1667,6 +1675,7 @@ fn add_field_tools(
     environment: &BTreeMap<String, String>,
     settings: &ClaudeSettings,
     commands: bool,
+    web: &RunNetwork,
 ) {
     // A trial keeps no web tool whatever the Agent's settings allow: its network is the sandbox's.
     let trial_settings;
@@ -1684,6 +1693,29 @@ fn add_field_tools(
     } else {
         settings
     };
+    // Under a locked ancestor's `web`, an Agent's own rule beyond it is dropped.
+    let ceiling_settings;
+    let settings = if web.locked {
+        let (kept, dropped): (Vec<_>, Vec<_>) = settings
+            .allowed_tools
+            .iter()
+            .cloned()
+            .partition(|rule| rule_within_web(rule, web));
+        for rule in &dropped {
+            eprintln!(
+                "ai6: warning: Claude Code allowed_tools rule {rule} is dropped: it reaches \
+                 further than the web policy an ancestor Operation locks"
+            );
+        }
+        ceiling_settings = ClaudeSettings {
+            allowed_tools: kept,
+            denied_tools: settings.denied_tools.clone(),
+        };
+        &ceiling_settings
+    } else {
+        settings
+    };
+    let web_tools = mission_web_tools(environment, web);
     let remote_hands = has_endpoint(environment, "AI6_THEATER_MCP");
     let taken_over = remote_hands && environment.contains_key(THEATER_PLUGIN_ENV);
     let own = |tool: &str| {
@@ -1695,6 +1727,7 @@ fn add_field_tools(
         .copied()
         .filter(|tool| !own(tool) && !kept_out(tool))
         .collect();
+    offered.extend(web_tools.iter().copied());
     for tool in settings.allowed_tools.iter().map(|rule| rule_tool(rule)) {
         if !tool.starts_with("mcp__") && !own(tool) && !offered.contains(&tool) {
             offered.push(tool);
@@ -1708,10 +1741,11 @@ fn add_field_tools(
         .copied()
         .chain(desk_denied)
         .filter(|tool| {
-            !settings
-                .allowed_tools
-                .iter()
-                .any(|rule| rule_tool(rule) == *tool)
+            !web_tools.contains(tool)
+                && !settings
+                    .allowed_tools
+                    .iter()
+                    .any(|rule| rule_tool(rule) == *tool)
         })
         .collect();
     if remote_hands {
@@ -1733,6 +1767,8 @@ fn add_field_tools(
             .copied()
             .filter(|rule| !own(rule_tool(rule)) && !kept_out(rule_tool(rule))),
     );
+    let web_rules = mission_web_rules(&web_tools, web);
+    allowed.extend(web_rules.iter().map(String::as_str));
     allowed.extend(settings.allowed_tools.iter().map(String::as_str));
     argv.extend([
         "--tools".to_owned(),
@@ -1744,6 +1780,87 @@ fn add_field_tools(
         "--allowedTools".to_owned(),
         allowed.join(","),
     ]);
+}
+
+/// The web tools a Mission's Run is offered: `WebFetch` when its policy reaches a host, and
+/// `WebSearch` too when it is `open`, since a search takes no host list. None for a trial, and
+/// none when there is no program to run the WebFetch gate, since a fetch the gate cannot check is
+/// refused.
+fn mission_web_tools(
+    environment: &BTreeMap<String, String>,
+    web: &RunNetwork,
+) -> Vec<&'static str> {
+    if is_trial(environment) || web.reaches_nothing() || hook_program(environment).is_none() {
+        return Vec::new();
+    }
+    if web.open() {
+        vec!["WebFetch", "WebSearch"]
+    } else {
+        vec!["WebFetch"]
+    }
+}
+
+/// The allow rules of a Mission's web tools: `WebFetch(domain:<host>)` for each host of a
+/// `limited` policy, `WebFetch(domain:*)` and `WebSearch` for an `open` one.
+fn mission_web_rules(tools: &[&str], web: &RunNetwork) -> Vec<String> {
+    let mut rules = Vec::new();
+    if tools.contains(&"WebFetch") {
+        if web.open() {
+            rules.push("WebFetch(domain:*)".to_owned());
+        } else {
+            rules.extend(
+                web.allowed_hosts
+                    .iter()
+                    .map(|host| format!("WebFetch(domain:{host})")),
+            );
+        }
+    }
+    if tools.contains(&"WebSearch") {
+        rules.push("WebSearch".to_owned());
+    }
+    rules
+}
+
+/// Whether the permission rule reaches no further than `web` lets a Mission's web tools: a rule
+/// for another tool always does; `WebSearch` and a `WebFetch` with no domain only under `open`; a
+/// `WebFetch(domain:<host>)` for a host `web` lists, or under `open`.
+fn rule_within_web(rule: &str, web: &RunNetwork) -> bool {
+    match rule_tool(rule) {
+        "WebSearch" => web.open(),
+        "WebFetch" => {
+            web.open()
+                || rule
+                    .split_once("(domain:")
+                    .and_then(|(_, rest)| rest.strip_suffix(')'))
+                    .is_some_and(|host| {
+                        !web.reaches_nothing()
+                            && ai6::directorates::m::web::host_within(host, &web.allowed_hosts)
+                    })
+        }
+        _ => true,
+    }
+}
+
+/// The settings that gate a Mission's WebFetch to the hosts its policy lists and off what it may
+/// not reach: the hook of [`web_gate_settings`], when the policy reaches a host and there is a
+/// program to run it.
+fn mission_web_gate(
+    environment: &BTreeMap<String, String>,
+    web: &RunNetwork,
+) -> Option<SettingsDocument> {
+    if mission_web_tools(environment, web).is_empty() {
+        return None;
+    }
+    let allow = if web.open() {
+        Vec::new()
+    } else {
+        web.allowed_hosts.clone()
+    };
+    Some(web_gate_settings(
+        &hook_program(environment)?,
+        &allow,
+        &web.denied,
+    ))
 }
 
 /// The tools of a Run held to reading until its plan passes: reading and searching, and AI6's
@@ -5317,7 +5434,13 @@ mod tests {
             ("AI6_THEATER_MCP_TOKEN".to_owned(), "b".to_owned()),
         ]);
         let mut argv = vec!["claude".to_owned()];
-        add_field_tools(&mut argv, &environment, &ClaudeSettings::default(), true);
+        add_field_tools(
+            &mut argv,
+            &environment,
+            &ClaudeSettings::default(),
+            true,
+            &RunNetwork::default(),
+        );
         let allowed = argv
             .iter()
             .position(|argument| argument == "--allowedTools")
@@ -5351,8 +5474,149 @@ mod tests {
             &BTreeMap::new(),
             &ClaudeSettings::default(),
             true,
+            &RunNetwork::default(),
         );
         assert!(!argv.iter().any(|argument| argument.contains("mcp__")));
+    }
+
+    fn web_net(policy: &str, hosts: &[&str]) -> RunNetwork {
+        RunNetwork {
+            policy: policy.to_owned(),
+            allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            denied: vec!["loopback".to_owned(), "metadata".to_owned()],
+            locked: false,
+        }
+    }
+
+    /// A Mission's tool flags and WebFetch gate at `web`, with a gate program to run.
+    fn web_launch(web: &RunNetwork, settings: &ClaudeSettings) -> (Vec<String>, Option<Value>) {
+        let mut environment = BTreeMap::new();
+        environment.insert(GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned());
+        let mut argv = vec!["claude".to_owned()];
+        add_field_tools(&mut argv, &environment, settings, true, web);
+        add_mission_settings(&mut argv, &environment, &RunOverlays::default(), web);
+        let hook = settings_of(&argv);
+        (argv, hook)
+    }
+
+    fn names(list: &str) -> Vec<&str> {
+        list.split(',').collect()
+    }
+
+    /// A Mission whose web reaches nothing is offered no web tool: Claude Code answers `No such tool
+    /// available`, and no gate hook is set.
+    #[test]
+    fn a_missions_web_denied_offers_no_web_tool_and_no_gate() {
+        for web in [web_net("denied", &[]), web_net("limited", &[])] {
+            let (argv, settings) = web_launch(&web, &ClaudeSettings::default());
+            let (offered, denied, allowed) = field_flags(&argv);
+            assert_eq!(offered, DEFAULT_OFFERED);
+            assert_eq!(denied, "WebFetch,WebSearch,Agent");
+            assert_eq!(allowed, DEFAULT_ALLOWED);
+            assert!(settings.is_none(), "no WebFetch to gate: {settings:?}");
+        }
+    }
+
+    #[test]
+    fn a_missions_web_limited_offers_webfetch_to_its_hosts_behind_the_gate_hook() {
+        let web = web_net("limited", &["docs.example.com", "*.example.org"]);
+        let (argv, settings) = web_launch(&web, &ClaudeSettings::default());
+        let (offered, denied, allowed) = field_flags(&argv);
+        assert!(names(&offered).contains(&"WebFetch"), "{offered}");
+        assert!(!names(&offered).contains(&"WebSearch"), "{offered}");
+        assert_eq!(denied, "WebSearch,Agent");
+        assert!(
+            allowed.ends_with("WebFetch(domain:docs.example.com),WebFetch(domain:*.example.org)"),
+            "{allowed}"
+        );
+        let settings = settings.expect("the gate hook");
+        let hook = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "WebFetch");
+        let command = &hook["hooks"][0];
+        assert_eq!(command["command"], "/opt/ai6/bin/ai6");
+        let args: Vec<_> = command["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        let at = args.iter().position(|arg| *arg == "--hosts").unwrap();
+        assert_eq!(args[at + 1], "docs.example.com,*.example.org");
+        let at = args.iter().position(|arg| *arg == "--deny").unwrap();
+        assert_eq!(args[at + 1], "loopback,metadata");
+    }
+
+    #[test]
+    fn a_missions_web_open_offers_both_tools_and_the_gate_only_denies() {
+        let (argv, settings) = web_launch(&web_net("open", &[]), &ClaudeSettings::default());
+        let (offered, denied, allowed) = field_flags(&argv);
+        assert!(names(&offered).contains(&"WebFetch") && names(&offered).contains(&"WebSearch"));
+        assert_eq!(denied, "Agent");
+        assert!(
+            allowed.ends_with("WebFetch(domain:*),WebSearch"),
+            "{allowed}"
+        );
+        let settings = settings.expect("the gate hook");
+        let args = settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"].to_string();
+        assert!(
+            !args.contains("--hosts") && args.contains("--deny"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn a_trial_gets_no_web_tool_whatever_its_policy() {
+        let mut environment = BTreeMap::from([(TRIAL_MAX_TURNS_ENV.to_owned(), "2".to_owned())]);
+        environment.insert(GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned());
+        let mut argv = vec!["claude".to_owned()];
+        let open = web_net("open", &[]);
+        add_field_tools(
+            &mut argv,
+            &environment,
+            &ClaudeSettings::default(),
+            true,
+            &open,
+        );
+        add_mission_settings(&mut argv, &environment, &RunOverlays::default(), &open);
+        let (offered, denied, _) = field_flags(&argv);
+        assert!(!offered.contains("Web"), "{offered}");
+        assert!(denied.starts_with("WebFetch,WebSearch,Agent"), "{denied}");
+        assert!(settings_of(&argv).is_none());
+    }
+
+    #[test]
+    fn an_agents_web_rule_beyond_a_locked_ceiling_is_dropped_and_otherwise_kept() {
+        let settings = ClaudeSettings {
+            allowed_tools: vec![
+                "WebFetch".to_owned(),
+                "WebSearch".to_owned(),
+                "WebFetch(domain:docs.example.com)".to_owned(),
+                "WebFetch(domain:other.example.net)".to_owned(),
+                "Skill".to_owned(),
+            ],
+            denied_tools: Vec::new(),
+        };
+        let mut locked = web_net("limited", &["docs.example.com"]);
+        locked.locked = true;
+        let (argv, _) = web_launch(&locked, &settings);
+        let (_, _, allowed) = field_flags(&argv);
+        assert!(
+            allowed.ends_with(
+                "WebFetch(domain:docs.example.com),WebFetch(domain:docs.example.com),Skill"
+            ),
+            "{allowed}"
+        );
+        assert!(
+            !allowed.contains("other.example.net") && !allowed.contains("WebSearch"),
+            "{allowed}"
+        );
+        // Unlocked, the Agent's own rules stay: a reported weakening, as before.
+        let (argv, _) = web_launch(&web_net("limited", &["docs.example.com"]), &settings);
+        let (_, _, allowed) = field_flags(&argv);
+        assert!(
+            allowed.contains("other.example.net") && allowed.contains("WebSearch"),
+            "{allowed}"
+        );
     }
 
     #[test]
@@ -5366,7 +5630,13 @@ mod tests {
             denied_tools: Vec::new(),
         };
         let mut argv = vec!["claude".to_owned()];
-        add_field_tools(&mut argv, &environment, &settings, true);
+        add_field_tools(
+            &mut argv,
+            &environment,
+            &settings,
+            true,
+            &RunNetwork::default(),
+        );
         let after = |flag: &str| {
             let at = argv.iter().position(|argument| argument == flag).unwrap();
             argv[at + 1]
@@ -5410,7 +5680,13 @@ mod tests {
             denied_tools: Vec::new(),
         };
 
-        add_field_tools(&mut argv, &environment, &settings, true);
+        add_field_tools(
+            &mut argv,
+            &environment,
+            &settings,
+            true,
+            &RunNetwork::default(),
+        );
         add_mcp(&mut argv, &environment);
 
         let position = |flag: &str| argv.iter().position(|argument| argument == flag).unwrap();
@@ -5453,7 +5729,13 @@ mod tests {
             ),
         ]);
         let mut argv = Vec::new();
-        add_field_tools(&mut argv, &environment, &ClaudeSettings::default(), true);
+        add_field_tools(
+            &mut argv,
+            &environment,
+            &ClaudeSettings::default(),
+            true,
+            &RunNetwork::default(),
+        );
         add_mcp(&mut argv, &environment);
         let (offered, denied, allowed) = field_flags(&argv);
         let names = |list: &str| list.split(',').map(str::to_owned).collect::<Vec<_>>();
@@ -5475,7 +5757,13 @@ mod tests {
         let mut argv = Vec::new();
         let mut plain = environment.clone();
         plain.remove("AI6_THEATER_PLUGIN_DIR");
-        add_field_tools(&mut argv, &plain, &ClaudeSettings::default(), true);
+        add_field_tools(
+            &mut argv,
+            &plain,
+            &ClaudeSettings::default(),
+            true,
+            &RunNetwork::default(),
+        );
         add_mcp(&mut argv, &plain);
         let (offered, denied, _) = field_flags(&argv);
         assert!(!names(&offered).contains(&"Bash".to_owned()), "{offered}");
@@ -5598,6 +5886,7 @@ mod tests {
                 answer_only: false,
                 commands: true,
                 reads_only: false,
+                web: &RunNetwork::default(),
             },
             &ClaudeSettings::default(),
             None,
@@ -5630,7 +5919,13 @@ denied_tools = [\"Bash(rm *)\"]
         ))
         .unwrap();
         let mut argv = Vec::new();
-        add_field_tools(&mut argv, &BTreeMap::new(), &handler.settings, true);
+        add_field_tools(
+            &mut argv,
+            &BTreeMap::new(),
+            &handler.settings,
+            true,
+            &RunNetwork::default(),
+        );
         let (offered, denied, allowed) = field_flags(&argv);
         assert_eq!(offered, format!("{DEFAULT_OFFERED},WebFetch,Skill"));
         assert_eq!(
@@ -5823,7 +6118,13 @@ denied_tools = [\"Bash(rm *)\"]
         ]);
         let flags = |commands: bool, settings: &ClaudeSettings| {
             let mut argv = Vec::new();
-            add_field_tools(&mut argv, &environment, settings, commands);
+            add_field_tools(
+                &mut argv,
+                &environment,
+                settings,
+                commands,
+                &RunNetwork::default(),
+            );
             field_flags(&argv)
         };
         let tasks = "TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate";
@@ -5918,6 +6219,7 @@ denied_tools = [\"Bash(rm *)\"]
                 answer_only: false,
                 commands: false,
                 reads_only: false,
+                web: &RunNetwork::default(),
             },
             &ClaudeSettings::default(),
             None,
@@ -5944,6 +6246,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only,
                     commands,
                     reads_only: false,
+                    web: &RunNetwork::default(),
                 },
                 &ClaudeSettings::default(),
                 assistant,
@@ -5996,6 +6299,7 @@ denied_tools = [\"Bash(rm *)\"]
                         answer_only,
                         commands: true,
                         reads_only: false,
+                        web: &RunNetwork::default(),
                     },
                     settings,
                     assistant,
@@ -6126,7 +6430,12 @@ denied_tools = [\"Bash(rm *)\"]
         let mut environment = cable_environment();
         environment.insert(GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned());
         let mut argv = vec!["claude".to_owned()];
-        add_mission_settings(&mut argv, &environment, &RunOverlays::default());
+        add_mission_settings(
+            &mut argv,
+            &environment,
+            &RunOverlays::default(),
+            &RunNetwork::default(),
+        );
 
         assert_eq!(argv[1], "--settings");
         let settings: Value = serde_json::from_str(&argv[2]).unwrap();
@@ -6158,7 +6467,12 @@ denied_tools = [\"Bash(rm *)\"]
 
         // Unnamed, the gate is the program hosting the handler.
         let mut argv = vec!["claude".to_owned()];
-        add_mission_settings(&mut argv, &cable_environment(), &RunOverlays::default());
+        add_mission_settings(
+            &mut argv,
+            &cable_environment(),
+            &RunOverlays::default(),
+            &RunNetwork::default(),
+        );
         let settings: Value = serde_json::from_str(&argv[2]).unwrap();
         assert_eq!(
             settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
@@ -6167,7 +6481,12 @@ denied_tools = [\"Bash(rm *)\"]
 
         // Without a Station to ask there is no gate.
         let mut argv = vec!["claude".to_owned()];
-        add_mission_settings(&mut argv, &BTreeMap::new(), &RunOverlays::default());
+        add_mission_settings(
+            &mut argv,
+            &BTreeMap::new(),
+            &RunOverlays::default(),
+            &RunNetwork::default(),
+        );
         assert_eq!(argv, ["claude"]);
     }
 
@@ -7824,6 +8143,7 @@ denied_tools = [\"Bash(rm *)\"]
                 answer_only: false,
                 commands,
                 reads_only: false,
+                web: &RunNetwork::default(),
             },
             &ClaudeSettings::default(),
             None,

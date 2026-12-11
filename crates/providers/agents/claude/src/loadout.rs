@@ -505,7 +505,12 @@ mod tests {
                 "/opt/ai6/bin/ai6".to_owned(),
             ),
         ]);
-        super::super::add_mission_settings(&mut gated, &environment, &Default::default());
+        super::super::add_mission_settings(
+            &mut gated,
+            &environment,
+            &Default::default(),
+            &Default::default(),
+        );
         for (name, argv, loadout) in [
             (
                 "bare argv, servers and a sandbox",

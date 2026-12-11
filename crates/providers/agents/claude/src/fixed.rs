@@ -103,7 +103,12 @@ fn a_missions_settings_are_fixed() {
         ("nothing", BTreeMap::new(), RunOverlays::default()),
     ] {
         let mut argv = vec!["claude".to_owned()];
-        add_mission_settings(&mut argv, &environment, &overlays);
+        add_mission_settings(
+            &mut argv,
+            &environment,
+            &overlays,
+            &ai6::RunNetwork::default(),
+        );
         text.push_str(&format!("== {name}\n{}", show(&argv)));
     }
     golden("mission_settings.txt", &text);
