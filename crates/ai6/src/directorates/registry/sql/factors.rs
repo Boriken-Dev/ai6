@@ -43,6 +43,30 @@ impl FactorStore for SqlRegistry {
         })
     }
 
+    fn factor_since(
+        &self,
+        family: &str,
+        since: u64,
+        limit: usize,
+    ) -> io::Result<Vec<(String, String, u64)>> {
+        validate_registry_key(family)?;
+        let from = i64::try_from(since).map_err(|_| invalid_data("a revision out of range"))?;
+        self.read_one(
+            "SELECT doc_key, text, revision FROM ai6_factors \
+             WHERE family = $1 AND revision > $2 ORDER BY revision LIMIT $3",
+            &[family.into(), from.into(), limit.into()],
+        )?
+        .iter()
+        .map(|row| {
+            Ok((
+                row.text(0)?,
+                row.text(1)?,
+                u64::try_from(row.int(2)?).unwrap_or(0),
+            ))
+        })
+        .collect()
+    }
+
     fn factor_documents(&self, family: &str) -> io::Result<Vec<(String, String)>> {
         validate_registry_key(family)?;
         let rows = self.read(|tx| {

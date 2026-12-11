@@ -84,6 +84,21 @@ pub trait FactorStore {
         })
     }
 
+    /// The documents of `family` written after the revision `since` (0 for every one), as key,
+    /// text and the revision of the write that made it, oldest write first, at most `limit` of
+    /// them. A reader that keeps a copy asks again with the greatest revision it was given. Reads
+    /// without a write; a document that was removed is not told of.
+    ///
+    /// # Errors
+    ///
+    /// As [`factor_documents`](Self::factor_documents).
+    fn factor_since(
+        &self,
+        family: &str,
+        since: u64,
+        limit: usize,
+    ) -> io::Result<Vec<(String, String, u64)>>;
+
     /// Changes the document under `key` in `family`, from what is held there now, as one step.
     /// `edit` may run more than once where the store retries; it must not keep state between
     /// runs.
@@ -122,6 +137,9 @@ pub(super) fn validate_factor_key(key: &str) -> io::Result<()> {
 struct Stored {
     key: String,
     text: String,
+    /// The revision of the write that made it; 0 for a document from before there were any.
+    #[serde(default)]
+    revision: u64,
 }
 
 impl FileRegistry {
@@ -177,6 +195,35 @@ impl FactorStore for FileRegistry {
         Ok(found)
     }
 
+    fn factor_since(
+        &self,
+        family: &str,
+        since: u64,
+        limit: usize,
+    ) -> io::Result<Vec<(String, String, u64)>> {
+        validate_registry_key(family)?;
+        // Documents are replaced whole, so the scan needs no lock; it reads the directory, which
+        // serves gateways on one host.
+        let entries = match fs::read_dir(self.factors_root(family)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut moved = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if let Some(stored) = self.read_factor(&path)?
+                && stored.revision > since
+                && self.factor_path(family, &stored.key) == path
+            {
+                moved.push((stored.key, stored.text, stored.revision));
+            }
+        }
+        moved.sort_by_key(|(_, _, revision)| *revision);
+        moved.truncate(limit);
+        Ok(moved)
+    }
+
     fn factor_update(&self, family: &str, key: &str, edit: &mut FactorEdit<'_>) -> io::Result<()> {
         validate_registry_key(family)?;
         validate_factor_key(key)?;
@@ -189,6 +236,7 @@ impl FactorStore for FileRegistry {
                 let bytes = serde_json::to_vec(&Stored {
                     key: key.to_owned(),
                     text,
+                    revision: self.next_revision()?,
                 })
                 .map_err(io::Error::other)?;
                 if !self

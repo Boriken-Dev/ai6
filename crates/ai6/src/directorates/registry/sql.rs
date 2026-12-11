@@ -32,6 +32,7 @@ mod charges;
 mod controls;
 pub(crate) mod db;
 mod factors;
+mod gateway_relay;
 mod holds;
 mod knowledge;
 mod ledgers;
@@ -812,6 +813,70 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!((rows, version), (1, 1), "still one row of version 1");
+        });
+    }
+
+    #[test]
+    fn a_database_from_before_the_gateway_relay_gains_its_tables_and_keeps_the_rest() {
+        use crate::directorates::registry::factors::{FactorChange, FactorStore};
+        use crate::directorates::registry::gateway_relay::{GatewayMail, GatewayRelayStore};
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("station-a", Default::default()).unwrap();
+            old.factor_update("watch", "k", &mut |_| Ok(FactorChange::Put("v".to_owned())))
+                .unwrap();
+            for statement in [
+                "DROP TABLE ai6_gateway_mail",
+                "DROP TABLE ai6_gateway_frames",
+                "DROP INDEX ai6_factors_revision",
+            ] {
+                alter(&old, statement);
+            }
+            assert!(!table_answers(&old, "ai6_gateway_mail"));
+            assert!(!table_answers(&old, "ai6_gateway_frames"));
+            let revision = clock_revision(&old);
+
+            let again = SqlRegistry::open(location).unwrap();
+            assert!(table_answers(&again, "ai6_gateway_mail"));
+            assert!(table_answers(&again, "ai6_gateway_frames"));
+            let objects = again.db.read(db::schema_objects).unwrap();
+            for name in [
+                "ai6_factors_revision",
+                "ai6_gateway_mail_revision",
+                "ai6_gateway_mail_addressee",
+                "ai6_gateway_frames_revision",
+            ] {
+                assert!(objects.contains(name), "{name} in {objects:?}");
+            }
+            assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
+            assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
+            assert_eq!(
+                again.factor_get("watch", "k").unwrap().as_deref(),
+                Some("v"),
+                "what was kept is kept"
+            );
+            again
+                .mail_put(&GatewayMail::new("m", "a", "note", "x", 1.0e12), 4)
+                .unwrap();
+            assert_eq!(again.mail_since(0, 4).unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn an_empty_mail_post_and_a_poll_of_new_mail_write_nothing() {
+        use crate::directorates::registry::gateway_relay::GatewayRelayStore;
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            let revision = clock_revision(&registry);
+            let (calls, _) = registry.tally();
+            assert_eq!(registry.mail_take_next("nobody").unwrap(), None);
+            assert_eq!(registry.mail_take("nothing").unwrap(), None);
+            assert_eq!(registry.mail_sweep(1.0e12).unwrap(), 0);
+            assert!(registry.mail_since(0, 10).unwrap().is_empty());
+            assert!(registry.frames_since(&["s"], 0, 10).unwrap().is_empty());
+            let (after, _) = registry.tally();
+            assert_eq!(after, calls, "no transaction opened");
+            assert_eq!(clock_revision(&registry), revision, "and no clock moved");
         });
     }
 

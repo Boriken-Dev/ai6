@@ -32,6 +32,7 @@ pub use super::clearance::ClearanceStore;
 pub use super::contexts::RunContextStore;
 pub use super::controls::ControlStore;
 pub use super::factors::FactorStore;
+pub use super::gateway_relay::GatewayRelayStore;
 pub use super::holds::HoldStore;
 pub use super::knowledge::KnowledgeStore;
 pub use super::ledgers::RunLedgerStore;
@@ -95,6 +96,7 @@ pub trait RegistryBackend:
     + AssistantLogStore
     + ClearanceStore
     + FactorStore
+    + GatewayRelayStore
     + ControlStore
     + HoldStore
     + KnowledgeStore
@@ -186,6 +188,7 @@ impl<T> RegistryBackend for T where
         + AssistantLogStore
         + ClearanceStore
         + FactorStore
+        + GatewayRelayStore
         + ControlStore
         + HoldStore
         + KnowledgeStore

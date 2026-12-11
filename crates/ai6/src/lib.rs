@@ -244,6 +244,9 @@ pub use directorates::registry::contexts::{
     ContextOwner, ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT, RunContext,
 };
 pub use directorates::registry::controls::{ControlRecord, ControlStore};
+pub use directorates::registry::gateway_relay::{
+    FrameRow, GatewayMail, GatewayRelayStore, MailHead,
+};
 pub use directorates::registry::holds::{AUTOMATIC as AUTOMATIC_HOLD, HoldStore, RosterHold};
 pub use directorates::registry::ledgers::{LedgerContext, LedgerWrite, RunLedger, RunLedgerStore};
 pub use directorates::registry::limits::{

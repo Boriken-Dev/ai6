@@ -1,0 +1,888 @@
+//! What the gateways that share one Registry send each other: mail, and the frames of streams
+//! one gateway ingests and another shows.
+//!
+//! A gateway never talks to another. It puts a row here and each gateway asks, at an interval, for
+//! the rows newer than the revision it last saw, so what the Registry is asked is fixed by the
+//! interval, not by the traffic. The SQL Registry stamps each row with the revision of the write
+//! that made it, and writes are serialized, so revision order is commit order and a read of
+//! `revision > since` misses nothing. The file Registry stamps rows from a counter under its
+//! directory lock; its delta reads scan the directory, so it serves gateways on one host.
+//!
+//! Mail is a row that exactly one taker deletes, oldest first for one addressee, so what is sent
+//! to an addressee arrives in order and never twice. A frame row is not taken: it stays, to a
+//! bound, for every watcher to read.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::factors::validate_factor_key;
+use super::store::{FileRegistry, hex_digest, invalid_data};
+
+/// The most bytes in a mail's kind.
+const KIND_BYTES: usize = 64;
+
+/// A piece of mail: what one gateway leaves for whoever takes the addressee's post.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct GatewayMail {
+    /// Identity of the mail; no two pieces share one.
+    pub mail_id: String,
+    /// Whose post it is: a taker names the addressee it takes for.
+    pub addressee: String,
+    /// What the body is, as a short word a reader can filter on without parsing the body.
+    pub kind: String,
+    /// The body, text its sender and taker agree on.
+    pub body: String,
+    /// When it stops being worth delivering, in Unix seconds.
+    pub expires: f64,
+}
+
+impl GatewayMail {
+    /// A piece of mail to `addressee`.
+    #[must_use]
+    pub fn new(
+        mail_id: impl Into<String>,
+        addressee: impl Into<String>,
+        kind: impl Into<String>,
+        body: impl Into<String>,
+        expires: f64,
+    ) -> Self {
+        Self {
+            mail_id: mail_id.into(),
+            addressee: addressee.into(),
+            kind: kind.into(),
+            body: body.into(),
+            expires,
+        }
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        validate_factor_key(&self.mail_id)?;
+        validate_factor_key(&self.addressee)?;
+        if self.kind.is_empty()
+            || self.kind.len() > KIND_BYTES
+            || self.kind.chars().any(char::is_control)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a mail kind must be 1 to 64 bytes with no control characters",
+            ));
+        }
+        if !self.expires.is_finite() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a mail needs a finite expiry",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A piece of mail without its body: enough to know who to wake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MailHead {
+    /// Identity of the mail.
+    pub mail_id: String,
+    /// Whose post it is in.
+    pub addressee: String,
+    /// What the body is.
+    pub kind: String,
+    /// The revision of the write that put it there.
+    pub revision: u64,
+}
+
+impl MailHead {
+    /// The head of a piece of mail put at `revision`.
+    #[must_use]
+    pub fn new(mail: &GatewayMail, revision: u64) -> Self {
+        Self {
+            mail_id: mail.mail_id.clone(),
+            addressee: mail.addressee.clone(),
+            kind: mail.kind.clone(),
+            revision,
+        }
+    }
+}
+
+/// One frame of a stream, as the Registry keeps it.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct FrameRow {
+    /// The stream it belongs to.
+    pub stream: String,
+    /// Its place in the stream: rows of one stream are read in this order.
+    pub seq: u64,
+    /// The frame's bytes.
+    pub frame: Vec<u8>,
+    /// When it was written, in Unix seconds.
+    pub at: f64,
+    /// The revision of the write that put it there.
+    pub revision: u64,
+}
+
+/// Mail and frames the gateways of one Registry exchange.
+pub trait GatewayRelayStore {
+    /// Puts `mail` in its addressee's post and returns the revision it carries.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an identity, addressee, kind or expiry that cannot be kept,
+    /// `AlreadyExists` when the identity is in use, `QuotaExceeded` when the addressee already
+    /// holds `per_addressee` pieces, `InvalidData` for a body past the record size limit; the
+    /// store's own errors.
+    fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64>;
+
+    /// The heads of up to `limit` pieces newer than `since` (the revision of the last one seen; 0
+    /// for the first), oldest first. Reads without a write.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn mail_since(&self, since: u64, limit: usize) -> io::Result<Vec<MailHead>>;
+
+    /// Deletes and returns the oldest piece in `addressee`'s post, as one step: of any number of
+    /// callers, each piece goes to exactly one. Finding the post empty writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>>;
+
+    /// Deletes and returns the piece `mail_id`, when it is still there.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn mail_take(&self, mail_id: &str) -> io::Result<Option<GatewayMail>>;
+
+    /// Deletes the pieces that expired before `now` (Unix seconds) and returns how many. Finding
+    /// none writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn mail_sweep(&self, now: f64) -> io::Result<usize>;
+
+    /// Appends `frames` (sequence number and bytes) to `stream` in one write, then drops the
+    /// oldest rows of the stream past `keep_rows` rows or `keep_bytes` bytes, and returns how many
+    /// it dropped. A sequence number the stream holds is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a stream name that cannot be kept; the store's own errors.
+    fn frames_append(
+        &self,
+        stream: &str,
+        frames: &[(u64, Vec<u8>)],
+        keep_rows: u64,
+        keep_bytes: u64,
+    ) -> io::Result<usize>;
+
+    /// The frames of `streams` written after `since`, in the order they were written and by
+    /// sequence number within a write. It stops after `limit` rows, but never inside a write: the
+    /// last write it reaches is whole, so the greatest `revision` answered is a cursor that
+    /// loses no frame.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn frames_since(&self, streams: &[&str], since: u64, limit: usize)
+    -> io::Result<Vec<FrameRow>>;
+
+    /// Deletes every frame of `stream` and returns how many.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn frames_forget(&self, stream: &str) -> io::Result<usize>;
+}
+
+/// Trims `rows` (sequence number and size, newest first) to the bounds and returns the sequence
+/// number below which everything goes, if anything does.
+pub(super) fn trim_below(rows: &[(u64, u64)], keep_rows: u64, keep_bytes: u64) -> Option<u64> {
+    let mut bytes = 0u64;
+    for (index, (seq, size)) in rows.iter().enumerate() {
+        bytes = bytes.saturating_add(*size);
+        if index as u64 >= keep_rows || bytes > keep_bytes {
+            return Some(seq.saturating_add(1));
+        }
+    }
+    None
+}
+
+/// Wall-clock Unix seconds.
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+fn digest16(text: &str) -> String {
+    let mut digest = hex_digest(&Sha256::digest(text.as_bytes()));
+    digest.truncate(16);
+    digest
+}
+
+fn validate_stream(stream: &str) -> io::Result<()> {
+    validate_factor_key(stream)
+}
+
+fn seq_of(seq: u64) -> io::Result<i64> {
+    i64::try_from(seq).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a frame's sequence number is out of range",
+        )
+    })
+}
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(super) fn revision_of(revision: i64) -> u64 {
+    u64::try_from(revision).unwrap_or(0)
+}
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(super) fn check_seq(seq: u64) -> io::Result<i64> {
+    seq_of(seq)
+}
+
+pub(super) fn check_mail(mail: &GatewayMail, limit: crate::bounds::Limit) -> io::Result<()> {
+    mail.validate()?;
+    if !limit.allows(mail.body.len()) {
+        return Err(invalid_data("a mail body exceeds the size limit"));
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(super) fn check_stream(stream: &str) -> io::Result<()> {
+    validate_stream(stream)
+}
+
+pub(super) fn quota_error() -> io::Error {
+    io::Error::new(io::ErrorKind::QuotaExceeded, "the addressee's post is full")
+}
+
+pub(super) fn exists_error() -> io::Error {
+    io::Error::new(io::ErrorKind::AlreadyExists, "this mail identity is in use")
+}
+
+/// The rows a read of `limit` stopped at, made whole: when `rows` is a full page, every row of
+/// the last revision it reached comes with it.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(super) fn whole_revisions(
+    mut rows: Vec<FrameRow>,
+    limit: usize,
+    mut last_revision: impl FnMut(u64) -> io::Result<Vec<FrameRow>>,
+) -> io::Result<Vec<FrameRow>> {
+    if rows.len() < limit.max(1) {
+        return Ok(rows);
+    }
+    let Some(reached) = rows.last().map(|row| row.revision) else {
+        return Ok(rows);
+    };
+    rows.retain(|row| row.revision != reached);
+    rows.extend(last_revision(reached)?);
+    Ok(rows)
+}
+
+impl FileRegistry {
+    fn relay_root(&self) -> PathBuf {
+        self.root().join("relay")
+    }
+
+    fn mail_dir(&self) -> PathBuf {
+        self.relay_root().join("mail")
+    }
+
+    fn frames_dir(&self, stream: &str) -> PathBuf {
+        self.relay_root()
+            .join("frames")
+            .join(hex_digest(&Sha256::digest(stream.as_bytes())))
+    }
+
+    /// The next revision for a mail, frame or document, from a counter every process sharing the
+    /// directory advances under the directory lock. The caller holds that lock.
+    pub(super) fn next_revision(&self) -> io::Result<u64> {
+        let path = self.relay_root().join("clock");
+        let held = match fs::read_to_string(&path) {
+            Ok(text) => text.trim().parse::<u64>().unwrap_or(0),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error),
+        };
+        let next = held.saturating_add(1);
+        fs::create_dir_all(self.relay_root())?;
+        self.write_atomic(&path, next.to_string().as_bytes())?;
+        Ok(next)
+    }
+
+    /// The files of `dir` as name, parsed in revision order; a missing directory has none.
+    fn names(dir: &Path) -> io::Result<Vec<String>> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            if let Some(name) = entry?.file_name().to_str()
+                && name.ends_with(".json")
+                && !name.starts_with('.')
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn read_mail(path: &Path) -> io::Result<Option<GatewayMail>> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The mail files named for `addressee_digest` and `id_digest` (either `None` matches all), in
+    /// revision order, with their parsed content.
+    fn mail_matching(
+        &self,
+        addressee: Option<&str>,
+        id: Option<&str>,
+    ) -> io::Result<Vec<(PathBuf, u64, GatewayMail)>> {
+        let (addressee_part, id_part) = (addressee.map(digest16), id.map(digest16));
+        let dir = self.mail_dir();
+        let mut found = Vec::new();
+        for name in Self::names(&dir)? {
+            let mut parts = name.trim_end_matches(".json").splitn(3, '-');
+            let (Some(revision), Some(to), Some(this)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if addressee_part.as_deref().is_some_and(|want| want != to)
+                || id_part.as_deref().is_some_and(|want| want != this)
+            {
+                continue;
+            }
+            let path = dir.join(&name);
+            let (Ok(revision), Some(mail)) = (revision.parse::<u64>(), Self::read_mail(&path)?)
+            else {
+                continue;
+            };
+            if addressee.is_some_and(|want| want != mail.addressee)
+                || id.is_some_and(|want| want != mail.mail_id)
+            {
+                continue;
+            }
+            found.push((path, revision, mail));
+        }
+        Ok(found)
+    }
+
+    fn remove_file(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The frames of one stream as sequence number, revision and file, oldest first.
+    fn frame_files(&self, stream: &str) -> io::Result<Vec<(u64, u64, PathBuf)>> {
+        let dir = self.frames_dir(stream);
+        let mut files = Vec::new();
+        for name in Self::names(&dir)? {
+            let mut parts = name.trim_end_matches(".json").splitn(2, '-');
+            if let (Some(revision), Some(seq)) = (parts.next(), parts.next())
+                && let (Ok(revision), Ok(seq)) = (revision.parse::<u64>(), seq.parse::<u64>())
+            {
+                files.push((seq, revision, dir.join(name)));
+            }
+        }
+        files.sort_unstable();
+        Ok(files)
+    }
+
+    fn read_frame(path: &Path) -> io::Result<Option<(f64, Vec<u8>)>> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let Some((at, frame)) = bytes.split_first_chunk::<8>() else {
+            return Ok(None);
+        };
+        Ok(Some((f64::from_be_bytes(*at), frame.to_vec())))
+    }
+}
+
+impl GatewayRelayStore for FileRegistry {
+    fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64> {
+        check_mail(mail, self.current_limits().tokens.record_bytes)?;
+        let _lock = self.lock()?;
+        if !self.mail_matching(None, Some(&mail.mail_id))?.is_empty() {
+            return Err(exists_error());
+        }
+        let held = self.mail_matching(Some(&mail.addressee), None)?.len() as u64;
+        if held >= per_addressee {
+            return Err(quota_error());
+        }
+        let revision = self.next_revision()?;
+        let name = format!(
+            "{revision:020}-{}-{}.json",
+            digest16(&mail.addressee),
+            digest16(&mail.mail_id)
+        );
+        fs::create_dir_all(self.mail_dir())?;
+        self.write_atomic(
+            &self.mail_dir().join(name),
+            &serde_json::to_vec(mail).map_err(io::Error::other)?,
+        )?;
+        Ok(revision)
+    }
+
+    fn mail_since(&self, since: u64, limit: usize) -> io::Result<Vec<MailHead>> {
+        let mut heads = Vec::new();
+        for name in Self::names(&self.mail_dir())? {
+            let Some(Ok(revision)) = name.split('-').next().map(str::parse::<u64>) else {
+                continue;
+            };
+            if revision <= since {
+                continue;
+            }
+            if let Some(mail) = Self::read_mail(&self.mail_dir().join(&name))? {
+                heads.push(MailHead::new(&mail, revision));
+                if heads.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(heads)
+    }
+
+    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>> {
+        validate_factor_key(addressee)?;
+        let _lock = self.lock()?;
+        match self
+            .mail_matching(Some(addressee), None)?
+            .into_iter()
+            .next()
+        {
+            Some((path, _, mail)) => {
+                Self::remove_file(&path)?;
+                Ok(Some(mail))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn mail_take(&self, mail_id: &str) -> io::Result<Option<GatewayMail>> {
+        validate_factor_key(mail_id)?;
+        let _lock = self.lock()?;
+        match self.mail_matching(None, Some(mail_id))?.into_iter().next() {
+            Some((path, _, mail)) => {
+                Self::remove_file(&path)?;
+                Ok(Some(mail))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn mail_sweep(&self, now: f64) -> io::Result<usize> {
+        let _lock = self.lock()?;
+        let mut swept = 0;
+        for (path, _, mail) in self.mail_matching(None, None)? {
+            if mail.expires < now {
+                Self::remove_file(&path)?;
+                swept += 1;
+            }
+        }
+        Ok(swept)
+    }
+
+    fn frames_append(
+        &self,
+        stream: &str,
+        frames: &[(u64, Vec<u8>)],
+        keep_rows: u64,
+        keep_bytes: u64,
+    ) -> io::Result<usize> {
+        validate_stream(stream)?;
+        for (seq, _) in frames {
+            seq_of(*seq)?;
+        }
+        let _lock = self.lock()?;
+        let held = self.frame_files(stream)?;
+        let revision = self.next_revision()?;
+        let dir = self.frames_dir(stream);
+        fs::create_dir_all(&dir)?;
+        let at = now();
+        for (seq, frame) in frames {
+            if held.iter().any(|(held, _, _)| held == seq) {
+                continue;
+            }
+            let mut bytes = at.to_be_bytes().to_vec();
+            bytes.extend_from_slice(frame);
+            self.write_atomic(&dir.join(format!("{revision:020}-{seq:020}.json")), &bytes)?;
+        }
+        let mut rows = Vec::new();
+        for (seq, _, path) in self.frame_files(stream)? {
+            let size = fs::metadata(&path).map_or(0, |meta| meta.len().saturating_sub(8));
+            rows.push((seq, size, path));
+        }
+        let newest_first: Vec<(u64, u64)> = rows
+            .iter()
+            .rev()
+            .map(|(seq, size, _)| (*seq, *size))
+            .collect();
+        let Some(below) = trim_below(&newest_first, keep_rows, keep_bytes) else {
+            return Ok(0);
+        };
+        let mut dropped = 0;
+        for (seq, _, path) in rows {
+            if seq < below {
+                Self::remove_file(&path)?;
+                dropped += 1;
+            }
+        }
+        Ok(dropped)
+    }
+
+    fn frames_since(
+        &self,
+        streams: &[&str],
+        since: u64,
+        limit: usize,
+    ) -> io::Result<Vec<FrameRow>> {
+        // A write of several frames is several files: under the lock a read sees all of one or none.
+        let _lock = self.lock()?;
+        let mut candidates = Vec::new();
+        for stream in streams {
+            validate_stream(stream)?;
+            for (seq, revision, path) in self.frame_files(stream)? {
+                if revision > since {
+                    candidates.push((revision, seq, (*stream).to_owned(), path));
+                }
+            }
+        }
+        candidates.sort();
+        let mut rows = Vec::new();
+        let mut reached = 0;
+        for (revision, seq, stream, path) in candidates {
+            if rows.len() >= limit.max(1) && revision != reached {
+                break;
+            }
+            // A frame forgotten between the listing and the read is gone.
+            if let Some((at, frame)) = Self::read_frame(&path)? {
+                rows.push(FrameRow {
+                    stream,
+                    seq,
+                    frame,
+                    at,
+                    revision,
+                });
+                reached = revision;
+            }
+        }
+        Ok(rows)
+    }
+
+    fn frames_forget(&self, stream: &str) -> io::Result<usize> {
+        validate_stream(stream)?;
+        let _lock = self.lock()?;
+        let files = self.frame_files(stream)?;
+        for (_, _, path) in &files {
+            Self::remove_file(path)?;
+        }
+        Ok(files.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directorates::registry::factors::FactorChange;
+    use crate::directorates::registry::suite::{Store, backend_tests};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    backend_tests!(
+        two_handles_take_two_hundred_mails_between_them_with_none_twice,
+        mail_is_taken_oldest_first_and_only_by_its_addressee,
+        mail_is_bounded_per_addressee_and_ids_are_unique,
+        mail_since_answers_only_what_is_newer_and_a_sweep_removes_what_expired,
+        frames_past_the_bounds_drop_the_oldest,
+        frames_since_answers_whole_writes_in_order,
+        a_reader_never_sees_part_of_a_write_and_loses_no_frame,
+        factor_since_answers_only_what_was_written_after
+    );
+
+    fn mail(id: &str, addressee: &str) -> GatewayMail {
+        GatewayMail::new(id, addressee, "note", format!("body {id}"), 1.0e12)
+    }
+
+    fn two_handles_take_two_hundred_mails_between_them_with_none_twice(store: &dyn Store) {
+        let sender = store.handle();
+        for number in 0..200 {
+            sender
+                .mail_put(&mail(&format!("m{number:03}"), "station:worker"), 256)
+                .unwrap();
+        }
+        let (a, b) = (store.handle(), store.handle());
+        let take = |registry: Arc<dyn crate::directorates::registry::suite::TestRegistry>| {
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                while let Some(taken) = registry.mail_take_next("station:worker").unwrap() {
+                    got.push(taken.mail_id);
+                    std::thread::yield_now();
+                }
+                got
+            })
+        };
+        let (first, second) = (take(a), take(b));
+        let (first, second) = (first.join().unwrap(), second.join().unwrap());
+        let union: BTreeSet<&String> = first.iter().chain(second.iter()).collect();
+        assert_eq!(first.len() + second.len(), 200, "no mail taken twice");
+        assert_eq!(union.len(), 200, "and none lost");
+        for taken in [&first, &second] {
+            assert!(
+                taken.windows(2).all(|pair| pair[0] < pair[1]),
+                "each taker sees revision order"
+            );
+        }
+        assert_eq!(sender.mail_take_next("station:worker").unwrap(), None);
+    }
+
+    fn mail_is_taken_oldest_first_and_only_by_its_addressee(store: &dyn Store) {
+        let registry = store.handle();
+        for (id, to) in [("m1", "a"), ("m2", "b"), ("m3", "a")] {
+            registry.mail_put(&mail(id, to), 8).unwrap();
+        }
+        let other = store.handle();
+        assert_eq!(other.mail_take_next("a").unwrap().unwrap().mail_id, "m1");
+        assert_eq!(
+            other.mail_take("m3").unwrap().map(|taken| taken.body),
+            Some("body m3".to_owned())
+        );
+        assert_eq!(registry.mail_take("m3").unwrap(), None, "once");
+        assert_eq!(registry.mail_take_next("a").unwrap(), None);
+        assert_eq!(registry.mail_take_next("b").unwrap().unwrap().mail_id, "m2");
+        assert!(registry.mail_take_next("").is_err());
+    }
+
+    fn mail_is_bounded_per_addressee_and_ids_are_unique(store: &dyn Store) {
+        let registry = store.handle();
+        registry.mail_put(&mail("m1", "a"), 2).unwrap();
+        registry.mail_put(&mail("m2", "a"), 2).unwrap();
+        let full = registry.mail_put(&mail("m3", "a"), 2).unwrap_err();
+        assert_eq!(full.kind(), io::ErrorKind::QuotaExceeded);
+        registry.mail_put(&mail("m3", "b"), 2).unwrap();
+        let again = registry.mail_put(&mail("m1", "b"), 2).unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+        for bad in [
+            GatewayMail::new("", "a", "note", "x", 1.0),
+            GatewayMail::new("x", "a\nb", "note", "x", 1.0),
+            GatewayMail::new("x", "a", "", "x", 1.0),
+            GatewayMail::new("x", "a", "note", "x", f64::NAN),
+        ] {
+            assert_eq!(
+                registry.mail_put(&bad, 2).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput,
+                "{bad:?}"
+            );
+        }
+    }
+
+    fn mail_since_answers_only_what_is_newer_and_a_sweep_removes_what_expired(store: &dyn Store) {
+        let registry = store.handle();
+        let first = registry.mail_put(&mail("m1", "a"), 8).unwrap();
+        let second = registry
+            .mail_put(&GatewayMail::new("m2", "a", "note", "x", 10.0), 8)
+            .unwrap();
+        assert!(second > first);
+        let all = registry.mail_since(0, 10).unwrap();
+        assert_eq!(
+            all.iter()
+                .map(|head| head.mail_id.as_str())
+                .collect::<Vec<_>>(),
+            ["m1", "m2"]
+        );
+        assert_eq!((all[0].revision, all[1].revision), (first, second));
+        let newer = registry.mail_since(first, 10).unwrap();
+        assert_eq!(newer.len(), 1);
+        assert_eq!(newer[0].mail_id, "m2");
+        assert_eq!(registry.mail_since(second, 10).unwrap(), []);
+        assert_eq!(registry.mail_since(0, 1).unwrap().len(), 1, "a page");
+        assert_eq!(registry.mail_sweep(5.0).unwrap(), 0, "nothing expired");
+        assert_eq!(registry.mail_sweep(11.0).unwrap(), 1);
+        assert_eq!(registry.mail_since(0, 10).unwrap().len(), 1);
+    }
+
+    fn frames(range: std::ops::Range<u64>, size: usize) -> Vec<(u64, Vec<u8>)> {
+        range.map(|seq| (seq, vec![seq as u8; size])).collect()
+    }
+
+    fn frames_past_the_bounds_drop_the_oldest(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(
+            registry
+                .frames_append("run:1", &frames(1..6, 4), 10, 1_000)
+                .unwrap(),
+            0
+        );
+        let dropped = registry
+            .frames_append("run:1", &frames(6..9, 4), 4, 1_000)
+            .unwrap();
+        assert_eq!(dropped, 4, "eight rows kept to four");
+        let kept = registry.frames_since(&["run:1"], 0, 100).unwrap();
+        assert_eq!(
+            kept.iter().map(|row| row.seq).collect::<Vec<_>>(),
+            [5, 6, 7, 8]
+        );
+        assert_eq!(kept[0].frame, vec![5; 4]);
+        let dropped = registry
+            .frames_append("run:1", &frames(9..10, 4), 100, 12)
+            .unwrap();
+        assert_eq!(dropped, 2, "three rows of four bytes fit twelve");
+        let kept = registry.frames_since(&["run:1"], 0, 100).unwrap();
+        assert_eq!(
+            kept.iter().map(|row| row.seq).collect::<Vec<_>>(),
+            [7, 8, 9]
+        );
+        registry
+            .frames_append("run:2", &frames(1..3, 4), 10, 100)
+            .unwrap();
+        assert_eq!(registry.frames_since(&["run:1"], 0, 100).unwrap().len(), 3);
+        assert_eq!(registry.frames_forget("run:1").unwrap(), 3);
+        assert_eq!(registry.frames_since(&["run:1"], 0, 100).unwrap(), []);
+        assert_eq!(registry.frames_since(&["run:2"], 0, 100).unwrap().len(), 2);
+    }
+
+    fn frames_since_answers_whole_writes_in_order(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .frames_append("s", &frames(1..4, 1), 100, 100)
+            .unwrap();
+        registry
+            .frames_append("s", &frames(4..7, 1), 100, 100)
+            .unwrap();
+        registry
+            .frames_append("t", &frames(1..3, 1), 100, 100)
+            .unwrap();
+        // A seq the stream holds is not written again.
+        registry
+            .frames_append("s", &frames(6..8, 1), 100, 100)
+            .unwrap();
+        let all = registry.frames_since(&["s", "t"], 0, 1_000).unwrap();
+        assert_eq!(all.len(), 9);
+        assert!(
+            all.windows(2)
+                .all(|pair| (pair[0].revision, pair[0].seq) <= (pair[1].revision, pair[1].seq)),
+            "write order, then sequence"
+        );
+        let page = registry.frames_since(&["s", "t"], 0, 2).unwrap();
+        assert_eq!(page.len(), 3, "a write is never cut: {page:?}");
+        assert!(page.iter().all(|row| row.stream == "s"));
+        let cursor = page.last().unwrap().revision;
+        let rest = registry.frames_since(&["s", "t"], cursor, 1_000).unwrap();
+        assert_eq!(rest.len(), 6);
+        assert_eq!(rest[0].seq, 4);
+        assert_eq!(
+            registry.frames_since(&["t"], 0, 100).unwrap().len(),
+            2,
+            "a stream of its own"
+        );
+        assert!(
+            registry
+                .frames_since(&["s"], u64::MAX - 1, 100)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    fn a_reader_never_sees_part_of_a_write_and_loses_no_frame(store: &dyn Store) {
+        const BATCHES: u64 = 40;
+        const PER: u64 = 25;
+        let writer = store.handle();
+        let reader = store.handle();
+        let writing = std::thread::spawn(move || {
+            for batch in 0..BATCHES {
+                writer
+                    .frames_append(
+                        "s",
+                        &frames(batch * PER + 1..(batch + 1) * PER + 1, 8),
+                        10_000,
+                        1 << 30,
+                    )
+                    .unwrap();
+            }
+        });
+        let mut seen: Vec<u64> = Vec::new();
+        let mut cursor = 0;
+        let mut idle = 0;
+        while (seen.len() as u64) < BATCHES * PER && idle < 20_000 {
+            let rows = reader.frames_since(&["s"], cursor, 7).unwrap();
+            if rows.is_empty() {
+                idle += 1;
+                std::thread::yield_now();
+                continue;
+            }
+            let last = rows.last().unwrap().revision;
+            let whole = rows.iter().filter(|row| row.revision == last).count() as u64;
+            assert_eq!(whole, PER, "the last write of a page is whole: {rows:?}");
+            seen.extend(rows.iter().map(|row| row.seq));
+            cursor = last;
+        }
+        writing.join().unwrap();
+        assert_eq!(
+            seen,
+            (1..=BATCHES * PER).collect::<Vec<u64>>(),
+            "every frame once, in order"
+        );
+    }
+
+    fn factor_since_answers_only_what_was_written_after(store: &dyn Store) {
+        let registry = store.handle();
+        let put = |key: &str, text: &str| {
+            registry
+                .factor_update("watch", key, &mut |_| {
+                    Ok(FactorChange::Put(text.to_owned()))
+                })
+                .unwrap();
+        };
+        put("a", "one");
+        put("b", "two");
+        let all = registry.factor_since("watch", 0, 10).unwrap();
+        assert_eq!(all.len(), 2);
+        let cursor = all.iter().map(|(_, _, revision)| *revision).max().unwrap();
+        assert_eq!(registry.factor_since("watch", cursor, 10).unwrap(), []);
+        put("a", "three");
+        let moved = registry.factor_since("watch", cursor, 10).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].0.as_str(), moved[0].1.as_str()), ("a", "three"));
+        assert!(moved[0].2 > cursor);
+        registry
+            .factor_update("elsewhere", "other", &mut |_| {
+                Ok(FactorChange::Put("x".to_owned()))
+            })
+            .unwrap();
+        assert_eq!(
+            registry.factor_since("watch", cursor, 10).unwrap().len(),
+            1,
+            "its own family"
+        );
+        assert_eq!(
+            registry.factor_since("watch", 0, 1).unwrap().len(),
+            1,
+            "a page"
+        );
+    }
+}

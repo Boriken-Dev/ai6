@@ -731,6 +731,32 @@ CREATE TABLE IF NOT EXISTS ai6_factors (
     revision BIGINT NOT NULL,
     PRIMARY KEY (family, doc_key)
 );
+-- What a gateway reads to see which documents of a family changed since the revision it saw.
+CREATE INDEX IF NOT EXISTS ai6_factors_revision ON ai6_factors (family, revision);
+
+-- Mail between the gateways sharing this Registry: a row waits for the one taker who deletes
+-- it. A gateway asks for the rows newer than the revision it saw.
+CREATE TABLE IF NOT EXISTS ai6_gateway_mail (
+    mail_id TEXT PRIMARY KEY,
+    addressee TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    expires DOUBLE PRECISION NOT NULL,
+    revision BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai6_gateway_mail_revision ON ai6_gateway_mail (revision);
+CREATE INDEX IF NOT EXISTS ai6_gateway_mail_addressee ON ai6_gateway_mail (addressee, revision);
+
+-- Frames of a stream that a gateway ingests and another gateway watches, kept to a bound.
+CREATE TABLE IF NOT EXISTS ai6_gateway_frames (
+    stream TEXT NOT NULL,
+    seq BIGINT NOT NULL,
+    frame BYTEA NOT NULL,
+    at DOUBLE PRECISION NOT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (stream, seq)
+);
+CREATE INDEX IF NOT EXISTS ai6_gateway_frames_revision ON ai6_gateway_frames (stream, revision);
 
 CREATE TABLE IF NOT EXISTS ai6_controls (
     control_id TEXT NOT NULL PRIMARY KEY,

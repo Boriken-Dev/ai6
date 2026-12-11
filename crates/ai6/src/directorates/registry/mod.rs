@@ -26,6 +26,7 @@ pub mod contexts;
 pub mod controls;
 pub mod decisions;
 pub mod factors;
+pub mod gateway_relay;
 pub mod holds;
 pub mod knowledge;
 pub mod ledgers;

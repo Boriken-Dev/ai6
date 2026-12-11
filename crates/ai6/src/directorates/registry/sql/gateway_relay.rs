@@ -1,0 +1,295 @@
+//! Gateway mail and frames in SQL: one row per piece of mail and per frame, each stamped with the
+//! revision of the write that made it.
+
+use std::io;
+
+use super::SqlRegistry;
+use crate::directorates::registry::factors::validate_factor_key;
+use crate::directorates::registry::gateway_relay::{
+    FrameRow, GatewayMail, GatewayRelayStore, MailHead, check_mail, check_seq, check_stream,
+    exists_error, quota_error, revision_of, trim_below, whole_revisions,
+};
+
+fn mail_from(row: &super::db::Row) -> io::Result<GatewayMail> {
+    Ok(GatewayMail::new(
+        row.text(0)?,
+        row.text(1)?,
+        row.text(2)?,
+        row.text(3)?,
+        row.real(4)?,
+    ))
+}
+
+const MAIL_COLUMNS: &str = "mail_id, addressee, kind, body, expires";
+
+impl GatewayRelayStore for SqlRegistry {
+    fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64> {
+        check_mail(mail, self.current_limits().tokens.record_bytes)?;
+        self.write(|tx, revision| {
+            if tx
+                .query_opt(
+                    "SELECT 1 FROM ai6_gateway_mail WHERE mail_id = $1",
+                    &[mail.mail_id.as_str().into()],
+                )?
+                .is_some()
+            {
+                return Err(exists_error());
+            }
+            let held = tx
+                .query_opt(
+                    "SELECT count(*) FROM ai6_gateway_mail WHERE addressee = $1",
+                    &[mail.addressee.as_str().into()],
+                )?
+                .map_or(Ok(0), |row| row.int(0))?;
+            if u64::try_from(held).unwrap_or(0) >= per_addressee {
+                return Err(quota_error());
+            }
+            tx.execute(
+                "INSERT INTO ai6_gateway_mail (mail_id, addressee, kind, body, expires, revision) \
+                 VALUES ($1, $2, $3, $4, $5, $6)",
+                &[
+                    mail.mail_id.as_str().into(),
+                    mail.addressee.as_str().into(),
+                    mail.kind.as_str().into(),
+                    mail.body.as_str().into(),
+                    mail.expires.into(),
+                    revision.into(),
+                ],
+            )?;
+            Ok(revision_of(revision))
+        })
+    }
+
+    fn mail_since(&self, since: u64, limit: usize) -> io::Result<Vec<MailHead>> {
+        let from = i64::try_from(since).unwrap_or(i64::MAX);
+        let rows = self.read_one(
+            "SELECT mail_id, addressee, kind, revision FROM ai6_gateway_mail \
+             WHERE revision > $1 ORDER BY revision LIMIT $2",
+            &[from.into(), limit.into()],
+        )?;
+        rows.iter()
+            .map(|row| {
+                Ok(MailHead {
+                    mail_id: row.text(0)?,
+                    addressee: row.text(1)?,
+                    kind: row.text(2)?,
+                    revision: revision_of(row.int(3)?),
+                })
+            })
+            .collect()
+    }
+
+    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>> {
+        validate_factor_key(addressee)?;
+        // Looking at an empty post is one statement and no write: a taker may look often.
+        let waiting = self.read_one(
+            "SELECT 1 FROM ai6_gateway_mail WHERE addressee = $1 LIMIT 1",
+            &[addressee.into()],
+        )?;
+        if waiting.is_empty() {
+            return Ok(None);
+        }
+        self.write(|tx, _| {
+            let Some(row) = tx.query_opt(
+                &format!(
+                    "SELECT {MAIL_COLUMNS} FROM ai6_gateway_mail WHERE addressee = $1 \
+                     ORDER BY revision LIMIT 1"
+                ),
+                &[addressee.into()],
+            )?
+            else {
+                return Ok(None);
+            };
+            let mail = mail_from(&row)?;
+            tx.execute(
+                "DELETE FROM ai6_gateway_mail WHERE mail_id = $1",
+                &[mail.mail_id.as_str().into()],
+            )?;
+            Ok(Some(mail))
+        })
+    }
+
+    fn mail_take(&self, mail_id: &str) -> io::Result<Option<GatewayMail>> {
+        validate_factor_key(mail_id)?;
+        let waiting = self.read_one(
+            "SELECT 1 FROM ai6_gateway_mail WHERE mail_id = $1",
+            &[mail_id.into()],
+        )?;
+        if waiting.is_empty() {
+            return Ok(None);
+        }
+        self.write(|tx, _| {
+            let Some(row) = tx.query_opt(
+                &format!("SELECT {MAIL_COLUMNS} FROM ai6_gateway_mail WHERE mail_id = $1"),
+                &[mail_id.into()],
+            )?
+            else {
+                return Ok(None);
+            };
+            let mail = mail_from(&row)?;
+            tx.execute(
+                "DELETE FROM ai6_gateway_mail WHERE mail_id = $1",
+                &[mail_id.into()],
+            )?;
+            Ok(Some(mail))
+        })
+    }
+
+    fn mail_sweep(&self, now: f64) -> io::Result<usize> {
+        let expired = self.read_one(
+            "SELECT 1 FROM ai6_gateway_mail WHERE expires < $1 LIMIT 1",
+            &[now.into()],
+        )?;
+        if expired.is_empty() {
+            return Ok(0);
+        }
+        self.write(|tx, _| {
+            let swept = tx.execute(
+                "DELETE FROM ai6_gateway_mail WHERE expires < $1",
+                &[now.into()],
+            )?;
+            Ok(usize::try_from(swept).unwrap_or(usize::MAX))
+        })
+    }
+
+    fn frames_append(
+        &self,
+        stream: &str,
+        frames: &[(u64, Vec<u8>)],
+        keep_rows: u64,
+        keep_bytes: u64,
+    ) -> io::Result<usize> {
+        check_stream(stream)?;
+        let seqs: Vec<i64> = frames
+            .iter()
+            .map(|(seq, _)| check_seq(*seq))
+            .collect::<io::Result<_>>()?;
+        self.write(|tx, revision| {
+            let at = tx.now()?;
+            for (seq, (_, frame)) in seqs.iter().zip(frames) {
+                tx.execute(
+                    "INSERT INTO ai6_gateway_frames (stream, seq, frame, at, revision) \
+                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (stream, seq) DO NOTHING",
+                    &[
+                        stream.into(),
+                        (*seq).into(),
+                        frame.as_slice().into(),
+                        at.into(),
+                        revision.into(),
+                    ],
+                )?;
+            }
+            // Only as many rows as the bound could keep, and one more to know it is passed.
+            let newest = tx.query(
+                "SELECT seq, length(frame) FROM ai6_gateway_frames WHERE stream = $1 \
+                 ORDER BY seq DESC LIMIT $2",
+                &[
+                    stream.into(),
+                    keep_rows
+                        .saturating_add(1)
+                        .min(i64::MAX as u64 / 2)
+                        .into_value(),
+                ],
+            )?;
+            let sizes = newest
+                .iter()
+                .map(|row| {
+                    Ok((
+                        u64::try_from(row.int(0)?).unwrap_or(0),
+                        u64::try_from(row.int(1)?).unwrap_or(0),
+                    ))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let Some(below) = trim_below(&sizes, keep_rows, keep_bytes) else {
+                return Ok(0);
+            };
+            let dropped = tx.execute(
+                "DELETE FROM ai6_gateway_frames WHERE stream = $1 AND seq < $2",
+                &[stream.into(), below.into_value()],
+            )?;
+            Ok(usize::try_from(dropped).unwrap_or(usize::MAX))
+        })
+    }
+
+    fn frames_since(
+        &self,
+        streams: &[&str],
+        since: u64,
+        limit: usize,
+    ) -> io::Result<Vec<FrameRow>> {
+        if streams.is_empty() {
+            return Ok(Vec::new());
+        }
+        for stream in streams {
+            check_stream(stream)?;
+        }
+        let places = (0..streams.len())
+            .map(|index| format!("${}", index + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let columns = "stream, seq, frame, at, revision";
+        let page = format!(
+            "SELECT {columns} FROM ai6_gateway_frames WHERE revision > $1 AND stream IN ({places}) \
+             ORDER BY revision, seq, stream LIMIT $2"
+        );
+        let mut params: Vec<super::db::Value> = vec![
+            i64::try_from(since).unwrap_or(i64::MAX).into(),
+            limit.max(1).into(),
+        ];
+        params.extend(streams.iter().map(|stream| (*stream).into()));
+        let rows = rows_of(&self.read_one(&page, &params)?)?;
+        whole_revisions(rows, limit, |revision| {
+            // The rest of the write the page stopped inside: its rows alone.
+            let places = (0..streams.len())
+                .map(|index| format!("${}", index + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut params: Vec<super::db::Value> =
+                vec![i64::try_from(revision).unwrap_or(i64::MAX).into()];
+            params.extend(streams.iter().map(|stream| (*stream).into()));
+            rows_of(&self.read_one(
+                &format!(
+                    "SELECT {columns} FROM ai6_gateway_frames WHERE revision = $1 \
+                     AND stream IN ({places}) ORDER BY seq, stream"
+                ),
+                &params,
+            )?)
+        })
+    }
+
+    fn frames_forget(&self, stream: &str) -> io::Result<usize> {
+        check_stream(stream)?;
+        self.write(|tx, _| {
+            let gone = tx.execute(
+                "DELETE FROM ai6_gateway_frames WHERE stream = $1",
+                &[stream.into()],
+            )?;
+            Ok(usize::try_from(gone).unwrap_or(usize::MAX))
+        })
+    }
+}
+
+fn rows_of(rows: &[super::db::Row]) -> io::Result<Vec<FrameRow>> {
+    rows.iter()
+        .map(|row| {
+            Ok(FrameRow {
+                stream: row.text(0)?,
+                seq: u64::try_from(row.int(1)?).unwrap_or(0),
+                frame: row.bytes(2)?,
+                at: row.real(3)?,
+                revision: revision_of(row.int(4)?),
+            })
+        })
+        .collect()
+}
+
+/// A `u64` as a statement parameter, saturating where the database's integer ends.
+trait IntoValue {
+    fn into_value(self) -> super::db::Value;
+}
+
+impl IntoValue for u64 {
+    fn into_value(self) -> super::db::Value {
+        super::db::Value::Int(i64::try_from(self).unwrap_or(i64::MAX))
+    }
+}

@@ -157,6 +157,13 @@ impl Row {
         }
     }
 
+    pub(crate) fn bytes(&self, index: usize) -> io::Result<Vec<u8>> {
+        match self.get(index)? {
+            Value::Bytes(value) => Ok(value.clone()),
+            other => Err(invalid(format!("column {index} is not bytes: {other:?}"))),
+        }
+    }
+
     pub(crate) fn real(&self, index: usize) -> io::Result<f64> {
         match self.get(index)? {
             Value::Real(value) => Ok(*value),

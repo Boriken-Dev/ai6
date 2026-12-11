@@ -1097,6 +1097,15 @@ impl ai6::directorates::registry::factors::FactorStore for Counting {
         self.inner.factor_changes(family, after)
     }
 
+    fn factor_since(
+        &self,
+        family: &str,
+        since: u64,
+        limit: usize,
+    ) -> std::io::Result<Vec<(String, String, u64)>> {
+        self.inner.factor_since(family, since, limit)
+    }
+
     fn factor_update(
         &self,
         family: &str,
