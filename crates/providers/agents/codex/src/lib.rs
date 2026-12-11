@@ -28,8 +28,8 @@ use ai6::directorates::m::identity::RunId;
 use ai6::directorates::q::terminal::{AgentTerminal, exit_code_text};
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ModelInfo,
-    RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions, clearance_reads_only,
-    clearance_runs_commands,
+    RunNetwork, RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions,
+    clearance_reads_only, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
 use ai6::directorates::section_00::ledger_seed::{
@@ -514,6 +514,7 @@ impl AgentHandler for CodexHandler {
                 assistant: request.assistant.as_ref(),
                 model: request.model.as_deref(),
                 profile: profile.as_ref(),
+                web: &request.web,
             },
             thread: ThreadStart::Resume(request.run_id.as_str().to_owned()),
             model: request.model.clone(),
@@ -621,6 +622,7 @@ impl CodexHandler {
                 assistant: request.assistant.as_ref(),
                 model: request.model.as_deref(),
                 profile: profile.as_ref(),
+                web: &request.web,
             },
             thread,
             model: request.model.clone(),
@@ -1967,6 +1969,8 @@ struct Mode<'a> {
     model: Option<&'a str>,
     /// The sandbox of an assistant's scripts, when they run in one.
     profile: Option<&'a sandbox::Profile>,
+    /// What a Mission's web search may reach; `denied` for any other thread.
+    web: &'a RunNetwork,
     /// The handler's configuration: the tool check's and the sandbox probe's bounds.
     config: &'a CodexConfig,
 }
@@ -1999,7 +2003,7 @@ fn prepare(
     } else if mode.desk {
         desk_argv(executable, environment)
     } else {
-        app_server_argv(executable, environment)
+        app_server_argv(executable, environment, mode.web)
     };
     if !mode.project_settings || mode.answer_only {
         argv.extend(untrusted_project(cwd));
@@ -2070,6 +2074,7 @@ fn prepare(
 fn app_server_argv(
     executable: &str,
     environment: &std::collections::BTreeMap<String, String>,
+    web: &RunNetwork,
 ) -> Vec<String> {
     let mut argv = vec![executable.to_string(), "app-server".to_string()];
     for (server, prefix) in [
@@ -2100,11 +2105,19 @@ fn app_server_argv(
     if is_remote_hands(environment) && native_environment(environment).is_none() {
         argv.extend(["-c".to_owned(), "features.shell_tool=false".to_owned()]);
     }
-    // A trial has no web search: its network is the sandbox's.
-    if environment.contains_key("AI6_TRIAL_MAX_TURNS") {
-        argv.extend(["-c".to_owned(), "web_search=\"disabled\"".to_owned()]);
-    }
+    argv.extend(["-c".to_owned(), web_search_setting(environment, web)]);
     argv
+}
+
+/// Codex's `web_search` for a Mission's thread: `live` when its policy is `open`, otherwise
+/// `disabled`, since a search takes no host list so `limited` allows none. A trial has no web
+/// search: its network is the sandbox's.
+fn web_search_setting(
+    environment: &std::collections::BTreeMap<String, String>,
+    web: &RunNetwork,
+) -> String {
+    let live = web.open() && !environment.contains_key("AI6_TRIAL_MAX_TURNS");
+    format!("web_search=\"{}\"", if live { "live" } else { "disabled" })
 }
 
 /// Seconds Codex's MCP client waits for a Theater tool call (its default is 60 s, which would end a
@@ -2133,8 +2146,15 @@ fn desk_argv(
     executable: &str,
     environment: &std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
-    let mut argv = app_server_argv(executable, environment);
-    argv.extend(no_built_in_tools(false));
+    // The app server's own arguments already set `web_search`.
+    let mut argv = app_server_argv(executable, environment, &RunNetwork::default());
+    argv.extend(
+        no_built_in_tools(false)
+            .chunks(2)
+            .filter(|pair| !pair[1].starts_with("web_search="))
+            .flatten()
+            .cloned(),
+    );
     if is_remote_hands(environment) {
         argv.extend(["-c".to_owned(), THEATER_TOOLS_OFF.to_owned()]);
     }
@@ -2349,13 +2369,52 @@ mod tests {
         assert!(!settings.resume_unconfirmed_environment);
     }
 
+    fn web_search_of(
+        environment: &std::collections::BTreeMap<String, String>,
+        web: &RunNetwork,
+    ) -> Vec<String> {
+        let argv = app_server_argv("codex", environment, web);
+        argv.windows(2)
+            .filter(|pair| pair[0] == "-c" && pair[1].starts_with("web_search="))
+            .map(|pair| pair[1].clone())
+            .collect()
+    }
+
+    fn web_of(policy: &str, hosts: &[&str]) -> RunNetwork {
+        RunNetwork {
+            policy: policy.to_owned(),
+            allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            ..RunNetwork::default()
+        }
+    }
+
+    /// `denied`, `limited` and `open` give `disabled`, `disabled` and `live`: a search takes no host
+    /// list, so `limited` has none, and a thread with no policy of its own has none either.
     #[test]
-    fn a_trial_has_web_search_off() {
+    fn a_missions_web_policy_sets_codex_web_search() {
+        let none = std::collections::BTreeMap::new();
+        for (web, expected) in [
+            (RunNetwork::default(), "disabled"),
+            (web_of("denied", &[]), "disabled"),
+            (web_of("limited", &["docs.example.com"]), "disabled"),
+            (web_of("open", &[]), "live"),
+        ] {
+            assert_eq!(
+                web_search_of(&none, &web),
+                [format!("web_search=\"{expected}\"")],
+                "{web:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trial_has_web_search_off_whatever_its_policy() {
         let trial =
             std::collections::BTreeMap::from([("AI6_TRIAL_MAX_TURNS".to_owned(), "2".to_owned())]);
-        let off = "web_search=\"disabled\"".to_owned();
-        assert!(app_server_argv("codex", &trial).contains(&off));
-        assert!(!app_server_argv("codex", &std::collections::BTreeMap::new()).contains(&off));
+        assert_eq!(
+            web_search_of(&trial, &web_of("open", &[])),
+            ["web_search=\"disabled\""]
+        );
     }
 
     #[test]
@@ -3119,7 +3178,12 @@ mod tests {
         assert_eq!(specs.len(), 2);
         let cwd = std::env::current_dir().unwrap();
         let expected = [
-            vec!["codex-process-fixture".to_owned(), "app-server".to_owned()],
+            vec![
+                "codex-process-fixture".to_owned(),
+                "app-server".to_owned(),
+                "-c".to_owned(),
+                "web_search=\"disabled\"".to_owned(),
+            ],
             untrusted_project(&cwd.to_string_lossy()).to_vec(),
         ]
         .concat();
@@ -3649,6 +3713,7 @@ mod tests {
             "mcp_servers.ai6-cables.url=\"http://127.0.0.1:1/mcp\"",
             "mcp_servers.ai6-cables.bearer_token_env_var=\"AI6_CABLE_MCP_TOKEN\"",
             "mcp_servers.ai6-cables.default_tools_approval_mode=\"approve\"",
+            "web_search=\"disabled\"",
         ];
         for (index, clearance) in ["field", "00"].iter().enumerate() {
             let launched = launched_at(
@@ -3670,7 +3735,11 @@ mod tests {
         let desk: Vec<&str> = station
             .iter()
             .copied()
-            .chain(NO_BUILT_IN_TOOLS)
+            .chain(
+                NO_BUILT_IN_TOOLS
+                    .into_iter()
+                    .filter(|setting| !setting.starts_with("web_search=")),
+            )
             .chain(["features.tool_suggest=false"])
             .collect();
         for (index, clearance) in ["desk", "developer", ""].iter().enumerate() {
@@ -3700,7 +3769,7 @@ mod tests {
             ),
             ("AI6_THEATER_MCP_TOKEN".to_owned(), "token".to_owned()),
         ]);
-        let without = app_server_argv("codex", &environment);
+        let without = app_server_argv("codex", &environment, &RunNetwork::default());
         assert!(
             !without
                 .iter()
@@ -3711,13 +3780,13 @@ mod tests {
             "AI6_THEATER_MCP_TIMEOUT_MS".to_owned(),
             "3630001".to_owned(),
         );
-        let argv = app_server_argv("codex", &environment);
+        let argv = app_server_argv("codex", &environment, &RunNetwork::default());
         let timeouts: Vec<&String> = argv
             .iter()
             .filter(|argument| argument.contains("tool_timeout_sec"))
             .collect();
         assert_eq!(timeouts, ["mcp_servers.ai6-theater.tool_timeout_sec=3631"]);
-        let cables_only = app_server_argv("codex", &cable());
+        let cables_only = app_server_argv("codex", &cable(), &RunNetwork::default());
         assert!(
             !cables_only
                 .iter()
@@ -3736,7 +3805,7 @@ mod tests {
         ]);
         assert!(native_environment(&environment).is_none());
         assert!(
-            app_server_argv("codex", &environment)
+            app_server_argv("codex", &environment, &RunNetwork::default())
                 .contains(&"features.shell_tool=false".to_owned()),
             "the tools way turns the shell off"
         );
@@ -3755,7 +3824,7 @@ mod tests {
             ("theater", "ws://127.0.0.1:9", "/work")
         );
         assert!(
-            !app_server_argv("codex", &environment)
+            !app_server_argv("codex", &environment, &RunNetwork::default())
                 .contains(&"features.shell_tool=false".to_owned()),
             "its shell runs in the Theater"
         );
@@ -4238,6 +4307,7 @@ mod tests {
                 assistant: None,
                 model: None,
                 profile: None,
+                web: &RunNetwork::default(),
             },
             thread: ThreadStart::New,
             model: None,
@@ -4283,6 +4353,7 @@ mod tests {
                 assistant: None,
                 model: None,
                 profile: None,
+                web: &RunNetwork::default(),
             },
             thread: ThreadStart::New,
             model: None,
@@ -4426,7 +4497,12 @@ mod tests {
         assert_eq!(
             spec.argv,
             [
-                vec!["codex-test".to_owned(), "app-server".to_owned()],
+                vec![
+                    "codex-test".to_owned(),
+                    "app-server".to_owned(),
+                    "-c".to_owned(),
+                    "web_search=\"disabled\"".to_owned(),
+                ],
                 untrusted_project("C:\\station\\mission-42").to_vec(),
             ]
             .concat()
@@ -5085,7 +5161,7 @@ mod tests {
         assert!(is_remote_hands(&environment));
         assert!(!is_remote_hands(&std::collections::BTreeMap::new()));
 
-        let argv = app_server_argv("codex", &environment);
+        let argv = app_server_argv("codex", &environment, &RunNetwork::default());
         assert!(argv.iter().any(|argument| {
             argument == "mcp_servers.ai6-theater.url=\"http://127.0.0.1:43211/mcp\""
         }));
@@ -5106,9 +5182,13 @@ mod tests {
             "on Linux its read-only sandbox lets a command read any file of the Station: {argv:?}"
         );
         assert!(
-            !app_server_argv("codex", &std::collections::BTreeMap::new())
-                .iter()
-                .any(|argument| argument == "features.shell_tool=false"),
+            !app_server_argv(
+                "codex",
+                &std::collections::BTreeMap::new(),
+                &RunNetwork::default()
+            )
+            .iter()
+            .any(|argument| argument == "features.shell_tool=false"),
             "a field Run on the Station keeps its commands"
         );
 
@@ -6312,7 +6392,7 @@ mod tests {
             ),
         ]);
 
-        let argv = app_server_argv("codex", &environment);
+        let argv = app_server_argv("codex", &environment, &RunNetwork::default());
         assert!(argv.iter().any(|argument| {
             argument == "mcp_servers.ai6-cables.url=\"http://127.0.0.1:43210/mcp\""
         }));
@@ -6459,6 +6539,7 @@ mod tests {
                 assistant: None,
                 model: None,
                 profile: None,
+                web: &RunNetwork::default(),
             },
             thread: ThreadStart::New,
             model: None,
