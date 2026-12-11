@@ -100,8 +100,26 @@ registrations, viewer connections, the agent-input queue. `Gateway::register_run
 mission, run, Some(station))` ties a Run to its Station: `receive_agent_input_for(station, wait)` takes
 only that Station's input (`receive_agent_input*` without a Station take any).
 
-`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` names the key files the gateway keeps
-(`[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
+`Gateway::relay()` is this gateway's end of the relay between the gateways that share its Registry
+(`relay::Relay`; none without a Registry), started by `with_registry`; `Gateway::relay_key(RelayKey)` sets
+the key it seals with (`[unex] relay_key`, 32 random bytes in a file `RelayKey::open_or_create(path)` makes
+readable by its owner alone; the `universal-exports` command loads it at start). The gateways talk through
+the Registry only: one poller thread per gateway reads what is newer than the revision it saw. `Relay::send(to,
+&MailBody) -> id`, `take(to, wait) -> Option<Delivered>` (exactly once per piece, oldest first; woken at
+once for mail sent here and within one `[unex.relay] poll` for mail sent elsewhere) and `ask(to, &MailBody,
+wait)` (the taker answers to `Delivered::reply_to()`); `watch(stream) -> WatchGuard` and `publish(stream, seq,
+bytes)` (frames are written to the Registry only while another gateway watches, and a gateway alone writes
+none); `mirror::<T>(family, every)` (a typed copy kept current by delta reads, replaced whole at each
+`resync`); `gateways()` (each gateway that said it was up within `presence_ttl`); `seal(context, plain)` and
+`open(context, &Sealed)` (ChaCha20-Poly1305 under the relay key); `stats()` counts the Registry reads and
+writes the relay made. `MailBody` is one tagged enum (`Probe`, `Echo` for now); a phase that moves more state
+through mail adds variants. Per gateway the Registry is asked at the defaults for the new mail four times a
+second and for who else is up every 5 s, and is written to every 5 s; nothing else while idle.
+`GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
+`this`); it needs `config.read` on `config:unex`.
+
+`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.with_relay_key(path)`) names the key files the gateway keeps
+(`[unex] relay_key`, `[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
 in the pages directory); `keep_private()` takes every access but the owner's off those that have
 more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `weakenings()`). The
 `universal-exports` command calls it before it opens a key, prints `universal-exports: info: made
