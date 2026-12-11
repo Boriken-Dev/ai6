@@ -18,7 +18,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use agentic_host::Environment;
+use agentic_host::environment::{Call, CallAnswer};
+use agentic_host::{
+    Directory, Environment, EnvironmentInfo, ExecStart, Process, ProcessSpawner, Terminal,
+    TerminalOpen,
+};
 use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Schema, Status, ToValue};
 use serde::{Deserialize, Serialize};
@@ -325,42 +329,43 @@ impl TransportClient {
 
     /// What the transport can do, after contacting the host.
     pub fn probe(&self) -> Result<Capabilities, ProviderError> {
-        self.transport.probe()
+        off_runtime(|| self.transport.probe())
     }
 
     /// Starts a program on a terminal on the host.
     pub fn open_terminal(&self, spec: &Spec) -> Result<Object<dyn TerminalRun>, ProviderError> {
-        self.transport.open_terminal(spec)
+        off_runtime(|| self.transport.open_terminal(spec))
     }
 
     /// Runs a command to completion.
     pub fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError> {
-        self.transport.run(spec)
+        off_runtime(|| self.transport.run(spec))
     }
 
     /// Reads part of a file.
     pub fn read_file(&self, spec: &ReadSpec) -> Result<FileData, ProviderError> {
-        self.transport.read_file(spec)
+        off_runtime(|| self.transport.read_file(spec))
     }
 
     /// Writes bytes to a file.
     pub fn write_file(&self, spec: &WriteSpec) -> Result<(), ProviderError> {
-        self.transport.write_file(spec)
+        off_runtime(|| self.transport.write_file(spec))
     }
 
     /// Lists a directory.
     pub fn list_dir(&self, path: &str) -> Result<DirListing, ProviderError> {
-        self.transport.list_dir(path)
+        off_runtime(|| self.transport.list_dir(path))
     }
 
     /// Opens a reverse forward.
     pub fn forward(&self, spec: &ForwardSpec) -> Result<Forward, ProviderError> {
-        self.transport.forward(spec)
+        off_runtime(|| self.transport.forward(spec))
     }
 
     /// The host as an environment an agent's tools act on, when the transport has one.
     pub fn environment(&self) -> Option<Arc<dyn Environment>> {
-        self.transport.environment()
+        let environment = self.transport.environment()?;
+        Some(Arc::new(OffRuntime(environment)))
     }
 
     /// The host as a Mission's environment: programs start in `cwd` and get `env` added.
@@ -369,7 +374,48 @@ impl TransportClient {
         cwd: Option<&str>,
         env: &BTreeMap<String, String>,
     ) -> Option<Arc<dyn Environment>> {
-        self.transport.environment_in(cwd, env)
+        let environment = self.transport.environment_in(cwd, env)?;
+        Some(Arc::new(OffRuntime(environment)))
+    }
+}
+
+/// Runs `call` on a thread of its own and waits for it. A provider may drive its own async runtime with a blocking
+/// `block_on`, which panics on a thread that belongs to another runtime; the Station's tokio workers are such
+/// threads, so every call into a provider goes through here.
+pub(crate) fn off_runtime<T: Send>(call: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| match scope.spawn(call).join() {
+        Ok(answer) => answer,
+        Err(panic) => std::panic::resume_unwind(panic),
+    })
+}
+
+/// An environment whose every call into the provider runs off the calling thread (see [`off_runtime`]). The
+/// objects it hands back are the provider's own.
+struct OffRuntime(Arc<dyn Environment>);
+
+impl Environment for OffRuntime {
+    fn describe(&self) -> Result<EnvironmentInfo, ProviderError> {
+        off_runtime(|| self.0.describe())
+    }
+
+    fn spawner(&self) -> Result<Object<dyn ProcessSpawner>, ProviderError> {
+        off_runtime(|| self.0.spawner())
+    }
+
+    fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
+        off_runtime(|| self.0.start(request))
+    }
+
+    fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
+        off_runtime(|| self.0.open_dir(path))
+    }
+
+    fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
+        off_runtime(|| self.0.open_terminal(request))
+    }
+
+    fn call(&self, request: Call) -> Result<CallAnswer, ProviderError> {
+        off_runtime(|| self.0.call(request))
     }
 }
 
@@ -445,6 +491,65 @@ mod tests {
                 .is_err_and(|e| is_unsupported(&e))
         );
         assert!(client.environment().is_none());
+    }
+
+    /// A provider that drives a runtime of its own with `block_on`, as the ssh provider does for every call.
+    struct Blocking(&'static tokio::runtime::Runtime);
+
+    impl Blocking {
+        fn new() -> Self {
+            // Leaked: a runtime may not be dropped on one of the test runtime's workers.
+            Self(Box::leak(Box::new(tokio::runtime::Runtime::new().unwrap())))
+        }
+    }
+
+    impl Environment for Blocking {
+        fn describe(&self) -> Result<EnvironmentInfo, ProviderError> {
+            self.0.handle().block_on(async {});
+            Ok(EnvironmentInfo::new("box", "linux", "x86_64"))
+        }
+    }
+
+    impl Transport for Blocking {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities::default())
+        }
+
+        fn probe(&self) -> Result<Capabilities, ProviderError> {
+            self.0.handle().block_on(async {});
+            Ok(Capabilities {
+                run: true,
+                ..Capabilities::default()
+            })
+        }
+    }
+
+    struct Hosted(Arc<Blocking>);
+
+    impl Transport for Hosted {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            self.0.capabilities()
+        }
+
+        fn probe(&self) -> Result<Capabilities, ProviderError> {
+            self.0.probe()
+        }
+
+        fn environment(&self) -> Option<Arc<dyn Environment>> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_provider_that_blocks_on_its_own_runtime_is_described_inside_tokio() {
+        let client = TransportClient::new(Box::new(Hosted(Arc::new(Blocking::new()))));
+        let environment = client.environment().unwrap();
+        assert_eq!(environment.describe().unwrap().title, "box");
+        let scoped = client
+            .environment_in(Some("/work"), &BTreeMap::new())
+            .unwrap();
+        assert!(scoped.describe().is_ok());
+        assert!(client.probe().unwrap().run);
     }
 
     #[test]

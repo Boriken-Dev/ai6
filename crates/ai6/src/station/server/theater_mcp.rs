@@ -499,7 +499,12 @@ impl ServerHandler for TheaterTools {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        carry(&self.access.list())
+        // Listing describes the environment, which may block on a connection of its own.
+        let access = self.access.clone();
+        let tools = tokio::task::spawn_blocking(move || access.list())
+            .await
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        carry(&tools)
     }
 
     async fn call_tool(
