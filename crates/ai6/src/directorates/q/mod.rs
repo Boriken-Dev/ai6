@@ -32,6 +32,7 @@ pub use pools::{
     CommandLogin, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding, choose_pools,
     choose_route, default_provider_of,
 };
+pub(crate) use pools::{provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{SecretFields, SecretKeeper, SecretProvider, SecretSource};
 pub use secrets::{
@@ -1045,9 +1046,13 @@ impl RawAccount {
                     format!("kind {:?} is unknown{renamed}", self.kind)
                 })
             })?;
-        let mut provided = ProvidedAccount::new(provider, &self.kind);
+        // An old `anthropic-auth-token` is the gateway account it became, with the same address and secret.
+        let named = self.provider.as_deref();
+        let kind = pools::provider_kind(named, &self.kind);
+        let held = pools::provider_settings(named, &self.kind, &self.settings);
+        let mut provided = ProvidedAccount::new(provider, kind);
         let mut settings = crate::provider_settings::ChosenSettings::new();
-        for (key, value) in self.settings.iter() {
+        for (key, value) in held.iter() {
             match secret_reference(value) {
                 Some(secret) => provided = provided.credential(key, secret),
                 None => settings.insert(key, value.clone()),
@@ -2320,11 +2325,24 @@ region = "eu"
         assert_eq!(keyed.secret_name(), Some("team-key"));
         assert_eq!(keyed.secret_names(), ["team-key"]);
         let token = pool.get("token").unwrap().provided().unwrap();
-        assert_eq!(token.provider_id(), "api_key_accounts");
-        assert_eq!(token.base_url(), Some("https://gateway.example"));
-        assert_eq!(token.credential_secrets()["auth_token"], "gateway-token");
+        assert_eq!(
+            (token.provider_id(), token.kind_id()),
+            ("api_gateway_accounts", "api-gateway"),
+            "the old kind is the gateway account it became"
+        );
         assert!(
-            token.chosen_settings().get("auth_token").is_none(),
+            token.chosen_settings().contains_key("standards")
+                && token.chosen_settings().contains_key("by_standard"),
+            "it speaks anthropic-api and gives its key as auth_token"
+        );
+        assert_eq!(
+            token.credential_secrets()["api_key"],
+            "gateway-token",
+            "the token's secret is the gateway's key"
+        );
+        assert_eq!(token.base_url(), Some("https://gateway.example"));
+        assert!(
+            token.chosen_settings().get("api_key").is_none(),
             "a credential is no setting"
         );
         let other = pool.get("other").unwrap();

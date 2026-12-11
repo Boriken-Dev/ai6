@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountProvider, AccountRef, Credentials};
+use guatiao::{Map, TryAsRef};
 
 use crate::directorates::q::harness_accounts::{self, Applying};
 use crate::directorates::q::{
@@ -168,7 +169,11 @@ impl Resolved {
     ///
     /// That the handler does not take the standards the account provides, naming both lists.
     pub(super) fn applying(&self, handler: &str) -> Result<Applying, String> {
-        harness_accounts::applying(handler, &self.provides, &self.held())
+        let standards = coqui_acp_api::AccountStandards::new(&self.info);
+        let settings = TryAsRef::<Map>::try_as_ref(self.settings.value());
+        harness_accounts::applying_by(handler, &self.provides, &self.held(), &|standard| {
+            standards.applied_as(settings, standard)
+        })
     }
 
     /// The grant of the account with no credential, and every setting it has: what its provider is asked with.
@@ -178,11 +183,14 @@ impl Resolved {
             .settings(self.settings.value().clone())
     }
 
-    /// The grant a harness is given: the account's `base_url` and no other setting, since the harness reads the
-    /// settings of the standard it takes the account as and nothing else of the kind's.
-    fn harness_grant(&self, id: String, kind: &str) -> AccountGrant {
+    /// The grant a harness is given: the address it takes the account at and no other setting, since the harness
+    /// reads the settings of the standard it takes the account as and nothing else of the kind's. The address is the
+    /// one the kind names for that standard (`applying`), else the account's `base_url`.
+    fn harness_grant(&self, id: String, kind: &str, applying: &Applying) -> AccountGrant {
         let mut only = ChosenSettings::new();
-        if let Some(url) = self.settings.get("base_url") {
+        if let Some(url) = applying.base_url() {
+            only.insert("base_url", url);
+        } else if let Some(url) = self.settings.get("base_url") {
             only.insert("base_url", url.clone());
         }
         AccountGrant::new(id, kind)
@@ -304,11 +312,14 @@ pub(super) fn hand_over(
             "account {name} is logged in to a CODEX_HOME on the Station, so its harness must run on the Station's own host"
         ));
     }
+    // The key the account holds the credential under, and the key the harness is given it under: the same, unless
+    // the account's kind gives its key another name for the standard.
+    let held = applying.held_key();
     let key = applying.credential();
     let source = resolved
         .sources
-        .get(key)
-        .ok_or_else(|| format!("account {name} holds no credential {key:?}"))?;
+        .get(held)
+        .ok_or_else(|| format!("account {name} holds no credential {held:?}"))?;
     let leased = lease(
         state,
         broker,
@@ -320,8 +331,8 @@ pub(super) fn hand_over(
             Source::Inline => Vec::new(),
         },
     )?;
-    let grant = resolved.harness_grant(name.clone(), provided.kind_id());
-    let handed = with_value(account, source, key, leased.as_ref(), |value| {
+    let grant = resolved.harness_grant(name.clone(), provided.kind_id(), &applying);
+    let handed = with_value(account, source, held, leased.as_ref(), |value| {
         if logs_in {
             let home = super::accounts::home_for(state, mission_id, pool, account)?;
             state
@@ -334,7 +345,9 @@ pub(super) fn hand_over(
             // Codex reads its endpoint from the home's configuration, which the login does not write.
             if let (Some(setting), Some(url)) = (
                 applying.base_url_setting(),
-                resolved.settings.get_str("base_url"),
+                applying
+                    .base_url()
+                    .or_else(|| resolved.settings.get_str("base_url")),
             ) {
                 set_in_home(&home, setting, url)
                     .map_err(|error| format!("account {name}: {error}"))?;

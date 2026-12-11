@@ -1322,7 +1322,8 @@ fn account_kinds(
 }
 
 /// Registers the account providers of the API vendors, whose kinds are `anthropic-api-key` and `openai-api-key`
-/// (`coqui-acp-anthropic`, `coqui-acp-openai`), so a library offering one of their IDs does not take it.
+/// (`coqui-acp-anthropic`, `coqui-acp-openai`), and of API gateways, whose kind is `api-gateway` (`coqui-acp-gateway`),
+/// so a library offering one of their IDs does not take it.
 #[cfg(feature = "daemon")]
 fn register_account_providers(registry: &mut Registry) {
     if let Err(error) =
@@ -1334,6 +1335,11 @@ fn register_account_providers(registry: &mut Registry) {
         registry.register_local(coqui_acp_openai::LIBRARY, coqui_acp_openai::library)
     {
         tracing::error!(%error, "the OpenAI account provider did not register");
+    }
+    if let Err(error) =
+        registry.register_local(coqui_acp_gateway::LIBRARY, coqui_acp_gateway::library)
+    {
+        tracing::error!(%error, "the API gateway account provider did not register");
     }
 }
 

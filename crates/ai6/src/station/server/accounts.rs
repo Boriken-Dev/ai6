@@ -4123,6 +4123,83 @@ api_key = { secret = "gw-key" }
         );
     }
 
+    /// An account of the kind a gateway's bearer token had before it was an `api-gateway` account.
+    const GATEWAY_TOKEN: &str = r#"
+[pool.gw.account.token]
+kind = "anthropic-auth-token"
+[pool.gw.account.token.settings]
+base_url = "http://127.0.0.1:1"
+auth_token = { secret = "gw-token" }
+"#;
+
+    #[test]
+    fn an_anthropic_auth_token_account_is_still_given_as_a_bearer_token_at_its_address() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, GATEWAY_TOKEN);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over(&state, "token").expect("a claude pool takes anthropic-api");
+        assert_eq!(environment["ANTHROPIC_AUTH_TOKEN"], "fake-gw-token-0451");
+        assert_eq!(environment["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1");
+        assert!(
+            !environment.contains_key("ANTHROPIC_API_KEY"),
+            "the token is a bearer token, not a key: {:?}",
+            environment.keys()
+        );
+        let account = state
+            .station
+            .credentials
+            .catalog()
+            .and_then(|catalog| catalog.pool("gw"))
+            .and_then(|pool| pool.get("token"))
+            .unwrap();
+        assert_eq!(
+            (
+                account.provided().map(|provided| provided.provider_id()),
+                account.kind_id()
+            ),
+            (Some("api_gateway_accounts"), "api-gateway")
+        );
+    }
+
+    #[test]
+    fn an_api_gateway_account_is_given_its_key_as_its_by_standard_table_says() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.plain]
+kind = "api-gateway"
+[pool.gw.account.plain.settings]
+base_url = "http://127.0.0.1:1"
+standards = ["anthropic-api"]
+api_key = { secret = "gw-plain" }
+
+[pool.gw.account.moved]
+kind = "api-gateway"
+[pool.gw.account.moved.settings]
+base_url = "http://127.0.0.1:1"
+standards = ["anthropic-api", "openai-api"]
+api_key = { secret = "gw-moved" }
+[pool.gw.account.moved.settings.by_standard.anthropic-api]
+base_url = "http://127.0.0.1:2/anthropic"
+credential = "auth_token"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let plain = handed_over(&state, "plain").expect("a key");
+        assert_eq!(plain["ANTHROPIC_API_KEY"], "fake-gw-plain-0451");
+        assert_eq!(plain["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1");
+        assert!(!plain.contains_key("ANTHROPIC_AUTH_TOKEN"), "{plain:?}");
+        let moved = handed_over(&state, "moved").expect("a bearer token at another address");
+        assert_eq!(moved["ANTHROPIC_AUTH_TOKEN"], "fake-gw-moved-0451");
+        assert_eq!(
+            moved["ANTHROPIC_BASE_URL"], "http://127.0.0.1:2/anthropic",
+            "the address the kind names for the standard"
+        );
+        assert!(!moved.contains_key("ANTHROPIC_API_KEY"), "{moved:?}");
+    }
+
     #[test]
     fn a_provided_account_is_refused_in_a_codex_pool_naming_both_standard_lists() {
         let root = tempfile::tempdir().unwrap();

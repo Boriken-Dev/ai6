@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The transport family moves together: `cabuya` ff4320e1, `agentic-peer` 0363cc03, `coqui-a2a` 08635d46, `bohio` a7ff2c71, `agentic-host` d8732d5c, every `coqui-acp` crate 368cbc76, `coqui-transport` 996d917b and `coqui-transport-web` 0e2e35ec (which keeps `rustls` below 0.23.48 on the ring provider). `sdk.lock` names the `deps` commit that holds them.
+- A gateway's bearer token is an `api-gateway` account (`coqui-acp-gateway`, linked into the Station like the API-key providers), and `ai6-account-api-key` is gone. An account of the old kind `anthropic-auth-token` reads as the gateway it became: the same `base_url` and `auth_token` secret, speaking `anthropic-api` and giving its key as `auth_token`, so Claude Code is given `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` as before. A new account says `kind = "api-gateway"`, with `standards`, and `by_standard` to name another address or a credential key for a standard. A gateway reports no plan limits, which the old kind did read. A deployment that loads `ai6_account_api_key` as a library stops needing it.
+- A kind's `by_standard` table is applied: the Station gives the harness the credential key and address the kind names for the standard it takes the account as.
+
 - The Station's and the gateway's log lines are `tracing` events, and `ai6 serve` and `universal-exports` print them with a `tracing-subscriber` formatter on standard error: a timestamp, the level, the module and the message, the message text as before without its `ai6: ` or `warning: ` prefix. `RUST_LOG` sets the filter; with none, this workspace's events at `info` and above print, as the lines did before. The provider libraries (`ai6-agent-claude`, `ai6-agent-codex`, and the other loaded plugins) still write to standard error themselves, since a loaded library does not share the host's subscriber.
 
 ### Added

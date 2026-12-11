@@ -1399,7 +1399,8 @@ provider, never to whichever offers it:
 | --- | --- | --- |
 | `anthropic-api-key` | `anthropic_accounts` (`coqui-acp-anthropic`) | `anthropic-api` |
 | `openai-api-key` | `openai_accounts` (`coqui-acp-openai`) | `openai-api` |
-| `anthropic-auth-token` | `api_key_accounts` (`ai6-account-api-key`, a library beside the Station) | `anthropic-api` |
+| `api-gateway` | `api_gateway_accounts` (`coqui-acp-gateway`) | the standards its `standards` setting names |
+| `anthropic-auth-token` | `api_gateway_accounts`, as an `api-gateway` account that speaks `anthropic-api` and gives its key as `auth_token` | `anthropic-api` |
 | `litellm` | `litellm_accounts` | `anthropic-api`, `openai-api` |
 | `openwebui` | `openwebui_accounts` | `anthropic-api`, `openai-api` |
 
@@ -1429,14 +1430,17 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   it as `ANTHROPIC_BASE_URL`, and Codex reads it as `openai_base_url` from that home's `config.toml`. The `base_url` is
   the account's alone: every endpoint variable of the Agent's or the Operation's environment (`ANTHROPIC_BASE_URL`,
   `OPENAI_BASE_URL`) is removed from a Run on such an account and not put back, so an Agent cannot redirect an
-  account's key, and a kind whose address has no default (`anthropic-auth-token`) is not handed over without one. An
+  account's key, and a kind whose address has no default (`api-gateway`, `anthropic-auth-token`) is not handed over without one. A kind's
+  `by_standard` table (`api-gateway` has one) may name another address for a standard and the credential key the harness is
+  given the key under: `auth_token` sends it as `ANTHROPIC_AUTH_TOKEN`, a bearer token, where `api_key` sends `ANTHROPIC_API_KEY`. An
   account of such a kind takes no `env`. An `http` address that is not this machine's is accepted and reported as a
   weakening (`pool.<id>.account.<name>.base_url`). Each kind's `notices` (what using it weakens) are logged when a Run
   starts and shown with the account on the pool board.
 - **Usage and models.** The Station asks the provider that keeps the kind, with every credential the account holds and
   its settings. `anthropic-api-key` and `openai-api-key` have their vendor's provider, which lists the key's models from
   the vendor's own `GET /v1/models` and reads its rate limits from the response headers and a gateway's `/key/info`,
-  with no Claude Code or Codex process. A kind whose address has no default (`anthropic-auth-token`'s) is not read for
+  with no Claude Code or Codex process. An `api-gateway` account reports no plan limits (a gateway has no standard way to
+  read them), and a kind whose address has no default (`api-gateway`'s, and so `anthropic-auth-token`'s) is not read for
   an account that names none, and says `no endpoint`: a credential is sent only to the address its Runs use.
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than

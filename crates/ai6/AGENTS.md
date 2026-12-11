@@ -4853,7 +4853,7 @@ impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) 
     pub fn chosen_settings(&self) -> &ChosenSettings; pub fn credential_secrets(&self) -> &BTreeMap<String, String>;
     pub fn base_url(&self) -> Option<&str> }
 /// The account provider AI6 maps a kind to when an account names none: `anthropic-api-key` -> `anthropic_accounts`,
-/// `openai-api-key` -> `openai_accounts`, `anthropic-auth-token` -> `api_key_accounts`, `litellm` -> `litellm_accounts`,
+/// `openai-api-key` -> `openai_accounts`, `api-gateway` and the old `anthropic-auth-token` -> `api_gateway_accounts`, `litellm` -> `litellm_accounts`,
 /// `openwebui` -> `openwebui_accounts`.
 pub fn default_provider_of(kind: &str) -> Option<&'static str>;
 /// Refuses a pool record (as the gateway judges one) an account of which provides no standard its handler accepts, as the hosts report the kind.
@@ -5096,7 +5096,7 @@ pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
 // dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
 // none takes another field; builtin::library is their local_providers! entry.
-// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `anthropic-auth-token` is `ai6-account-api-key` (`api_key_accounts`), its own API header; `default_provider_of` names the one provider of each kind.
+// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `api-gateway` is `coqui-acp-gateway`'s (`api_gateway_accounts`), also linked in, and the old `anthropic-auth-token` is read as the `api-gateway` account that speaks `anthropic-api` and gives its key as `auth_token`; `default_provider_of` names the one provider of each kind.
 // A Station reports each account provider's kinds (`providers::ProviderEntry::account_kinds`, `AccountKindEntry`: id, title, `settings` schema where a property marked `x-sensitive` is a credential, `form`, `provides`, `endpoints`, `key`, `renews`, `notices`, `logins`), read from `offers()`.
 // Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
 // Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.

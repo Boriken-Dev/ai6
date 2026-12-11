@@ -53,15 +53,84 @@ const KINDS: [AccountKind; 4] = [
 
 /// Which account provider keeps each kind AI6 maps by default: one provider per kind, named here and never
 /// the first that offers it. An account of a kind in this table may leave `provider` out; any other kind names it.
-/// An API key is its vendor's account (`coqui-acp-anthropic`, `coqui-acp-openai`), and a gateway's bearer token has no
-/// vendor provider and is `ai6-account-api-key`'s.
-pub(crate) const DEFAULT_PROVIDERS: [(&str, &str); 5] = [
+/// An API key is its vendor's account (`coqui-acp-anthropic`, `coqui-acp-openai`), and a gateway's address and key is
+/// `coqui-acp-gateway`'s (`api-gateway`), which also keeps the old `anthropic-auth-token` ([`LEGACY_AUTH_TOKEN`]).
+pub(crate) const DEFAULT_PROVIDERS: [(&str, &str); 6] = [
     ("anthropic-api-key", harness_accounts::ANTHROPIC_ACCOUNTS),
     ("openai-api-key", harness_accounts::OPENAI_ACCOUNTS),
-    ("anthropic-auth-token", harness_accounts::KEY_ACCOUNTS),
+    (GATEWAY_KIND, harness_accounts::GATEWAY_ACCOUNTS),
+    (LEGACY_AUTH_TOKEN, harness_accounts::GATEWAY_ACCOUNTS),
     ("litellm", "litellm_accounts"),
     ("openwebui", "openwebui_accounts"),
 ];
+
+/// The kind of `coqui-acp-gateway`: an address, the standards it speaks and a key.
+pub(crate) const GATEWAY_KIND: &str = "api-gateway";
+
+/// The kind a gateway's bearer token had before it was a gateway account: a `base_url` and an `auth_token`. It stays
+/// readable as the `api-gateway` account it is ([`provider_kind`], [`provider_settings`]): the same address, the same
+/// secret, and the key given to Claude Code as `ANTHROPIC_AUTH_TOKEN`.
+pub(crate) const LEGACY_AUTH_TOKEN: &str = "anthropic-auth-token";
+
+/// The credential key the old kind held its token under.
+const LEGACY_TOKEN_KEY: &str = "auth_token";
+
+/// The credential key `api-gateway` holds its key under.
+const GATEWAY_KEY: &str = "api_key";
+
+/// Whether an account of `kind` that names `provider` (or none) is a legacy bearer-token account.
+fn is_legacy(provider: Option<&str>, kind: &str) -> bool {
+    kind == LEGACY_AUTH_TOKEN
+        && provider
+            .is_none_or(|named| named.is_empty() || named == harness_accounts::GATEWAY_ACCOUNTS)
+}
+
+/// The kind of its provider that an account of `kind` is: `api-gateway` for the old `anthropic-auth-token`, the kind
+/// itself for any other.
+pub(crate) fn provider_kind<'a>(provider: Option<&str>, kind: &'a str) -> &'a str {
+    if is_legacy(provider, kind) {
+        GATEWAY_KIND
+    } else {
+        kind
+    }
+}
+
+/// The settings its provider reads for an account of `kind` whose record holds `settings`: the record's own, except
+/// that an old `anthropic-auth-token` account becomes a gateway that speaks `anthropic-api` and gives its key as
+/// `auth_token`, its `auth_token` setting renamed to the `api_key` the gateway keeps.
+pub(crate) fn provider_settings(
+    provider: Option<&str>,
+    kind: &str,
+    settings: &ChosenSettings,
+) -> ChosenSettings {
+    if !is_legacy(provider, kind) {
+        return settings.clone();
+    }
+    let mut renamed = ChosenSettings::new();
+    for (key, value) in settings.iter() {
+        renamed.insert(
+            if key == LEGACY_TOKEN_KEY {
+                GATEWAY_KEY
+            } else {
+                key
+            },
+            value.clone(),
+        );
+    }
+    let mut by_standard = BTreeMap::new();
+    let mut given_as = coqui_acp_api::StandardSettings::default();
+    given_as.credential = Some(LEGACY_TOKEN_KEY.to_owned());
+    by_standard.insert(coqui_acp_api::standard::ANTHROPIC_API.to_owned(), given_as);
+    if let Ok(standards) =
+        guatiao::ToValue::to_value(&vec![coqui_acp_api::standard::ANTHROPIC_API.to_owned()])
+    {
+        renamed.insert("standards", standards);
+    }
+    if let Ok(by_standard) = guatiao::ToValue::to_value(&by_standard) {
+        renamed.insert("by_standard", by_standard);
+    }
+    renamed
+}
 
 /// The account provider AI6 maps `kind` to when an account names none.
 #[must_use]

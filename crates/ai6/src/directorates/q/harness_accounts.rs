@@ -20,7 +20,7 @@ use codex::ApplyOptions;
 use coqui_acp_api::guatiao::library::ProviderError;
 use coqui_acp_api::{
     AccountCatalog, AccountGrant, AccountKeeper, AccountLoss, AccountProvider, AccountRenewal,
-    AccountUsage, AccountUsageQuery, Credentials, ProcessSpawner, UsageReport,
+    AccountUsage, AccountUsageQuery, Credentials, ProcessSpawner, StandardSettings, UsageReport,
 };
 use coqui_acp_claude::{ClaudeLaunch, account_usage as claude_usage, accounts as claude};
 use coqui_acp_codex::{CodexLaunch, account_usage as codex_usage, accounts as codex};
@@ -201,6 +201,11 @@ pub(crate) fn logs_in_to_a_home(kind: AccountKind) -> bool {
 pub(crate) struct Applying {
     harness: Harness,
     slot: Slot,
+    /// The key the account holds the credential under, when its kind gives the standard's key another name than
+    /// the slot's (a gateway keeps `api_key` and gives it as `auth_token`).
+    held: Option<String>,
+    /// The address the kind names for the standard, in place of the account's own.
+    base_url: Option<String>,
 }
 
 impl Applying {
@@ -212,6 +217,16 @@ impl Applying {
     /// The key of the one credential the harness is given.
     pub(crate) fn credential(&self) -> &str {
         &self.slot.credential
+    }
+
+    /// The key the account holds that credential under.
+    pub(crate) fn held_key(&self) -> &str {
+        self.held.as_deref().unwrap_or(&self.slot.credential)
+    }
+
+    /// The address the account's kind names for the standard the harness takes it as, when it names one.
+    pub(crate) fn base_url(&self) -> Option<&str> {
+        self.base_url.as_deref()
     }
 
     /// The setting of the harness's own kind that holds the account's `base_url`, when the harness's endpoint can move.
@@ -261,10 +276,27 @@ pub(crate) fn accepts(handler: &str, provides: &[String]) -> Result<(), String> 
 ///
 /// That the handler applies no provider-defined account (only Claude Code and Codex do), or the catalog's refusal,
 /// which names the standards the handler accepts and the ones the account provides, and no credential.
+#[cfg(test)]
 pub(crate) fn applying(
     handler: &str,
     provides: &[String],
     held: &[&str],
+) -> Result<Applying, String> {
+    applying_by(handler, provides, held, &|_| StandardSettings::default())
+}
+
+/// [`applying`] for an account whose kind says, for each standard it provides, the address and the credential key
+/// the harness is given (`applied_as`: a kind's `x-by-standard` table). The credential key the kind names picks the
+/// slot, and the account's one credential is given under it whatever key it is held under.
+///
+/// # Errors
+///
+/// As [`applying`], and that the harness takes the standard with no slot of the key the kind names.
+pub(crate) fn applying_by(
+    handler: &str,
+    provides: &[String],
+    held: &[&str],
+    applied_as: &dyn Fn(&str) -> StandardSettings,
 ) -> Result<Applying, String> {
     let harness = Harness::named(handler).ok_or_else(|| {
         format!(
@@ -276,30 +308,70 @@ pub(crate) fn applying(
         .catalog
         .accepted_by(provides)
         .map_err(|error| format!("handler {handler:?}: {}", error.message()))?;
-    let slot = accepted
-        .slots
-        .iter()
-        .find(|slot| held.contains(&slot.credential.as_str()))
-        .ok_or_else(|| {
-            format!(
-                "handler {handler:?} takes {:?} accounts with {}: the account holds {}",
-                accepted.standard,
-                accepted
-                    .slots
-                    .iter()
-                    .map(|slot| slot.credential.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" or "),
-                if held.is_empty() {
-                    "no credential".to_owned()
-                } else {
-                    held.join(", ")
+    let chosen = applied_as(&accepted.standard);
+    let taking = |slots: &[coqui_acp_api::AcceptedSlot]| {
+        slots
+            .iter()
+            .map(|slot| slot.credential.as_str())
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    let (slot, held_key) = match chosen.credential.as_deref().filter(|key| !key.is_empty()) {
+        // The kind names how its key is given for this standard: that slot, filled by the account's one credential.
+        Some(wanted) => {
+            let slot = accepted
+                .slots
+                .iter()
+                .find(|slot| slot.credential == wanted)
+                .ok_or_else(|| {
+                    format!(
+                        "handler {handler:?} takes {:?} accounts with {}, and the account's kind gives its key as {wanted}",
+                        accepted.standard,
+                        taking(&accepted.slots)
+                    )
+                })?;
+            let key = match held {
+                [only] => (*only).to_owned(),
+                _ if held.contains(&wanted) => wanted.to_owned(),
+                _ => {
+                    return Err(format!(
+                        "handler {handler:?} takes {:?} accounts with {wanted}: the account holds {}",
+                        accepted.standard,
+                        if held.is_empty() {
+                            "no credential".to_owned()
+                        } else {
+                            held.join(", ")
+                        }
+                    ));
                 }
-            )
-        })?;
+            };
+            (slot, Some(key).filter(|key| key != wanted))
+        }
+        None => {
+            let slot = accepted
+                .slots
+                .iter()
+                .find(|slot| held.contains(&slot.credential.as_str()))
+                .ok_or_else(|| {
+                    format!(
+                        "handler {handler:?} takes {:?} accounts with {}: the account holds {}",
+                        accepted.standard,
+                        taking(&accepted.slots),
+                        if held.is_empty() {
+                            "no credential".to_owned()
+                        } else {
+                            held.join(", ")
+                        }
+                    )
+                })?;
+            (slot, None)
+        }
+    };
     Ok(Applying {
         harness,
         slot: Slot::of(slot),
+        held: held_key,
+        base_url: chosen.base_url.filter(|url| !url.is_empty()),
     })
 }
 
@@ -572,8 +644,9 @@ pub(crate) fn read_limits(
     Some(read.map_err(|error| error.message().to_owned()))
 }
 
-/// The id the bearer-token account provider (`ai6-account-api-key`) is loaded under.
-pub(crate) const KEY_ACCOUNTS: &str = "api_key_accounts";
+/// The id of `coqui-acp-gateway`'s account provider, which keeps `api-gateway` and, under its old name,
+/// `anthropic-auth-token`.
+pub(crate) const GATEWAY_ACCOUNTS: &str = "api_gateway_accounts";
 /// The id of `coqui-acp-anthropic`'s account provider, which keeps `anthropic-api-key`.
 pub(crate) const ANTHROPIC_ACCOUNTS: &str = "anthropic_accounts";
 /// The id of `coqui-acp-openai`'s account provider, which keeps `openai-api-key`.
@@ -1211,6 +1284,60 @@ mod tests {
             assert_eq!(env[variable], CANARY, "{kind}");
             assert_eq!(env[endpoint], "https://gateway.example", "{kind}");
         }
+    }
+
+    #[test]
+    fn a_kind_that_names_the_credential_key_for_a_standard_picks_that_slot_for_the_one_key_it_holds()
+     {
+        let provides = ["anthropic-api".to_owned()];
+        let by = |credential: &str, base_url: Option<&str>| {
+            let mut applied = StandardSettings::default();
+            applied.credential = Some(credential.to_owned());
+            applied.base_url = base_url.map(str::to_owned);
+            move |_: &str| applied.clone()
+        };
+        let applying = applying_by(
+            "claude",
+            &provides,
+            &["api_key"],
+            &by("auth_token", Some("https://gateway.example/anthropic")),
+        )
+        .expect("the account's key is given as a bearer token");
+        assert_eq!(
+            applying.credential(),
+            "auth_token",
+            "the slot of the bearer token"
+        );
+        assert_eq!(
+            applying.held_key(),
+            "api_key",
+            "the key the account keeps it under"
+        );
+        assert_eq!(
+            applying.base_url(),
+            Some("https://gateway.example/anthropic")
+        );
+        // Naming the key it already holds changes nothing; a kind that names none gets the slot its key fills.
+        let same = applying_by("claude", &provides, &["api_key"], &by("api_key", None))
+            .expect("the key itself");
+        assert_eq!((same.credential(), same.held_key()), ("api_key", "api_key"));
+        let unnamed = applying_by("claude", &provides, &["auth_token"], &|_| {
+            StandardSettings::default()
+        })
+        .expect("a bearer token held as one");
+        assert_eq!(unnamed.credential(), "auth_token");
+        // A key the standard has no slot for is refused, naming the slots, and so are two keys with none to pick.
+        let refused = applying_by("claude", &provides, &["api_key"], &by("token", None))
+            .expect_err("claude has no such slot");
+        assert!(refused.contains("api_key or auth_token"), "{refused}");
+        let refused = applying_by(
+            "claude",
+            &provides,
+            &["one", "two"],
+            &by("auth_token", None),
+        )
+        .expect_err("which of two keys");
+        assert!(refused.contains("one, two"), "{refused}");
     }
 
     #[test]

@@ -483,6 +483,7 @@ fn offered<'a>(
 /// and an entry that was shortened.
 #[must_use]
 pub fn account_kind_schema(provider: Option<&str>, kind: &str, reports: &Reports) -> Option<Value> {
+    let kind = crate::directorates::q::provider_kind(provider, kind);
     let provider = account_provider_of(provider, kind)?;
     reported_kind(provider, kind, reports)?
         .settings
@@ -521,6 +522,7 @@ fn check_account_kind(
             "{path}: kind {kind:?} is no kind AI6 keeps a provider for: name the account provider that offers it"
         ));
     };
+    let kind = crate::directorates::q::provider_kind(named, kind);
     check_installed(path, ACCOUNT_PROVIDER_KIND, provider, reports)?;
     if account_entry(provider, reports).is_none() {
         return Ok(());
@@ -560,6 +562,12 @@ fn check_kind_settings(
     let Some(provider) = account_provider_of(named, kind) else {
         return Ok(());
     };
+    // An old `anthropic-auth-token` is judged as the gateway account it is.
+    let held_settings = crate::directorates::q::provider_settings(named, kind, settings);
+    let (kind, settings) = (
+        crate::directorates::q::provider_kind(named, kind),
+        &held_settings,
+    );
     // No host describes the kind's settings, so nothing says which is a credential: only a reference to a named
     // secret is stored while the record does not allow a value written in it.
     let Ok(Some(held)) = offered(provider, kind, reports) else {
