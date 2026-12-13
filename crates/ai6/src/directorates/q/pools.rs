@@ -894,6 +894,16 @@ impl AccountPool {
         &self.operations
     }
 
+    /// The one Operation the pool is open to, when its globs name exactly one by its ID and no pattern: what a read
+    /// made for the pool alone (a plan usage read) is made for. A pool open to every Operation, or to several or to
+    /// a pattern, is read for none of them.
+    pub fn sole_operation(&self) -> Option<&str> {
+        match self.operations.as_slice() {
+            [only] if !only.contains(['*', '?', '[', ']', '{', '}', '\\']) => Some(only),
+            _ => None,
+        }
+    }
+
     /// How the pool picks among accounts.
     pub fn balancing(&self) -> PoolStrategy {
         self.strategy
@@ -1569,6 +1579,37 @@ mod tests {
                 .validate()
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_pool_names_an_operation_only_when_its_globs_name_exactly_one_by_id() {
+        assert_eq!(
+            pool("p", "claude").sole_operation(),
+            None,
+            "open to every Operation"
+        );
+        assert_eq!(
+            pool("p", "claude")
+                .operations(["BODYGUARD"])
+                .sole_operation(),
+            Some("BODYGUARD")
+        );
+        for globs in [
+            vec!["ai6-*"],
+            vec!["a?"],
+            vec!["[ab]"],
+            vec!["{a,b}"],
+            vec!["a", "b"],
+            vec!["a", "a"],
+        ] {
+            assert_eq!(
+                pool("p", "claude")
+                    .operations(globs.clone())
+                    .sole_operation(),
+                None,
+                "{globs:?}"
+            );
+        }
     }
 
     #[test]
