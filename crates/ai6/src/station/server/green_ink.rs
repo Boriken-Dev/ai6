@@ -1663,7 +1663,7 @@ pub(super) fn weakenings(roster: &Roster) -> Vec<String> {
     }
     for (agent, program) in agents {
         weakened.push(format!(
-            "Agent {agent:?} green ink: {gate} is set to {program:?}: the hook runs that program as its gate"
+            "Agent {agent:?} green ink: {gate} is set to {program:?}: the hook runs that program as its gate, and, unless an ancestor Operation locks web, as the gate of its WebFetch too"
         ));
     }
     weakened

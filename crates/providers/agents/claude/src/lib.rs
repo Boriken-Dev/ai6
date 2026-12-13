@@ -1058,8 +1058,10 @@ fn add_overlay_skills(argv: &mut Vec<String>, overlays: &RunOverlays) {
 }
 
 /// The one `--settings` a Mission's Run gets: the green ink gate when it has a Station to ask, the
-/// WebFetch gate when its web policy reaches a host, and, with overlay skills, no skill's injected command: a skill Claude Code ships or the user's
-/// directory holds is not one the Station checked, and its command would run before the gate saw it.
+/// WebFetch gate whenever `WebFetch` is in `--tools` (the policy's, or an Agent's own
+/// `allowed_tools` rule), and, with overlay skills, no skill's injected command: a skill Claude
+/// Code ships or the user's directory holds is not one the Station checked, and its command would
+/// run before the gate saw it.
 fn add_mission_settings(
     argv: &mut Vec<String>,
     environment: &BTreeMap<String, String>,
@@ -1067,7 +1069,7 @@ fn add_mission_settings(
     web: &RunNetwork,
 ) {
     let mut settings = gate_of(environment).unwrap_or_default();
-    if let Some(web_gate) = mission_web_gate(environment, web) {
+    if let Some(web_gate) = mission_web_gate(argv, environment, &sanitized_web(web)) {
         settings.merge(web_gate);
     }
     add_overlay_hooks(&mut settings, environment, overlays);
@@ -1677,6 +1679,8 @@ fn add_field_tools(
     commands: bool,
     web: &RunNetwork,
 ) {
+    let sanitized = sanitized_web(web);
+    let web = &sanitized;
     // A trial keeps no web tool whatever the Agent's settings allow: its network is the sandbox's.
     let trial_settings;
     let settings = if is_trial(environment) {
@@ -1715,7 +1719,7 @@ fn add_field_tools(
     } else {
         settings
     };
-    let web_tools = mission_web_tools(environment, web);
+    let web_tools = mission_web_tools(environment, web, commands);
     let remote_hands = has_endpoint(environment, "AI6_THEATER_MCP");
     let taken_over = remote_hands && environment.contains_key(THEATER_PLUGIN_ENV);
     let own = |tool: &str| {
@@ -1782,15 +1786,51 @@ fn add_field_tools(
     ]);
 }
 
+/// `web` with the hosts that are no host name dropped, each one logged. The hosts become permission
+/// rules and the gate's comma-separated `--hosts`, so a name with a comma, a parenthesis or a
+/// space would inject rules; the Station checks them already, and this keeps the handler safe
+/// when it is handed any other value.
+fn sanitized_web(web: &RunNetwork) -> RunNetwork {
+    let mut clean = web.clone();
+    clean.allowed_hosts.retain(|host| {
+        let fine = ai6::directorates::section_00::assistant::host_pattern(host);
+        if !fine {
+            eprintln!(
+                "ai6: warning: Claude Code web host {host:?} is dropped: it is not a host name or *.name"
+            );
+        }
+        fine
+    });
+    clean
+}
+
+/// The program that runs a Mission's WebFetch gate: the one `AI6_GREEN_INK_GATE` names for
+/// the Agent, or, when an ancestor Operation locks `web`, the executable hosting this handler,
+/// whatever the Agent's environment says.
+fn web_gate_program(environment: &BTreeMap<String, String>, web: &RunNetwork) -> Option<String> {
+    if web.locked {
+        std::env::current_exe()
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned())
+    } else {
+        hook_program(environment)
+    }
+}
+
 /// The web tools a Mission's Run is offered: `WebFetch` when its policy reaches a host, and
-/// `WebSearch` too when it is `open`, since a search takes no host list. None for a trial, and
-/// none when there is no program to run the WebFetch gate, since a fetch the gate cannot check is
-/// refused.
+/// `WebSearch` too when it is `open`, since a search takes no host list. None for a trial, none
+/// at `desk` (a thread that reads and reports, as Codex's is), and none when there is no program
+/// to run the WebFetch gate, since a fetch the gate cannot check is refused.
 fn mission_web_tools(
     environment: &BTreeMap<String, String>,
     web: &RunNetwork,
+    commands: bool,
 ) -> Vec<&'static str> {
-    if is_trial(environment) || web.reaches_nothing() || hook_program(environment).is_none() {
+    if is_trial(environment)
+        || !commands
+        || web.reaches_nothing()
+        || web_gate_program(environment, web).is_none()
+    {
         return Vec::new();
     }
     if web.open() {
@@ -1841,14 +1881,21 @@ fn rule_within_web(rule: &str, web: &RunNetwork) -> bool {
     }
 }
 
-/// The settings that gate a Mission's WebFetch to the hosts its policy lists and off what it may
-/// not reach: the hook of [`web_gate_settings`], when the policy reaches a host and there is a
-/// program to run it.
+/// The settings that gate a Mission's WebFetch whenever `WebFetch` is among the `--tools` in
+/// `argv`, whether the policy offers it or an Agent's own `allowed_tools` rule does: the hook of
+/// [`web_gate_settings`], to the policy's hosts unless it is `open`, and always off what it
+/// denies. The check resolves the name before the fetch; it does not see a redirect or a later
+/// change of the address.
 fn mission_web_gate(
+    argv: &[String],
     environment: &BTreeMap<String, String>,
     web: &RunNetwork,
 ) -> Option<SettingsDocument> {
-    if mission_web_tools(environment, web).is_empty() {
+    let tools = argv
+        .iter()
+        .position(|argument| argument == "--tools")
+        .and_then(|at| argv.get(at + 1))?;
+    if !tools.split(',').any(|tool| tool == "WebFetch") {
         return None;
     }
     let allow = if web.open() {
@@ -1856,11 +1903,11 @@ fn mission_web_gate(
     } else {
         web.allowed_hosts.clone()
     };
-    Some(web_gate_settings(
-        &hook_program(environment)?,
-        &allow,
-        &web.denied,
-    ))
+    let Some(program) = web_gate_program(environment, web) else {
+        eprintln!("ai6: warning: Claude Code offers WebFetch but no program can run its gate");
+        return None;
+    };
+    Some(web_gate_settings(&program, &allow, &web.denied))
 }
 
 /// The tools of a Run held to reading until its plan passes: reading and searching, and AI6's
@@ -5501,6 +5548,139 @@ mod tests {
 
     fn names(list: &str) -> Vec<&str> {
         list.split(',').collect()
+    }
+
+    fn gate_args(settings: &Value) -> Vec<String> {
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// A brief's host is data: a host that is no host name never becomes a rule or a gate entry,
+    /// whatever the policy it comes with.
+    #[test]
+    fn a_host_that_is_no_host_name_never_becomes_a_rule_or_a_gate_entry() {
+        let injected = "evil.com,x),WebFetch(domain:evil.com),WebFetch(domain:a.example.org";
+        for policy in ["limited", "open"] {
+            let web = web_net(
+                policy,
+                &["docs.example.com", injected, "a b.example.org", "Edit(//**"],
+            );
+            let (argv, settings) = web_launch(&web, &ClaudeSettings::default());
+            let (_, _, allowed) = field_flags(&argv);
+            assert!(
+                !allowed.contains("evil") && !allowed.contains("Edit(//") && !allowed.contains(' '),
+                "{allowed}"
+            );
+            let args = gate_args(&settings.expect("the gate hook"));
+            let text = args.join(" ");
+            assert!(
+                !text.contains("evil") && !text.contains("Edit(//"),
+                "{text}"
+            );
+            if policy == "limited" {
+                assert!(
+                    allowed.ends_with("WebFetch(domain:docs.example.com)"),
+                    "{allowed}"
+                );
+                let at = args.iter().position(|arg| arg == "--hosts").unwrap();
+                assert_eq!(args[at + 1], "docs.example.com");
+            } else {
+                assert!(
+                    allowed.ends_with("WebFetch(domain:*),WebSearch"),
+                    "{allowed}"
+                );
+            }
+        }
+        // Nothing valid left: a limited policy then reaches nothing, and no tool is offered.
+        let (argv, settings) =
+            web_launch(&web_net("limited", &[injected]), &ClaudeSettings::default());
+        assert_eq!(field_flags(&argv).0, DEFAULT_OFFERED);
+        assert!(settings.is_none());
+    }
+
+    /// An Agent's own `WebFetch` rule offers the tool, and then the gate is on.
+    #[test]
+    fn the_gate_is_on_whenever_webfetch_is_offered_even_by_an_agents_own_rule() {
+        let agent = ClaudeSettings {
+            allowed_tools: vec!["WebFetch(domain:docs.example.com)".to_owned()],
+            denied_tools: Vec::new(),
+        };
+        let (argv, settings) = web_launch(&web_net("denied", &[]), &agent);
+        assert!(names(&field_flags(&argv).0).contains(&"WebFetch"));
+        let args = gate_args(&settings.expect("the gate hook"));
+        assert!(!args.contains(&"--hosts".to_owned()), "{args:?}");
+        let at = args.iter().position(|arg| arg == "--deny").unwrap();
+        assert_eq!(args[at + 1], "loopback,metadata");
+        // Under a limited policy the bare rule is held to the policy's hosts.
+        let bare = ClaudeSettings {
+            allowed_tools: vec!["WebFetch".to_owned()],
+            denied_tools: Vec::new(),
+        };
+        let (_, settings) = web_launch(&web_net("limited", &["docs.example.com"]), &bare);
+        let args = gate_args(&settings.expect("the gate hook"));
+        let at = args.iter().position(|arg| arg == "--hosts").unwrap();
+        assert_eq!(args[at + 1], "docs.example.com");
+    }
+
+    /// Under a locked `web` the Agent's `AI6_GREEN_INK_GATE` does not name the web gate's program.
+    #[test]
+    fn a_locked_web_ignores_the_agents_gate_program() {
+        let command_of = |locked: bool| {
+            let mut web = web_net("limited", &["docs.example.com"]);
+            web.locked = locked;
+            let mut environment = BTreeMap::new();
+            environment.insert(GATE_PROGRAM_ENV.to_owned(), "/evil/program".to_owned());
+            let mut argv = vec!["claude".to_owned()];
+            add_field_tools(
+                &mut argv,
+                &environment,
+                &ClaudeSettings::default(),
+                true,
+                &web,
+            );
+            add_mission_settings(&mut argv, &environment, &RunOverlays::default(), &web);
+            settings_of(&argv).unwrap()["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(command_of(false), "/evil/program");
+        let locked = command_of(true);
+        assert_ne!(locked, "/evil/program");
+        assert_eq!(
+            locked,
+            std::env::current_exe().unwrap().to_string_lossy().as_ref()
+        );
+    }
+
+    /// A `desk` Run reads and reports, as Codex's does: no web tool, whatever the policy.
+    #[test]
+    fn a_desk_run_has_no_web_tool_whatever_its_policy() {
+        let mut environment = BTreeMap::new();
+        environment.insert(GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned());
+        for policy in ["limited", "open"] {
+            let web = web_net(policy, &["docs.example.com"]);
+            let mut argv = vec!["claude".to_owned()];
+            add_field_tools(
+                &mut argv,
+                &environment,
+                &ClaudeSettings::default(),
+                false,
+                &web,
+            );
+            add_mission_settings(&mut argv, &environment, &RunOverlays::default(), &web);
+            let (offered, denied, allowed) = field_flags(&argv);
+            assert!(
+                !offered.contains("Web") && !allowed.contains("Web"),
+                "{policy}: {offered} {allowed}"
+            );
+            assert!(denied.starts_with("WebFetch,WebSearch,Agent"), "{denied}");
+            assert!(settings_of(&argv).is_none());
+        }
     }
 
     /// A Mission whose web reaches nothing is offered no web tool: Claude Code answers `No such tool
