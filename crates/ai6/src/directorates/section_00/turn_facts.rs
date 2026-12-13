@@ -18,6 +18,13 @@ pub const TURN_FACTS_EVENT: &str = "turn_facts";
 /// The namespace of a harness's own key in a turn's `_meta`: `claude:subagents` is the harness `claude`'s `subagents`.
 const CLAUDE_PREFIX: &str = "claude:";
 
+/// The most subagents of one turn kept, and the most bytes of what one of them answered: a report is advice from a
+/// process the Run's own commands may reach, and the ledger keeps what it is handed.
+pub const MAX_SUBAGENTS: usize = 64;
+
+/// See [`MAX_SUBAGENTS`].
+pub const MAX_SUBAGENT_TEXT: usize = 2048;
+
 /// A subagent that ended in the turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subagent {
@@ -115,13 +122,23 @@ impl TurnFacts {
     #[must_use]
     // typed-boundary: free-form the harness's own `_meta`, as the driver reports it
     pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self {
-        let facts: Self = serde_json::to_vec(meta)
+        let mut facts: Self = serde_json::to_vec(meta)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_else(|| Self {
                 other: meta.clone(),
                 ..Self::default()
             });
+        facts.subagents.truncate(MAX_SUBAGENTS);
+        for subagent in &mut facts.subagents {
+            if let Some(text) = &mut subagent.text {
+                let mut end = text.len().min(MAX_SUBAGENT_TEXT);
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+            }
+        }
         facts
     }
 
@@ -192,6 +209,21 @@ mod tests {
 
     fn meta(value: serde_json::Value) -> BTreeMap<String, serde_json::Value> {
         serde_json::from_value(value).expect("an object")
+    }
+
+    #[test]
+    fn the_subagents_of_a_turn_and_what_each_answered_are_bounded() {
+        let many: Vec<_> = (0..MAX_SUBAGENTS + 10)
+            .map(|n| json!({"agent_id": n.to_string(), "text": "\u{e9}".repeat(MAX_SUBAGENT_TEXT)}))
+            .collect();
+        let facts = TurnFacts::from_meta(&meta(json!({ "claude:subagents": many })));
+        assert_eq!(facts.subagents.len(), MAX_SUBAGENTS);
+        let text = facts.subagents[0].text.as_deref().unwrap();
+        assert!(
+            text.len() <= MAX_SUBAGENT_TEXT && text.chars().all(|c| c == '\u{e9}'),
+            "{}",
+            text.len()
+        );
     }
 
     #[test]

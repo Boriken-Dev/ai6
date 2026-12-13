@@ -192,6 +192,8 @@ impl MissionLedger {
 
     /// A prompt sent to the Run `run`.
     pub(super) fn prompt(&mut self, run: Option<&str>, text: &str, at: f64) {
+        // What a harness said after its turn ended is no fact of the turn this prompt starts.
+        self.facts = None;
         if self.open {
             self.push(run, Line::turn_end(Stop::Acp(StopReason::Cancelled)), at);
         }
@@ -1190,6 +1192,37 @@ mod tests {
                 .as_ref()
                 .is_some_and(|meta| meta.get(TURN_META).is_none()),
             "the next turn starts with no facts"
+        );
+    }
+
+    #[test]
+    fn a_report_that_arrives_after_its_turn_ended_is_not_kept_for_the_next_turn() {
+        use crate::directorates::section_00::turn_facts::{Compaction, TurnFacts};
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &settings(32));
+        ledger.prompt(Some("run-1"), "first", 1.0);
+        ledger.event(Some("run-1"), &done(), 2.0);
+        let late = TurnFacts {
+            compactions: vec![Compaction { trigger: None }],
+            ..TurnFacts::default()
+        };
+        ledger.event(Some("run-1"), &late.event(), 3.0);
+        ledger.prompt(Some("run-1"), "second", 4.0);
+        ledger.event(Some("run-1"), &done(), 5.0);
+        ledger.write(&registry, 6.0);
+        let document = stored(&registry);
+        let ends: Vec<_> = document
+            .lines
+            .iter()
+            .filter(|line| matches!(line.body, Body::TurnEnd { .. }))
+            .collect();
+        assert!(
+            ends.iter().all(|end| end
+                .meta
+                .as_ref()
+                .is_some_and(|meta| meta.get(TURN_META).is_none())),
+            "{ends:?}"
         );
     }
 
