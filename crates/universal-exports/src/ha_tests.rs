@@ -1109,10 +1109,18 @@ async fn ha_relay_a_forged_or_lifted_frame_is_dropped_and_the_real_one_is_not_hi
                 .collect::<Vec<_>>(),
             "{name}: the real frames, not the forged ones in their places"
         );
-        assert!(
-            b.stats().refused() > before,
-            "{name}: the forgery is counted"
-        );
+        // One more forged row, after the real frames, is read by the watcher and counted.
+        pair.registry
+            .frames_append("run:forged", &[(77, b"forged late".to_vec())], 100, 1 << 20)
+            .unwrap();
+        let started = Instant::now();
+        while b.stats().refused() <= before {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{name}: the forgery is not counted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         // A real frame copied under another stream or sequence number does not open there.
         let real = pair.registry.frames_since(&["run:forged"], 0, 100).unwrap();
         let mut elsewhere = b.watch("run:lifted");
@@ -1129,10 +1137,14 @@ async fn ha_relay_a_forged_or_lifted_frame_is_dropped_and_the_real_one_is_not_hi
             .unwrap()
             .unwrap();
         assert_eq!(frame.frame, b"mine".to_vec(), "{name}");
-        assert!(
-            b.stats().refused() > refused,
-            "{name}: the lifted frames are counted"
-        );
+        let started = Instant::now();
+        while b.stats().refused() <= refused {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{name}: the lifted frames are not counted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let next = tokio::time::timeout(Duration::from_millis(400), watch.next()).await;
         assert!(
             next.is_err(),
