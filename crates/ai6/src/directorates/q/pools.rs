@@ -78,11 +78,27 @@ const LEGACY_TOKEN_KEY: &str = "auth_token";
 /// The credential key `api-gateway` holds its key under.
 const GATEWAY_KEY: &str = "api_key";
 
-/// Whether an account of `kind` that names `provider` (or none) is a legacy bearer-token account.
+/// The provider that kept the old kind, which a record may still name: the kind moved to the gateway provider.
+const OLD_PROVIDER: &str = "api_key_accounts";
+
+/// Whether an account of `kind` that names `provider` (or none) is a legacy bearer-token account. A record that names
+/// the provider that kept the kind before it moved is read as the same account.
 fn is_legacy(provider: Option<&str>, kind: &str) -> bool {
     kind == LEGACY_AUTH_TOKEN
-        && provider
-            .is_none_or(|named| named.is_empty() || named == harness_accounts::GATEWAY_ACCOUNTS)
+        && provider.is_none_or(|named| {
+            named.is_empty() || named == harness_accounts::GATEWAY_ACCOUNTS || named == OLD_PROVIDER
+        })
+}
+
+/// The provider an account of `kind` that names `named` is kept by: the one it names, else the one AI6's table
+/// names, and the gateway's for the old bearer-token kind however it names its provider.
+pub(crate) fn provider_for<'a>(named: Option<&'a str>, kind: &str) -> Option<&'a str> {
+    if is_legacy(named, kind) {
+        return Some(harness_accounts::GATEWAY_ACCOUNTS);
+    }
+    named
+        .filter(|provider| !provider.is_empty())
+        .or_else(|| default_provider_of(kind))
 }
 
 /// The kind of its provider that an account of `kind` is: `api-gateway` for the old `anthropic-auth-token`, the kind
@@ -93,6 +109,17 @@ pub(crate) fn provider_kind<'a>(provider: Option<&str>, kind: &'a str) -> &'a st
     } else {
         kind
     }
+}
+
+/// The settings of a record of the old `anthropic-auth-token` kind that hold a credential, as the record spells them
+/// (`auth_token`, which the gateway keeps as `api_key`); `None` for any other kind. A record is shown and written back
+/// as it is stored, so a reader that judges its settings by the gateway's schema must name these too.
+#[must_use]
+pub fn legacy_credential_keys(
+    provider: Option<&str>,
+    kind: &str,
+) -> Option<&'static [&'static str]> {
+    is_legacy(provider, kind).then_some(&[LEGACY_TOKEN_KEY][..])
 }
 
 /// The settings its provider reads for an account of `kind` whose record holds `settings`: the record's own, except
@@ -569,6 +596,34 @@ impl Account {
             .or_else(|| harness_accounts::directory_variable(self.kind, handler))
     }
 
+    /// The addresses a provided account's `by_standard` table gives a standard that are plain `http` to an address that is
+    /// not this machine's, one line each: the credential is sent there as it is to the account's own `base_url`.
+    pub fn by_standard_weakenings(&self, pool: &str) -> Vec<String> {
+        let name = &self.name;
+        let Some(table) = self
+            .provided
+            .as_ref()
+            .and_then(|provided| provided.settings.get("by_standard"))
+            .and_then(guatiao::TryAsRef::<guatiao::Map>::try_as_ref)
+        else {
+            return Vec::new();
+        };
+        table
+            .iter()
+            .filter_map(|entry| {
+                let address = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(entry.value())?
+                    .get("base_url")
+                    .and_then(guatiao::TryAsRef::<str>::try_as_ref)?;
+                plain_http_beyond_loopback(address).then(|| {
+                    format!(
+                        "pool.{pool}.account.{name}.by_standard.{}.base_url sends the account's credential over plain http to an address that is not this machine's",
+                        entry.key()
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Why this account is looser than an environment credential, if it is: a login kept on
     /// disk, or one written there for the Mission.
     pub fn weakening(&self, pool: &str) -> Option<String> {
@@ -705,7 +760,12 @@ impl AccountPool {
             self.accounts
                 .values()
                 .filter(|account| account.kind == AccountKind::Provided)
-                .filter_map(|account| account.weakening(&self.id)),
+                .flat_map(|account| {
+                    account
+                        .weakening(&self.id)
+                        .into_iter()
+                        .chain(account.by_standard_weakenings(&self.id))
+                }),
         );
         found
     }
@@ -1314,6 +1374,32 @@ mod tests {
             Account::new("a", AccountKind::ClaudeOauthToken)
                 .weakening("p")
                 .is_none()
+        );
+    }
+
+    /// The address a gateway names for one standard gets the credential as the account's own does: plain `http` beyond
+    /// this machine is reported for it too.
+    #[test]
+    fn a_by_standard_address_over_plain_http_is_reported_like_the_accounts_own() {
+        let by_standard = ChosenSettings::from_serde(&serde_json::json!({
+            "base_url": "https://gateway.example",
+            "by_standard": {
+                "anthropic-api": {"base_url": "http://gateway.example/anthropic"},
+                "openai-api": {"base_url": "http://127.0.0.1:9/v1"},
+                "other-api": {"credential": "api_key"},
+            },
+        }))
+        .unwrap();
+        let account = Account::from_provider(
+            "g",
+            ProvidedAccount::new("api_gateway_accounts", "api-gateway").settings(by_standard),
+        );
+        assert!(account.weakening("p").is_none(), "its own address is https");
+        assert_eq!(
+            account.by_standard_weakenings("p"),
+            [
+                "pool.p.account.g.by_standard.anthropic-api.base_url sends the account's credential over plain http to an address that is not this machine's"
+            ]
         );
     }
 

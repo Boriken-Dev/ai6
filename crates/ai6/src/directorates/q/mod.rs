@@ -30,9 +30,9 @@ pub use harness_accounts::CREDENTIAL_VARIABLES;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
     CommandLogin, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding, choose_pools,
-    choose_route, default_provider_of,
+    choose_route, default_provider_of, legacy_credential_keys,
 };
-pub(crate) use pools::{provider_kind, provider_settings};
+pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{SecretFields, SecretKeeper, SecretProvider, SecretSource};
 pub use secrets::{
@@ -996,10 +996,25 @@ pub fn check_pool_acceptance(
         else {
             continue;
         };
-        if kind.provides.is_empty() {
+        // A gateway's standards are its settings' own (`standards`, which the kind's schema marks `x-provides`).
+        let provides = if provided.kind_id() == GATEWAY_KIND {
+            let named = gateway_standards(provided.chosen_settings());
+            if let Some(login) = named
+                .iter()
+                .find(|standard| !harness_accounts::is_api_standard(standard))
+            {
+                return Err(format!(
+                    "account {name:?}: an {GATEWAY_KIND} account provides API standards (`anthropic-api`, `openai-api`), and no gateway key fills {login:?}, a harness's own login"
+                ));
+            }
+            named
+        } else {
+            kind.provides.clone()
+        };
+        if provides.is_empty() {
             continue;
         }
-        harness_accounts::accepts(&raw.handler, &kind.provides).map_err(|why| {
+        harness_accounts::accepts(&raw.handler, &provides).map_err(|why| {
             format!(
                 "account {name:?}: kind {:?} of provider {:?}: {why}",
                 provided.kind_id(),
@@ -1008,6 +1023,32 @@ pub fn check_pool_acceptance(
         })?;
     }
     Ok(())
+}
+
+/// The standards an `api-gateway` account's settings name: its `standards`, a list of ids or text of ids separated by
+/// commas or white space.
+fn gateway_standards(settings: &crate::provider_settings::ChosenSettings) -> Vec<String> {
+    let Some(value) = settings.get("standards") else {
+        return Vec::new();
+    };
+    let listed: Vec<&str> = match <&[Value]>::try_from(value) {
+        Ok(items) => items
+            .iter()
+            .filter_map(|item| <&str>::try_from(item).ok())
+            .collect(),
+        Err(_) => <&str>::try_from(value).ok().into_iter().collect(),
+    };
+    let mut found: Vec<String> = Vec::new();
+    for id in listed
+        .iter()
+        .flat_map(|text| text.split(|c: char| c == ',' || c.is_whitespace()))
+        .filter(|id| !id.is_empty())
+    {
+        if !found.iter().any(|known| known == id) {
+            found.push(id.to_owned());
+        }
+    }
+    found
 }
 
 impl RawAccount {
@@ -1031,11 +1072,7 @@ impl RawAccount {
             }
             return Ok(Account::new(name, kind));
         }
-        let provider = self
-            .provider
-            .as_deref()
-            .or_else(|| default_provider_of(&self.kind))
-            .ok_or_else(|| {
+        let provider = pools::provider_for(self.provider.as_deref(), &self.kind).ok_or_else(|| {
                 let renamed = AccountKind::renamed(&self.kind);
                 at(if renamed.is_empty() {
                     format!(
@@ -2282,6 +2319,91 @@ dir = "/etc/ai6/secrets"
                 "{bad}"
             );
         }
+    }
+
+    /// What the hosts report: the gateway provider and its one kind, whose standards its settings name.
+    fn gateway_reports() -> Vec<(String, Vec<crate::providers::ProviderEntry>)> {
+        let entry: crate::providers::ProviderEntry = serde_json::from_value(serde_json::json!({
+            "id": "api_gateway_accounts", "name": "g", "version": "0", "digest": "",
+            "kinds": ["account_provider"],
+            "account_kinds": [{"id": "api-gateway", "title": "t", "settings": {"properties": {
+                "api_key": {"type": "string", "x-sensitive": true},
+                "base_url": {"type": "string"},
+                "standards": {"type": "array", "x-provides": true}
+            }}}]
+        }))
+        .unwrap();
+        vec![("worker".to_owned(), vec![entry])]
+    }
+
+    fn accepted(handler: &str, account: &str) -> Result<(), String> {
+        let record = crate::directorates::m::config::StoredRecord::from_serde(&serde_json::json!({
+            "handler": handler,
+            "account": { "gw": serde_json::from_str::<serde_json::Value>(account).unwrap() },
+        }))
+        .unwrap();
+        super::check_pool_acceptance(&record, &gateway_reports())
+    }
+
+    /// The standards an `api-gateway` account names are judged against the pool's handler when the record is written,
+    /// and a gateway's key fills no harness's own login.
+    #[test]
+    fn a_gateways_standards_are_checked_against_the_handler_and_name_no_harness_login() {
+        let gateway = |standards: &str| {
+            format!(
+                r#"{{"kind": "api-gateway", "settings": {{"base_url": "https://g.example", "standards": {standards}}}}}"#
+            )
+        };
+        assert_eq!(accepted("claude", &gateway(r#"["anthropic-api"]"#)), Ok(()));
+        assert_eq!(
+            accepted("claude", &gateway(r#""openai-api, anthropic-api""#)),
+            Ok(())
+        );
+        let wrong = accepted("claude", &gateway(r#"["openai-api"]"#)).unwrap_err();
+        assert!(
+            wrong.contains("openai-api") && wrong.contains("anthropic-api"),
+            "{wrong}"
+        );
+        let login = accepted("claude", &gateway(r#"["claude-code"]"#)).unwrap_err();
+        assert!(
+            login.contains("claude-code") && login.contains("harness"),
+            "{login}"
+        );
+        let login = accepted("codex", &gateway(r#"["openai-api", "codex"]"#)).unwrap_err();
+        assert!(login.contains("\"codex\""), "{login}");
+        // The old kind speaks anthropic-api, which Codex does not take.
+        let old = r#"{"kind": "anthropic-auth-token", "settings": {"base_url": "https://g.example", "auth_token": {"secret": "t"}}}"#;
+        assert_eq!(accepted("claude", old), Ok(()));
+        assert!(accepted("codex", old).is_err());
+    }
+
+    #[test]
+    fn a_record_that_still_names_the_provider_the_old_kind_had_is_the_same_account() {
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]
+handler = \"claude\"
+[pool.p.account.t]
+provider = \"api_key_accounts\"
+kind = \"anthropic-auth-token\"
+[pool.p.account.t.settings]
+base_url = \"https://g.example\"
+auth_token = { secret = \"t\" }
+",
+        )
+        .unwrap();
+        let account = catalog
+            .pool("p")
+            .unwrap()
+            .get("t")
+            .unwrap()
+            .provided()
+            .unwrap();
+        assert_eq!(
+            (account.provider_id(), account.kind_id()),
+            ("api_gateway_accounts", "api-gateway")
+        );
+        assert_eq!(account.credential_secrets()["api_key"], "t");
     }
 
     #[test]

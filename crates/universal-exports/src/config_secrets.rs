@@ -53,11 +53,18 @@ fn text_keys(settings: &Map) -> Vec<String> {
 /// kind no host reports, and a pool that lets credentials be written in its record, every text is taken for one.
 pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::providers::Reports) {
     for (provider, kind, settings) in pool_settings(definition) {
-        let schema = ai6::providers::account_kind_schema(provider.as_deref(), &kind, reports);
-        let listed = if schema.is_some() {
-            Vec::new()
+        // An old `anthropic-auth-token` record holds its token as `auth_token`, which the gateway's schema (that
+        // marks `api_key`) does not know: the record is judged as it is stored.
+        let legacy = ai6::directorates::q::legacy_credential_keys(provider.as_deref(), &kind);
+        let schema = if legacy.is_some() {
+            None
         } else {
-            text_keys(settings)
+            ai6::providers::account_kind_schema(provider.as_deref(), &kind, reports)
+        };
+        let listed = match legacy {
+            Some(keys) => keys.iter().map(|key| (*key).to_owned()).collect(),
+            None if schema.is_some() => Vec::new(),
+            None => text_keys(settings),
         };
         SecretBearing {
             schema: schema.as_ref(),
@@ -279,6 +286,10 @@ mod tests {
                     "api_key": {"secret": "team"},
                 }},
                 "unreported": {"kind": "elsewhere", "settings": {"token": PLANTED, "count": 3}},
+                "legacy": {"kind": "anthropic-auth-token", "settings": {
+                    "base_url": "http://gateway.example",
+                    "auth_token": PLANTED,
+                }},
             },
         }))
     }
@@ -315,6 +326,9 @@ mod tests {
             json!({"secret": "team"}),
             "a reference to a named secret shows as it is"
         );
+        // The old kind holds its token as `auth_token`, which the gateway kind's schema does not mark.
+        assert_eq!(settings("legacy")["auth_token"], "<redacted>");
+        assert_eq!(settings("legacy")["base_url"], "http://gateway.example");
         // A kind no host reports: every text is taken for a credential, and a number is none.
         assert_eq!(settings("unreported")["token"], "<redacted>");
         assert_eq!(settings("unreported")["count"], 3);

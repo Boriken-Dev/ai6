@@ -4856,6 +4856,11 @@ impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) 
 /// `openai-api-key` -> `openai_accounts`, `api-gateway` and the old `anthropic-auth-token` -> `api_gateway_accounts`, `litellm` -> `litellm_accounts`,
 /// `openwebui` -> `openwebui_accounts`.
 pub fn default_provider_of(kind: &str) -> Option<&'static str>;
+/// The keys of a record of the old `anthropic-auth-token` kind that hold a credential, as the record spells them
+/// (`["auth_token"]`; the gateway keeps it as `api_key`); `None` for any other kind. A reader that shows or writes back a
+/// stored pool record judges these, not the gateway's schema. A record naming provider `api_key_accounts` is the same kind.
+pub fn legacy_credential_keys(provider: Option<&str>, kind: &str) -> Option<&'static [&'static str]>;
+// Account::by_standard_weakenings(&self, pool: &str) -> Vec<String>: each by_standard address that is plain http beyond this machine.
 /// Refuses a pool record (as the gateway judges one) an account of which provides no standard its handler accepts, as the hosts report the kind.
 pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Reports) -> Result<(), String>;
 // What a kind reads, and what applying one does, are the providers' (`coqui_acp_claude::accounts::apply`, `coqui_acp_codex::accounts::apply_with`):
@@ -5740,6 +5745,8 @@ impl SessionChange { pub fn event(&self, kind: &str, text: Option<String>) -> Ag
 //   (default: none; a new method of the handler kind, so its floor hash moved: 313360543, rebuild every handler plugin). A session that is sent a
 //   command it cannot carry out refuses it with GUATIAO_ERR_UNSUPPORTED; it is never given to the model as
 //   words. After a `cleared` event `AgentSession::session_id` may answer a new id (Claude Code's `/clear`).
+// A subagent list is cut at MAX_SUBAGENTS (64) and each subagent's text at MAX_SUBAGENT_TEXT (2048 bytes); a report that
+// arrives after its turn ended is dropped at the next prompt.
 // What a harness says of a turn: TURN_FACTS_EVENT "turn_facts" carries a TurnFacts as `data`, whole each time (a later one
 // replaces an earlier one). The Run ledger keeps the last on the line that ends the turn, in `_meta`
 // "dev.coqui.ai6/turn" as a `coqui_acp_history::TurnRecord` whose tags are the harness's keys under `acp:`

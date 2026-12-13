@@ -200,6 +200,8 @@ pub(crate) fn logs_in_to_a_home(kind: AccountKind) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct Applying {
     harness: Harness,
+    /// The standard the harness takes the account as.
+    standard: String,
     slot: Slot,
     /// The key the account holds the credential under, when its kind gives the standard's key another name than
     /// the slot's (a gateway keeps `api_key` and gives it as `auth_token`).
@@ -212,6 +214,11 @@ impl Applying {
     /// The harness that takes the account.
     pub(crate) fn harness(&self) -> Harness {
         self.harness
+    }
+
+    /// The standard the harness takes the account as.
+    pub(crate) fn standard(&self) -> &str {
+        &self.standard
     }
 
     /// The key of the one credential the harness is given.
@@ -245,6 +252,12 @@ impl Applying {
     pub(crate) fn carries_run(&self) -> bool {
         self.slot.variable.is_some()
     }
+}
+
+/// Whether `standard` is an API a key is sent to (`anthropic-api`, `openai-api`), which an account of an API gateway may
+/// provide, and not a harness's own login (`claude-code`, `codex`).
+pub(crate) fn is_api_standard(standard: &str) -> bool {
+    standard.ends_with("-api")
 }
 
 /// Why the harness `handler` runs does not take an account that provides `provides`: the handler applies no account of
@@ -282,7 +295,9 @@ pub(crate) fn applying(
     provides: &[String],
     held: &[&str],
 ) -> Result<Applying, String> {
-    applying_by(handler, provides, held, &|_| StandardSettings::default())
+    applying_by(handler, provides, held, &[], &|_| {
+        StandardSettings::default()
+    })
 }
 
 /// [`applying`] for an account whose kind says, for each standard it provides, the address and the credential key
@@ -296,6 +311,7 @@ pub(crate) fn applying_by(
     handler: &str,
     provides: &[String],
     held: &[&str],
+    kind_keys: &[String],
     applied_as: &dyn Fn(&str) -> StandardSettings,
 ) -> Result<Applying, String> {
     let harness = Harness::named(handler).ok_or_else(|| {
@@ -308,7 +324,13 @@ pub(crate) fn applying_by(
         .catalog
         .accepted_by(provides)
         .map_err(|error| format!("handler {handler:?}: {}", error.message()))?;
-    let chosen = applied_as(&accepted.standard);
+    // A kind's way of giving its key is honoured for an API standard only: a harness's own login is saved by its own
+    // command into a home, and no gateway's key fills that slot.
+    let chosen = if is_api_standard(&accepted.standard) {
+        applied_as(&accepted.standard)
+    } else {
+        StandardSettings::default()
+    };
     let taking = |slots: &[coqui_acp_api::AcceptedSlot]| {
         slots
             .iter()
@@ -331,8 +353,10 @@ pub(crate) fn applying_by(
                     )
                 })?;
             let key = match held {
-                [only] => (*only).to_owned(),
                 _ if held.contains(&wanted) => wanted.to_owned(),
+                // The rename is for a kind with one credential, whose one key is the account's: a kind with
+                // several does not say which of them the harness is given.
+                [only] if kind_keys == [(*only).to_owned()] => (*only).to_owned(),
                 _ => {
                     return Err(format!(
                         "handler {handler:?} takes {:?} accounts with {wanted}: the account holds {}",
@@ -369,6 +393,7 @@ pub(crate) fn applying_by(
     };
     Ok(Applying {
         harness,
+        standard: accepted.standard.clone(),
         slot: Slot::of(slot),
         held: held_key,
         base_url: chosen.base_url.filter(|url| !url.is_empty()),
@@ -1300,6 +1325,7 @@ mod tests {
             "claude",
             &provides,
             &["api_key"],
+            &["api_key".to_owned()],
             &by("auth_token", Some("https://gateway.example/anthropic")),
         )
         .expect("the account's key is given as a bearer token");
@@ -1318,26 +1344,41 @@ mod tests {
             Some("https://gateway.example/anthropic")
         );
         // Naming the key it already holds changes nothing; a kind that names none gets the slot its key fills.
-        let same = applying_by("claude", &provides, &["api_key"], &by("api_key", None))
+        let same = applying_by("claude", &provides, &["api_key"], &[], &by("api_key", None))
             .expect("the key itself");
         assert_eq!((same.credential(), same.held_key()), ("api_key", "api_key"));
-        let unnamed = applying_by("claude", &provides, &["auth_token"], &|_| {
+        let unnamed = applying_by("claude", &provides, &["auth_token"], &[], &|_| {
             StandardSettings::default()
         })
         .expect("a bearer token held as one");
         assert_eq!(unnamed.credential(), "auth_token");
         // A key the standard has no slot for is refused, naming the slots, and so are two keys with none to pick.
-        let refused = applying_by("claude", &provides, &["api_key"], &by("token", None))
+        let refused = applying_by("claude", &provides, &["api_key"], &[], &by("token", None))
             .expect_err("claude has no such slot");
         assert!(refused.contains("api_key or auth_token"), "{refused}");
         let refused = applying_by(
             "claude",
             &provides,
             &["one", "two"],
+            &["one".to_owned(), "two".to_owned()],
             &by("auth_token", None),
         )
         .expect_err("which of two keys");
         assert!(refused.contains("one, two"), "{refused}");
+        // The rename is for a kind with one credential: a kind with another key does not say the held one is the
+        // key the harness is given.
+        let refused = applying_by(
+            "claude",
+            &provides,
+            &["api_key"],
+            &["api_key".to_owned(), "other".to_owned()],
+            &by("auth_token", None),
+        )
+        .expect_err("a kind with two credentials");
+        assert!(
+            refused.contains("auth_token") && refused.contains("api_key"),
+            "{refused}"
+        );
     }
 
     #[test]

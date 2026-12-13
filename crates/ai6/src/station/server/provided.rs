@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountProvider, AccountRef, Credentials};
 use guatiao::{Map, TryAsRef};
 
+use crate::directorates::q::GATEWAY_KIND;
 use crate::directorates::q::harness_accounts::{self, Applying};
 use crate::directorates::q::{
     Account, AccountPool, Loadout, SecretBroker, SecretLease, SecretLeaseRequest,
@@ -171,9 +172,22 @@ impl Resolved {
     pub(super) fn applying(&self, handler: &str) -> Result<Applying, String> {
         let standards = coqui_acp_api::AccountStandards::new(&self.info);
         let settings = TryAsRef::<Map>::try_as_ref(self.settings.value());
-        harness_accounts::applying_by(handler, &self.provides, &self.held(), &|standard| {
-            standards.applied_as(settings, standard)
-        })
+        let keys = credential_keys(&self.info.settings);
+        let applying = harness_accounts::applying_by(
+            handler,
+            &self.provides,
+            &self.held(),
+            &keys,
+            &|standard| standards.applied_as(settings, standard),
+        )?;
+        // A gateway's key is an API key: it fills no harness's own login.
+        if self.info.id == GATEWAY_KIND && !harness_accounts::is_api_standard(applying.standard()) {
+            return Err(format!(
+                "handler {handler:?} takes this {GATEWAY_KIND} account as {:?}, a harness login, which no gateway key fills: an {GATEWAY_KIND} account provides API standards (`anthropic-api`, `openai-api`)",
+                applying.standard()
+            ));
+        }
+        Ok(applying)
     }
 
     /// The grant of the account with no credential, and every setting it has: what its provider is asked with.
@@ -486,6 +500,7 @@ pub(super) fn weakenings(state: &DaemonState, pools: &[&AccountPool]) -> Vec<Str
                 continue;
             };
             found.extend(account.weakening(pool.id()));
+            found.extend(account.by_standard_weakenings(pool.id()));
             let Ok(provider) = state.plugins.account_provider(provided.provider_id(), None) else {
                 continue;
             };

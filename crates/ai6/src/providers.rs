@@ -439,9 +439,7 @@ fn check_installed(path: &str, kind: &str, chosen: &str, reports: &Reports) -> R
 /// The provider that keeps accounts of `kind`: the one the account names, else the one AI6's table
 /// of kinds names. `None` for a kind the table does not know.
 fn account_provider_of<'a>(named: Option<&'a str>, kind: &'a str) -> Option<&'a str> {
-    named
-        .filter(|provider| !provider.is_empty())
-        .or_else(|| crate::directorates::q::default_provider_of(kind))
+    crate::directorates::q::provider_for(named, kind)
 }
 
 /// The entry of the account provider `provider` that some host reports.

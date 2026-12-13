@@ -4200,6 +4200,32 @@ credential = "auth_token"
         assert!(!moved.contains_key("ANTHROPIC_API_KEY"), "{moved:?}");
     }
 
+    /// A gateway's key is an API key: a record that names a harness's own login among its standards (which the
+    /// gateway provider lets through) is refused when a Run claims it, and no credential key it names is honoured there.
+    #[test]
+    fn a_gateway_account_is_refused_where_the_harness_would_take_it_as_its_own_login() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.login]
+kind = "api-gateway"
+[pool.gw.account.login.settings]
+base_url = "http://127.0.0.1:1"
+standards = ["claude-code"]
+api_key = { secret = "gw-login" }
+[pool.gw.account.login.settings.by_standard.claude-code]
+credential = "auth_token"
+"#,
+        );
+        let (state, _now, logins) = pooled_state(root.path(), "", "", &loadouts);
+        let refused = handed_over(&state, "login").expect_err("a login is no gateway's to fill");
+        assert!(refused.contains("claude-code"), "{refused}");
+        assert!(!refused.contains("fake-gw-login"), "{refused}");
+        assert!(logins.lock().unwrap().homes.is_empty());
+    }
+
     #[test]
     fn a_provided_account_is_refused_in_a_codex_pool_naming_both_standard_lists() {
         let root = tempfile::tempdir().unwrap();
