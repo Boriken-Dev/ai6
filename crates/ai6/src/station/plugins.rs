@@ -1322,8 +1322,9 @@ fn account_kinds(
 }
 
 /// Registers the account providers of the API vendors, whose kinds are `anthropic-api-key` and `openai-api-key`
-/// (`coqui-acp-anthropic`, `coqui-acp-openai`), and of API gateways, whose kind is `api-gateway` (`coqui-acp-gateway`),
-/// so a library offering one of their IDs does not take it.
+/// (`coqui-acp-anthropic`, `coqui-acp-openai`), of API gateways, whose kind is `api-gateway` (`coqui-acp-gateway`), and
+/// of LiteLLM proxies and Open WebUI servers, whose kinds are `litellm` and `openwebui` (`coqui-acp-litellm`,
+/// `coqui-acp-openwebui`), so a library offering one of their IDs does not take it.
 #[cfg(feature = "daemon")]
 fn register_account_providers(registry: &mut Registry) {
     if let Err(error) =
@@ -1340,6 +1341,16 @@ fn register_account_providers(registry: &mut Registry) {
         registry.register_local(coqui_acp_gateway::LIBRARY, coqui_acp_gateway::library)
     {
         tracing::error!(%error, "the API gateway account provider did not register");
+    }
+    if let Err(error) =
+        registry.register_local(coqui_acp_litellm::LIBRARY, coqui_acp_litellm::library)
+    {
+        tracing::error!(%error, "the LiteLLM account provider did not register");
+    }
+    if let Err(error) =
+        registry.register_local(coqui_acp_openwebui::LIBRARY, coqui_acp_openwebui::library)
+    {
+        tracing::error!(%error, "the Open WebUI account provider did not register");
     }
 }
 
@@ -2312,6 +2323,28 @@ mod tests {
             .find(|entry| entry.id == "openai_accounts")
             .expect("the OpenAI account provider is linked in");
         assert_eq!(openai.account_kinds[0].id, "openai-api-key");
+        // LiteLLM and Open WebUI provide both API standards and sign a person in; each lists its methods.
+        for (provider, kind, method) in [
+            ("litellm_accounts", "litellm", "litellm-sso"),
+            ("openwebui_accounts", "openwebui", "openwebui-password"),
+        ] {
+            let entry = catalog
+                .iter()
+                .find(|entry| entry.id == provider)
+                .unwrap_or_else(|| panic!("{provider} is linked in"));
+            let listed = entry
+                .account_kinds
+                .iter()
+                .find(|listed| listed.id == kind)
+                .unwrap_or_else(|| panic!("{provider} lists {kind}"));
+            assert_eq!(listed.provides, ["openai-api", "anthropic-api"], "{kind}");
+            assert!(
+                listed.logins.iter().any(|login| login.id == method),
+                "{kind}: {:?}",
+                listed.logins
+            );
+            assert!(listed.settings.is_some() && listed.form.is_some(), "{kind}");
+        }
         assert!(
             catalog
                 .iter()
