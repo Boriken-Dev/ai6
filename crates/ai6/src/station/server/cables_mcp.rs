@@ -92,6 +92,7 @@ pub(super) struct Endpoint {
     quota_desk: Arc<OnceLock<QuotaDesk>>,
     area_desk: Arc<OnceLock<AreaDesk>>,
     triage_desk: Arc<OnceLock<TriageDesk>>,
+    context_instructions: Arc<OnceLock<()>>,
 }
 
 impl Endpoint {
@@ -132,6 +133,7 @@ impl Endpoint {
         let quota_desk = Arc::new(OnceLock::new());
         let area_desk = Arc::new(OnceLock::new());
         let triage_desk = Arc::new(OnceLock::new());
+        let context_instructions = Arc::new(OnceLock::new());
         let token = Uuid::new_v4().to_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -153,6 +155,7 @@ impl Endpoint {
                 let quota_desk = quota_desk.clone();
                 let area_desk = area_desk.clone();
                 let triage_desk = triage_desk.clone();
+                let context_instructions = context_instructions.clone();
                 let identity = identity.clone();
                 move || {
                     Ok(CableTools::new(
@@ -174,6 +177,7 @@ impl Endpoint {
                         quota_desk.clone(),
                         area_desk.clone(),
                         triage_desk.clone(),
+                        context_instructions.clone(),
                     ))
                 }
             },
@@ -207,7 +211,14 @@ impl Endpoint {
             quota_desk,
             area_desk,
             triage_desk,
+            context_instructions,
         })
+    }
+
+    /// Says the Run's own context carries [`INSTRUCTIONS`] already: the endpoint then offers none
+    /// of its own, so the text reaches the model once. Call it before the harness connects.
+    pub(super) fn instructions_come_with_the_context(&self) {
+        let _ = self.context_instructions.set(());
     }
 
     /// Gives a charge the tools to fix its area (settle, retry, resume, cancel, wake another
@@ -412,6 +423,51 @@ mod tests {
         let approval = size(CableTools::tool_router(), "request_approval");
         assert!(report < 4_400, "file_report is {report} bytes");
         assert!(approval < 2_650, "request_approval is {approval} bytes");
+    }
+
+    /// A Run whose context carries the instructions is not told them by the server too; every
+    /// other endpoint (a charge, a resumed Mission) still says them when a client connects.
+    #[tokio::test]
+    async fn the_server_leaves_the_instructions_out_only_when_the_context_has_them() {
+        use rmcp::ServiceExt;
+        use rmcp::transport::{
+            StreamableHttpClientTransport,
+            streamable_http_client::StreamableHttpClientTransportConfig,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let relay = Arc::new(CableRelay::new(
+            Arc::new(FileRegistry::open(directory.path())),
+            CablePolicy::try_new(Vec::new(), BTreeMap::new()).unwrap(),
+            Vec::new,
+            BTreeMap::new(),
+        ));
+        let said = |endpoint: Endpoint| async move {
+            let transport = StreamableHttpClientTransport::from_config(
+                StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
+                    .auth_header(endpoint.token.clone()),
+            );
+            let client = ().serve(transport).await.unwrap();
+            let said = client
+                .peer_info()
+                .and_then(|info| info.instructions.clone());
+            client.cancel().await.unwrap();
+            said
+        };
+        let started = || {
+            Endpoint::start(
+                relay.clone(),
+                endpoint_identity("007", "mission-once"),
+                Arc::new(FileRegistry::open(directory.path())),
+                false,
+            )
+        };
+        assert_eq!(
+            said(started().await.unwrap()).await.as_deref(),
+            Some(INSTRUCTIONS)
+        );
+        let endpoint = started().await.unwrap();
+        endpoint.instructions_come_with_the_context();
+        assert_eq!(said(endpoint).await, None);
     }
 
     #[test]
@@ -1961,6 +2017,8 @@ struct CableTools {
     quota_desk: Arc<OnceLock<QuotaDesk>>,
     area_desk: Arc<OnceLock<AreaDesk>>,
     triage_desk: Arc<OnceLock<TriageDesk>>,
+    /// Set when the Run's context carries [`INSTRUCTIONS`], which the server then leaves out.
+    context_instructions: Arc<OnceLock<()>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -1985,6 +2043,7 @@ impl CableTools {
         quota_desk: Arc<OnceLock<QuotaDesk>>,
         area_desk: Arc<OnceLock<AreaDesk>>,
         triage_desk: Arc<OnceLock<TriageDesk>>,
+        context_instructions: Arc<OnceLock<()>>,
     ) -> Self {
         // The Station's own tools exist only for the Station's charge, and the issue tools
         // only where the Station opened them.
@@ -2009,6 +2068,7 @@ impl CableTools {
                 quota_desk,
                 area_desk,
                 triage_desk,
+                context_instructions,
                 tool_router: Self::plan_router(),
             };
         }
@@ -2033,6 +2093,7 @@ impl CableTools {
                 quota_desk,
                 area_desk,
                 triage_desk,
+                context_instructions,
                 tool_router: Self::triage_router(),
             };
         }
@@ -2094,6 +2155,7 @@ impl CableTools {
             quota_desk,
             area_desk,
             triage_desk,
+            context_instructions,
             tool_router,
         }
     }
@@ -2111,8 +2173,13 @@ impl CableTools {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for CableTools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(INSTRUCTIONS)
+        let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        // A Run whose context carries the text already is not told it a second time.
+        if self.context_instructions.get().is_some() {
+            info
+        } else {
+            info.with_instructions(INSTRUCTIONS)
+        }
     }
 
     async fn call_tool(

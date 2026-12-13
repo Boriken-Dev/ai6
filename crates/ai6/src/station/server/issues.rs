@@ -3575,6 +3575,51 @@ mod tests {
         state.stopping.store(true, Ordering::Release);
     }
 
+    /// What the Mission's Cable endpoint says of itself when a harness connects.
+    async fn endpoint_instructions(state: &DaemonState, mission_id: &str) -> Option<String> {
+        use rmcp::ServiceExt;
+        use rmcp::transport::{
+            StreamableHttpClientTransport,
+            streamable_http_client::StreamableHttpClientTransportConfig,
+        };
+        let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
+        let transport = StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(environment["AI6_CABLE_MCP_URL"].clone())
+                .auth_header(environment["AI6_CABLE_MCP_TOKEN"].clone()),
+        );
+        let client = ().serve(transport).await.unwrap();
+        let instructions = client
+            .peer_info()
+            .and_then(|info| info.instructions.clone());
+        client.cancel().await.unwrap();
+        instructions
+    }
+
+    /// The Cable instructions are sent once: in the context the Mission starts with, and not again
+    /// by the Cable server, whose copy a harness would add to its system text a second time.
+    #[tokio::test]
+    async fn the_cable_instructions_reach_a_mission_once() {
+        use super::super::tests::RECORDED_STARTS;
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, _desk) = live(root.path(), "once", "").await;
+        let context = RECORDED_STARTS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|start| start.mission_id.as_str() == mission)
+            .expect("the handler was started")
+            .initial_context
+            .join("\n");
+        assert_eq!(
+            context
+                .matches(crate::station::server::cables_mcp::INSTRUCTIONS)
+                .count(),
+            1
+        );
+        assert_eq!(endpoint_instructions(&state, &mission).await, None);
+        state.stopping.store(true, Ordering::Release);
+    }
+
     #[tokio::test]
     async fn a_turn_that_ends_while_waiting_for_an_answer_is_resumed_with_it() {
         use super::super::tests::RECORDED_RESUMES;

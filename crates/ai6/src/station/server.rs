@@ -6275,6 +6275,7 @@ async fn start_mission(
         endpoint.add_environment(&mut environment);
         gate_environment(&state, &mut environment);
         initial_context.push(cables_mcp::INSTRUCTIONS.to_owned());
+        endpoint.instructions_come_with_the_context();
         Some(endpoint)
     } else {
         None
