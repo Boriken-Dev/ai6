@@ -1536,44 +1536,74 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   read them), and a kind whose address has no default (`api-gateway`'s, and so `anthropic-auth-token`'s) is not read for
   an account that names none, and says `no endpoint`: a credential is sent only to the address its Runs use.
 
-**Account providers in a script.** A provider written in JavaScript, Lua or Python serves the Guatiao kind
-`ai6_account_provider` (a library that declares `account_provider` is refused: that kind is for providers that are
-code the Station links). It is coqui-acp's account provider with one more argument on `login`, `renew`, `watch`,
-`usage`, `models` and `signed_in`: a **host** the Station lends for that call alone. A script library passes the same
-pin, publisher and `strict` checks as every other, and is chosen by an account's `provider` like any other. Loading one
-is not reported as a weakening: the pin is the consent to run it. A Rust provider of `account_provider` is wrapped as
-it is and is lent nothing; a Rust provider keeps the Station's process-wide HTTP client, so the egress below is for
-scripts only.
+**Account providers in a script.** A provider written in a script serves the Guatiao kind `ai6_account_provider` (a
+library that declares `account_provider` is refused: that kind's grant carries the account's credential and its calls
+are lent no host, so nothing a script did with it could be audited). It is coqui-acp's account provider with one more
+argument on `login`, `renew`, `watch`, `usage`, `models` and `signed_in`: a **host** the Station lends for that call
+alone. A script library passes the same pin, publisher and `strict` checks as every other, and is chosen by an
+account's `provider` like any other; it may not take the ID of a provider AI6 maps a kind to (`anthropic_accounts`,
+`openai_accounts`, `api_key_accounts`, `litellm_accounts`, `openwebui_accounts`), which is refused and shown as
+unavailable.
+
+- **Sandbox.** JavaScript, WebAssembly and Luau libraries run in a sandbox that reaches nothing the host does not lend.
+  **A Python or Lua library serving `ai6_account_provider` runs with the Station's privileges**: it is allowed, and
+  reported as a weakening at check-in (`<library> (python) serves ai6_account_provider and runs with the Station's
+  privileges`). Every script source that serves one runs its calls under limits (5 000 000 operations and 120 000 ms)
+  unless the source's own settings give `limits`.
+- **No credential in the grant.** A script is handed the account's settings and no credential. It reaches a secret only
+  through `host.secret`, which is audited. Native providers keep their grant as before. A script gets only secrets the
+  account names as `{ secret = "<name>" }`: a credential written in the record (`allow_inline_credentials`) is not lent
+  to a script.
+- **What the Station keeps of a provider's error.** Every credential the call was granted or leased is removed from it
+  and it is cut to 512 bytes before it is stored, logged or shown.
+
+A Rust provider of `account_provider` is wrapped as it is and is lent nothing, and keeps the Station's process-wide HTTP
+client, so the lookups below are for scripts only.
 
 The host answers three things:
 
 - **`host.context()`** says where the call runs: `station`, and, when the call has them, `operation`, `pool`,
-  `account` (`pool/account`), `run`, `agent` and `egress`. A plan usage read is made for the Station: it names the
-  pool and the account, and the Operation only when the pool is open to exactly one by its ID (a pool open to every
-  Operation, to several, or to a pattern is read for none of them). It names no Run.
-- **`host.egress("")`** is the call's own place to send requests from, and no other. For a call made for a Run it is
-  that Run's Theater's egress (`direct`, through its `proxy`, or `none`, which refuses every request); otherwise it is
-  the Station's own client, with the environment's proxies. `""` and the context's own `egress` name it. **Any other id
-  is `not_found`**: an Operation cannot lend its egress to another Operation's accounts, and a provider cannot tell a
-  Theater that exists from one that does not.
+  `account` (`pool/account`), `run` and `agent`. A plan usage read is made for the Station: it names the pool and the
+  account, and the Operation only when the pool is open to exactly one by its ID (a pool open to every Operation, to
+  several, or to a pattern is read for none of them). It names no Run. `egress` is absent.
+- **`host.egress("")`** is the call's own place to send requests from, and no other: the Station's own client (with the
+  environment's proxies). Any other id is `not_found`: an Operation cannot lend its egress to another Operation's
+  accounts. A request through a Run's Theater is not offered: a fetch is made from the Station, whatever the Run.
 - **`host.secret(name)`** answers a loadout secret the call's own account record references, by the secret's name or by
   the credential key of its kind that reads it (`api_key`), from the lease the Station holds for that call. **Any other
   name is `not_found`**, as is every name for a call with no account. The audit record `account.host.secret` (resource
-  `pool:<id>`, target the secret's name, the Operation when the call has one) is written before the value is returned,
-  and a lookup that cannot be audited is refused. No record holds a value.
+  `pool:<id>`, target the secret's name, once for each secret of a call) is written before the value is returned, and a
+  lookup that cannot be audited is refused. When the pool is open to exactly one Operation the record names it, so that
+  Operation's administrators read it with the rest of its audit.
 
-A refused lookup (`account.host.secret.refused`, `account.host.egress.refused`, with the name asked, cut to 200 bytes
-and with control characters replaced) is audited as well.
+**A fetch** takes a method (GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS), an address (`http` or `https` only),
+headers and a body, and answers the status, headers and body as they came. A redirect is handed back and never
+followed.
 
-An egress's `fetch` takes a method, an address (`http` or `https` only), headers and a body, and answers the status,
-headers and body as they came. A redirect is handed back and never followed. The request body and the answer's body are
-each held to `station.accounts.host_fetch_bytes` (default 1 MiB), and a request to `station.accounts.host_fetch_timeout`
-(default 30 seconds); a request or answer past the first is refused (`BAD_VALUE`) and one past the second fails.
+- **Where it may go.** Only to the scheme, host and port of the account's own address settings (every URL-valued
+  setting, such as `base_url`) and of its kind's endpoint defaults, so an account's key goes only to the address the
+  account names. `station.accounts.host_fetch_origins = "any"` lets it go to any other address and is a weakening.
+- **What it never reaches.** Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`,
+  `169.254.169.254`, `fd00:ec2::254` and the other clouds' metadata services), whoever asks and even when the account
+  names one; and, unless it is the account's own origin, loopback and private networks. The address is checked as the
+  connection is made, whatever the name resolves to then, and an IPv4-mapped address counts as its IPv4 address.
+- **How much.** A request body and an answer are each held to `host_fetch_bytes` and a request to
+  `host_fetch_timeout`. A failure says what failed in words that name no address.
+
+**What one call may do.** At most `host_secret_lookups` lookups and `host_fetches` requests; past them the answer is
+busy. The first `host_refusals_audited` refused lookups of a call are audited one by one, with a fixed target (the
+length of the name asked, never the name, since a provider could ask with the credential itself: `(not this account's,
+18 bytes)`), and the rest are counted in one `account.host.refused.capped` record. A target that holds a value the call
+leased is never written. When the call is over every lookup answers gone.
 
 | Setting (`station` record, `[accounts]`) | Default | Weakened by |
 | --- | --- | --- |
-| `host_fetch_bytes` | 1 MiB | a larger value, or `null` |
-| `host_fetch_timeout` | 30 seconds | a longer value, or `null` (0 is refused) |
+| `host_fetch_origins` | `account` | `any` |
+| `host_fetch_bytes` | 1 MiB | a larger value, or `null`; 0 turns fetches off |
+| `host_fetch_timeout` | 30 seconds | a longer value, or `null` (0 is refused as unworkable) |
+| `host_secret_lookups` | 8 | a larger value, or `null`; 0 lends no secret |
+| `host_fetches` | 16 | a larger value, or `null`; 0 turns fetches off |
+| `host_refusals_audited` | 4 | a larger value, or `null` |
 
 Each weakening is reported at check-in (`station.accounts.host_fetch_bytes 2097152 is looser than the default 1048576`).
 
