@@ -790,6 +790,13 @@ const FIELD_TOOLS: [&str; 13] = [
     "TaskUpdate",
 ];
 
+/// The built-in tool that finds a deferred tool. Naming it in `--tools` makes Claude Code defer every
+/// MCP tool and the `Task` and `NotebookEdit` tools: only their names reach the model until it
+/// searches, which cut a field Run's first request from 29.4k to 16.5k tokens (Claude Code
+/// 2.1.330). A Run that holds the Cable tools is offered it, except in remote-hands mode, where
+/// the Theater's tools stay loaded, and when an Agent's `denied_tools` rule names it.
+const TOOL_SEARCH: &str = "ToolSearch";
+
 /// A Mission Run's allow rules at `field` and `00`, besides its own MCP servers, and at `desk`
 /// less [`DESK_DENIED`]. `Edit(/**)` is rooted at the
 /// working directory for a rule given as a flag, and covers `Write` and `NotebookEdit`
@@ -1736,6 +1743,15 @@ fn add_field_tools(
         if !tool.starts_with("mcp__") && !own(tool) && !offered.contains(&tool) {
             offered.push(tool);
         }
+    }
+    let defers_tools = has_endpoint(environment, "AI6_CABLE_MCP")
+        && !remote_hands
+        && !settings
+            .denied_tools
+            .iter()
+            .any(|rule| rule_tool(rule) == TOOL_SEARCH);
+    if defers_tools && !offered.contains(&TOOL_SEARCH) {
+        offered.push(TOOL_SEARCH);
     }
     let desk_denied = DESK_DENIED.iter().copied().filter(|tool| {
         kept_out(tool) && !own(tool) && (remote_hands || !tool.starts_with("mcp__"))
@@ -6042,7 +6058,7 @@ mod tests {
         let specs = terminal.specs.lock().unwrap();
         for spec in specs.iter() {
             let (offered, denied, allowed) = field_flags(&spec.argv);
-            assert_eq!(offered, DEFAULT_OFFERED);
+            assert_eq!(offered, format!("{DEFAULT_OFFERED},ToolSearch"));
             assert_eq!(denied, "WebFetch,WebSearch,Agent");
             assert_eq!(allowed, format!("mcp__ai6-cables,{DEFAULT_ALLOWED}"));
             // A gated Run keeps the same list: the gate decides each command.
@@ -6077,6 +6093,57 @@ mod tests {
         assert_eq!(offered, DEFAULT_OFFERED);
         assert_eq!(allowed, DEFAULT_ALLOWED);
         assert!(!argv.iter().any(|argument| argument == "--settings"));
+    }
+
+    /// `ToolSearch` in `--tools` is what makes Claude Code defer the Cable tools: a Run that holds
+    /// them is offered it last; one without a Cable endpoint, one that works through a Theater's
+    /// tools, and one whose Agent denies it are not.
+    #[test]
+    fn a_run_with_cable_tools_is_offered_the_search_tool_that_defers_them() {
+        let offered = |environment: &BTreeMap<String, String>, settings: &ClaudeSettings| {
+            let mut argv = Vec::new();
+            add_field_tools(
+                &mut argv,
+                environment,
+                settings,
+                true,
+                &RunNetwork::default(),
+            );
+            field_flags(&argv).0
+        };
+        let none = ClaudeSettings::default();
+        assert_eq!(
+            offered(&cable_environment(), &none),
+            format!("{DEFAULT_OFFERED},ToolSearch")
+        );
+        assert_eq!(offered(&BTreeMap::new(), &none), DEFAULT_OFFERED);
+        let mut remote_hands = cable_environment();
+        remote_hands.extend([
+            ("AI6_THEATER_MCP_URL".to_owned(), "http://b/mcp".to_owned()),
+            ("AI6_THEATER_MCP_TOKEN".to_owned(), "b".to_owned()),
+        ]);
+        assert!(
+            !offered(&remote_hands, &none).contains("ToolSearch"),
+            "the Theater's tools stay loaded"
+        );
+        let denied = ClaudeSettings {
+            denied_tools: vec!["ToolSearch".to_owned()],
+            ..ClaudeSettings::default()
+        };
+        assert!(!offered(&cable_environment(), &denied).contains("ToolSearch"));
+        // An Agent that names it already gets it once.
+        let named = ClaudeSettings {
+            allowed_tools: vec!["ToolSearch".to_owned()],
+            ..ClaudeSettings::default()
+        };
+        assert_eq!(
+            offered(&cable_environment(), &named),
+            format!("{DEFAULT_OFFERED},ToolSearch")
+        );
+        // A Run held to reading has one Cable tool and is not deferred.
+        let mut argv = Vec::new();
+        add_read_only_tools(&mut argv, &cable_environment());
+        assert_eq!(flag(&argv, "--tools").as_deref(), Some("Read,Glob,Grep"));
     }
 
     /// A configuration read from TOML text, as the Station reads a record's settings.
@@ -6230,12 +6297,12 @@ denied_tools = [\"Bash(rm *)\"]
     #[test]
     fn a_runs_tools_follow_its_clearance_on_start_and_resume() {
         let field = (
-            DEFAULT_OFFERED.to_owned(),
+            format!("{DEFAULT_OFFERED},ToolSearch"),
             "WebFetch,WebSearch,Agent".to_owned(),
             format!("mcp__ai6-cables,{DEFAULT_ALLOWED}"),
         );
         let desk = (
-            DESK_OFFERED.to_owned(),
+            format!("{DESK_OFFERED},ToolSearch"),
             "WebFetch,WebSearch,Agent,Bash,PowerShell".to_owned(),
             format!("mcp__ai6-cables,{DESK_ALLOWED}"),
         );
@@ -6259,7 +6326,7 @@ denied_tools = [\"Bash(rm *)\"]
         assert_eq!(
             flags[0],
             (
-                format!("{DESK_OFFERED},Bash"),
+                format!("{DESK_OFFERED},Bash,ToolSearch"),
                 "WebFetch,WebSearch,Agent,PowerShell".to_owned(),
                 format!("mcp__ai6-cables,{DESK_ALLOWED},Bash(git status)"),
             ),
@@ -6374,7 +6441,8 @@ denied_tools = [\"Bash(rm *)\"]
         );
         let field = flags_at("field", "");
         assert_eq!(
-            field[1].0, DEFAULT_OFFERED,
+            field[1].0,
+            format!("{DEFAULT_OFFERED},ToolSearch"),
             "a resume at field gets the Mission's tools"
         );
         assert!(field[1].2.contains("Edit(/**)") && field[1].2.contains("Bash"));
