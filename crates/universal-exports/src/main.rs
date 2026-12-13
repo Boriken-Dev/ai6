@@ -395,6 +395,34 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     let relay_key = universal_exports::relay::RelayKey::open_or_create(&relay_key_path)?;
     gateway = gateway.relay_key(relay_key);
+    // A key that is not the one the other gateways hold is reported and the gateway keeps running,
+    // relaying nothing; a Registry that cannot say yet is asked again by the relay itself.
+    if let Some(relay) = gateway.relay() {
+        match relay.check_key() {
+            Ok(()) => {}
+            Err(universal_exports::relay::RelayError::KeyMismatch(fingerprint)) => {
+                let what = format!(
+                    "this gateway's relay key (fingerprint {fingerprint}) is not the one the other \
+                     gateways of this Registry hold"
+                );
+                log("universal-exports", SettingsNotice::fallback(what.clone()));
+                degraded.push(ai6::Degradation::new(
+                    "gateway-relay-key",
+                    relay_key_path.display().to_string(),
+                    what,
+                    vec![
+                        "mail and frames between this gateway and the others, which it neither \
+                         sends nor takes until every gateway holds the same [unex] relay_key"
+                            .to_owned(),
+                    ],
+                ));
+            }
+            Err(error) => log(
+                "universal-exports",
+                SettingsNotice::fallback(format!("the relay key is not checked yet: {error}")),
+            ),
+        }
+    }
     // The gateway owns its key files: what is open to other users is closed before they are used.
     let key_files = universal_exports::KeyFiles::new(
         settings

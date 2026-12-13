@@ -48,6 +48,10 @@ impl Backing {
     }
 }
 
+/// How many pairs may use the PostgreSQL server at once. Each case keeps two gateways polling it, so
+/// the cases of a run are let in a few at a time and none is slowed by the rest.
+static POSTGRES_PAIRS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+
 /// What keeps a pair's Registry alive and drops it afterwards.
 #[allow(dead_code)]
 enum Keep {
@@ -88,6 +92,7 @@ pub(crate) struct Pair {
     /// What the pair runs by.
     pub(crate) limits: UnexLimits,
     _keep: Keep,
+    _turn: Option<tokio::sync::SemaphorePermit<'static>>,
 }
 
 /// The settings the cases run by: the relay asks every 50 ms and says it is up every 100 ms.
@@ -101,7 +106,11 @@ pub(crate) fn test_limits() -> UnexLimits {
 }
 
 fn key() -> RelayKey {
-    RelayKey::parse(&URL_SAFE_NO_PAD.encode([7u8; 32])).unwrap()
+    key_of(7)
+}
+
+fn key_of(byte: u8) -> RelayKey {
+    RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
 }
 
 async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: RelayKey) -> Node {
@@ -149,6 +158,12 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
 /// A pair over `backing` running by `limits`, or `None` when PostgreSQL is asked for and no
 /// server is named.
 pub(crate) async fn pair(backing: Backing, limits: UnexLimits) -> Option<Pair> {
+    pair_keyed(backing, limits, 7).await
+}
+
+/// As [`pair`], with the second gateway holding the key made of `key_b`'s byte, which differs from
+/// the first's when it is not 7.
+pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) -> Option<Pair> {
     let (open, keep): (Box<dyn Fn() -> Arc<dyn RegistryBackend>>, Keep) = match backing {
         Backing::File => {
             let directory = tempfile::tempdir().unwrap();
@@ -180,9 +195,14 @@ pub(crate) async fn pair(backing: Backing, limits: UnexLimits) -> Option<Pair> {
             )
         }
     };
+    let turn = if backing == Backing::Postgres {
+        POSTGRES_PAIRS.acquire().await.ok()
+    } else {
+        None
+    };
     let registry = open();
     let a = node(open(), &limits, key()).await;
-    let b = node(open(), &limits, key()).await;
+    let b = node(open(), &limits, key_of(key_b)).await;
     let operator = issue_access_token_record(
         registry.clone(),
         "operator-007".to_owned(),
@@ -212,6 +232,7 @@ pub(crate) async fn pair(backing: Backing, limits: UnexLimits) -> Option<Pair> {
         viewer,
         limits,
         _keep: keep,
+        _turn: turn,
     })
 }
 
@@ -225,6 +246,17 @@ pub(crate) async fn pairs(limits: UnexLimits) -> Vec<Pair> {
                 "skipped the {} case of a two-gateway test: AI6_TEST_POSTGRES_URL is not set",
                 backing.name()
             ),
+        }
+    }
+    all
+}
+
+/// As [`pairs`], the second gateway of each holding the key made of `key_b`'s byte.
+pub(crate) async fn pairs_keyed(limits: UnexLimits, key_b: u8) -> Vec<Pair> {
+    let mut all = Vec::new();
+    for backing in [Backing::File, Backing::Sqlite, Backing::Postgres] {
+        if let Some(pair) = pair_keyed(backing, limits.clone(), key_b).await {
+            all.push(pair);
         }
     }
     all
@@ -838,6 +870,7 @@ async fn ha_relay_a_mirror_follows_a_family_and_sees_a_removal_at_the_resync() {
             started_at: 1.0,
             seen: 2.0,
             public_origin: "https://x".to_owned(),
+            key_fingerprint: None,
         };
         let put = |key: &str, doc: &Presence| {
             let text = serde_json::to_string(doc).unwrap();
@@ -1146,5 +1179,149 @@ async fn ha_relay_frames_nothing_wrote_to_are_swept_and_the_offer_of_an_idle_str
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_gateways_that_hold_the_same_key_agree_on_it_and_the_registry_holds_no_plain_check()
+ {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let started = Instant::now();
+        loop {
+            let (a, b) = (
+                pair.a.relay().check_key().is_ok(),
+                pair.b.relay().check_key().is_ok(),
+            );
+            if a && b {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{name}: not checked"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(pair.a.relay().key_fault(), None, "{name}");
+        assert_eq!(pair.b.relay().key_fault(), None, "{name}");
+        while instances(&pair.a, &pair.operator).await.len() < 2 {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{name}: B never listed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let held = pair
+            .registry
+            .factor_get("gateway-relay", "key-check")
+            .unwrap()
+            .expect("the check document is written once");
+        assert!(!held.contains("share one relay key"), "{name}: {held}");
+        // The same fingerprint at both, in what the route lists.
+        let body: Value = gateways(&pair.a, &pair.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let prints: Vec<&str> = body["gateways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["key_fingerprint"].as_str())
+            .collect();
+        assert_eq!(prints.len(), 2, "{name}: {body}");
+        assert_eq!(prints[0], prints[1], "{name}");
+        assert_eq!(prints[0], key().fingerprint(), "{name}");
+        assert!(
+            !prints[0].contains(&URL_SAFE_NO_PAD.encode([7u8; 32])),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_gateway_with_another_key_is_reported_and_relays_nothing() {
+    for pair in pairs_keyed(test_limits(), 9).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        // Whichever gateway looked first set the check document; the other one's key is wrong.
+        let started = Instant::now();
+        while a.check_key().is_ok() && b.check_key().is_ok()
+            || (a.key_fault().is_none() && b.key_fault().is_none())
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{name}: no mismatch seen"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (good, bad) = if a.key_fault().is_some() {
+            (&b, &a)
+        } else {
+            (&a, &b)
+        };
+        assert_eq!(good.key_fault(), None, "{name}: exactly one is at fault");
+        let fault = bad.key_fault().expect("the odd one out reports it");
+        assert!(
+            fault.contains("relay key") && !fault.contains(&URL_SAFE_NO_PAD.encode([7u8; 32])),
+            "{name}: {fault}"
+        );
+        // It refuses to relay, both ways.
+        assert!(
+            matches!(
+                bad.send("x", &note("hi")).await,
+                Err(RelayError::KeyMismatch(_))
+            ),
+            "{name}"
+        );
+        assert!(
+            matches!(
+                bad.take("x", Duration::from_millis(50)).await,
+                Err(RelayError::KeyMismatch(_))
+            ),
+            "{name}"
+        );
+        good.send("x", &note("hello")).await.unwrap();
+        let row = pair.registry.mail_take_next("x", MailBody::KINDS).unwrap();
+        assert!(row.is_some(), "{name}: the good gateway still relays");
+        // And frames: what the odd one publishes is never written, what the good one writes it does not read.
+        let mut watch_bad = bad.watch("run:mismatch");
+        good.publish("run:mismatch", 1, b"frame".to_vec());
+        let nothing = tokio::time::timeout(Duration::from_millis(500), watch_bad.next()).await;
+        assert!(nothing.is_err(), "{name}: the odd one is given no frame");
+        drop(watch_bad);
+        bad.publish("run:bad", 1, b"x".to_vec());
+        let mut watch_good = good.watch("run:bad");
+        let nothing = tokio::time::timeout(Duration::from_millis(500), watch_good.next()).await;
+        assert!(nothing.is_err(), "{name}");
+        assert!(
+            pair.registry
+                .frames_since(&["run:bad"], 0, 10)
+                .unwrap()
+                .is_empty(),
+            "{name}"
+        );
+        // The route says the two keys differ.
+        while instances(&pair.a, &pair.operator).await.len() < 2 {
+            assert!(
+                started.elapsed() < Duration::from_secs(8),
+                "{name}: the other never listed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let body: Value = gateways(&pair.a, &pair.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let mut prints: Vec<&str> = body["gateways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["key_fingerprint"].as_str())
+            .collect();
+        prints.sort_unstable();
+        prints.dedup();
+        assert_eq!(prints.len(), 2, "{name}: {body}");
     }
 }

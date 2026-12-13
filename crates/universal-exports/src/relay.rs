@@ -58,6 +58,13 @@ const WATCH_FAMILY: &str = "gateway-watch";
 /// The family that records which mail was taken, so a piece put back is not delivered again.
 const TAKEN_FAMILY: &str = "gateway-taken";
 
+/// The family of the document that says which relay key the gateways of a Registry hold.
+const KEY_FAMILY: &str = "gateway-relay";
+
+/// The key of that document, and the text it holds sealed.
+const KEY_CHECK: &str = "key-check";
+const KEY_CANARY: &[u8] = b"ai6 gateways share one relay key";
+
 /// The most the poller sleeps between looks at what is due, so a changed setting is noticed.
 const LONGEST_SLEEP: Duration = Duration::from_secs(1);
 
@@ -80,6 +87,9 @@ pub enum RelayError {
     Timeout,
     /// No `[unex] relay_key` is loaded, so nothing can be sealed or opened and nothing is relayed.
     NoKey,
+    /// This gateway's relay key is not the one the other gateways seal with: what it seals they cannot
+    /// open and what they seal it cannot, so it relays nothing. Holds the fingerprint of its key.
+    KeyMismatch(String),
     /// The system made no random bytes to seal with.
     Entropy,
     /// The relay cannot run: its poller did not start.
@@ -94,6 +104,10 @@ impl std::fmt::Display for RelayError {
             Self::Full => formatter.write_str("the addressee has too much mail waiting"),
             Self::Timeout => formatter.write_str("nobody answered in time"),
             Self::NoKey => formatter.write_str("no [unex] relay_key is loaded"),
+            Self::KeyMismatch(fingerprint) => write!(
+                formatter,
+                "the relay key (fingerprint {fingerprint}) is not the one the other gateways hold"
+            ),
             Self::Entropy => formatter.write_str("the system made no random bytes to seal with"),
             Self::Unavailable(why) => write!(formatter, "the relay cannot run: {why}"),
             Self::Registry(error) => write!(formatter, "the Registry: {error}"),
@@ -350,6 +364,10 @@ pub struct Presence {
     pub seen: f64,
     /// The origin people reach it at.
     pub public_origin: String,
+    /// A short name of its relay key (see [`RelayKey::fingerprint`]), absent without one: gateways
+    /// that show different ones cannot read each other's mail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,6 +630,15 @@ struct Frames {
     looking_until: Option<Instant>,
 }
 
+/// What is known of whether this gateway's key is the one the others hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyState {
+    Unchecked,
+    Verified,
+    /// The key opens nothing the check document holds; the fingerprint is the key's.
+    Mismatch(String),
+}
+
 /// When each kind of work is next due.
 #[derive(Default)]
 struct Schedule {
@@ -655,6 +682,8 @@ pub struct Relay {
     registry: Arc<dyn RegistryBackend>,
     config: Arc<GatewayConfig>,
     key: OnceLock<RelayKey>,
+    /// Whether the key was found to be the one the other gateways hold.
+    key_state: Mutex<KeyState>,
     /// Why the poller did not start, when it did not.
     failed: OnceLock<String>,
     /// What the mail was last read up to.
@@ -703,6 +732,7 @@ impl Relay {
             registry,
             config,
             key: OnceLock::new(),
+            key_state: Mutex::new(KeyState::Unchecked),
             failed: OnceLock::new(),
             cursor: AtomicU64::new(0),
             takers: Mutex::default(),
@@ -754,11 +784,104 @@ impl Relay {
     }
 
     /// The key to seal with, or why there is none.
+    ///
+    /// The key is checked against the Registry the first time it is asked for (one read, and one
+    /// write for the first gateway of a Registry), which a caller on an async runtime must not do on
+    /// its own thread: see [`ready`](Self::ready).
     fn sealing_key(&self) -> Result<&RelayKey, RelayError> {
         if let Some(why) = self.failed.get() {
             return Err(RelayError::Unavailable(why.clone()));
         }
-        self.key.get().ok_or(RelayError::NoKey)
+        let key = self.key.get().ok_or(RelayError::NoKey)?;
+        let state = locked(&self.key_state).clone();
+        match state {
+            KeyState::Verified => Ok(key),
+            KeyState::Mismatch(fingerprint) => Err(RelayError::KeyMismatch(fingerprint)),
+            KeyState::Unchecked => {
+                self.check_key()?;
+                Ok(key)
+            }
+        }
+    }
+
+    /// [`sealing_key`](Self::sealing_key) from an async caller: a check still to make runs on a
+    /// blocking thread.
+    async fn ready(self: &Arc<Self>) -> Result<(), RelayError> {
+        let unchecked = *locked(&self.key_state) == KeyState::Unchecked;
+        let relay = Arc::clone(self);
+        if unchecked {
+            tokio::task::spawn_blocking(move || relay.sealing_key().map(|_| ()))
+                .await
+                .map_err(|error| RelayError::Registry(io::Error::other(error)))?
+        } else {
+            self.sealing_key().map(|_| ())
+        }
+    }
+
+    /// Compares this gateway's relay key with the one the Registry's other gateways hold, through a
+    /// check document (`gateway-relay/key-check`) holding a fixed text sealed under the key, which
+    /// the first gateway to look writes and no one replaces. A key that does not open it is a
+    /// mismatch that no gateway can see from the other side: what this gateway seals the others
+    /// drop as forged, and the reverse. A mismatched gateway keeps running and relays nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::NoKey`] without a key; [`RelayError::KeyMismatch`] for a different key;
+    /// [`RelayError::Registry`] when the Registry cannot say (the check is made again).
+    pub fn check_key(&self) -> Result<(), RelayError> {
+        let key = self.key.get().ok_or(RelayError::NoKey)?;
+        match locked(&self.key_state).clone() {
+            KeyState::Verified => return Ok(()),
+            KeyState::Mismatch(fingerprint) => return Err(RelayError::KeyMismatch(fingerprint)),
+            KeyState::Unchecked => {}
+        }
+        let aad = aad("ai6 relay key check v1", &[]);
+        self.stats.read();
+        let mut held = self.registry.factor_get(KEY_FAMILY, KEY_CHECK)?;
+        if held.is_none() {
+            let sealed = key.seal(&aad, KEY_CANARY)?;
+            self.stats.write();
+            // Whichever gateway writes first sets it; one that lost the race reads the winner's.
+            self.registry
+                .factor_update(KEY_FAMILY, KEY_CHECK, &mut |existing| {
+                    held = existing.map(str::to_owned);
+                    Ok(if existing.is_none() {
+                        FactorChange::Put(sealed.clone())
+                    } else {
+                        FactorChange::Keep
+                    })
+                })?;
+        }
+        let verified = held.is_none_or(|text| key.open(&aad, &text).as_deref() == Some(KEY_CANARY));
+        let state = if verified {
+            KeyState::Verified
+        } else {
+            let fingerprint = key.fingerprint();
+            tracing::error!(
+                "this gateway's relay key (fingerprint {fingerprint}) does not open the check document \
+                 the other gateways of this Registry wrote: it relays nothing until every gateway \
+                 holds the same [unex] relay_key"
+            );
+            KeyState::Mismatch(fingerprint)
+        };
+        *locked(&self.key_state) = state.clone();
+        match state {
+            KeyState::Mismatch(fingerprint) => Err(RelayError::KeyMismatch(fingerprint)),
+            _ => Ok(()),
+        }
+    }
+
+    /// What is wrong with this gateway's relay key, when it is not the one the other gateways hold:
+    /// for the gateway to report (a `gateway-relay-key` degradation).
+    #[must_use]
+    pub fn key_fault(&self) -> Option<String> {
+        match &*locked(&self.key_state) {
+            KeyState::Mismatch(fingerprint) => Some(format!(
+                "the relay key (fingerprint {fingerprint}) is not the one the other gateways of this \
+                 Registry hold, so this gateway relays nothing"
+            )),
+            _ => None,
+        }
     }
 
     fn notifier(&self, addressee: &str) -> Arc<Notify> {
@@ -797,6 +920,7 @@ impl Relay {
         to: &str,
         body: &MailBody,
     ) -> Result<(), RelayError> {
+        self.ready().await?;
         let key = self.sealing_key()?;
         let limits = self.limits().relay.clone();
         let text = serde_json::to_string(body).map_err(|error| {
@@ -830,7 +954,7 @@ impl Relay {
         to: &str,
         wait: Duration,
     ) -> Result<Option<Delivered>, RelayError> {
-        self.sealing_key()?;
+        self.ready().await?;
         let deadline = tokio::time::Instant::now() + wait;
         let notify = self.notifier(to);
         loop {
@@ -1007,6 +1131,7 @@ impl Relay {
             started_at: self.started_at,
             seen,
             public_origin: self.config.public_origin().to_owned(),
+            key_fingerprint: self.key.get().map(RelayKey::fingerprint),
         }
     }
 
@@ -1160,6 +1285,12 @@ impl Relay {
     /// Does what is due and returns how long to wait for the next.
     fn work(self: &Arc<Self>, schedule: &mut Schedule) -> Duration {
         let limits = self.limits().relay.clone();
+        // A key not yet compared with the Registry's is compared as soon as there is one.
+        if self.key.get().is_some() && *locked(&self.key_state) == KeyState::Unchecked {
+            if let Err(RelayError::Registry(error)) = self.check_key() {
+                self.say("checking the relay key", &error);
+            }
+        }
         let now = Instant::now();
         // A longer interval than the setting now says is cut to it.
         let soon = |due: &mut Option<Instant>, every: Duration| -> bool {
