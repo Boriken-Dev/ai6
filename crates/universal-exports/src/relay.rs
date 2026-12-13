@@ -242,6 +242,10 @@ pub enum MailBody {
 }
 
 impl MailBody {
+    /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
+    /// that does.
+    pub const KINDS: &'static [&'static str] = &["probe", "echo"];
+
     /// The word the mail is filed under.
     #[must_use]
     pub fn kind(&self) -> &'static str {
@@ -748,7 +752,7 @@ impl Relay {
             let (relay, addressee) = (Arc::clone(self), to.to_owned());
             let taken = tokio::task::spawn_blocking(move || {
                 relay.stats.read();
-                relay.registry.mail_take_next(&addressee)
+                relay.registry.mail_take_next(&addressee, MailBody::KINDS)
             })
             .await
             .map_err(|error| RelayError::Registry(io::Error::other(error)))??;

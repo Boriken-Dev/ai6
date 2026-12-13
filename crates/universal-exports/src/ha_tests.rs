@@ -394,7 +394,9 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
             got[0].1
         );
         assert_eq!(
-            pair.registry.mail_take_next("station:worker").unwrap(),
+            pair.registry
+                .mail_take_next("station:worker", MailBody::KINDS)
+                .unwrap(),
             None,
             "{name}: and it is gone from the Registry"
         );
@@ -510,7 +512,11 @@ async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() 
         )
         .await
         .unwrap();
-        let left = pair.registry.mail_take_next("left-alone").unwrap().unwrap();
+        let left = pair
+            .registry
+            .mail_take_next("left-alone", MailBody::KINDS)
+            .unwrap()
+            .unwrap();
         assert!(
             !left.body.contains("bearer-of-a-person"),
             "{name}: {}",
@@ -761,7 +767,10 @@ fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl
     paced.relay.mail_ttl = ai6::Seconds(Duration::from_secs(3_600));
     let found = paced.weakenings();
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("unex.relay.mail_ttl 3600"), "{found:?}");
+    assert!(
+        found[0].starts_with("unex.relay.mail_ttl 3600"),
+        "{found:?}"
+    );
 }
 
 #[tokio::test]

@@ -844,6 +844,8 @@ mod tests {
                 "ai6_factors_revision",
                 "ai6_gateway_mail_revision",
                 "ai6_gateway_mail_addressee",
+                "ai6_gateway_mail_expires",
+                "ai6_gateway_frames_at",
                 "ai6_gateway_frames_revision",
             ] {
                 assert!(objects.contains(name), "{name} in {objects:?}");
@@ -869,7 +871,7 @@ mod tests {
             let registry = SqlRegistry::open(location).unwrap();
             let revision = clock_revision(&registry);
             let (calls, _) = registry.tally();
-            assert_eq!(registry.mail_take_next("nobody").unwrap(), None);
+            assert_eq!(registry.mail_take_next("nobody", &["note"]).unwrap(), None);
             assert_eq!(registry.mail_take("nothing").unwrap(), None);
             assert_eq!(registry.mail_sweep(1.0e12).unwrap(), 0);
             assert!(registry.mail_since(0, 10).unwrap().is_empty());

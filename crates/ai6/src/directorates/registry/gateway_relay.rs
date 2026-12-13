@@ -147,13 +147,15 @@ pub trait GatewayRelayStore {
     /// The store's own errors.
     fn mail_since(&self, since: u64, limit: usize) -> io::Result<Vec<MailHead>>;
 
-    /// Deletes and returns the oldest piece in `addressee`'s post, as one step: of any number of
-    /// callers, each piece goes to exactly one. Finding the post empty writes nothing.
+    /// Deletes and returns the oldest piece in `addressee`'s post of one of `kinds`, as one step: of
+    /// any number of callers, each piece goes to exactly one. A piece of another kind stays where it
+    /// is for a taker that knows it, and no kinds take nothing. Finding no piece to take writes
+    /// nothing.
     ///
     /// # Errors
     ///
     /// The store's own errors.
-    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>>;
+    fn mail_take_next(&self, addressee: &str, kinds: &[&str]) -> io::Result<Option<GatewayMail>>;
 
     /// Deletes and returns the piece `mail_id`, when it is still there.
     ///
@@ -172,7 +174,9 @@ pub trait GatewayRelayStore {
 
     /// Appends `frames` (sequence number and bytes) to `stream` in one write, then drops the
     /// oldest rows of the stream past `keep_rows` rows or `keep_bytes` bytes, and returns how many
-    /// it dropped. A sequence number the stream holds is left as it is.
+    /// it dropped. A frame written under a sequence number the stream holds replaces the one there, with the
+    /// revision of this write, so the latest write of a sequence number is the one a reader ends
+    /// with and a reader that asks again may be given a sequence number twice.
     ///
     /// # Errors
     ///
@@ -202,6 +206,15 @@ pub trait GatewayRelayStore {
     ///
     /// The store's own errors.
     fn frames_forget(&self, stream: &str) -> io::Result<usize>;
+
+    /// Deletes the frames of every stream whose newest frame was written before `older_than` (Unix
+    /// seconds) and returns how many: what a stream that ended without being forgotten leaves.
+    /// Finding none writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn frames_sweep(&self, older_than: f64) -> io::Result<usize>;
 }
 
 /// Trims `rows` (sequence number and size, newest first) to the bounds and returns the sequence
@@ -468,13 +481,13 @@ impl GatewayRelayStore for FileRegistry {
         Ok(heads)
     }
 
-    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>> {
+    fn mail_take_next(&self, addressee: &str, kinds: &[&str]) -> io::Result<Option<GatewayMail>> {
         validate_factor_key(addressee)?;
         let _lock = self.lock()?;
         match self
             .mail_matching(Some(addressee), None)?
             .into_iter()
-            .next()
+            .find(|(_, _, mail)| kinds.contains(&mail.kind.as_str()))
         {
             Some((path, _, mail)) => {
                 Self::remove_file(&path)?;
@@ -526,8 +539,8 @@ impl GatewayRelayStore for FileRegistry {
         fs::create_dir_all(&dir)?;
         let at = now();
         for (seq, frame) in frames {
-            if held.iter().any(|(held, _, _)| held == seq) {
-                continue;
+            for (_, _, old) in held.iter().filter(|(held, _, _)| held == seq) {
+                Self::remove_file(old)?;
             }
             let mut bytes = at.to_be_bytes().to_vec();
             bytes.extend_from_slice(frame);
@@ -604,6 +617,42 @@ impl GatewayRelayStore for FileRegistry {
         }
         Ok(files.len())
     }
+
+    fn frames_sweep(&self, older_than: f64) -> io::Result<usize> {
+        let _lock = self.lock()?;
+        let streams = match fs::read_dir(self.relay_root().join("frames")) {
+            Ok(streams) => streams,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
+        let mut swept = 0;
+        for stream in streams {
+            let dir = stream?.path();
+            let mut files: Vec<(u64, u64, PathBuf)> = Vec::new();
+            for name in Self::names(&dir)? {
+                let mut parts = name.trim_end_matches(".json").splitn(2, '-');
+                if let (Some(revision), Some(seq)) = (parts.next(), parts.next())
+                    && let (Ok(revision), Ok(seq)) = (revision.parse::<u64>(), seq.parse::<u64>())
+                {
+                    files.push((revision, seq, dir.join(name)));
+                }
+            }
+            // The newest write says when the stream was last written to.
+            files.sort_unstable();
+            let newest = files
+                .last()
+                .map(|(_, _, path)| Self::read_frame(path))
+                .transpose()?
+                .flatten();
+            if newest.is_some_and(|(at, _)| at < older_than) {
+                for (_, _, path) in &files {
+                    Self::remove_file(path)?;
+                    swept += 1;
+                }
+            }
+        }
+        Ok(swept)
+    }
 }
 
 #[cfg(test)]
@@ -622,6 +671,9 @@ mod tests {
         frames_past_the_bounds_drop_the_oldest,
         frames_since_answers_whole_writes_in_order,
         a_reader_never_sees_part_of_a_write_and_loses_no_frame,
+        mail_of_a_kind_the_taker_does_not_know_stays_in_the_post,
+        a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again,
+        a_sweep_removes_the_streams_nothing_wrote_to_since,
         factor_since_answers_only_what_was_written_after
     );
 
@@ -640,7 +692,10 @@ mod tests {
         let take = |registry: Arc<dyn crate::directorates::registry::suite::TestRegistry>| {
             std::thread::spawn(move || {
                 let mut got = Vec::new();
-                while let Some(taken) = registry.mail_take_next("station:worker").unwrap() {
+                while let Some(taken) = registry
+                    .mail_take_next("station:worker", &["note"])
+                    .unwrap()
+                {
                     got.push(taken.mail_id);
                     std::thread::yield_now();
                 }
@@ -658,7 +713,10 @@ mod tests {
                 "each taker sees revision order"
             );
         }
-        assert_eq!(sender.mail_take_next("station:worker").unwrap(), None);
+        assert_eq!(
+            sender.mail_take_next("station:worker", &["note"]).unwrap(),
+            None
+        );
     }
 
     fn mail_is_taken_oldest_first_and_only_by_its_addressee(store: &dyn Store) {
@@ -667,15 +725,29 @@ mod tests {
             registry.mail_put(&mail(id, to), 8).unwrap();
         }
         let other = store.handle();
-        assert_eq!(other.mail_take_next("a").unwrap().unwrap().mail_id, "m1");
+        assert_eq!(
+            other
+                .mail_take_next("a", &["note"])
+                .unwrap()
+                .unwrap()
+                .mail_id,
+            "m1"
+        );
         assert_eq!(
             other.mail_take("m3").unwrap().map(|taken| taken.body),
             Some("body m3".to_owned())
         );
         assert_eq!(registry.mail_take("m3").unwrap(), None, "once");
-        assert_eq!(registry.mail_take_next("a").unwrap(), None);
-        assert_eq!(registry.mail_take_next("b").unwrap().unwrap().mail_id, "m2");
-        assert!(registry.mail_take_next("").is_err());
+        assert_eq!(registry.mail_take_next("a", &["note"]).unwrap(), None);
+        assert_eq!(
+            registry
+                .mail_take_next("b", &["note"])
+                .unwrap()
+                .unwrap()
+                .mail_id,
+            "m2"
+        );
+        assert!(registry.mail_take_next("", &["note"]).is_err());
     }
 
     fn mail_is_bounded_per_addressee_and_ids_are_unique(store: &dyn Store) {
@@ -777,7 +849,7 @@ mod tests {
         registry
             .frames_append("t", &frames(1..3, 1), 100, 100)
             .unwrap();
-        // A seq the stream holds is not written again.
+        // A seq the stream holds is written again, by the later write.
         registry
             .frames_append("s", &frames(6..8, 1), 100, 100)
             .unwrap();
@@ -847,6 +919,92 @@ mod tests {
             (1..=BATCHES * PER).collect::<Vec<u64>>(),
             "every frame once, in order"
         );
+    }
+
+    fn mail_of_a_kind_the_taker_does_not_know_stays_in_the_post(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .mail_put(&GatewayMail::new("m1", "a", "later", "x", 1.0e12), 8)
+            .unwrap();
+        registry.mail_put(&mail("m2", "a"), 8).unwrap();
+        let other = store.handle();
+        assert_eq!(
+            other.mail_take_next("a", &[]).unwrap(),
+            None,
+            "no kinds, no mail"
+        );
+        let taken = other.mail_take_next("a", &["note"]).unwrap().unwrap();
+        assert_eq!(taken.mail_id, "m2", "the newer piece of a kind it knows");
+        assert_eq!(other.mail_take_next("a", &["note"]).unwrap(), None);
+        assert_eq!(
+            registry.mail_since(0, 10).unwrap().len(),
+            1,
+            "the piece of the unknown kind is still there"
+        );
+        let later = registry.mail_take_next("a", &["note", "later"]).unwrap();
+        assert_eq!(later.unwrap().mail_id, "m1", "for a taker that knows it");
+    }
+
+    fn a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .frames_append(
+                "s",
+                &[(1, b"forged".to_vec()), (2, b"two".to_vec())],
+                10,
+                100,
+            )
+            .unwrap();
+        let first = registry.frames_since(&["s"], 0, 10).unwrap();
+        let cursor = first.iter().map(|row| row.revision).max().unwrap();
+        registry
+            .frames_append("s", &[(1, b"real".to_vec())], 10, 100)
+            .unwrap();
+        let now = registry.frames_since(&["s"], 0, 10).unwrap();
+        assert_eq!(now.len(), 2, "one row per sequence number");
+        assert_eq!(
+            now.iter().find(|row| row.seq == 1).unwrap().frame,
+            b"real".to_vec(),
+            "the later write wins"
+        );
+        let again = registry.frames_since(&["s"], cursor, 10).unwrap();
+        assert_eq!(
+            again.len(),
+            1,
+            "and a reader that had the first is given the second"
+        );
+        assert_eq!((again[0].seq, again[0].frame.as_slice()), (1, &b"real"[..]));
+    }
+
+    fn a_sweep_removes_the_streams_nothing_wrote_to_since(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(
+            registry.frames_sweep(1.0e15).unwrap(),
+            0,
+            "nothing to sweep"
+        );
+        registry
+            .frames_append("old", &frames(1..4, 2), 10, 100)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let middle = now();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        registry
+            .frames_append("new", &frames(1..3, 2), 10, 100)
+            .unwrap();
+        assert_eq!(
+            registry.frames_sweep(0.0).unwrap(),
+            0,
+            "nothing is that old"
+        );
+        assert_eq!(
+            registry.frames_sweep(middle).unwrap(),
+            3,
+            "the old stream goes"
+        );
+        assert!(registry.frames_since(&["old"], 0, 10).unwrap().is_empty());
+        assert_eq!(registry.frames_since(&["new"], 0, 10).unwrap().len(), 2);
+        assert_eq!(registry.frames_sweep(1.0e15).unwrap(), 2);
     }
 
     fn factor_since_answers_only_what_was_written_after(store: &dyn Store) {

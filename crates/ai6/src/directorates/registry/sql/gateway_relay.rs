@@ -79,12 +79,23 @@ impl GatewayRelayStore for SqlRegistry {
             .collect()
     }
 
-    fn mail_take_next(&self, addressee: &str) -> io::Result<Option<GatewayMail>> {
+    fn mail_take_next(&self, addressee: &str, kinds: &[&str]) -> io::Result<Option<GatewayMail>> {
         validate_factor_key(addressee)?;
+        if kinds.is_empty() {
+            return Ok(None);
+        }
+        let places = (0..kinds.len())
+            .map(|index| format!("${}", index + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut params: Vec<super::db::Value> = vec![addressee.into()];
+        params.extend(kinds.iter().map(|kind| (*kind).into()));
         // Looking at an empty post is one statement and no write: a taker may look often.
         let waiting = self.read_one(
-            "SELECT 1 FROM ai6_gateway_mail WHERE addressee = $1 LIMIT 1",
-            &[addressee.into()],
+            &format!(
+                "SELECT 1 FROM ai6_gateway_mail WHERE addressee = $1 AND kind IN ({places}) LIMIT 1"
+            ),
+            &params,
         )?;
         if waiting.is_empty() {
             return Ok(None);
@@ -93,9 +104,9 @@ impl GatewayRelayStore for SqlRegistry {
             let Some(row) = tx.query_opt(
                 &format!(
                     "SELECT {MAIL_COLUMNS} FROM ai6_gateway_mail WHERE addressee = $1 \
-                     ORDER BY revision LIMIT 1"
+                     AND kind IN ({places}) ORDER BY revision LIMIT 1"
                 ),
-                &[addressee.into()],
+                &params,
             )?
             else {
                 return Ok(None);
@@ -169,7 +180,8 @@ impl GatewayRelayStore for SqlRegistry {
             for (seq, (_, frame)) in seqs.iter().zip(frames) {
                 tx.execute(
                     "INSERT INTO ai6_gateway_frames (stream, seq, frame, at, revision) \
-                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (stream, seq) DO NOTHING",
+                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (stream, seq) DO UPDATE SET \
+                     frame = excluded.frame, at = excluded.at, revision = excluded.revision",
                     &[
                         stream.into(),
                         (*seq).into(),
@@ -263,6 +275,25 @@ impl GatewayRelayStore for SqlRegistry {
             let gone = tx.execute(
                 "DELETE FROM ai6_gateway_frames WHERE stream = $1",
                 &[stream.into()],
+            )?;
+            Ok(usize::try_from(gone).unwrap_or(usize::MAX))
+        })
+    }
+
+    fn frames_sweep(&self, older_than: f64) -> io::Result<usize> {
+        // An old row is found on the index of `at`; with none, nothing is written.
+        let old = self.read_one(
+            "SELECT 1 FROM ai6_gateway_frames WHERE at < $1 LIMIT 1",
+            &[older_than.into()],
+        )?;
+        if old.is_empty() {
+            return Ok(0);
+        }
+        self.write(|tx, _| {
+            let gone = tx.execute(
+                "DELETE FROM ai6_gateway_frames WHERE stream IN \
+                 (SELECT stream FROM ai6_gateway_frames GROUP BY stream HAVING max(at) < $1)",
+                &[older_than.into()],
             )?;
             Ok(usize::try_from(gone).unwrap_or(usize::MAX))
         })

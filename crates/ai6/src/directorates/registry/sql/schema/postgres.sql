@@ -746,6 +746,7 @@ CREATE TABLE IF NOT EXISTS ai6_gateway_mail (
 );
 CREATE INDEX IF NOT EXISTS ai6_gateway_mail_revision ON ai6_gateway_mail (revision);
 CREATE INDEX IF NOT EXISTS ai6_gateway_mail_addressee ON ai6_gateway_mail (addressee, revision);
+CREATE INDEX IF NOT EXISTS ai6_gateway_mail_expires ON ai6_gateway_mail (expires);
 
 -- Frames of a stream that a gateway ingests and another gateway watches, kept to a bound.
 CREATE TABLE IF NOT EXISTS ai6_gateway_frames (
@@ -757,6 +758,7 @@ CREATE TABLE IF NOT EXISTS ai6_gateway_frames (
     PRIMARY KEY (stream, seq)
 );
 CREATE INDEX IF NOT EXISTS ai6_gateway_frames_revision ON ai6_gateway_frames (stream, revision);
+CREATE INDEX IF NOT EXISTS ai6_gateway_frames_at ON ai6_gateway_frames (at);
 
 CREATE TABLE IF NOT EXISTS ai6_controls (
     control_id TEXT NOT NULL PRIMARY KEY,
