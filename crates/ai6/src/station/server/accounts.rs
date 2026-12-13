@@ -4785,5 +4785,6 @@ base_url = "http://127.0.0.1:9"
         assert!(!route_holds_codex_key("claude", keys(&["OPENAI_API_KEY"])));
     }
 
+    mod relay;
     mod sign_in;
 }

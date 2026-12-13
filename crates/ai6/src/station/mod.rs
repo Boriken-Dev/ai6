@@ -46,6 +46,8 @@ pub mod server;
 #[doc(hidden)]
 pub mod settings_status;
 #[cfg(feature = "daemon")]
+pub mod sign_in;
+#[cfg(feature = "daemon")]
 pub(crate) mod source_reads;
 #[cfg(feature = "daemon")]
 pub(crate) mod sources;

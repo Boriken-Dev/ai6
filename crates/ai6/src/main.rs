@@ -659,6 +659,28 @@ enum PoolsCommand {
         #[arg(long)]
         replace: bool,
     },
+    /// Sign in through the account's provider (LiteLLM's SSO, an Open WebUI password) and seal what it made as the
+    /// account's credentials, for an account that says `credentials = "sign-in"`. The provider's steps are shown here
+    /// and its questions asked here, one line each on standard input; a secret is read with the echo off where the
+    /// terminal can. Nothing it made is printed.
+    SignIn {
+        /// The pool ID.
+        pool: String,
+        /// The account's name in the pool.
+        account: String,
+        /// The sign-in method (default: the first the provider offers for the account's kind).
+        #[arg(long)]
+        method: Option<String>,
+        /// What the method asks first, as `NAME=VALUE`; the account's own settings fill the rest. Repeat for several.
+        #[arg(long = "input", value_name = "NAME=VALUE")]
+        inputs: Vec<String>,
+        /// A Station that may hold the credentials; repeat for several (default: this Station).
+        #[arg(long = "station", value_name = "STATION")]
+        stations: Vec<String>,
+        /// Replace the credentials the account already holds.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Let one more Station hold the login. Run on a host whose Station already holds it.
     AddStation {
         /// The pool ID.
@@ -2708,6 +2730,7 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
     let (pool_id, account_id) = match &command {
         PoolsCommand::List => unreachable!("handled above"),
         PoolsCommand::AddLogin { pool, account, .. }
+        | PoolsCommand::SignIn { pool, account, .. }
         | PoolsCommand::AddStation { pool, account, .. }
         | PoolsCommand::RemoveStation { pool, account, .. }
         | PoolsCommand::RemoveLogin { pool, account, .. } => (pool.clone(), account.clone()),
@@ -2771,6 +2794,71 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
                 "Sealed {reference}'s login to {}\n",
                 named.join(", ")
             ))
+        }
+        PoolsCommand::SignIn {
+            method,
+            inputs,
+            stations,
+            replace,
+            ..
+        } => {
+            let mut asked = Vec::new();
+            for input in inputs {
+                let (name, value) = input
+                    .split_once('=')
+                    .filter(|(name, _)| !name.is_empty())
+                    .ok_or_else(|| format!("--input {input:?} is not NAME=VALUE"))?;
+                asked.push((name.to_owned(), value.to_owned()));
+            }
+            let named = if stations.is_empty() {
+                vec![station.clone()]
+            } else {
+                stations
+            };
+            let recipients: Vec<Recipient> = named.iter().map(Recipient::named).collect();
+            let plugins = ai6::station::plugins::Plugins::scan(&[]);
+            let prompter = ai6::station::sign_in::Terminal::new(
+                std::io::BufReader::new(std::io::stdin()),
+                std::io::stderr(),
+                ai6::station::sign_in::hide_echo,
+            )
+            .into_prompter();
+            let signed = ai6::station::sign_in::sign_in(
+                ai6::station::sign_in::SignIn {
+                    plugins: &plugins,
+                    account: declared,
+                    method: method.as_deref(),
+                    inputs: &asked,
+                    timeout: settings.station.accounts.login_timeout.0,
+                },
+                prompter,
+            )
+            .map_err(|error| error.to_string())?;
+            admin::add_sign_in(
+                &vault,
+                &actor,
+                &reference,
+                declared,
+                &signed.credentials,
+                admin::SignInTo {
+                    stations: &recipients,
+                    replace,
+                },
+                now,
+            )
+            .map_err(refused)?;
+            let mut done = format!(
+                "Signed {reference} in and sealed its credentials to {}
+",
+                named.join(", ")
+            );
+            for (key, kept, written) in signed.differing(declared) {
+                done.push_str(&format!(
+                    "Note: the provider keeps `{key}` as {kept:?} and the record says {written:?};                      Claude Code and Codex are given the record's, so write it as {kept:?}
+"
+                ));
+            }
+            Ok(done)
         }
         PoolsCommand::AddStation { station: other, .. } => {
             admin::add_station(&vault, &actor, &reference, &Recipient::named(&other), now)
