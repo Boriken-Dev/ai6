@@ -166,7 +166,7 @@ async fn each_mode_of_the_operation_reaches_the_handler_with_its_hosts_and_denie
         assert_eq!(web.allowed_hosts, hosts);
         assert_eq!(
             web.denied,
-            ["loopback", "link-local", "metadata"]
+            ["loopback", "link-local", "metadata", "private"]
         );
         assert_eq!(noted(&state).len(), usize::from(policy == "open"));
     }

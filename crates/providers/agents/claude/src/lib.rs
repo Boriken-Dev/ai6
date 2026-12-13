@@ -7924,7 +7924,10 @@ denied_tools = [\"Bash(rm *)\"]
         assert_eq!(
             strings(&settings["sandbox"]["network"]["deniedDomains"]),
             [
+                "100.100.100.200",
+                "168.63.129.16",
                 "169.254.169.254",
+                "192.0.0.192",
                 "192.0.2.7",
                 "[fd00:ec2::254]",
                 "intranet.example",

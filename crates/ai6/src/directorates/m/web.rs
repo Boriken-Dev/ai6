@@ -3,17 +3,21 @@
 //! An Operation's `web` is `denied` (the default: no `WebFetch`, no `WebSearch`), `limited`
 //! (`WebFetch` to `web_hosts` only) or `open` (`WebFetch` anywhere and `WebSearch`, a weakening).
 //! `web_denied` names what even those may not reach; its default keeps a fetch off the Station's
-//! own machine and the cloud metadata service. A Mission's brief may ask for less ([`BriefWeb`])
-//! and never for more.
+//! own machine, its network and the cloud metadata services. The gate that enforces it checks the
+//! addresses a name resolves to before the fetch; it does not see a redirect or a later change of
+//! the name's address, so it is a best-effort check and not a boundary. A Mission's brief may ask
+//! for less ([`BriefWeb`]) and never for more.
 
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::agent::RunNetwork;
 
-/// The networks an Operation's Missions may not fetch from unless `web_denied` says otherwise:
-/// the Station's own machine, link-local addresses and the cloud metadata service.
-pub const DEFAULT_WEB_DENIED: [&str; 3] = ["loopback", "link-local", "metadata"];
+/// The networks an Operation's Missions may not fetch from unless `web_denied` says otherwise: the
+/// Station's own machine, link-local addresses, the cloud metadata services and private
+/// networks. Moneypenny's `denied_networks` has a default of its own (none), but the categories
+/// are shared, so `metadata` is the same list for her.
+pub const DEFAULT_WEB_DENIED: [&str; 4] = ["loopback", "link-local", "metadata", "private"];
 
 /// What a Mission's brief asks of the Operation's `web`: a policy no looser than the
 /// Operation's, with the hosts a `limited` one reaches.

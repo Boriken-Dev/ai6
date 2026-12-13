@@ -2387,10 +2387,11 @@ pub(crate) struct OperationDefinition {
     #[schema(title = "Web hosts", section = "safety", advanced)]
     #[map(default)]
     web_hosts: Vec<String>,
-    /// What its Missions' web tools may never reach, however Web is set: categories (loopback,
-    /// private, link-local, metadata), networks, addresses and host names. The default keeps
-    /// them off the Station's own machine and the cloud metadata service; an empty list is a
-    /// weakening.
+    /// What its Missions' web tools may not reach, however Web is set: categories (loopback,
+    /// private, link-local, metadata), networks, addresses and host names. The default is
+    /// loopback, link-local, metadata and private: the Station's own machine, its network and the
+    /// cloud metadata services. The check looks at the addresses a name resolves to before the
+    /// fetch, so it does not see a redirect or a changed address; an entry removed is a weakening.
     #[schema(title = "Web denied", section = "safety", advanced)]
     #[map(default = default_web_denied())]
     web_denied: Vec<String>,
@@ -2709,8 +2710,9 @@ impl Operation {
         }
     }
 
-    /// Each value of its web settings looser than the default, worded for a log line.
-    pub fn web_weakenings(&self) -> Vec<String> {
+    /// Each value of its web settings looser than the default, and each `web_denied` entry its
+    /// `parent` has that it leaves out, worded for a log line.
+    pub fn web_weakenings(&self, parent: Option<&Operation>) -> Vec<String> {
         let mut weakened = Vec::new();
         match web::reach(self.web, &self.web_hosts) {
             NetworkPolicy::Denied => {}
@@ -2725,16 +2727,30 @@ impl Operation {
                     .to_owned(),
             ),
         }
-        if self.web != NetworkPolicy::Denied && self.web_denied != default_web_denied() {
+        if self.web != NetworkPolicy::Denied {
+            let kept = |entry: &str| self.web_denied.iter().any(|kept| kept == entry);
             let default = web::DEFAULT_WEB_DENIED
                 .iter()
-                .filter(|entry| !self.web_denied.iter().any(|kept| kept == *entry))
+                .filter(|entry| !kept(entry))
                 .copied()
                 .collect::<Vec<_>>();
             if !default.is_empty() {
                 weakened.push(format!(
                     "web_denied no longer names {}: its Missions' web tools may reach them",
                     default.join(", ")
+                ));
+            }
+            let dropped = parent
+                .into_iter()
+                .flat_map(|parent| &parent.web_denied)
+                .filter(|entry| !kept(entry) && !default.contains(&entry.as_str()))
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            if !dropped.is_empty() {
+                weakened.push(format!(
+                    "web_denied leaves out {}, which its parent Operation denies: its Missions' \
+                     web tools may reach them",
+                    dropped.join(", ")
                 ));
             }
         }
@@ -4711,12 +4727,18 @@ sources = {{ jira = \"GUA\" }}\n",
         let denied = roster.operation("D").unwrap();
         assert_eq!(denied.web, NetworkPolicy::Denied);
         assert!(denied.web_network().reaches_nothing());
-        assert!(denied.web_weakenings().is_empty());
-        assert_eq!(denied.web_denied, ["loopback", "link-local", "metadata"]);
+        assert!(denied.web_weakenings(None).is_empty());
+        assert_eq!(
+            denied.web_denied,
+            ["loopback", "link-local", "metadata", "private"]
+        );
         let limited = roster.operation("L").unwrap().web_network();
         assert_eq!(limited.policy, "limited");
         assert_eq!(limited.allowed_hosts, ["docs.example.com", "*.example.org"]);
-        assert_eq!(limited.denied, ["loopback", "link-local", "metadata"]);
+        assert_eq!(
+            limited.denied,
+            ["loopback", "link-local", "metadata", "private"]
+        );
         assert_eq!(roster.operation("O").unwrap().web_network().policy, "open");
         assert_eq!(
             roster.operation("K").unwrap().web_network(),
@@ -4733,14 +4755,18 @@ sources = {{ jira = \"GUA\" }}\n",
              [operation.O]\nweb = \"open\"\nweb_denied = [\"metadata\"]\n",
         )
         .unwrap();
-        let limited = roster.operation("L").unwrap().web_weakenings();
+        let limited = roster.operation("L").unwrap().web_weakenings(None);
         assert_eq!(limited.len(), 1);
         assert!(limited[0].starts_with("web = \"limited\""), "{limited:?}");
         assert!(
-            roster.operation("E").unwrap().web_weakenings().is_empty(),
+            roster
+                .operation("E")
+                .unwrap()
+                .web_weakenings(None)
+                .is_empty(),
             "limited with no host reaches nothing"
         );
-        let open = roster.operation("O").unwrap().web_weakenings();
+        let open = roster.operation("O").unwrap().web_weakenings(None);
         assert_eq!(open.len(), 2, "{open:?}");
         assert!(open[0].starts_with("web = \"open\""));
         assert!(open[1].contains("loopback, link-local"), "{open:?}");
@@ -4799,6 +4825,48 @@ sources = {{ jira = \"GUA\" }}\n",
                 "{WEB_PARENT}[operation.C]\nparent = \"P\"\ninherit = false\nweb = \"open\"\n"
             ))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_child_must_keep_every_denied_entry_of_a_locked_parent() {
+        let parent = "[operation.P]\nlocked = [\"web\"]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\"]\nweb_denied = [\"loopback\", \"metadata\", \"10.9.0.0/16\"]\n";
+        let message = read_operations(&format!(
+            "{parent}[operation.C]\nparent = \"P\"\nweb_denied = [\"loopback\", \"metadata\"]\n"
+        ))
+        .unwrap_err();
+        for named in ["\"C\"", "\"P\"", "web is", "10.9.0.0/16"] {
+            assert!(message.contains(named), "{named} missing from {message}");
+        }
+        // More entries, or all of them in another order, are accepted.
+        read_operations(&format!(
+            "{parent}[operation.C]\nparent = \"P\"\nweb_denied = [\"metadata\", \"10.9.0.0/16\", \"loopback\", \"private\"]\n"
+        ))
+        .unwrap();
+        // A parent that locks nothing leaves the list alone, and a child that inherits keeps it.
+        read_operations(
+            "[operation.P]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\"]\nweb_denied = [\"loopback\"]\n[operation.C]\nparent = \"P\"\nweb_denied = []\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_child_that_drops_what_its_parent_denies_is_reported_against_the_parents_list() {
+        let roster = read_operations(
+            "[operation.P]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\"]\nweb_denied = [\"loopback\", \"link-local\", \"metadata\", \"private\", \"10.9.0.0/16\"]\n\
+             [operation.C]\nparent = \"P\"\nweb_denied = [\"loopback\", \"link-local\", \"metadata\", \"private\"]\n",
+        )
+        .unwrap();
+        let child = roster.operation("C").unwrap();
+        assert!(
+            child.web_weakenings(None).len() == 1,
+            "only the host line without the parent"
+        );
+        let against = child.web_weakenings(roster.operation("P").ok());
+        assert_eq!(against.len(), 2, "{against:?}");
+        assert!(
+            against[1].contains("10.9.0.0/16") && against[1].contains("parent"),
+            "{against:?}"
         );
     }
 

@@ -1474,13 +1474,14 @@
             "type": "string"
           },
           "title": "Web denied",
-          "description": "What its Missions' web tools may never reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default keeps them off the Station's own machine and the cloud metadata service; an empty list is a weakening.",
+          "description": "What its Missions' web tools may not reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default is loopback, link-local, metadata and private: the Station's own machine, its network and the cloud metadata services. The check looks at the addresses a name resolves to before the fetch, so it does not see a redirect or a changed address; an entry removed is a weakening.",
           "x-section": "safety",
           "x-advanced": true,
           "default": [
             "loopback",
             "link-local",
-            "metadata"
+            "metadata",
+            "private"
           ]
         },
         "promotion": {

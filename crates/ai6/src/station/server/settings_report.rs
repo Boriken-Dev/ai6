@@ -113,7 +113,11 @@ fn collect(state: &DaemonState) -> BTreeSet<SettingsNotice> {
     }
     for operation in roster.operations() {
         let scope = format!("Operation {:?}", operation.id);
-        notices.extend(operation.web_weakenings().into_iter().map(|line| {
+        let parent = operation
+            .parent
+            .as_deref()
+            .and_then(|parent| roster.operation(parent).ok());
+        notices.extend(operation.web_weakenings(parent).into_iter().map(|line| {
             if line.starts_with("web = \"limited\"") {
                 SettingsNotice::configured(line).in_context(&scope)
             } else {

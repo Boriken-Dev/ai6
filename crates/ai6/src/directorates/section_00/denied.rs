@@ -8,7 +8,8 @@
 //!   under it, which is the Station's own machine), `private` (RFC 1918 `10.0.0.0/8`,
 //!   `172.16.0.0/12`, `192.168.0.0/16`, CGNAT `100.64.0.0/10`, unique-local `fc00::/7`),
 //!   `link-local` (`169.254.0.0/16`, `fe80::/10`) or `metadata` (the cloud instance metadata
-//!   service: `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`);
+//!   services: `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`, and Alibaba's
+//!   `100.100.100.200`, Oracle's `192.0.0.192` and Azure's `168.63.129.16`);
 //! - a network in CIDR notation (`10.20.0.0/16`, `2001:db8::/32`) or one address;
 //! - a host name, or `*.example.com` for every name under it.
 //!
@@ -225,6 +226,9 @@ fn category_members(category: &str) -> (&'static [&'static str], Vec<(IpAddr, u8
             &["metadata.google.internal"],
             vec![
                 v4(169, 254, 169, 254, 32),
+                v4(100, 100, 100, 200, 32),
+                v4(192, 0, 0, 192, 32),
+                v4(168, 63, 129, 16, 32),
                 v6([0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254], 128),
             ],
         ),
@@ -354,6 +358,9 @@ mod tests {
         let metadata = list(&["metadata"]);
         for host in [
             "169.254.169.254",
+            "100.100.100.200",
+            "192.0.0.192",
+            "168.63.129.16",
             "fd00:ec2::254",
             "metadata.google.internal",
         ] {
@@ -393,7 +400,10 @@ mod tests {
             [
                 "*.localhost",
                 "0.0.0.0",
+                "100.100.100.200",
+                "168.63.129.16",
                 "169.254.169.254",
+                "192.0.0.192",
                 "192.0.2.7",
                 "[::1]",
                 "[::]",

@@ -50,8 +50,9 @@ enum Held {
     Level(usize, String),
     /// Whether the key is on, where on is tighter.
     On(bool),
-    /// How far its Missions' web tools reach, and the hosts a `limited` one reaches.
-    Web(NetworkPolicy, Vec<String>),
+    /// How far its Missions' web tools reach, the hosts a `limited` one reaches, and what none
+    /// of them may reach.
+    Web(NetworkPolicy, Vec<String>, Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,6 +77,7 @@ impl Held {
             "web" => Self::Web(
                 reach(operation.web, &operation.web_hosts),
                 operation.web_hosts.clone(),
+                operation.web_denied.clone(),
             ),
             "budget.run_tokens" => Self::Limit(budget.run_tokens, Unit::Count),
             "budget.mission_tokens" => Self::Limit(budget.mission_tokens, Unit::Count),
@@ -95,11 +97,15 @@ impl Held {
             }
             (Self::Level(own, _), Self::Level(ceiling, _)) => own > ceiling,
             (Self::On(own), Self::On(ceiling)) => *ceiling && !own,
-            (Self::Web(own, hosts), Self::Web(ceiling, ceiling_hosts)) => {
+            (Self::Web(own, hosts, denied), Self::Web(ceiling, ceiling_hosts, ceiling_denied)) => {
                 own > ceiling
                     || (*own == NetworkPolicy::Limited
                         && *ceiling == NetworkPolicy::Limited
                         && !hosts_within(hosts, ceiling_hosts))
+                    // What the ancestor keeps web off stays off: the child's list holds all of it.
+                    || (*own != NetworkPolicy::Denied
+                        && *ceiling != NetworkPolicy::Denied
+                        && ceiling_denied.iter().any(|entry| !denied.contains(entry)))
             }
             _ => false,
         }
@@ -112,8 +118,14 @@ impl Held {
             Self::Limit(Some(value), Unit::Usd) => format!("${}", usd_text(*value)),
             Self::Level(_, name) => name.clone(),
             Self::On(on) => on.to_string(),
-            Self::Web(NetworkPolicy::Limited, hosts) => format!("limited to {}", hosts.join(", ")),
-            Self::Web(policy, _) => policy.as_str().to_owned(),
+            Self::Web(NetworkPolicy::Limited, hosts, denied) => format!(
+                "limited to {} and denying {}",
+                hosts.join(", "),
+                denied.join(", ")
+            ),
+            Self::Web(policy, _, denied) => {
+                format!("{} and denying {}", policy.as_str(), denied.join(", "))
+            }
         }
     }
 }
