@@ -2133,16 +2133,15 @@ pub trait StationLinkStore: FactorStore; // the Noise key each Station enrolled 
                              //   Every gateway sharing the Registry reads the same enrolment
 pub struct StationLinkRecord { station, peer /* peer ID */, serial: Option<u64> /* certificate; None: shared token */,
     revision: u64 /* 1, +1 per key or credential change */, epoch: u64 /* +1 per link proved */, enrolled_at: f64, removed_at: Option<f64> }   // non_exhaustive
-// FactorStore::factor_changes(family, after) -> FactorChanges { documents, cursor, complete }: the SQL Registry answers the rows of newer revision
-// (one statement); the file Registry answers every document with complete = true. factor_get on SQL is one statement, no transaction.
+// factor_get on SQL is one statement, no transaction. StationLinkStore::station_link_changes(after) reads through factor_since.
 // FactorStore::factor_since(family, since, limit) -> Vec<(key, text, revision)>: the documents written after revision `since`, oldest write first (SQL: one
 // statement on ai6_factors_revision; file Registry: scans the directory, stamped from a counter under its lock, so one host only).
 pub trait GatewayRelayStore;  // what gateways sharing a Registry send each other (gateway_relay.rs; tables ai6_gateway_mail and ai6_gateway_frames)
                               //   mail_put(&GatewayMail, per_addressee) -> revision (AlreadyExists for a used id, QuotaExceeded past per_addressee waiting),
-                              //   mail_since(since, limit) -> Vec<MailHead> (no bodies; reads without a write), mail_take_next(addressee) / mail_take(id) -> Option<GatewayMail>
+                              //   mail_since(since, limit) -> Vec<MailHead> (no bodies; reads without a write), mail_take_next(addressee, kinds) (the oldest of those kinds; others stay) / mail_take(id) -> Option<GatewayMail>
                               //   (delete and return, revision order; an empty post is one read and no write), mail_sweep(now) -> usize,
-                              //   frames_append(stream, &[(seq, bytes)], keep_rows, keep_bytes) -> dropped (one write; a held seq stays; the oldest past either bound go),
-                              //   frames_since(&[stream], since, limit) -> Vec<FrameRow> (never cuts a write), frames_forget(stream) -> usize
+                              //   frames_append(stream, &[(seq, bytes)], keep_rows, keep_bytes) -> dropped (one write; a held seq is replaced by the later write; the oldest past either bound go),
+                              //   frames_since(&[stream], since, limit) -> Vec<FrameRow> (never cuts a write), frames_forget(stream) -> usize, frames_sweep(older_than) -> usize (the streams whose newest frame is older)
 pub struct GatewayMail { mail_id, addressee, kind, body: String, expires: f64 }   // non_exhaustive; GatewayMail::new(..)
 pub struct MailHead { mail_id, addressee, kind, revision }   pub struct FrameRow { stream, seq: u64, frame: Vec<u8>, at: f64, revision: u64 }   // non_exhaustive
 pub struct AccountPins { pins: Vec<String>, matches: Vec<PinMatch> }   // PinMatch { field, value }: lowercase, case-blind value
@@ -6659,7 +6658,7 @@ its events still count as activity.
 pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::limits; `dials()`, `name()`
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
 // UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
-// UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; none is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows and for each duration, and presence_ttl below presence_every):
+// UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s
 // ai6::wire::link: DIPTEL = "diptel/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", FRAME_MEDIA_TYPE
 pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }  pub struct Hello { station, fresh }  pub struct Welcome { max_message }

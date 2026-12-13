@@ -1137,7 +1137,8 @@ recorded a different link key reports a `gateway-link-key` degradation.
 Gateways that share a Registry also share `[unex] relay_key`, the file they seal what they mail each other
 with (a person's bearer never enters the Registry in the clear). The first gateway to start makes it, readable by its
 user alone (default `relay-key` in the state directory); copy it to every replica before they start, or each seals
-what the others cannot open.
+what the others cannot open. A gateway whose key differs from the others' is found by a check document in the
+Registry, reports a `gateway-relay-key` degradation, keeps running and relays nothing.
 
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
 [Limits](#limits) rules: a count or size is a whole number and `null` or `"none"` takes the

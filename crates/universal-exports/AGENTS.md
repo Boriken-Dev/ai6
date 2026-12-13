@@ -110,13 +110,26 @@ once for mail sent here and within one `[unex.relay] poll` for mail sent elsewhe
 wait)` (the taker answers to `Delivered::reply_to()`); `watch(stream) -> WatchGuard` and `publish(stream, seq,
 bytes)` (frames are written to the Registry only while another gateway watches, and a gateway alone writes
 none); `mirror::<T>(family, every)` (a typed copy kept current by delta reads, replaced whole at each
-`resync`); `gateways()` (each gateway that said it was up within `presence_ttl`); `seal(context, plain)` and
-`open(context, &Sealed)` (ChaCha20-Poly1305 under the relay key); `stats()` counts the Registry reads and
-writes the relay made. `MailBody` is one tagged enum (`Probe`, `Echo` for now); a phase that moves more state
-through mail adds variants. Per gateway the Registry is asked at the defaults for the new mail four times a
+`resync`); `gateways()` (each gateway that said it was up within `presence_ttl`, with the fingerprint of its
+key); `stats()` counts the Registry reads (of frames separately), writes and refusals the relay made.
+Everything left in the Registry is sealed (ChaCha20-Poly1305 under the relay key): the whole body of a mail,
+with its id, addressee, kind and expiry as associated data (the kind stays in clear so a taker takes only
+the kinds it knows; others stay in the post), and each frame, with its stream and sequence number. A taker or
+watcher opens what it reads and drops, counts and says (at most every 30 s) what does not open: a body
+written without the key, one lifted into another mail, a forged or copied frame. A piece delivered is
+recorded (`gateway-taken/<id>`, until it expires) so one put back is refused at every gateway. A frame
+written again under its sequence number replaces the one held, so frames may arrive twice: a consumer
+keeps the latest of each sequence number. A second `watch` of a stream is given what is kept. The
+gateway that ingests a stream calls `unpublish(stream)` when it ends (a Run does); otherwise the
+Registry's frames of a stream nothing wrote to for four `watch_ttl` are swept at a `resync`, and so is the
+gateway's own copy. `check_key()` compares the gateway's key with `gateway-relay/key-check`, a text
+sealed under the key that the first gateway to look writes: a gateway whose key differs reports
+`key_fault()` (the command adds a `gateway-relay-key` degradation), keeps running and relays nothing.
+`MailBody` is one tagged enum with no variant yet outside this crate's own cases (`Probe`, `Echo`, test
+only); a phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`. Per gateway the Registry is asked at the defaults for the new mail four times a
 second and for who else is up every 5 s, and is written to every 5 s; nothing else while idle.
 `GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
-`this`); it needs `config.read` on `config:unex`.
+`key_fingerprint`, `this`); it needs `config.read` on `config:unex`.
 
 `KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.relay_key(path)`) names the key files the gateway keeps
 (`[unex] relay_key`, `[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
