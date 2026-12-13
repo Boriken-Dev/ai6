@@ -1186,8 +1186,11 @@ impl Gateway {
     /// Registry holds (`[unex] relay_key`). Without it nothing is sealed and nothing sealed opens.
     #[must_use]
     pub fn relay_key(self, key: relay::RelayKey) -> Self {
-        if let Some(relay) = &self.relay {
-            relay.set_key(key);
+        match &self.relay {
+            Some(relay) => relay.set_key(key),
+            None => tracing::warn!(
+                "a relay key is set on a gateway with no Registry, which has no relay to use it"
+            ),
         }
         self
     }

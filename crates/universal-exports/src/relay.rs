@@ -55,6 +55,9 @@ const PRESENCE_FAMILY: &str = "gateway-presence";
 /// The family a gateway's watch of a stream is kept under.
 const WATCH_FAMILY: &str = "gateway-watch";
 
+/// The family that records which mail was taken, so a piece put back is not delivered again.
+const TAKEN_FAMILY: &str = "gateway-taken";
+
 /// The most the poller sleeps between looks at what is due, so a changed setting is noticed.
 const LONGEST_SLEEP: Duration = Duration::from_secs(1);
 
@@ -75,10 +78,12 @@ pub enum RelayError {
     Full,
     /// Nobody answered within the time asked.
     Timeout,
-    /// No `[unex] relay_key` is loaded, so nothing can be sealed or opened.
+    /// No `[unex] relay_key` is loaded, so nothing can be sealed or opened and nothing is relayed.
     NoKey,
-    /// A sealed field is not one this gateway's key opens.
-    Unreadable,
+    /// The system made no random bytes to seal with.
+    Entropy,
+    /// The relay cannot run: its poller did not start.
+    Unavailable(String),
     /// The Registry did not answer, or refused.
     Registry(io::Error),
 }
@@ -89,7 +94,8 @@ impl std::fmt::Display for RelayError {
             Self::Full => formatter.write_str("the addressee has too much mail waiting"),
             Self::Timeout => formatter.write_str("nobody answered in time"),
             Self::NoKey => formatter.write_str("no [unex] relay_key is loaded"),
-            Self::Unreadable => formatter.write_str("a sealed field cannot be opened with the key"),
+            Self::Entropy => formatter.write_str("the system made no random bytes to seal with"),
+            Self::Unavailable(why) => write!(formatter, "the relay cannot run: {why}"),
             Self::Registry(error) => write!(formatter, "the Registry: {error}"),
         }
     }
@@ -107,13 +113,55 @@ impl From<io::Error> for RelayError {
     }
 }
 
-/// The key the gateways sharing a Registry seal what they mail with.
-pub struct RelayKey(LessSafeKey);
+/// The key the gateways sharing a Registry seal what they leave in it with: ChaCha20-Poly1305,
+/// each seal bound to what it protects (the associated data), so a sealed text moved to another
+/// mail, frame or place does not open.
+pub struct RelayKey {
+    aead: LessSafeKey,
+    bytes: [u8; 32],
+}
 
 impl std::fmt::Debug for RelayKey {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("RelayKey(..)")
     }
+}
+
+/// The label a key's fingerprint is made over.
+const FINGERPRINT_LABEL: &[u8] = b"ai6 relay key fingerprint v1";
+
+/// What the associated data of a seal is made of: each part with its length in front, so two parts
+/// cannot be run together into a third.
+fn aad(label: &str, parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for part in std::iter::once(label.as_bytes()).chain(parts.iter().copied()) {
+        out.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+/// The associated data of a piece of mail: its identity, addressee, kind and expiry, all in clear
+/// beside the sealed body, so a body lifted into another mail does not open there, and a mail that
+/// outlives its expiry cannot be given a new one.
+fn mail_aad(mail_id: &str, addressee: &str, kind: &str, expires: f64) -> Vec<u8> {
+    aad(
+        "ai6 relay mail v1",
+        &[
+            mail_id.as_bytes(),
+            addressee.as_bytes(),
+            kind.as_bytes(),
+            &expires.to_bits().to_be_bytes(),
+        ],
+    )
+}
+
+/// The associated data of a frame: its stream and sequence number.
+fn frame_aad(stream: &str, seq: u64) -> Vec<u8> {
+    aad(
+        "ai6 relay frame v1",
+        &[stream.as_bytes(), &seq.to_be_bytes()],
+    )
 }
 
 impl RelayKey {
@@ -123,12 +171,18 @@ impl RelayKey {
     ///
     /// Says what is wrong with the text, never what it holds.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let bytes = URL_SAFE_NO_PAD
+        let decoded = URL_SAFE_NO_PAD
             .decode(text.trim())
             .map_err(|_| "the relay key is not base64".to_owned())?;
+        let bytes: [u8; 32] = decoded
+            .try_into()
+            .map_err(|_| "the relay key is not 32 bytes".to_owned())?;
         let unbound = UnboundKey::new(&CHACHA20_POLY1305, &bytes)
             .map_err(|_| "the relay key is not 32 bytes".to_owned())?;
-        Ok(Self(LessSafeKey::new(unbound)))
+        Ok(Self {
+            aead: LessSafeKey::new(unbound),
+            bytes,
+        })
     }
 
     /// The key kept in the file at `path`, made there when there is none: 32 random bytes, written
@@ -162,79 +216,78 @@ impl RelayKey {
         )
     }
 
-    fn seal(&self, context: &str, plain: &str) -> Result<Sealed, RelayError> {
+    /// A short name of this key that says nothing of it (an HMAC of a fixed label, cut short): two
+    /// gateways that hold the same key give the same one, which is how a mismatch is seen.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        use hmac::{KeyInit, Mac};
+        // A key of any length is accepted by HMAC.
+        let Ok(mut mac) = hmac::Hmac::<Sha256>::new_from_slice(&self.bytes) else {
+            return String::new();
+        };
+        mac.update(FINGERPRINT_LABEL);
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// `plain` sealed for `aad`, as text.
+    fn seal(&self, aad: &[u8], plain: &[u8]) -> Result<String, RelayError> {
         let mut nonce = [0u8; NONCE_LEN];
         SystemRandom::new()
             .fill(&mut nonce)
-            .map_err(|_| RelayError::Unreadable)?;
-        let mut sealed = plain.as_bytes().to_vec();
-        self.0
+            .map_err(|_| RelayError::Entropy)?;
+        let mut sealed = plain.to_vec();
+        self.aead
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
-                Aad::from(context.as_bytes()),
+                Aad::from(aad),
                 &mut sealed,
             )
-            .map_err(|_| RelayError::Unreadable)?;
+            .map_err(|_| RelayError::Entropy)?;
         let mut bytes = nonce.to_vec();
         bytes.extend_from_slice(&sealed);
-        Ok(Sealed(format!(
-            "chacha20poly1305:{}",
-            URL_SAFE_NO_PAD.encode(bytes)
-        )))
+        Ok(URL_SAFE_NO_PAD.encode(bytes))
     }
 
-    fn open(&self, context: &str, sealed: &Sealed) -> Result<String, RelayError> {
-        let encoded = sealed
-            .0
-            .strip_prefix("chacha20poly1305:")
-            .ok_or(RelayError::Unreadable)?;
-        let mut bytes = URL_SAFE_NO_PAD
-            .decode(encoded)
-            .map_err(|_| RelayError::Unreadable)?;
+    /// What `sealed` holds when it was sealed for `aad` under this key; `None` for anything else.
+    fn open(&self, aad: &[u8], sealed: &str) -> Option<Vec<u8>> {
+        let mut bytes = URL_SAFE_NO_PAD.decode(sealed).ok()?;
         if bytes.len() < NONCE_LEN {
-            return Err(RelayError::Unreadable);
+            return None;
         }
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&bytes[..NONCE_LEN]);
-        let plain = self
-            .0
+        self.aead
             .open_in_place(
                 Nonce::assume_unique_for_key(nonce),
-                Aad::from(context.as_bytes()),
+                Aad::from(aad),
                 &mut bytes[NONCE_LEN..],
             )
-            .map_err(|_| RelayError::Unreadable)?;
-        String::from_utf8(plain.to_vec()).map_err(|_| RelayError::Unreadable)
-    }
-}
-
-/// A field of a mail body that is sealed under the relay key, so the Registry holds none of it in
-/// the clear. It opens only for the context it was sealed for.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Sealed(String);
-
-impl std::fmt::Debug for Sealed {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Sealed(..)")
+            .ok()
+            .map(|plain| plain.to_vec())
     }
 }
 
 /// What a gateway mails another. One tagged enum the gateway owns: a phase that moves more state
-/// through mail adds its variants here.
+/// through mail adds its variants here. It has none yet; the cases of this crate use two of their
+/// own. The whole body is sealed under the relay key when it is sent, and its kind is left in the
+/// clear beside it so a taker can pick the kinds it knows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MailBody {
-    /// A note, with a secret when the sender has one to send along sealed.
+    /// A note a case sends.
+    #[cfg(test)]
     Probe {
         /// What the note says.
         note: String,
-        /// A field sealed with [`Relay::seal`] under the context `probe`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        secret: Option<Sealed>,
     },
     /// What answers a [`Probe`](Self::Probe).
+    #[cfg(test)]
     Echo {
         /// What the note said.
         note: String,
@@ -244,13 +297,20 @@ pub enum MailBody {
 impl MailBody {
     /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
     /// that does.
+    #[cfg(test)]
     pub const KINDS: &'static [&'static str] = &["probe", "echo"];
+    /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
+    /// that does.
+    #[cfg(not(test))]
+    pub const KINDS: &'static [&'static str] = &[];
 
     /// The word the mail is filed under.
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        match self {
+        match *self {
+            #[cfg(test)]
             Self::Probe { .. } => "probe",
+            #[cfg(test)]
             Self::Echo { .. } => "echo",
         }
     }
@@ -320,6 +380,7 @@ struct GatewayEntry {
 pub struct RelayStats {
     reads: AtomicU64,
     writes: AtomicU64,
+    refused: AtomicU64,
 }
 
 impl RelayStats {
@@ -331,6 +392,12 @@ impl RelayStats {
     /// The writes the relay has made.
     pub fn writes(&self) -> u64 {
         self.writes.load(Ordering::Relaxed)
+    }
+
+    /// The pieces of mail and frames the relay refused: not sealed for what they were found as,
+    /// delivered before, or of no body it knows.
+    pub fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     fn read(&self) {
@@ -552,6 +619,8 @@ pub struct Relay {
     registry: Arc<dyn RegistryBackend>,
     config: Arc<GatewayConfig>,
     key: OnceLock<RelayKey>,
+    /// Why the poller did not start, when it did not.
+    failed: OnceLock<String>,
     /// What the mail was last read up to.
     cursor: AtomicU64,
     /// The local takers of each addressee.
@@ -562,6 +631,7 @@ pub struct Relay {
     kick: Arc<Kick>,
     stats: RelayStats,
     said_at: Mutex<Option<Instant>>,
+    refused_at: Mutex<Option<Instant>>,
 }
 
 impl std::fmt::Debug for Relay {
@@ -597,6 +667,7 @@ impl Relay {
             registry,
             config,
             key: OnceLock::new(),
+            failed: OnceLock::new(),
             cursor: AtomicU64::new(0),
             takers: Mutex::default(),
             drivers: Mutex::default(),
@@ -605,12 +676,17 @@ impl Relay {
             kick: Arc::default(),
             stats: RelayStats::default(),
             said_at: Mutex::new(None),
+            refused_at: Mutex::new(None),
         });
         locked(&relay.drivers).push(relay.presence.inner.clone());
         let weak = Arc::downgrade(&relay);
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("gateway-relay".to_owned())
-            .spawn(move || poll_forever(&weak));
+            .spawn(move || poll_forever(&weak))
+        {
+            tracing::error!("the gateway relay cannot start its poller: {error}");
+            let _ = relay.failed.set(error.to_string());
+        }
         relay
     }
 
@@ -635,29 +711,12 @@ impl Relay {
         self.config.unex()
     }
 
-    /// `plain` sealed for `context`, so the Registry holds it only as ciphertext.
-    ///
-    /// # Errors
-    ///
-    /// [`RelayError::NoKey`] without a relay key.
-    pub fn seal(&self, context: &str, plain: &str) -> Result<Sealed, RelayError> {
-        self.key
-            .get()
-            .ok_or(RelayError::NoKey)?
-            .seal(context, plain)
-    }
-
-    /// What `sealed` holds, when it was sealed for `context` under this key.
-    ///
-    /// # Errors
-    ///
-    /// [`RelayError::NoKey`] without a relay key; [`RelayError::Unreadable`] for what this key
-    /// does not open.
-    pub fn open(&self, context: &str, sealed: &Sealed) -> Result<String, RelayError> {
-        self.key
-            .get()
-            .ok_or(RelayError::NoKey)?
-            .open(context, sealed)
+    /// The key to seal with, or why there is none.
+    fn sealing_key(&self) -> Result<&RelayKey, RelayError> {
+        if let Some(why) = self.failed.get() {
+            return Err(RelayError::Unavailable(why.clone()));
+        }
+        self.key.get().ok_or(RelayError::NoKey)
     }
 
     fn notifier(&self, addressee: &str) -> Arc<Notify> {
@@ -696,17 +755,16 @@ impl Relay {
         to: &str,
         body: &MailBody,
     ) -> Result<(), RelayError> {
+        let key = self.sealing_key()?;
         let limits = self.limits().relay.clone();
         let text = serde_json::to_string(body).map_err(|error| {
             RelayError::Registry(io::Error::new(io::ErrorKind::InvalidData, error))
         })?;
-        let mail = GatewayMail::new(
-            id,
-            to,
-            body.kind(),
-            text,
-            unix_now() + limits.mail_ttl.0.as_secs_f64(),
-        );
+        let expires = unix_now() + limits.mail_ttl.0.as_secs_f64();
+        let kind = body.kind();
+        // The body is sealed for this mail alone: the Registry holds no word of it in the clear.
+        let sealed = key.seal(&mail_aad(id, to, kind, expires), text.as_bytes())?;
+        let mail = GatewayMail::new(id, to, kind, sealed, expires);
         let relay = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             relay.stats.write();
@@ -723,12 +781,14 @@ impl Relay {
     ///
     /// # Errors
     ///
-    /// [`RelayError::Registry`] when the Registry does not answer.
+    /// [`RelayError::NoKey`] without a relay key; [`RelayError::Registry`] when the Registry does not
+    /// answer.
     pub async fn take(
         self: &Arc<Self>,
         to: &str,
         wait: Duration,
     ) -> Result<Option<Delivered>, RelayError> {
+        self.sealing_key()?;
         let deadline = tokio::time::Instant::now() + wait;
         let notify = self.notifier(to);
         loop {
@@ -748,28 +808,88 @@ impl Relay {
 
     /// The oldest mail in the post now, if any is fit to deliver.
     async fn take_now(self: &Arc<Self>, to: &str) -> Result<Option<Delivered>, RelayError> {
-        loop {
-            let (relay, addressee) = (Arc::clone(self), to.to_owned());
-            let taken = tokio::task::spawn_blocking(move || {
-                relay.stats.read();
-                relay.registry.mail_take_next(&addressee, MailBody::KINDS)
-            })
+        let (relay, addressee) = (Arc::clone(self), to.to_owned());
+        tokio::task::spawn_blocking(move || relay.take_one(&addressee))
             .await
-            .map_err(|error| RelayError::Registry(io::Error::other(error)))??;
-            let Some(mail) = taken else {
+            .map_err(|error| RelayError::Registry(io::Error::other(error)))?
+    }
+
+    /// Takes mail until one piece is fit to deliver. What is not is dropped, and said (a few times a
+    /// minute): mail that expired, that was not sealed under this key for this very mail (written
+    /// by whoever has the Registry but not the key, or lifted from another mail), that was taken
+    /// before (put back), or that no known body reads as. What is behind it is still in order.
+    fn take_one(&self, to: &str) -> Result<Option<Delivered>, RelayError> {
+        let key = self.sealing_key()?;
+        loop {
+            self.stats.read();
+            let Some(mail) = self.registry.mail_take_next(to, MailBody::KINDS)? else {
                 return Ok(None);
             };
-            // Mail that outlived its time, or that no body reads as, is dropped; what is behind it
-            // is still in order.
             if mail.expires < unix_now() {
                 continue;
             }
-            if let Ok(body) = serde_json::from_str::<MailBody>(&mail.body) {
-                return Ok(Some(Delivered {
-                    id: mail.mail_id,
-                    body,
-                }));
+            let aad = mail_aad(&mail.mail_id, &mail.addressee, &mail.kind, mail.expires);
+            let Some(plain) = key.open(&aad, &mail.body) else {
+                self.refuse(&format!(
+                    "mail {} to {to} does not open under this gateway's relay key",
+                    mail.mail_id
+                ));
+                continue;
+            };
+            let Ok(body) = serde_json::from_slice::<MailBody>(&plain) else {
+                self.refuse(&format!(
+                    "mail {} to {to} is not a body this gateway knows",
+                    mail.mail_id
+                ));
+                continue;
+            };
+            if body.kind() != mail.kind {
+                self.refuse(&format!(
+                    "mail {} to {to} says another kind than it holds",
+                    mail.mail_id
+                ));
+                continue;
             }
+            if !self.first_delivery(&mail) {
+                self.refuse(&format!(
+                    "mail {} to {to} was delivered before",
+                    mail.mail_id
+                ));
+                continue;
+            }
+            return Ok(Some(Delivered {
+                id: mail.mail_id,
+                body,
+            }));
+        }
+    }
+
+    /// Records that `mail` was delivered, for as long as it could still be put back and opened; false
+    /// when it already was. The record is in the Registry, so a replay at another gateway is seen.
+    fn first_delivery(&self, mail: &GatewayMail) -> bool {
+        let mut first = false;
+        self.stats.write();
+        let result = self
+            .registry
+            .factor_update(TAKEN_FAMILY, &mail.mail_id, &mut |held| {
+                first = held.is_none();
+                Ok(if first {
+                    FactorChange::Put(mail.expires.to_string())
+                } else {
+                    FactorChange::Keep
+                })
+            });
+        // With the Registry unable to say, the mail is not delivered: nothing is done twice.
+        result.is_ok() && first
+    }
+
+    /// Counts what was refused and says so, at most every [`SAY_EVERY`].
+    fn refuse(&self, what: &str) {
+        self.stats.refused.fetch_add(1, Ordering::Relaxed);
+        let mut said = locked(&self.refused_at);
+        if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+            *said = Some(Instant::now());
+            tracing::warn!("the gateway relay refused: {what}");
         }
     }
 
@@ -778,7 +898,8 @@ impl Relay {
     ///
     /// # Errors
     ///
-    /// As [`send`](Self::send); [`RelayError::Timeout`] when nobody answers in time.
+    /// As [`send`](Self::send) and [`take`](Self::take); [`RelayError::Timeout`] when nobody answers
+    /// in time.
     pub async fn ask(
         self: &Arc<Self>,
         to: &str,
@@ -1112,6 +1233,25 @@ impl Relay {
         if let Err(error) = self.registry.mail_sweep(unix_now()) {
             self.say("sweeping expired mail", &error);
         }
+        // What was delivered stays on record until it could no longer open: past its expiry a put-back
+        // piece is dropped for that alone.
+        self.stats.read();
+        match self.registry.factor_documents(TAKEN_FAMILY) {
+            Ok(documents) => {
+                let now = unix_now();
+                let gone = |text: &str| text.parse::<f64>().is_ok_and(|expires| expires < now);
+                if documents.iter().any(|(_, text)| gone(text)) {
+                    self.stats.write();
+                    if let Err(error) = self
+                        .registry
+                        .factor_retain(TAKEN_FAMILY, &mut |_, text| !gone(text))
+                    {
+                        self.say("forgetting what was delivered", &error);
+                    }
+                }
+            }
+            Err(error) => self.say("reading what was delivered", &error),
+        }
         // A gateway that stopped without saying so leaves a document that nothing renews.
         let now = unix_now();
         let stale = 4.0 * limits.presence_ttl.0.as_secs_f64();
@@ -1344,4 +1484,64 @@ pub(crate) async fn list(
             })
             .collect(),
     }))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A piece of mail sealed under `key` for itself, as a gateway holding that key writes it.
+    pub(crate) fn sealed_mail(
+        key: &RelayKey,
+        id: &str,
+        addressee: &str,
+        kind: &str,
+        expires: f64,
+        body: &str,
+    ) -> GatewayMail {
+        let sealed = key
+            .seal(&mail_aad(id, addressee, kind, expires), body.as_bytes())
+            .unwrap();
+        GatewayMail::new(id, addressee, kind, sealed, expires)
+    }
+
+    fn key(byte: u8) -> RelayKey {
+        RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
+    }
+
+    #[test]
+    fn a_seal_opens_for_what_it_was_made_for_and_nothing_else() {
+        let (mine, theirs) = (key(1), key(2));
+        let aad = mail_aad("m1", "x", "probe", 5.0);
+        let sealed = mine.seal(&aad, b"secret").unwrap();
+        assert!(!sealed.contains("secret"));
+        assert_eq!(mine.open(&aad, &sealed).as_deref(), Some(&b"secret"[..]));
+        assert_eq!(theirs.open(&aad, &sealed), None, "another key");
+        for other in [
+            mail_aad("m2", "x", "probe", 5.0),
+            mail_aad("m1", "y", "probe", 5.0),
+            mail_aad("m1", "x", "echo", 5.0),
+            mail_aad("m1", "x", "probe", 6.0),
+            frame_aad("m1", 5),
+        ] {
+            assert_eq!(mine.open(&other, &sealed), None, "another mail");
+        }
+        let mut tampered = sealed.clone();
+        tampered.replace_range(tampered.len() - 2.., "AA");
+        assert_eq!(mine.open(&aad, &tampered), None);
+        assert_ne!(
+            mine.seal(&aad, b"secret").unwrap(),
+            sealed,
+            "a fresh nonce each time"
+        );
+        // Parts are told apart by their lengths, not by where one ends.
+        assert_ne!(
+            mail_aad("ab", "c", "probe", 1.0),
+            mail_aad("a", "bc", "probe", 1.0)
+        );
+        assert_ne!(frame_aad("a", 1), frame_aad("b", 1));
+        assert_ne!(mine.fingerprint(), theirs.fingerprint());
+        assert_eq!(mine.fingerprint(), key(1).fingerprint());
+        assert_eq!(mine.fingerprint().len(), 16);
+    }
 }

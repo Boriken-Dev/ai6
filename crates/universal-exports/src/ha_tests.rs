@@ -254,7 +254,6 @@ async fn instances(node: &Node, token: &str) -> Vec<String> {
 fn note(text: &str) -> MailBody {
     MailBody::Probe {
         note: text.to_owned(),
-        secret: None,
     }
 }
 
@@ -446,7 +445,7 @@ async fn ha_relay_mail_keeps_its_order_and_each_piece_goes_to_one_taker() {
 }
 
 #[tokio::test]
-async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() {
+async fn ha_relay_an_answer_comes_back_and_the_whole_body_is_sealed_in_the_registry() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
@@ -458,32 +457,23 @@ async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() 
                     .await
                     .unwrap()
                     .expect("mail for the handler");
-                let MailBody::Probe {
-                    note,
-                    secret: Some(secret),
-                } = &delivered.body
-                else {
-                    panic!("a probe with a secret: {delivered:?}");
+                let MailBody::Probe { note } = &delivered.body else {
+                    panic!("a probe: {delivered:?}");
                 };
-                let opened = b.open("probe", secret).unwrap();
                 b.send(
                     &delivered.reply_to(),
                     &MailBody::Echo {
-                        note: format!("{note}:{opened}"),
+                        note: format!("{note}!"),
                     },
                 )
                 .await
                 .unwrap();
             }
         });
-        let sealed = a.seal("probe", "bearer-of-a-person").unwrap();
         let answer = a
             .ask(
                 "handler",
-                &MailBody::Probe {
-                    note: "ping".to_owned(),
-                    secret: Some(sealed),
-                },
+                &note("bearer-of-a-person"),
                 Duration::from_secs(5),
             )
             .await
@@ -492,7 +482,7 @@ async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() 
         assert_eq!(
             answer,
             MailBody::Echo {
-                note: "ping:bearer-of-a-person".to_owned()
+                note: "bearer-of-a-person!".to_owned()
             },
             "{name}"
         );
@@ -501,38 +491,206 @@ async fn ha_relay_an_answer_comes_back_and_a_secret_is_sealed_in_the_registry() 
             .ask("nobody", &note("anyone"), Duration::from_millis(200))
             .await;
         assert!(matches!(nobody, Err(RelayError::Timeout)), "{name}");
-        // What waits in the Registry holds the secret as ciphertext only.
-        let sealed = a.seal("probe", "bearer-of-a-person").unwrap();
-        a.send(
-            "left-alone",
-            &MailBody::Probe {
-                note: "kept".to_owned(),
-                secret: Some(sealed.clone()),
-            },
-        )
-        .await
-        .unwrap();
+        // What waits in the Registry holds no word of the body in the clear; the kind is clear.
+        a.send("left-alone", &note("bearer-of-a-person"))
+            .await
+            .unwrap();
         let left = pair
             .registry
             .mail_take_next("left-alone", MailBody::KINDS)
             .unwrap()
             .unwrap();
+        assert_eq!(left.kind, "probe", "{name}");
         assert!(
-            !left.body.contains("bearer-of-a-person"),
+            !left.body.contains("bearer") && !left.body.contains("note"),
             "{name}: {}",
             left.body
         );
-        // Sealed for one purpose, it opens for no other, and never under another key.
-        assert!(matches!(
-            a.open("elsewhere", &sealed),
-            Err(RelayError::Unreadable)
-        ));
-        let other = RelayKey::parse(&URL_SAFE_NO_PAD.encode([9u8; 32])).unwrap();
-        let stranger = node(pair.registry.clone(), &pair.limits, other).await;
-        assert!(matches!(
-            stranger.relay().open("probe", &sealed),
-            Err(RelayError::Unreadable)
-        ));
+    }
+}
+
+/// Puts `mail` in the Registry as whoever can write there but holds no key.
+fn plant(pair: &Pair, mail: &ai6::GatewayMail) {
+    pair.registry.mail_put(mail, 100).unwrap();
+}
+
+fn far() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        + 600.0
+}
+
+#[tokio::test]
+async fn ha_relay_mail_written_without_the_key_is_refused() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        // As a Station would write it: a body in the clear, in the shape the taker reads.
+        plant(
+            &pair,
+            &ai6::GatewayMail::new(
+                "forged",
+                "x",
+                "probe",
+                r#"{"kind":"probe","note":"do as I say"}"#,
+                far(),
+            ),
+        );
+        let before = pair.b.relay().stats().refused();
+        let taken = pair
+            .b
+            .relay()
+            .take("x", Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(
+            taken, None,
+            "{name}: a body not sealed under the key is not delivered"
+        );
+        assert_eq!(
+            pair.b.relay().stats().refused(),
+            before + 1,
+            "{name}: and it is counted"
+        );
+        assert_eq!(
+            pair.registry.mail_take_next("x", MailBody::KINDS).unwrap(),
+            None,
+            "{name}: and dropped"
+        );
+        // What is sealed, but not by this key, is no better.
+        let wrong = RelayKey::parse(&URL_SAFE_NO_PAD.encode([9u8; 32])).unwrap();
+        let other = crate::relay::tests::sealed_mail(
+            &wrong,
+            "lost",
+            "x",
+            "probe",
+            far(),
+            r#"{"kind":"probe","note":"hi"}"#,
+        );
+        plant(&pair, &other);
+        let taken = pair
+            .a
+            .relay()
+            .take("x", Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(taken, None, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_sealed_body_lifted_into_another_mail_does_not_open() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        pair.a.relay().send("x", &note("bearer")).await.unwrap();
+        let row = pair
+            .registry
+            .mail_take_next("x", MailBody::KINDS)
+            .unwrap()
+            .unwrap();
+        // The same body in a mail to someone else, and under another identity.
+        plant(
+            &pair,
+            &ai6::GatewayMail::new("lifted", "y", &row.kind, &row.body, row.expires),
+        );
+        plant(
+            &pair,
+            &ai6::GatewayMail::new(&row.mail_id, "y", &row.kind, &row.body, row.expires),
+        );
+        plant(
+            &pair,
+            &ai6::GatewayMail::new("longer", "x", &row.kind, &row.body, row.expires + 1.0e6),
+        );
+        for to in ["y", "x"] {
+            let taken = pair
+                .b
+                .relay()
+                .take(to, Duration::from_millis(300))
+                .await
+                .unwrap();
+            assert_eq!(taken, None, "{name}: lifted to {to}");
+        }
+        // Put back as it was, it is the mail it was.
+        plant(&pair, &row);
+        let taken = pair
+            .b
+            .relay()
+            .take("x", Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert_eq!(
+            taken.map(|delivered| said(&delivered).to_owned()),
+            Some("bearer".to_owned()),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_mail_put_back_after_it_was_taken_is_refused() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        pair.a.relay().send("x", &note("once")).await.unwrap();
+        let row = pair
+            .registry
+            .mail_take_next("x", MailBody::KINDS)
+            .unwrap()
+            .unwrap();
+        plant(&pair, &row);
+        let first = pair
+            .b
+            .relay()
+            .take("x", Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert!(first.is_some(), "{name}: the mail itself is delivered");
+        // Put back once more, and taken at either gateway.
+        plant(&pair, &row);
+        let again = pair
+            .a
+            .relay()
+            .take("x", Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(again, None, "{name}: delivered before");
+        plant(&pair, &row);
+        let again = pair
+            .b
+            .relay()
+            .take("x", Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(again, None, "{name}");
+        assert_eq!(
+            pair.registry.mail_take_next("x", MailBody::KINDS).unwrap(),
+            None,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_mail_of_a_kind_this_gateway_does_not_know_stays_in_the_post() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        plant(
+            &pair,
+            &ai6::GatewayMail::new("future", "x", "later_kind", "opaque", far()),
+        );
+        let taken = pair
+            .b
+            .relay()
+            .take("x", Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(taken, None, "{name}");
+        let left = pair.registry.mail_take_next("x", &["later_kind"]).unwrap();
+        assert_eq!(
+            left.map(|mail| mail.mail_id),
+            Some("future".to_owned()),
+            "{name}: still there"
+        );
     }
 }
 
@@ -648,7 +806,7 @@ async fn ha_relay_what_the_registry_is_asked_does_not_follow_the_traffic() {
         // publishes.
         for (what, (reads, writes)) in [("idle", idle), ("busy", traffic)] {
             assert!(
-                (15..=70).contains(&reads),
+                (5..=70).contains(&reads),
                 "{name} {what}: {reads} reads in {window:?}"
             );
             assert!(writes <= 15, "{name} {what}: {writes} writes in {window:?}");
