@@ -56,6 +56,29 @@ pub(crate) struct TerminalSpawn {
     pub link: Arc<Link>,
 }
 
+/// The environment Claude Code starts with: the Run's own, then what the launch asks of it (`coqui-acp-claude` puts the
+/// hook plugin's token there): `clear_env` starts from nothing, `remove_env` drops variables, and `env` sets over both.
+fn child_environment(
+    run: &std::collections::BTreeMap<String, String>,
+    launch: &Launch,
+) -> std::collections::BTreeMap<String, String> {
+    let mut environment = if launch.clear_env {
+        std::collections::BTreeMap::new()
+    } else {
+        run.clone()
+    };
+    for name in &launch.remove_env {
+        environment.remove(&name.to_string_lossy().into_owned());
+    }
+    for (name, value) in &launch.env {
+        environment.insert(
+            name.to_string_lossy().into_owned(),
+            value.to_string_lossy().into_owned(),
+        );
+    }
+    environment
+}
+
 impl Spawn for TerminalSpawn {
     fn spawn(&self, launch: &Launch) -> io::Result<Spawned> {
         let mut argv = vec![launch.program.to_string_lossy().into_owned()];
@@ -71,7 +94,7 @@ impl Spawn for TerminalSpawn {
                 .cwd
                 .as_ref()
                 .map(|cwd| cwd.to_string_lossy().into_owned()),
-            env: Some(self.environment.clone()),
+            env: Some(child_environment(&self.environment, launch)),
             rows: 24,
             cols: STREAM_COLS,
         };
@@ -280,6 +303,79 @@ impl Process for Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launch_sets_over_the_runs_environment_and_clears_and_removes_what_it_asks() {
+        let run = std::collections::BTreeMap::from([
+            ("KEPT".to_owned(), "1".to_owned()),
+            ("DROPPED".to_owned(), "2".to_owned()),
+            ("SET".to_owned(), "old".to_owned()),
+        ]);
+        let mut launch = Launch::new("claude").env("SET", "new").env("ADDED", "3");
+        launch.remove_env = vec!["DROPPED".into()];
+        let merged = child_environment(&run, &launch);
+        assert_eq!(merged["SET"], "new");
+        assert_eq!(merged["ADDED"], "3");
+        assert_eq!(merged["KEPT"], "1");
+        assert!(!merged.contains_key("DROPPED"));
+        let cleared = child_environment(
+            &run,
+            &Launch::new("claude").clear_env(true).env("ONLY", "4"),
+        );
+        assert_eq!(cleared.len(), 1, "{cleared:?}");
+    }
+
+    /// A stand-in for Claude Code's `http` hook: a shell that posts a `StopFailure` to the listener with the token
+    /// from its own environment, as the plugin's hook does.
+    #[cfg(unix)]
+    fn post_stop_failure(environment: &std::collections::BTreeMap<String, String>) -> String {
+        const HOOK: &str = r#"exec 3<>/dev/tcp/127.0.0.1/$HOOK_PORT
+body='{"hook_event_name":"StopFailure","error":"rate_limit"}'
+printf 'POST /hook HTTP/1.1\r\nhost: x\r\nX-Coqui-Token: %s\r\ncontent-length: %s\r\n\r\n%s' "$COQUI_ACP_HOOK_TOKEN" "${#body}" "$body" >&3
+head -n1 <&3"#;
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(HOOK)
+            .env_clear()
+            .envs(environment)
+            .output()
+            .expect("bash runs the stand-in");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hook_token_in_the_launch_reaches_claude_code_so_its_post_is_accepted() {
+        use coqui_acp_claude::plugin::{HookEvent, HookReceiver, TOKEN_VARIABLE};
+        let (told, arrived) = std::sync::mpsc::channel();
+        let receiver = HookReceiver::start(&coqui_acp_claude::HookSettings::new(), move |event| {
+            let _ = told.send(event);
+        })
+        .expect("the listener starts");
+        let port = receiver
+            .url()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        let run = std::collections::BTreeMap::from([
+            ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
+            ("HOOK_PORT".to_owned(), port),
+        ]);
+        // As the Run's environment alone: no token, so the listener refuses the post.
+        let refused = post_stop_failure(&run);
+        assert!(!refused.contains("200"), "no token, no hook: {refused:?}");
+        let launch = Launch::new("claude").env(TOKEN_VARIABLE, receiver.token());
+        let reply = post_stop_failure(&child_environment(&run, &launch));
+        assert!(reply.contains("200"), "{reply}");
+        let event = arrived
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the report arrives");
+        assert!(matches!(event, HookEvent::StopFailure(_)), "{event:?}");
+    }
 
     #[test]
     fn a_written_line_is_dropped_once_when_the_terminal_echoes_it() {
