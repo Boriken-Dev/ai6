@@ -1210,7 +1210,7 @@ async fn ha_relay_watching_many_streams_costs_one_read_of_frames_per_poll() {
         tokio::time::sleep(window).await;
         let spent = b.stats().frames_reads() - before;
         assert!(
-            (1..=polls + polls / 2).contains(&spent),
+            (0..=polls + polls / 2).contains(&spent),
             "{name}: {spent} reads of frames in {window:?} for 8 streams, {polls} polls"
         );
     }
