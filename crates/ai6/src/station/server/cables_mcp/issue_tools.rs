@@ -13,6 +13,20 @@ use serde::{Deserialize, Serialize};
 use super::CableTools;
 use crate::station::server::issues::{Caller, IssueDesk, NewIssue, UpdateRequest};
 
+/// The tools a Run whose Mission is linked to no issue is not shown: each acts on a linked
+/// issue, or files one, and the Mission has none to start from.
+pub(super) const NAMES: [&str; 9] = [
+    "issues",
+    "issue_read",
+    "issue_comment",
+    "issue_request_info",
+    "issue_update",
+    "issue_create",
+    "issue_split",
+    "issue_mirror",
+    "issue_link",
+];
+
 #[derive(Deserialize, JsonSchema)]
 struct IssueArgs {
     /// The linked issue, as `issues` lists it: `TRACKER:ITEM`.
@@ -161,6 +175,19 @@ impl CableTools {
             exposure: self.exposure.clone(),
             reason: None,
         })
+    }
+
+    /// Whether the Run's Mission is linked to an issue now, asked of the Station at each listing.
+    pub(super) async fn holds_a_linked_issue(&self) -> bool {
+        let (Some(desk), Some(mission)) = (
+            self.issue_desk.get().cloned(),
+            self.identity.mission_id().map(str::to_owned),
+        ) else {
+            return false;
+        };
+        tokio::task::spawn_blocking(move || desk.is_linked(&mission))
+            .await
+            .unwrap_or(false)
     }
 
     /// Runs `work` on the blocking pool with the desk and the caller, and words the answer.

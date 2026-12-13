@@ -381,6 +381,40 @@ mod tests {
     use crate::directorates::registry::store::FileRegistry;
 
     #[test]
+    fn the_issue_tools_hidden_from_an_unlinked_mission_are_the_issue_router() {
+        let mut routed: Vec<String> = CableTools::issue_router()
+            .list_all()
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        routed.sort();
+        let mut named: Vec<String> = issue_tools::NAMES
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        named.sort();
+        assert_eq!(routed, named);
+    }
+
+    /// The two biggest Cable tools stay slim: a Run that loads the listing pays for each byte on
+    /// every request. `file_report` took 4.8 KB and `request_approval` 2.9 KB as Claude Code sends them.
+    #[test]
+    fn file_report_and_request_approval_are_listed_in_few_bytes() {
+        let size = |router: ToolRouter<CableTools>, name: &str| {
+            let tool = router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name.as_ref() == name)
+                .expect("the tool is routed");
+            serde_json::to_vec(&tool).unwrap().len()
+        };
+        let report = size(CableTools::report_router(), "file_report");
+        let approval = size(CableTools::tool_router(), "request_approval");
+        assert!(report < 4_400, "file_report is {report} bytes");
+        assert!(approval < 2_650, "request_approval is {approval} bytes");
+    }
+
+    #[test]
     fn the_instructions_say_summaries_and_reasons_are_markdown() {
         assert!(INSTRUCTIONS.contains("closing summary"));
         assert!(INSTRUCTIONS.contains("read as Markdown"));
@@ -2108,6 +2142,9 @@ impl ServerHandler for CableTools {
         if !self.holds_a_compartment().await {
             tools.retain(|tool| !compartment_tools::NAMES.contains(&tool.name.as_ref()));
         }
+        if !self.holds_a_linked_issue().await {
+            tools.retain(|tool| !issue_tools::NAMES.contains(&tool.name.as_ref()));
+        }
         let cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
@@ -2186,31 +2223,26 @@ struct ProposeMissionArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct RequestApprovalArgs {
-    /// The kind of step: push, merge, release, delete, clearance, or one the Operation adds.
+    /// push, merge, release, delete, clearance, or one the Operation adds.
     kind: String,
-    /// What the step acts on: for push, REMOTE:REF such as origin:refs/heads/main; otherwise
-    /// a short name such as "PR 42" or "tag v1.2.0". Omit when `options` lists each plan's target.
+    /// What the step acts on: REMOTE:REF for a push (origin:refs/heads/main), else a short name ("PR 42"). Omit when `options` give each target.
     #[serde(default)]
     target: Option<String>,
-    /// Why the step is needed, for the operator who decides, in Markdown. Do not include secrets.
+    /// Why, for the operator who decides, in Markdown. No secrets.
     reason: String,
-    /// What the request is about, for the operator to open: a pull request, a build, a ticket.
-    /// Each `url` is https.
+    /// What the operator can open: a pull request, a build, a ticket. Each `url` is https.
     #[serde(default)]
     links: Vec<RequestLinkArgs>,
-    /// Alternative plans for the operator to choose between; approving picks one option and covers
-    /// only that option's target.
+    /// Alternative plans; approving picks one and covers only its target.
     #[serde(default)]
     options: Vec<RequestOptionArgs>,
-    /// Optional JSON Schema object (properties, required, enum/oneOf, string/number/integer/boolean)
-    /// for questions the signer answers when approving. Never mark fields x-sensitive or writeOnly.
+    /// JSON Schema object for questions the signer answers when approving; never mark fields x-sensitive or writeOnly.
     #[serde(default)]
     form: Option<ApprovalForm>,
-    /// The request_id of a request a person sent back with notes, to ask it again as its next
-    /// revision (same request, same history) with this reason, target, links, options and form. The kind stays.
+    /// The request_id of a request a person sent back with notes: asks it again as its next revision. The kind stays.
     #[serde(default)]
     revises: Option<String>,
-    /// Stable retry key; asking again with it returns the same request and its status.
+    /// Stable retry key; asking again with it returns the same request.
     idempotency_key: String,
 }
 
@@ -2521,7 +2553,7 @@ impl CableTools {
 
     /// Ask a person for green ink before an irreversible step.
     #[tool(
-        description = "Ask for green ink (a person's approval) before an irreversible step: a push to a protected branch or tag, a merge, a release, a deletion or a change of clearance. The reason is read as Markdown and may cite an issue by its key (OPS-12, owner/repo#12) and a Mission by its ID. Returns at once with request_id and status: approved (take exactly that step before expires_at), pending (wait; the decision arrives as a message), rejected, expired, or not_required (the Operation lets you take it)."
+        description = "Ask for green ink (a person's approval) before an irreversible step: a push to a protected branch or tag, a merge, a release, a deletion or a change of clearance. The reason is Markdown and may cite an issue (OPS-12, owner/repo#12) or a Mission by ID. Returns request_id and status: approved (take exactly that step before expires_at), pending (the decision arrives as a message), rejected, expired, or not_required."
     )]
     async fn request_approval(&self, Parameters(args): Parameters<RequestApprovalArgs>) -> String {
         let Some(desk) = self.green_ink.get().cloned() else {

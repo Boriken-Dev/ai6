@@ -405,6 +405,14 @@ impl IssueDesk {
         Ok(clearance)
     }
 
+    /// Whether the Mission is linked to any issue now, as `issues` would list one.
+    pub(super) fn is_linked(&self, mission: &str) -> bool {
+        self.state
+            .intake
+            .issue_links(mission)
+            .is_ok_and(|links| links.iter().any(|link| link.state != LinkState::Unlinked))
+    }
+
     /// The issues the Mission is linked to.
     pub(super) fn issues(&self, caller: &Caller) -> Result<IssueList, Refusal> {
         let links = self
@@ -3502,6 +3510,68 @@ mod tests {
         .unwrap();
         assert_eq!(refused["status"], "refused");
         assert_eq!(refused["reason"], "not linked to this Mission");
+        state.stopping.store(true, Ordering::Release);
+    }
+
+    /// The tools a Mission's Cable endpoint lists, as its harness would read them.
+    async fn listed_tools(state: &DaemonState, mission_id: &str) -> Vec<String> {
+        use rmcp::ServiceExt;
+        use rmcp::transport::{
+            StreamableHttpClientTransport,
+            streamable_http_client::StreamableHttpClientTransportConfig,
+        };
+        let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
+        let transport = StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(environment["AI6_CABLE_MCP_URL"].clone())
+                .auth_header(environment["AI6_CABLE_MCP_TOKEN"].clone()),
+        );
+        let client = ().serve(transport).await.unwrap();
+        let listed = client.list_all_tools().await.unwrap();
+        client.cancel().await.unwrap();
+        listed.iter().map(|tool| tool.name.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn the_issue_tools_are_listed_only_to_a_mission_linked_to_an_issue() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, linked, _desk) = live(root.path(), "listing", "").await;
+        let bare = format!("issues-bare-{}", std::process::id());
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                MissionId::try_new(&bare).unwrap(),
+                Some("G".to_owned()),
+                "no issue".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap();
+        start_mission_by_id(&state, &bare).await;
+        wait_for_state(&state, &bare, MissionState::Blocked).await;
+        let with = listed_tools(&state, &linked).await;
+        let without = listed_tools(&state, &bare).await;
+        for name in [
+            "issues",
+            "issue_read",
+            "issue_comment",
+            "issue_request_info",
+            "issue_update",
+            "issue_create",
+            "issue_split",
+            "issue_mirror",
+            "issue_link",
+        ] {
+            assert!(with.iter().any(|tool| tool == name), "{name}: {with:?}");
+            assert!(
+                !without.iter().any(|tool| tool == name),
+                "{name}: {without:?}"
+            );
+        }
+        // Everything else is listed to both, and the call-time checks are untouched.
+        assert!(without.iter().any(|tool| tool == "send_cable"));
+        assert_eq!(with.len(), without.len() + 9);
         state.stopping.store(true, Ordering::Release);
     }
 

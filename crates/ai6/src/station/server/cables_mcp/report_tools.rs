@@ -20,8 +20,7 @@ use crate::wire::{OpaqueJson, Ordered};
 
 #[derive(Deserialize, JsonSchema)]
 struct FindingArgs {
-    /// What it is about. The Station's charge uses disk, theater, safe-house, provider or
-    /// other.
+    /// What it is about; the Station's charge: disk, theater, safe-house, provider or other.
     kind: String,
     /// How much it matters: info, warning or critical.
     severity: String,
@@ -50,50 +49,47 @@ struct LinkArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct FileReportArgs {
-    /// What you found (for the Station's charge, what it saw and did), in a few
-    /// lines; its first line names the report.
+    /// What you found, in a few lines; the first names the report.
     summary: String,
     /// Detail beyond the summary.
     text: Option<String>,
-    /// A short label for what it is about, such as finding, idea or risk; finding by default.
+    /// A short label, such as finding, idea or risk; finding by default.
     kind: Option<String>,
-    /// info, warning or critical; by default the worst of the findings, or info.
+    /// info, warning or critical; by default the worst finding, or info.
     severity: Option<String>,
-    /// Typed findings, each with its own severity.
+    /// Typed findings.
     #[serde(default)]
     findings: Vec<FindingArgs>,
-    /// How urgent you propose it is: critical, high, normal or low unless the deployment lists
-    /// others.
+    /// critical, high, normal or low unless the deployment lists others.
     priority: Option<String>,
-    /// When it needs an answer by, as Unix seconds.
+    /// Answer-by time, Unix seconds.
     deadline: Option<f64>,
-    /// When the information is from, as Unix seconds, if not now.
+    /// When the information is from, Unix seconds, if not now.
     information_from: Option<f64>,
-    /// Who passed the information on to you, when you are not its origin.
+    /// Who passed it on to you, when you are not its origin.
     sub_source: Option<String>,
-    /// How sensitive it is, from the deployment's list (by default unclassified, restricted,
-    /// confidential); unset is the lowest. Only those cleared for it read it.
+    /// From the deployment's list (by default unclassified, restricted, confidential); only those cleared read it.
     classification: Option<String>,
-    /// How far it may go, from the deployment's list (by default operation, compartments, peers).
+    /// How far it may go (by default operation, compartments, peers).
     handling: Option<String>,
     /// Compartments a reader must each be read in to.
     #[serde(default)]
     compartments: Vec<String>,
-    /// A sanitised part releasable at a lower marking.
+    /// A sanitised part for a lower marking.
     tearline: Option<TearlineArgs>,
-    /// What else it is tied to; your Mission is linked anyway.
+    /// What else it ties to; your Mission is linked anyway.
     #[serde(default)]
     links: Vec<LinkArgs>,
-    /// One line saying what it is for, which a search lists beside the title.
+    /// One line a search lists beside the title.
     line: Option<String>,
-    /// Free words a search and a facet use.
+    /// Free words for search and facets.
     #[serde(default)]
     topics: Vec<String>,
-    /// For a memory, tradecraft, rule or contact: operation:ID (your own by default) or global.
+    /// For memory, tradecraft, rule or contact: operation:ID (your own by default) or global.
     scope: Option<String>,
-    /// To revise a memory, tradecraft, rule or contact you read: its ID.
+    /// To revise one you read: its ID.
     revises: Option<String>,
-    /// With revises: the revision you read. A write from an older one is refused.
+    /// With revises: the revision you read; an older one is refused.
     revision: Option<u64>,
 }
 
@@ -397,7 +393,7 @@ impl CableTools {
 impl CableTools {
     /// File a report of what this Run observed.
     #[tool(
-        description = "File a report of something you observed that someone should know or decide about: a problem found along the way, a risk, an idea for later work, a follow-up. It is recorded against your Operation and linked to your Mission, for your Operation's charge or a person to assess; it starts no work by itself, so propose_mission is still how work is asked for. Give a summary whose first line names it, optionally detail, typed findings, a proposed priority and deadline, and markings: a classification, a handling mark and compartments limit who reads it, and a tearline is a sanitised part for those cleared only for its lower marking. The Station's charge files its report this way: findings typed disk, theater, safe-house, provider or other go into the Station's logbook, are published with the Station's check-in, are sent as a Cable to the heads-of-station channel when that channel exists, and are kept as a report of the Station. Filing is rate limited per Run and per Operation."
+        description = "File a report of something you observed that someone should know or decide about: a problem, a risk, an idea, a follow-up. It is recorded against your Operation and linked to your Mission for your Operation's charge or a person to assess, and starts no work: propose_mission asks for work. Give a summary whose first line names it, optional detail, typed findings, a priority and deadline, and markings (classification, handling, compartments, a tearline for a lower marking). For the Station's charge, findings typed disk, theater, safe-house, provider or other also reach the Station's logbook, its check-in and the heads-of-station channel. Rate limited per Run and Operation."
     )]
     async fn file_report(&self, Parameters(args): Parameters<FileReportArgs>) -> String {
         if let Some(desk) = self.station.get().cloned() {
