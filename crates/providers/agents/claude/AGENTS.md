@@ -186,9 +186,13 @@ A field Run, one neither answer-only nor an assistant, on start and resume gets,
 The web entries are `AgentStart::web` (`RunNetwork`, the Operation's `web` narrowed by the Mission's
 brief); `denied`, the default, has none of them. `limited` with hosts adds `WebFetch` and
 `WebFetch(domain:<host>)` per host; `open` adds `WebFetch`, `WebSearch`, `WebFetch(domain:*)` and
-`WebSearch`; each also puts the `assistant web-gate` hook of Moneypenny's network in the Run's one
-`--settings` (`--hosts` the listed hosts, `--deny` the policy's `denied`). A trial gets none, and
-neither does a Run when no program can run the hook. When `RunNetwork::locked` is set (an ancestor
+`WebSearch`. The `assistant web-gate` hook of Moneypenny's network is in the Run's one `--settings`
+whenever `WebFetch` is in `--tools`, the policy's or an Agent's own `allowed_tools` rule's:
+`--hosts` the listed hosts unless the policy is `open`, `--deny` the policy's `denied`. Hosts that
+are no host name (`host_pattern`) are dropped and logged before any rule or `--hosts`. With
+`RunNetwork::locked` the hook's program is the executable hosting the handler, not
+`AI6_GREEN_INK_GATE`. A trial gets none, a `desk` Run gets none (as Codex's), and neither does a
+Run when no program can run the hook. When `RunNetwork::locked` is set (an ancestor
 Operation locks `web`), an `allowed_tools` rule for `WebFetch` or `WebSearch` that reaches further
 than the policy is dropped and logged on standard error.
 

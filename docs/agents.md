@@ -178,38 +178,58 @@ with a [container Theater](theaters.md); no list of tools does it.
 
 ### Web tools of a Mission
 
-A Mission's Run has no web by default. An Operation's `web` gives it some, and it is the same
+A Mission's Run has no web tools by default. An Operation's `web` gives it some, and it is the same
 policy on every handler:
 
 ```toml
 [operation.G]
 web = "limited"                                    # denied (the default), limited or open
 web_hosts = ["docs.example.com", "*.example.org"]  # the hosts a limited web reaches
-web_denied = ["loopback", "link-local", "metadata"] # the default; what no web reaches
+web_denied = ["loopback", "link-local", "metadata", "private"]  # the default
 ```
 
 | `web` | Claude Code | Codex |
 | --- | --- | --- |
 | `denied` | no `WebFetch` or `WebSearch` (`No such tool available`) | `web_search="disabled"` |
-| `limited` | `WebFetch` to `web_hosts` only, behind the `assistant web-gate` hook, which also refuses a host that names an address of `web_denied`; no `WebSearch`, since a search takes no host list | `web_search="disabled"`, since Codex's search cannot be limited to hosts |
-| `open` | `WebFetch(domain:*)` and `WebSearch`; the hook still refuses `web_denied` | `web_search="live"` |
+| `limited` | `WebFetch` to `web_hosts` only, behind the `assistant web-gate` hook; no `WebSearch`, since a search takes no host list | `web_search="disabled"`, since Codex's search cannot be limited to hosts |
+| `open` | `WebFetch(domain:*)` and `WebSearch`, behind the hook | `web_search="live"` |
 
-`WebFetch` runs on the Station, not on the Theater: the Run's shell reaches what the Theater's
-network allows, as before, and a Station tool proxied over the transport is not offered. `limited`
-with no host is `denied`. The gate resolves a listed host and refuses it when the name does not
-resolve or resolves to a `web_denied` address, so a listed name that only resolves on the Theater is
-not fetched. `limited`, `open` and an emptied `web_denied` are weakenings, reported in
-the Operation's settings notices, and a Run that starts at `open` says so on its Mission's timeline.
+A `desk` Run (or one at a clearance the handler does not know) has no web tool on either handler,
+whatever the policy: it reads and reports.
+
+**What the gate does and does not.** The hook runs before each `WebFetch`. It refuses a host that
+is not on `web_hosts` (when `web` is `limited`) and a host that names, or resolves to, an address of
+`web_denied`, whose default is the loopback, link-local, metadata (cloud instance metadata services)
+and private networks. It checks the name's addresses before the fetch and the fetch resolves the
+name again, and it does not see a redirect, so a name that changes its address in between, or a
+page that redirects to a denied address, is not caught. It is a best-effort check, not a boundary:
+where that matters, keep the Station off networks you do not want fetched. A listed host that does
+not resolve at the check is refused. The gate is installed whenever `WebFetch` is offered, also
+when an Agent's own `allowed_tools` rule offers it (to `web_hosts` when `web` is `limited`, to any
+host but `web_denied` otherwise). Under a locked `web` the gate's program is always the
+executable hosting the handler, whatever `AI6_GREEN_INK_GATE` says for the Agent.
+
+`WebFetch` and the hook's name resolution run where the harness runs: on the Station, or, under
+the field runner (`ai6 runner`), on the Theater's host, so a Run on a remote Theater reaches the
+web from there. The Run's shell reaches what the Theater's network allows, as before, and a
+Station tool proxied over the transport is not offered. `limited` with no host is `denied`.
+`limited`, `open` and an emptied or shortened `web_denied` are weakenings, reported in the
+Operation's settings notices, and a Run that starts at `open` says so on its Mission's timeline. A
+child that leaves out an entry its parent's `web_denied` has is reported against the parent's list.
 
 A locked ancestor's `web` (`locked = ["web"]`) is a ceiling: a child may set it tighter (`denied`
-under `limited`, fewer hosts, each within the ancestor's hosts), never looser, and the roster is
-refused otherwise. A Mission's brief may narrow `web` too, with `"web": {"policy": "limited", "hosts":
-[...]}` in its record, and never widen it: a brief that asks for more runs at the Operation's value and its
-timeline records `the brief asked for web … which is more than the Operation's`. The value is
-read again at every start and resume, so a change applies to the next Run. A trial has no web tool
-whatever the Operation says. On the `claude` handler, a rule of the Agent's `allowed_tools` for
-`WebFetch` or `WebSearch` is lifted as a weakening in an Operation that is not locked; under a
-locked ancestor, a rule that reaches further than the ceiling is dropped and the handler logs it.
+under `limited`, fewer hosts, each within the ancestor's hosts), never looser, and its
+`web_denied` must hold every entry of the ancestor's; the roster is refused otherwise. The lock
+binds the Operations under the one that locks, not the Operation itself: its own Agents' rules are
+not clamped by its own lock. A Mission's brief may narrow `web` too, with `"web": {"policy":
+"limited", "hosts": [...]}` in its record, and never widen it: a brief that asks for more, or names
+a host that is not a host name or `*.name`, runs at the Operation's value, and its timeline
+records the reason (a brief the Registry cannot read is logged and leaves the Operation's value
+too). The value is read again at every start and resume, so a change applies to the next Run. A
+trial has no web tool whatever the Operation says. On the `claude` handler, a rule of the Agent's
+`allowed_tools` for `WebFetch` or `WebSearch` is lifted as a weakening in an Operation that is
+not under a lock; under a locked ancestor, a rule that reaches further than the ceiling is dropped
+and the handler logs it.
 
 An Agent's `handler_settings` change the list. They take `allowed_tools` and `denied_tools` and nothing
 else: `executable`, the program a Station runs, is the Station's, set in the `station` record's

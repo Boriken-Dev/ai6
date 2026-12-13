@@ -678,7 +678,7 @@ a group or person table can add to but never take from:
 | `loopback` | The Station's own machine: `127.0.0.0/8`, `::1`, `0.0.0.0`, `::`, `localhost` and every name under it |
 | `private` | The private networks: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, CGNAT `100.64.0.0/10`, unique-local `fc00::/7` |
 | `link-local` | `169.254.0.0/16` and `fe80::/10`, the metadata address among them |
-| `metadata` | The cloud instance metadata service: `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal` |
+| `metadata` | The cloud instance metadata services: `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`, and Alibaba's `100.100.100.200`, Oracle's `192.0.0.192` and Azure's `168.63.129.16`. A Mission's `web_denied` shares these categories |
 | `10.20.0.0/16`, `2001:db8::/32` | A network |
 | `192.0.2.7`, `[2001:db8::7]` | One address |
 | `git.corp.example`, `*.corp.example` | A host, or every name under it |

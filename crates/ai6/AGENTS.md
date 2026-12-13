@@ -748,7 +748,7 @@ pub struct Operation {
     pub locked: Vec<String>,                      // keys whose value here is a ceiling for descendants; empty locks none
     pub web: NetworkPolicy,                       // its Missions' web tools: denied (default), limited to web_hosts, or open; lockable
     pub web_hosts: Vec<String>,                   // the hosts a limited web reaches: a name or `*.name`
-    pub web_denied: Vec<String>,                  // what no web reaches (default loopback, link-local, metadata); emptying it is a weakening
+    pub web_denied: Vec<String>,                  // what the web gate refuses (default loopback, link-local, metadata, private); a locked web needs the ancestor's entries; best effort, no redirects
     pub station_labels: BTreeMap<String, String>,
     pub stations: Vec<String>,                    // Stations allowed to run it; empty allows all
     pub cover: String,
@@ -5616,7 +5616,7 @@ impl DenyList { pub fn parse<S: AsRef<str>>(entries: &[S]) -> Result<Self, Strin
                 pub fn ranges(&self) -> Vec<&DenyEntry>; }
 // loopback: 127.0.0.0/8, 0.0.0.0, ::1, ::, localhost, *.localhost; private: 10/8, 172.16/12,
 // 192.168/16, 100.64/10, fc00::/7; link-local: 169.254/16, fe80::/10; metadata: 169.254.169.254,
-// fd00:ec2::254, metadata.google.internal.
+// fd00:ec2::254, metadata.google.internal, 100.100.100.200, 192.0.0.192, 168.63.129.16.
 
 // ai6::directorates::section_00::programs: where a harness's programs are installed
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
