@@ -162,6 +162,11 @@ impl StationLimits {
         if self.accounts.unknown_use_permille > 1000 {
             return Err("station.accounts.unknown_use_permille: 0 to 1000".to_owned());
         }
+        if self.accounts.host_fetch_timeout.get() == Some(std::time::Duration::ZERO) {
+            return Err(
+                "station.accounts.host_fetch_timeout: seconds past 0, or \"none\"".to_owned(),
+            );
+        }
         self.secret_prompts.validate()?;
         if self.peers.pin_attempts == 0 {
             return Err("station.peers.pin_attempts: at least 1".to_owned());
@@ -199,6 +204,7 @@ impl StationLimits {
             .chain(self.api.weakenings())
             .chain(self.ledger.weakenings())
             .chain(self.secrets.weakenings())
+            .chain(self.accounts.weakenings())
             .chain(self.secret_prompts.weakenings())
             .chain(self.peers.weakenings())
             .collect()
@@ -873,6 +879,66 @@ pub struct AccountLimits {
     #[schema(title = "Failed renewals before a person is needed")]
     #[map(default = AccountLimits::default().renew_attempts)]
     pub renew_attempts: Limit,
+    /// Bytes an account provider written in a script may send in one request through the egress the Station
+    /// lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A
+    /// weakening past 1 MiB.
+    #[schema(
+        title = "Longest request and answer of a provider's fetch",
+        format = "bytes"
+    )]
+    #[map(default = AccountLimits::default().host_fetch_bytes)]
+    pub host_fetch_bytes: Limit,
+    /// Seconds one request an account provider written in a script makes through the egress the Station lends
+    /// it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30
+    /// seconds.
+    #[schema(title = "Longest fetch of a provider")]
+    #[map(default = AccountLimits::default().host_fetch_timeout)]
+    pub host_fetch_timeout: TimeLimit,
+}
+
+impl AccountLimits {
+    /// One line per setting looser than its default.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        let default = Self::default();
+        let mut lines = Vec::new();
+        if let Some(line) = looser_limit(
+            "station.accounts.host_fetch_bytes",
+            self.host_fetch_bytes,
+            default.host_fetch_bytes,
+            "an account provider written in a script may send and read more through the Station's egress",
+        ) {
+            lines.push(line);
+        }
+        let longer = match (
+            self.host_fetch_timeout.get(),
+            default.host_fetch_timeout.get(),
+        ) {
+            (None, Some(_)) => Some("none".to_owned()),
+            (Some(set), Some(bound)) if set > bound => Some(format!("{}", set.as_secs_f64())),
+            _ => None,
+        };
+        if let Some(value) = longer {
+            lines.push(format!(
+                "station.accounts.host_fetch_timeout {value} is looser than the default {}: an account provider written in a script may hold a request open longer",
+                default.host_fetch_timeout.as_secs_f64()
+            ));
+        }
+        lines
+    }
+}
+
+/// The line for a count or size `limit` that is looser than `default`, or `None`.
+fn looser_limit(path: &str, limit: Limit, default: Limit, effect: &str) -> Option<String> {
+    let bound = default.get()?;
+    let value = match limit.get() {
+        None => "none".to_owned(),
+        Some(set) if set > bound => set.to_string(),
+        Some(_) => return None,
+    };
+    Some(format!(
+        "{path} {value} is looser than the default {bound}: {effect}"
+    ))
 }
 
 impl Default for AccountLimits {
@@ -894,6 +960,8 @@ impl Default for AccountLimits {
             renew_backoff: Seconds::new(300),
             renew_backoff_max: Seconds::new(6 * 3_600),
             renew_attempts: Limit::at(5),
+            host_fetch_bytes: Limit::at(MIB),
+            host_fetch_timeout: TimeLimit::secs(30),
         }
     }
 }
@@ -2548,5 +2616,69 @@ mod secret_prompt_limit_tests {
             );
         }
         assert!(SecretPromptLimits::default().validate().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod account_fetch_limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_providers_fetch_is_held_to_a_megabyte_and_half_a_minute_and_reports_nothing() {
+        let defaults = AccountLimits::default();
+        assert_eq!(defaults.host_fetch_bytes, Limit::at(MIB));
+        assert_eq!(defaults.host_fetch_timeout, TimeLimit::secs(30));
+        assert!(defaults.weakenings().is_empty());
+        assert!(StationLimits::default().weakenings().is_empty());
+    }
+
+    #[test]
+    fn a_looser_fetch_limit_is_a_reported_weakening_and_a_tighter_one_is_not() {
+        let mut limits = AccountLimits {
+            host_fetch_bytes: Limit::at(2 * MIB),
+            host_fetch_timeout: TimeLimit::UNBOUNDED,
+            ..AccountLimits::default()
+        };
+        let lines = limits.weakenings();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with(
+                "station.accounts.host_fetch_bytes 2097152 is looser than the default 1048576"
+            ),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].starts_with(
+                "station.accounts.host_fetch_timeout none is looser than the default 30"
+            ),
+            "{lines:?}"
+        );
+        limits.host_fetch_bytes = Limit::at(1);
+        limits.host_fetch_timeout = TimeLimit::secs(1);
+        assert!(limits.weakenings().is_empty());
+        limits.host_fetch_bytes = Limit::UNBOUNDED;
+        assert!(limits.weakenings()[0].contains("none is looser"));
+        let station = StationLimits {
+            accounts: limits,
+            ..StationLimits::default()
+        };
+        assert_eq!(station.weakenings().len(), 1, "reported with the Station's");
+    }
+
+    #[test]
+    fn a_fetch_that_may_take_no_time_is_refused_and_one_that_may_carry_no_bytes_is_not() {
+        let mut station = StationLimits::default();
+        station.accounts.host_fetch_timeout = TimeLimit::secs(0);
+        let error = station.validate().unwrap_err();
+        assert!(
+            error.starts_with("station.accounts.host_fetch_timeout"),
+            "{error}"
+        );
+        station.accounts.host_fetch_timeout = TimeLimit::secs(1);
+        station.accounts.host_fetch_bytes = Limit::at(0);
+        assert!(
+            station.validate().is_ok(),
+            "no bytes is a way to switch fetches off"
+        );
     }
 }

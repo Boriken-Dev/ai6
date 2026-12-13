@@ -11605,6 +11605,49 @@
               "title": "Failed renewals before a person is needed",
               "description": "Failed renewals in a row before an account is marked as needing a person; `null` never marks one.",
               "default": 5
+            },
+            "host_fetch_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest request and answer of a provider's fetch",
+              "description": "Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A weakening past 1 MiB.",
+              "default": 1048576
+            },
+            "host_fetch_timeout": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Longest fetch of a provider",
+              "description": "Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds.",
+              "default": 30.0
             }
           },
           "additionalProperties": false,
@@ -11626,7 +11669,9 @@
             "renew_lease": 300.0,
             "renew_backoff": 300.0,
             "renew_backoff_max": 21600.0,
-            "renew_attempts": 5
+            "renew_attempts": 5,
+            "host_fetch_bytes": 1048576,
+            "host_fetch_timeout": 30.0
           }
         },
         "approvals": {
