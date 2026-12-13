@@ -146,6 +146,24 @@ See the [SIS intelligence officer role descriptions](https://www.sis.gov.uk/inte
 and policy per Operation in Outer Office. An Operation's local `.ai6/agents` file (any format) may refine
 Agent entries but cannot change role policy or grant permissions.
 
+## The prompt cache of a Run
+
+A Run asks its harness for a prompt cache lifetime, chosen by its kind from the `cache` record (see
+[Configuration](configuration.md)): a Mission, a Sleeper window and a review `short`, a charge by
+its wake interval, Moneypenny `long`. `AgentStart::cache_lifetime` and `AgentResume::cache_lifetime`
+carry it (coqui-acp's `CacheLifetime`: `default`, `off`, `short`, `long`) to the handler, and a field
+runner gets it in the launch's `_meta`.
+
+- **Claude Code** gets `CLAUDE_CODE_PROMPT_CACHE_TTL` and `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` set to
+  `5m` for `short` and `1h` for `long`, and `DISABLE_PROMPT_CACHING=1` for `off`; `default` sets
+  nothing. A value the Agent's `env` holds is kept.
+- **Codex 0.166** has no control for a cache lifetime. Its handler ignores the hint.
+- A handler that has no control for it ignores it: the hint narrows nothing a Run may do.
+
+Measured on Claude Code 2.1.332, `claude-haiku-5-5`, subscription login: a Mission's launch with
+`short` wrote only `ephemeral_5m_input_tokens`, Moneypenny's with `long` only
+`ephemeral_1h_input_tokens`, and a Mission launched again after six minutes wrote its prefix again.
+
 ## What a Claude Code Mission may call
 
 A Mission on the `claude` handler runs under `--permission-mode dontAsk`: a call no rule allows

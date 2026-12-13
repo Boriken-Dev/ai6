@@ -574,8 +574,18 @@ pub struct UsageTotals { pub input: u64, pub output: u64, pub cache_read: u64,
                          pub cache_write: u64, pub cost_micro_usd: u64 }   // serde, default 0
 impl UsageTotals { pub fn add(&mut self, other: &Self); pub fn tokens(&self) -> u64 /* input+output+cache_write */ }
 pub struct UsageTracker;   // default(); .observe(&Spend) -> UsageTotals (the addition)
+impl UsageTotals { pub fn cache_hit_permille(&self) -> Option<u16>; }   // cache_read / (input + cache_read + cache_write); None when 0
 pub struct MissionUsage { pub total: UsageTotals, pub runs: BTreeMap<String, UsageTotals>,
+                          pub caches: BTreeMap<String /* Run */, RunCache>,     // serde default: a ledger from before reads none
+                          pub kinds: BTreeMap<String /* kind */, KindCache>,
                           pub daily_cost_micro_usd: BTreeMap<String /* UTC YYYY-MM-DD */, u64> }
+// What AI6 asked of the harness's prompt cache for a Run (kind: mission | sleeper | review; lifetime: default | off |
+// short | long) and what it got: hit_permille is recomputed from the Run's totals at every addition.
+pub struct CacheAsk { pub kind: String, pub lifetime: String }
+pub struct RunCache { pub kind: String, pub lifetime: String, pub hit_permille: Option<u16> }
+pub struct KindCache { pub runs: u64, pub hit_permille: Option<u16> }
+// UsageStore::record_run_usage(operation, mission, run, delta, now, cache: Option<&CacheAsk>) is the required method;
+// record_usage(..) is it with None. Charge and Moneypenny Runs write no Mission ledger.
 pub struct Budget { pub run_tokens: Option<u64>, pub mission_tokens: Option<u64>,
                     pub mission_cost_micro_usd: Option<u64>,
                     pub operation_cost_micro_usd_per_day: Option<u64>,
@@ -1337,6 +1347,23 @@ pub struct Settings {
 pub struct ConfigLimits { pub loadout_bytes: Limit, pub loadout_value_chars: Limit, pub access_policy_bytes: Limit,
     pub replace_retry: TimeLimit }
 impl ConfigLimits { pub fn weakenings(&self) -> Vec<String>; }   // "registry.provider.KEY VALUE is looser than the default D"
+// The `cache` record (ConfigRecord::Cache: a singleton, the whole `cache` file, a Station's own record over the
+// global one, applies live, `config:cache`; table `ai6_config_cache`): the prompt cache lifetime a Run of each
+// kind asks for, `directorates::m::cache`. `Settings::cache`; a running Station reads it at each launch.
+// None of its keys is a trust weakening (not in TRUST_ROOT); a lifetime above its kind's default is logged.
+#[non_exhaustive] pub enum CacheKind { Mission, Sleeper, Review, Charge, Assistant }   // .name() "mission" ...
+#[non_exhaustive] #[derive(Clone, Debug, Default, PartialEq, ToValue, FromValue, Schema, Form)]
+pub struct CacheRecord { pub mission: Option<CacheLifetime>, pub sleeper: Option<CacheLifetime>,
+    pub review: Option<CacheLifetime>, pub charge: Option<CacheLifetime>, pub assistant: Option<CacheLifetime>,
+    pub charge_long_from: Option<Seconds>, pub charge_long_to: Option<Seconds> }
+impl CacheRecord {   // CacheLifetime is coqui_acp_api's, re-exported at the crate root
+    pub fn lifetime(&self, kind: CacheKind, wake: Option<Duration>) -> CacheLifetime;
+    // unset: Short for mission, sleeper, review; Long for assistant; a charge by `wake`: Long from
+    // charge_long_from (300 s) to charge_long_to (3300 s) inclusive, else Short
+    pub fn costlier_than_default(&self) -> Vec<String>;
+}
+// AgentStart and AgentResume carry `cache_lifetime: CacheLifetime` (serde by name, default `default`; LaunchMeta and
+// ResumeMeta too). A handler with no control for it ignores it; section_00::agent::{cache_lifetime_name, cache_lifetime_named}.
 // The `registry` record (ConfigRecord::Registry: a global singleton, the whole `registry` file, applies live,
 // `config.read` / `config.manage` on `config:registry`); also at the crate root. The provider derives its
 // limits from it on every load and check, so a put that tightens them is checked against what is stored.

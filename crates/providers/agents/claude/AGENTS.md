@@ -510,6 +510,14 @@ model that says only `supportsEffort`), `efforts` and `modes` as `Known` (the fi
 and the CLI has no command that lists its sessions. A Claude Code that cannot be asked leaves `models` `Unknown`
 and the rest as declared.
 
+## The prompt cache lifetime
+
+`AgentStart::cache_lifetime` and `AgentResume::cache_lifetime` (`CacheLifetime`, from `ai6`) set the harness's
+environment, on start and on resume, as coqui-acp's Claude provider maps it: `Short` sets
+`CLAUDE_CODE_PROMPT_CACHE_TTL` and `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` to `5m`, `Long` to `1h`, `Off`
+sets `DISABLE_PROMPT_CACHING=1`, `Default` sets nothing. A value the Agent's own environment holds wins
+(`with_cache_lifetime`). Without the variables Claude Code writes the 1-hour cache under a subscription.
+
 ## Listing models
 
 `ClaudeHandler::start_options(environment)` starts `claude -p --input-format stream-json --output-format

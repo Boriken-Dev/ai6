@@ -427,6 +427,8 @@ source at tag `rust-v0.164.0`:
 
 ## Gotchas
 
+`AgentStart::cache_lifetime` is ignored: Codex 0.166 has no control for how long its prompt cache lives.
+
 The Codex executable must be available to the terminal environment. Tests use protocol
 fixtures and a process-backed fake app-server; no real Codex account is required. The crate
 builds both an `rlib` and its own Guatiao-loadable `cdylib`.

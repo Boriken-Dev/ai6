@@ -230,6 +230,48 @@ records = "none"                      # keep every audit record; logged as a wea
 What stays in `ai6.cfg` is how to reach the Registry: `[registry] location`, `password`,
 `headquarters_lease` and `sqlite_busy_timeout`.
 
+### The prompt cache: the `cache` record
+
+How long each kind of Run asks its harness to keep the model's prompt cache is the `cache` record, a
+singleton that applies to every Station, with a Station's own record over it as for the `station`
+record. A Station reads each revision at its next poll and launches the Runs after it by the new
+values; a Run already running keeps the lifetime it started with. It is edited like the other
+families (Outer Office's System settings page, `ai6ctl edit cache settings`, the gateway's
+`/v1/user/roster/cache` routes under `config.read` and `config.manage` on `config:cache`).
+
+| Key | Kind of Run | Default |
+| --- | --- | --- |
+| `mission` | a Mission's Run | `short` |
+| `sleeper` | a Run of a Sleeper's window | `short` |
+| `review` | a Run reviewing a Mission's plan or output | `short` |
+| `charge` | a charge's turn, and its triage Agent's | unset: follows how often the charge wakes |
+| `assistant` | Moneypenny's conversation | `long` |
+| `charge_long_from` | seconds: a charge waking at least this often asks for `long` | 300 |
+| `charge_long_to` | seconds: a charge waking less often than this asks for `short` | 3300 |
+
+A value is `default` (the harness's own choice, which on a Claude Code subscription is the 1-hour
+cache), `off`, `short` (about five minutes) or `long` (about an hour). The short cache is written at
+1.25 times the input price and the long one at 2 times, and the long one pays back only when a later
+request reads it inside the hour, which a one-shot Run or a Mission that works for minutes at a time
+never does; Moneypenny's person writes again inside the hour. A charge that wakes more often than
+`charge_long_from` reads the short cache on every turn, one that wakes between the two values reads
+the long cache at least once per write, and one that wakes less often than `charge_long_to` writes a
+cache nothing reads. Which interval counts is the one that applies to the charge at that moment:
+`wake_every` while its area has open work, `wake_every_idle` otherwise (`none` asks for `short`).
+
+Claude Code gets the lifetime as `CLAUDE_CODE_PROMPT_CACHE_TTL` and
+`CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` (`5m` or `1h`), `off` as `DISABLE_PROMPT_CACHING`, and
+`default` sets nothing; a value the Agent's own `env` sets wins. Codex has no control for it and
+ignores the hint. No setting here reaches what a Run may do, so none is a trust weakening; a `mission`,
+`sleeper`, `review` or `charge` value other than the default costs more per cache write, and is
+logged when the record is applied (`cache.mission = long (default short)`).
+
+The Mission's usage read (`usage` of the Mission on the board) records each Run's `kind`, the
+`lifetime` asked for and its `hit_permille`, the share of its prompt tokens the cache served
+(`cache_read` over `input`, `cache_read` and `cache_write`, in thousandths), and the same by kind
+under `kinds`. It records what AI6 asked for, not what the harness wrote: the provider's report has
+no split of the cache write by lifetime. A charge's and Moneypenny's Runs write no Mission ledger.
+
 #### Importing what an `ai6.cfg` set
 
 A deployment that set these limits in `ai6.cfg` moves them once. Copy each `[registry.limits.*]` table
