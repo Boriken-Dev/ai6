@@ -756,6 +756,18 @@ impl Relay {
         relay
     }
 
+    /// How many other gateways this one believes watch `stream` now.
+    #[cfg(test)]
+    pub(crate) fn watchers_of(&self, stream: &str) -> usize {
+        let now = unix_now();
+        locked(&self.frames)
+            .watchers
+            .get(stream)
+            .map_or(0, |holders| {
+                holders.values().filter(|expires| **expires > now).count()
+            })
+    }
+
     /// How many streams this gateway holds frames of to offer.
     #[cfg(test)]
     pub(crate) fn offered_streams(&self) -> usize {

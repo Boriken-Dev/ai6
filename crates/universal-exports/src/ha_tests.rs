@@ -419,16 +419,31 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
         }
         assert_eq!(got.len(), 1, "{name}: exactly one taker gets it");
         assert_eq!(said(&got[0].0), "hello");
-        // Four polls, and what a scheduler and a database shared with the other cases need.
-        let slack = if pair.backing == Backing::Postgres {
-            Duration::from_millis(900)
-        } else {
-            Duration::from_millis(150)
-        };
+        // Within four polls (and what a scheduler needs): the best of a few rounds, since a database
+        // shared with other cases is sometimes slow for a moment, and that is not the relay's delay.
+        let mut best = got[0].1;
+        for round in 0..5 {
+            let taker = tokio::spawn({
+                let b = pair.b.relay().clone();
+                async move {
+                    let taken = b.take("station:latency", Duration::from_secs(5)).await;
+                    (taken, Instant::now())
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let sent = Instant::now();
+            pair.a
+                .relay()
+                .send("station:latency", &note(&round.to_string()))
+                .await
+                .unwrap();
+            let (taken, at) = taker.await.unwrap();
+            assert!(taken.unwrap().is_some(), "{name}: round {round}");
+            best = best.min(at.duration_since(sent));
+        }
         assert!(
-            got[0].1 <= 4 * poll + slack,
-            "{name}: taken after {:?}, more than 4 polls of {poll:?}",
-            got[0].1
+            best <= 4 * poll + Duration::from_millis(150),
+            "{name}: the quickest of six was taken after {best:?}, more than 4 polls of {poll:?}"
         );
         assert_eq!(
             pair.registry
@@ -773,7 +788,15 @@ async fn ha_relay_frames_reach_a_watcher() {
         );
         // Ending the watch ends what is written.
         drop(watch);
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The publisher learns it from the Registry, which takes a poll or two.
+        let started = Instant::now();
+        while a.watchers_of("run:one") > 0 {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{name}: the watch never ended"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         a.publish("run:one", 10, vec![10; 8]);
         tokio::time::sleep(Duration::from_millis(400)).await;
         let held = pair.registry.frames_since(&["run:one"], 0, 100).unwrap();
