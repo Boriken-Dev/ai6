@@ -876,9 +876,12 @@ handler has no Agent keys. The Claude handler takes `allowed_tools` and
 `denied_tools`, lists of Claude Code permission rules that change what a Mission may call: both
 empty by default, and a rule that adds to the list is reported as a weakening ([What a Claude Code
 Mission may call](agents.md#what-a-claude-code-mission-may-call)). The Claude handler's `hook_plugin` (off by default;
-a Station setting an Agent may not set) loads `coqui-acp`'s hook plugin into each Run, so the reason a turn failed (a billing
-or authentication failure moves the Run to another account) and a turn's subagents, compactions and model switch reach the
-Run ledger; turning it on is reported as a weakening, since the plugin's hooks load whatever the Run's settings say. The `acp` handler's keys (`command`,
+a Station setting an Agent may not set) loads `coqui-acp`'s hook plugin into each Run whose Claude Code runs on the
+handler's own host (a Run placed on a Theater leaves it off and says so), so the reason a turn failed and a turn's
+subagents, compactions and model switch reach the Run ledger. A report is advice: a failure it calls a limit moves the Run
+to another account only when the turn's own result line bears out its status. Turning it on is reported as a weakening:
+each Run's Claude Code reports turn failures and subagent output to a loopback listener whose token the Run's commands can
+read, so a Run can claim a limit and move to another account. The `acp` handler's keys (`command`,
 `args`, `env`, `meta`, `model_option`, `effort_option`, `protocol`, `unconfined_desk`, `client_tools` and the
 timeouts `initialize_timeout_ms` 20000, `request_timeout_ms` 30000, `start_timeout_ms` 60000,
 `close_grace_ms` 2000, `abort_wait_ms` 5000) are in [the Agent Client Protocol](acp.md#settings). A Theater's `runner`

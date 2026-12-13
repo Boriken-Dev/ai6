@@ -107,6 +107,8 @@ pub(crate) struct StreamLine {
     pub(crate) session_id: Lenient<String>,
     pub(crate) result: Lenient<String>,
     pub(crate) is_error: Lenient<bool>,
+    /// The HTTP status of the API error the line reports, when it gives one.
+    pub(crate) api_error_status: Lenient<u64>,
     errors: Lenient<Vec<Lenient<String>>>,
     usage: Lenient<JsonObject<Counts>>,
     total_cost_usd: Lenient<f64>,
