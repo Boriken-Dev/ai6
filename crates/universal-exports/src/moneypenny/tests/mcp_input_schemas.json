@@ -706,6 +706,7 @@
               "secret_providers",
               "unex",
               "registry",
+              "cache",
               "tls",
               "cables",
               "plugins",

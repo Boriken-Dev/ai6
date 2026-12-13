@@ -42,6 +42,7 @@ enum OoRecordHome {
   station('station', 'Station settings', OoPage.stations, 'configuration'),
   unex('unex', 'Universal Exports settings', OoPage.systemSettings, 'unex'),
   registry('registry', 'Registry limits', OoPage.systemSettings, 'registry'),
+  cache('cache', 'Prompt cache lifetimes', OoPage.systemSettings, 'cache'),
   tls('tls', 'TLS policy', OoPage.systemSettings, 'tls'),
   cables('cables', 'Cable relay', OoPage.systemSettings, 'cables'),
   plugin('plugins', 'Provider libraries', OoPage.systemSettings, 'plugins'),
@@ -93,5 +94,6 @@ enum OoRecordHome {
     'station': station,
     'unex': unex,
     'registry': registry,
+    'cache': cache,
   };
 }

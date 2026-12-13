@@ -18465,6 +18465,161 @@
       "fixed": "settings"
     }
   },
+  "cache": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "mission": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "off",
+                "short",
+                "long"
+              ],
+              "x-enum-labels": {
+                "default": "The harness's own default.",
+                "off": "No prompt cache at all, for a harness that can switch it off (see [`HarnessInfo::cache_choices`]); one that cannot ignores it like any other hint.",
+                "short": "The short cache (about five minutes): for one-shot and background runs and loops that wake more often than that.",
+                "long": "The long cache (about an hour): for an interactive session while someone is active."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "A Mission's Run",
+          "description": "A Mission's Run. Default: short (about five minutes). `default` leaves the harness's own choice, which on a subscription is one hour."
+        },
+        "sleeper": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "off",
+                "short",
+                "long"
+              ],
+              "x-enum-labels": {
+                "default": "The harness's own default.",
+                "off": "No prompt cache at all, for a harness that can switch it off (see [`HarnessInfo::cache_choices`]); one that cannot ignores it like any other hint.",
+                "short": "The short cache (about five minutes): for one-shot and background runs and loops that wake more often than that.",
+                "long": "The long cache (about an hour): for an interactive session while someone is active."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "A Sleeper's window",
+          "description": "A Run of a Sleeper's window. Default: short."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "off",
+                "short",
+                "long"
+              ],
+              "x-enum-labels": {
+                "default": "The harness's own default.",
+                "off": "No prompt cache at all, for a harness that can switch it off (see [`HarnessInfo::cache_choices`]); one that cannot ignores it like any other hint.",
+                "short": "The short cache (about five minutes): for one-shot and background runs and loops that wake more often than that.",
+                "long": "The long cache (about an hour): for an interactive session while someone is active."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "A review",
+          "description": "A review of a Mission's plan or output. Default: short."
+        },
+        "charge": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "off",
+                "short",
+                "long"
+              ],
+              "x-enum-labels": {
+                "default": "The harness's own default.",
+                "off": "No prompt cache at all, for a harness that can switch it off (see [`HarnessInfo::cache_choices`]); one that cannot ignores it like any other hint.",
+                "short": "The short cache (about five minutes): for one-shot and background runs and loops that wake more often than that.",
+                "long": "The long cache (about an hour): for an interactive session while someone is active."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "A charge's turn",
+          "description": "A charge's turn and its triage turn. Unset: the lifetime follows how often the charge wakes (`charge_long_from` and `charge_long_to`)."
+        },
+        "assistant": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "off",
+                "short",
+                "long"
+              ],
+              "x-enum-labels": {
+                "default": "The harness's own default.",
+                "off": "No prompt cache at all, for a harness that can switch it off (see [`HarnessInfo::cache_choices`]); one that cannot ignores it like any other hint.",
+                "short": "The short cache (about five minutes): for one-shot and background runs and loops that wake more often than that.",
+                "long": "The long cache (about an hour): for an interactive session while someone is active."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Moneypenny",
+          "description": "Moneypenny's conversation. Default: long (about an hour), since a person is waiting on it and writes again within the hour."
+        },
+        "charge_long_from": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "format": "seconds",
+          "title": "Long cache for a charge waking at least every",
+          "description": "A charge that wakes at least this often, in seconds, but not more often than `charge_long_to` allows, asks for the long cache: a second read inside the hour pays back its 2 times write. A charge that wakes more often reads the short cache on every turn. Default: 300."
+        },
+        "charge_long_to": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "format": "seconds",
+          "title": "Short cache again for a charge waking less often than",
+          "description": "A charge that wakes less often than this, in seconds, writes a cache nothing reads inside the hour, so it asks for the short one. Default: 3300."
+        }
+      },
+      "additionalProperties": false
+    },
+    "form": {},
+    "key": {
+      "title": "Prompt cache lifetimes",
+      "description": "",
+      "fixed": "settings"
+    }
+  },
   "agent_roles": {
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

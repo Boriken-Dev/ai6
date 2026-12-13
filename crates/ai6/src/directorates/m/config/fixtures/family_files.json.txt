@@ -11,6 +11,13 @@
     "zeta": 1
   }
 }
+### cache
+{
+  "cache": {
+    "charge_long_from": 60,
+    "mission": "long"
+  }
+}
 ### operation
 {
   "operation": {

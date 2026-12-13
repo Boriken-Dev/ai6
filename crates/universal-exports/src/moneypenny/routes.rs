@@ -152,11 +152,13 @@ const ROSTER_KINDS: &[&str] = &[
     "station",
     "unex",
     "registry",
+    "cache",
 ];
 
 const SYSTEM_SECTIONS: &[&str] = &[
     "unex",
     "registry",
+    "cache",
     "tls",
     "cables",
     "plugins",

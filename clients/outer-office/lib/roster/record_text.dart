@@ -44,6 +44,7 @@ const recordTables = {
   'cables': 'cables',
   'station': 'station',
   'registry': 'registry',
+  'cache': 'cache',
   'unex': 'unex',
 };
 

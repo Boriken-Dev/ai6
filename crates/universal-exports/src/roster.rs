@@ -114,7 +114,7 @@ struct Family {
 
 /// The route kinds gated by `config.read` and `config.manage` on `config:<family>`, and the
 /// family each names.
-pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 15] = [
+pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 16] = [
     ("station", ConfigRecord::Station),
     ("plugins", ConfigRecord::Plugin),
     ("tls", ConfigRecord::Tls),
@@ -122,6 +122,7 @@ pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 15] = [
     ("unex", ConfigRecord::Unex),
     ("charges", ConfigRecord::Charge),
     ("registry", ConfigRecord::Registry),
+    ("cache", ConfigRecord::Cache),
     ("theaters", ConfigRecord::Theater),
     ("loadouts", ConfigRecord::Loadout),
     ("sandboxes", ConfigRecord::Sandbox),

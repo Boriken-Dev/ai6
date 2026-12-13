@@ -207,6 +207,7 @@ const stationScopedKinds = {
   'tls',
   'cables',
   'station',
+  'cache',
 };
 
 /// The kinds the gateway gates by `config.read` and `config.manage` on `config:<family>`
@@ -214,6 +215,7 @@ const stationScopedKinds = {
 const rosterConfigKinds = {
   'charges',
   'registry',
+  'cache',
   'theaters',
   'loadouts',
   'sandboxes',

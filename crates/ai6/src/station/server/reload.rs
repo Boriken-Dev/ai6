@@ -79,6 +79,8 @@ struct Live {
     needs_restart: BTreeSet<&'static str>,
     /// The `registry` record the Station's Registry applies now.
     registry: crate::directorates::m::config::RegistryRecord,
+    /// The `cache` record the Station starts its Runs by now.
+    cache: crate::directorates::m::cache::CacheRecord,
     /// The Theaters the Station declares now; `None` when they were set in code.
     theaters: Option<Theaters>,
     /// The weakenings of the Station TLS policy it follows now, once a record has changed them.
@@ -127,6 +129,7 @@ impl LiveConfig {
     ) -> Self {
         let revision = started.revision;
         let registry = started.settings.registry.clone();
+        let started_cache = started.settings.cache.clone();
         let started_station = started.settings.station.clone();
         let started_cables = started.settings.cables.clone();
         let started_unreadable = started.refused.clone();
@@ -147,6 +150,7 @@ impl LiveConfig {
                 station: started_station,
                 cables: started_cables,
                 registry,
+                cache: started_cache,
                 ..Live::default()
             }),
         }
@@ -161,6 +165,12 @@ impl LiveConfig {
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     pub(super) fn follow_peers(&self, peers: Arc<crate::station::pairing::PeerService>) {
         let _ = self.peers.set(peers);
+    }
+
+    /// The `cache` record this Station runs by now, read where a Run is launched.
+    #[allow(dead_code)]
+    pub(super) fn cache(&self) -> crate::directorates::m::cache::CacheRecord {
+        self.lock().cache.clone()
     }
 
     /// The tables of the `station` record this Station runs by now, each read where it is used
@@ -514,6 +524,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 live.catalog = Some(loadouts);
             }
             apply_registry(state, &mut live, &snapshot.settings.registry);
+            apply_cache(&mut live, &snapshot.settings.cache);
             apply_cables(state, &mut live, &snapshot.settings.cables);
             apply_theaters(state, &mut live, theaters);
             apply_tls(state, &mut live, &snapshot.settings);
@@ -619,6 +630,19 @@ fn apply_registry(
     record.apply_to(state.intake.as_ref());
     live.registry = record.clone();
     tracing::info!("Registry limits applied");
+}
+
+/// Has the Station launch its Runs by `record`'s cache lifetimes from now on, and logs each one
+/// longer than its default.
+fn apply_cache(live: &mut Live, record: &crate::directorates::m::cache::CacheRecord) {
+    if &live.cache == record {
+        return;
+    }
+    live.cache = record.clone();
+    for line in record.costlier_than_default() {
+        tracing::info!("prompt cache setting above its default: {line}");
+    }
+    tracing::info!("prompt cache lifetimes applied");
 }
 
 /// The Theaters the snapshot declares and the Station was given in code, when the Station follows
@@ -1241,6 +1265,52 @@ mod tests {
         assert!(poll(&state));
         assert_eq!(*registry.limits(), RegistryLimits::default());
         assert!(!poll(&state), "nothing changed since");
+    }
+
+    /// The prompt cache lifetimes are the `cache` record: a Station launches its Runs by each
+    /// revision of it from its next poll, and with no record by the built-in defaults.
+    #[test]
+    fn a_changed_cache_record_changes_the_lifetimes_a_running_station_asks_for() {
+        use crate::directorates::m::cache::CacheKind;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache.json");
+        let mut state = test_state(root.path(), "", "");
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(FileProvider::new(root.path())),
+            false,
+        );
+        let asks = |state: &DaemonState, kind| state.config.cache().lifetime(kind, None);
+        assert_eq!(
+            asks(&state, CacheKind::Mission),
+            coqui_acp_api::CacheLifetime::Short
+        );
+        fs::write(&path, r#"{"mission": "long", "assistant": "short"}"#).unwrap();
+        assert_eq!(
+            asks(&state, CacheKind::Mission),
+            coqui_acp_api::CacheLifetime::Short,
+            "nothing changes before the poll"
+        );
+        assert!(poll(&state));
+        assert_eq!(
+            asks(&state, CacheKind::Mission),
+            coqui_acp_api::CacheLifetime::Long
+        );
+        assert_eq!(
+            asks(&state, CacheKind::Assistant),
+            coqui_acp_api::CacheLifetime::Short
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(poll(&state));
+        assert_eq!(
+            asks(&state, CacheKind::Mission),
+            coqui_acp_api::CacheLifetime::Short
+        );
+        assert_eq!(
+            asks(&state, CacheKind::Assistant),
+            coqui_acp_api::CacheLifetime::Long
+        );
     }
 
     #[test]

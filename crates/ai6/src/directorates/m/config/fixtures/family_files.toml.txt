@@ -5,6 +5,10 @@ max_depth = 4
 [registry]
 alpha = 2
 zeta = 1
+### cache
+[cache]
+charge_long_from = 60
+mission = "long"
 ### operation
 [operation.G]
 name = "Ünïcode op"

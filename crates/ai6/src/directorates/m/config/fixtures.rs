@@ -23,6 +23,10 @@ max_depth = 4
 zeta = 1
 alpha = 2
 
+[cache]
+mission = "long"
+charge_long_from = 60
+
 [operation.G]
 roster = ["008", "007"]
 name = "Ünïcode op"

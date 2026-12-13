@@ -42,6 +42,7 @@ const _recordNames = {
   'cables': 'Cable relay',
   'station': 'Station settings',
   'registry': 'Registry limits',
+  'cache': 'Prompt cache lifetimes',
   'unex': 'Universal Exports settings',
 };
 

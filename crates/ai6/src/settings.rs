@@ -44,6 +44,10 @@ fn roots() -> Vec<(&'static str, Value)> {
         ("record.review", schema_of::<ReviewPolicy>()),
         ("record.charge", schema_of::<ChargeDefinition>()),
         ("record.registry", schema_of::<RegistryRecord>()),
+        (
+            "record.cache",
+            schema_of::<crate::directorates::m::cache::CacheRecord>(),
+        ),
     ];
     #[cfg(feature = "daemon")]
     roots.push((

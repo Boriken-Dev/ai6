@@ -1,5 +1,6 @@
 roster	settings	{"max_depth":4}
 registry	settings	{"alpha":2,"zeta":1}
+cache	settings	{"charge_long_from":60,"mission":"long"}
 fragment	house	{"text":"House style."}
 role	case-officer	{"policy":"Report to M. {{fragment.house}}","purpose":"Runs a Mission."}
 cover	house	{"description":"House style.","trailers":["Assisted-by"]}

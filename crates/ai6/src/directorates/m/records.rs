@@ -264,6 +264,7 @@ pub(crate) fn record_forms_json() -> Result<String, String> {
         ("tls", ConfigRecord::Tls),
         ("cables", ConfigRecord::Cables),
         ("registry", ConfigRecord::Registry),
+        ("cache", ConfigRecord::Cache),
     ] {
         let form = record
             .form()
@@ -327,6 +328,9 @@ impl ConfigRecord {
             Self::Roster => built::<RosterSettings>(the_one("Roster settings")),
             Self::Registry => built::<crate::directorates::m::config::RegistryRecord>(the_one(
                 "Registry limits",
+            )),
+            Self::Cache => built::<crate::directorates::m::cache::CacheRecord>(the_one(
+                "Prompt cache lifetimes",
             )),
             Self::Compartment => built::<CompartmentSettings>(named(
                 "Codeword",

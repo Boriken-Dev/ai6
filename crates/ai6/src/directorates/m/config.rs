@@ -131,13 +131,18 @@ pub enum ConfigRecord {
     /// The Registry's limits and the configuration provider's ([`RegistryRecord`]): the whole
     /// `registry` file; a singleton, global only.
     Registry,
+    /// How long each kind of Run asks its harness to keep the prompt cache
+    /// ([`CacheRecord`](crate::directorates::m::cache::CacheRecord)): the whole `cache` file; a
+    /// singleton.
+    Cache,
 }
 
 impl ConfigRecord {
     /// Every family, in the order a snapshot is built.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Roster,
         Self::Registry,
+        Self::Cache,
         Self::Operation,
         Self::Agent,
         Self::Fragment,
@@ -170,7 +175,7 @@ impl ConfigRecord {
     /// The family's name: `operation`, `agent`, `role`, `assistant`, `cover`, `theater`,
     /// `loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider`, `pool`, `cables`,
     /// `plugin`, `station`,
-    /// `tls`, `access`, `unex`, `roster`, `compartment`, `review` or `charge`. For a family that shares its
+    /// `tls`, `access`, `unex`, `roster`, `compartment`, `review`, `charge`, `registry` or `cache`. For a family that shares its
     /// file, it is also its table there.
     pub const fn name(self) -> &'static str {
         match self {
@@ -200,6 +205,7 @@ impl ConfigRecord {
             Self::Review => "review",
             Self::Charge => "charge",
             Self::Registry => "registry",
+            Self::Cache => "cache",
         }
     }
 
@@ -233,6 +239,7 @@ impl ConfigRecord {
             Self::Review => "reviews",
             Self::Charge => "charges",
             Self::Registry => "registry",
+            Self::Cache => "cache",
         }
     }
 
@@ -248,6 +255,7 @@ impl ConfigRecord {
                 | Self::Unex
                 | Self::Roster
                 | Self::Registry
+                | Self::Cache
         )
     }
 
@@ -272,6 +280,7 @@ impl ConfigRecord {
                 | Self::Plugin
                 | Self::Station
                 | Self::Tls
+                | Self::Cache
         )
     }
 
@@ -577,6 +586,8 @@ pub struct Settings {
     pub compartments: Compartments,
     /// The Registry's limits and the provider's (the `registry` record).
     pub registry: RegistryRecord,
+    /// The prompt cache lifetime each kind of Run asks for (the `cache` record).
+    pub cache: crate::directorates::m::cache::CacheRecord,
     /// The limits the provider read these settings within (`registry.provider`).
     pub limits: ConfigLimits,
 }
@@ -1861,9 +1872,10 @@ pub fn references_to(
 
 /// The families in the order an import stores them, so each refers only to records already
 /// stored: roles before the Agents that hold them, Agents before the Operations that name them.
-pub const IMPORT_ORDER: [ConfigRecord; 26] = [
+pub const IMPORT_ORDER: [ConfigRecord; 27] = [
     ConfigRecord::Roster,
     ConfigRecord::Registry,
+    ConfigRecord::Cache,
     ConfigRecord::Fragment,
     ConfigRecord::Role,
     ConfigRecord::Cover,
@@ -2468,6 +2480,12 @@ pub(crate) fn assemble(
         })?;
         operation_access.insert(operation, record);
     }
+    let cache = match family(ConfigRecord::Cache).into_iter().next() {
+        Some((_, definition)) => definition
+            .read::<crate::directorates::m::cache::CacheRecord>()
+            .map_err(|reason| error(format!("{source}: cache: {reason}")))?,
+        None => crate::directorates::m::cache::CacheRecord::default(),
+    };
     let unex = match family(ConfigRecord::Unex).into_iter().next() {
         Some((_, definition)) => definition
             .read::<UnexRecord>()
@@ -2500,6 +2518,7 @@ pub(crate) fn assemble(
             unex,
             compartments,
             registry: registry.clone(),
+            cache,
             limits: registry.provider.clone(),
         },
         fingerprints,

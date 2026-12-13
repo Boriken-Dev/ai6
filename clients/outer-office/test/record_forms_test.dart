@@ -240,6 +240,7 @@ const _allFamilies = <String, List<String>>{
   'station': ['config.read', 'config.manage'],
   'unex': ['config.read', 'config.manage'],
   'registry': ['config.read', 'config.manage'],
+  'cache': ['config.read', 'config.manage'],
 };
 
 MissionBoard _signedIn(

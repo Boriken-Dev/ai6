@@ -1,5 +1,6 @@
 roster	settings	{"max_depth":4}
 registry	settings	{"registry":{"alpha":2,"zeta":1}}
+cache	settings	{"cache":{"charge_long_from":60,"mission":"long"}}
 operation	G	{"name":"Ünïcode op","roster":["008","007"],"workspace":{"provider":"git","settings":{"base":"trunk","checkpoint_secs":300,"isolate":true}}}
 agent	007	{"handler":"mock-agent","handler_settings":{"effort":"high","model":"m","nested":{"a":[1,2,3],"b":1.5}},"priority":5,"roles":["case-officer"]}
 fragment	house	{"text":"House style."}

@@ -157,6 +157,7 @@ const _scopedRecordFields = [..._recordFields, _recordStation];
 const systemSettingsSections = [
   'unex',
   'registry',
+  'cache',
   'tls',
   'cables',
   'plugins',
@@ -268,6 +269,7 @@ const _fields = <OoPage, List<_Field>>{
       'station',
       'unex',
       'registry',
+      'cache',
     ]),
     _Field('key', _Kind.identifier),
     _Field('station_id', _Kind.identifier),

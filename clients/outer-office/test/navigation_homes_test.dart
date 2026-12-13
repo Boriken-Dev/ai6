@@ -31,6 +31,7 @@ void main() {
     'station': '/stations?section=configuration&key=sample',
     'unex': '/system_settings?section=unex&key=sample',
     'registry': '/system_settings?section=registry&key=sample',
+    'cache': '/system_settings?section=cache&key=sample',
   };
   for (final entry in destinations.entries) {
     test('the ${entry.key} bookmark redirects to its one rail page', () async {

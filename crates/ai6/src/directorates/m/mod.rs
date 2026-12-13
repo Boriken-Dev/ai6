@@ -4,6 +4,7 @@
 pub mod access;
 pub mod approvals;
 pub mod assistant;
+pub mod cache;
 pub mod charges;
 pub mod compartments;
 pub mod config;
