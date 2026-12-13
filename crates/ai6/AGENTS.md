@@ -4940,7 +4940,7 @@ impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
     pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`; pool.<id>.allow_inline_credentials; pool.<id>.account.<name>.base_url (plain http beyond this machine)
     pub fn inline_credentials(self, allowed: bool) -> Self; pub fn allows_inline_credentials(&self) -> bool;   // off by default
-    pub fn operation_globs(&self) -> &[String]; pub fn balancing(&self) -> PoolStrategy;
+    pub fn operation_globs(&self) -> &[String]; pub fn sole_operation(&self) -> Option<&str>;   /* the one Operation the globs name by ID, no pattern */ pub fn balancing(&self) -> PoolStrategy;
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
     pub fn login(&self) -> &[String];                  // default ["codex"]
     pub fn admits(&self, operation: Option<&str>, ancestors: &[String]) -> bool;   // a glob matching its ID or an ancestor's
@@ -5054,6 +5054,11 @@ pub fn login_accounts(pools) -> Vec<(AccountRef, &Account)>;
 pub fn assign_renewals(registry, logins, renewer: &dyn LoginRenewer, headquarters: &str, live: &[String], limits, now) -> io::Result<Vec<LoginNotice>>;   // one lease, one write
 pub fn run_leases(vault, logins, renewer: &dyn LoginRenewer, scratch: &Path, limits, now) -> io::Result<Vec<LoginNotice>>;   // this Station's leases
 pub struct LoginNotice { pub account: AccountRef, pub kind: NoticeKind, pub text: String }   // Leased(station), Renewed, Unchanged, Failed, NeedsPerson, MayLapse
+// station::account_host (feature `daemon`): the host lent to an `ai6_account_provider` for one call (`ai6::account::AccountHost`).
+// It answers `context()` as the Station filled it, `egress(id)` for "" or the context's own `egress` only (the Run's Theater's `Egress` through `in_theater`, else the Station's own client: `direct` no proxies, `proxy` through its URL, `none` refuses), `secret(name)` for a loadout secret the account's record references, by name or by credential key, from the call's `SecretLease`; any other id or name is `GUATIAO_ERR_NOT_FOUND`, audited `account.host.egress.refused` / `account.host.secret.refused` (resource `pool:<id>`); an answered secret is audited `account.host.secret` first, and a failed audit refuses.
+pub struct StationAccountHost;  // ::new(context, FetchLimits, HostAudit) .in_theater(id, theater::Egress) .secrets(Arc<SecretLease>, credential key -> secret name) .object() -> Object<dyn AccountHost>
+pub struct HostAudit;           // ::new(station, write: Fn(&AuditRecord) -> io::Result<()>, now: Fn() -> f64)
+pub struct FetchLimits { pub bytes: Limit, pub timeout: TimeLimit }   // From<&AccountLimits>: `host_fetch_bytes` 1 MiB, `host_fetch_timeout` 30 s; a fetch is http(s) only, redirects handed back, request and answer bodies at most `bytes`
 /// Saves a Codex key or token with `<login_command> login <flag>`, CODEX_HOME=home and the credential on stdin, through
 /// coqui-acp-codex's `accounts::apply_with` (its refusal never carries the credential); killed after the timeout (default 60 s).
 #[derive(Default)] pub struct CommandLogin;   // .timeout(Duration)

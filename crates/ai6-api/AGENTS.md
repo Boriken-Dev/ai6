@@ -15,8 +15,10 @@ Depends on `guatiao` (feature `provider`), `coqui-acp-api` and `serde`.
 `describe`, `offers` and `provides` are unchanged. `AccountHost::context() -> AccountHostContext`
 (`station`; `operation`, `pool`, `account`, `run`, `agent`, `egress` when the call has them; built with
 `AccountHostContext::new(station).pool(..)...`), `egress(id) -> Object<dyn Egress>`,
-`secret(name) -> Secret<String>`; a lookup the host does not allow is `GUATIAO_ERR_NOT_FOUND`, refusal and
-absence alike. `Egress::fetch(HttpRequest { method, url, headers, body }) -> HttpResponse { status, headers,
+`secret(name) -> Secret<String>` (a `#[sensitive]` slot: the answer is wiped when dropped); a lookup the host does not
+allow is `GUATIAO_ERR_NOT_FOUND`, refusal and absence alike. The Station's host (`ai6::station::account_host`) answers
+`egress` for `""` or the context's own `egress` only, and `secret` for a secret the call's own account record references
+(by its name or by the credential key that reads it). `Egress::fetch(HttpRequest { method, url, headers, body }) -> HttpResponse { status, headers,
 body }`. `NativeAccountProvider(Box<dyn AccountProvider>)` wraps a coqui-acp provider and drops `host`;
 `NoAccountHost::object(context)` is a host that carries `context` and answers `NOT_FOUND` to both lookups.
 

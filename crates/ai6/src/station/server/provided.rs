@@ -6,8 +6,10 @@
 //! is applied (a variable, or a login saved to a home). Nothing here names a kind.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use ai6_api::account::{AccountHostContext, Ai6AccountProvider, NoAccountHost};
+use ai6_api::account::{AccountHost, AccountHostContext, Ai6AccountProvider};
+use coqui_acp_api::guatiao::library::Object;
 use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountRef, Credentials};
 use guatiao::{Map, TryAsRef};
 
@@ -20,6 +22,7 @@ use crate::provider_settings::ChosenSettings;
 use crate::providers::{check_kind_schema, credential_keys};
 
 use super::DaemonState;
+use crate::station::account_host::{FetchLimits, HostAudit, StationAccountHost};
 
 /// Where the value of one credential comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -431,6 +434,7 @@ pub(super) fn usage(
     pool: &AccountPool,
     account: &Account,
     holder: &str,
+    operation: Option<&str>,
 ) -> Result<coqui_acp_api::UsageReport, String> {
     let name = id_of(pool, account);
     let resolved = resolve(state, pool, account)?;
@@ -454,11 +458,11 @@ pub(super) fn usage(
         .collect();
     names.sort();
     names.dedup();
-    let leased = lease(state, broker, pool, account, holder, names)?;
+    let leased = lease(state, broker, pool, account, holder, names)?.map(Arc::new);
     let mut credentials = Credentials::new();
     let mut failed = None;
     for (key, source) in &resolved.sources {
-        match with_value(account, source, key, leased.as_ref(), |value| {
+        match with_value(account, source, key, leased.as_deref(), |value| {
             credentials.insert(key.clone(), value);
         }) {
             Ok(()) => {}
@@ -468,23 +472,66 @@ pub(super) fn usage(
             }
         }
     }
+    let read = match failed {
+        Some(error) => Err(error),
+        None => {
+            let grant = resolved
+                .grant(name, provided.kind_id())
+                .credentials(credentials);
+            let host = host_for(state, pool, account, &resolved, operation, leased.clone());
+            harness_accounts::read_through(resolved.provider.as_ref(), grant, host)
+        }
+    };
+    // The lease ends with the read: a provider's lookups of the account's secrets answer from it and no longer.
     if let Some(leased) = leased
         && let Err(error) = leased.revoke()
     {
         tracing::warn!("a credential lease for {holder} was not revoked: {error}");
     }
-    if let Some(error) = failed {
-        return Err(error);
+    read
+}
+
+/// The host lent to a provider for a read of `account` of `pool`, made for the Station (a plan usage read names no Run,
+/// so its egress is the Station's own) and for `operation` when the read is made for one. It answers `secret` from
+/// `lease`, with the account's own secrets and no other.
+pub(super) fn host_for(
+    state: &DaemonState,
+    pool: &AccountPool,
+    account: &Account,
+    resolved: &Resolved,
+    operation: Option<&str>,
+    lease: Option<Arc<SecretLease>>,
+) -> Object<dyn AccountHost> {
+    let mut context = AccountHostContext::new(state.station_id.clone())
+        .pool(pool.id())
+        .account(id_of(pool, account));
+    if let Some(operation) = operation {
+        context = context.operation(operation);
     }
-    let grant = resolved
-        .grant(name, provided.kind_id())
-        .credentials(credentials);
-    let host = NoAccountHost::object(
-        AccountHostContext::new(state.station_id.clone())
-            .pool(pool.id())
-            .account(id_of(pool, account)),
+    let intake = state.intake.clone();
+    let clock = state.clock.clone();
+    let audit = HostAudit::new(
+        state.station_id.clone(),
+        move |record| intake.record_audit(record),
+        move || clock.now() as f64,
     );
-    harness_accounts::read_through(resolved.provider.as_ref(), grant, host)
+    let mut host = StationAccountHost::new(
+        context,
+        FetchLimits::from(&state.station.limits().accounts),
+        audit,
+    );
+    if let Some(lease) = lease {
+        let credentials = resolved
+            .sources
+            .iter()
+            .filter_map(|(key, source)| match source {
+                Source::Secret(secret) => Some((key.clone(), secret.clone())),
+                Source::Inline | Source::SignIn(_) => None,
+            })
+            .collect();
+        host = host.secrets(lease, credentials);
+    }
+    host.object()
 }
 
 /// What the pool view shows of `account`: its settings that name no credential (a value the kind marks as a

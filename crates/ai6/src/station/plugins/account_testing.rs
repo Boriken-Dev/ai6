@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use ai6_api::account::{AccountHost, AccountHostContext, Ai6AccountProvider};
 use coqui_acp_api::standard::ANTHROPIC_API;
 use coqui_acp_api::{
     AccountKeeper, AccountKindInfo, AccountModelsQuery, AccountOffer, AccountProvider,
@@ -239,10 +240,170 @@ impl AccountProvider for Gateway {
     }
 }
 
+/// The kind `test_host_accounts` (a provider of the AI6 kind that asks the host it is lent for what the call may reach) keeps, which takes the settings of [`KIND`].
+pub(crate) const HOST_KIND: &str = "test-host-native";
+
+/// What one usage read of [`HOST_PROVIDER`] found of the host it was lent.
+#[derive(Debug, Clone)]
+pub(crate) struct Hosted {
+    /// The context.
+    pub(crate) context: AccountHostContext,
+    /// The secret `api_key`, or the status the host refused it with.
+    pub(crate) key: Result<String, Status>,
+    /// What the host answered for a secret no record names.
+    pub(crate) other_secret: Option<Status>,
+    /// What the host answered for an egress that is not the call's own.
+    pub(crate) other_egress: Option<Status>,
+    /// What the host answered for the call's own egress.
+    pub(crate) own_egress: bool,
+}
+
+/// Every read [`HOST_PROVIDER`] answered, oldest first.
+pub(crate) static HOSTED: Mutex<Vec<Hosted>> = Mutex::new(Vec::new());
+
+/// The reads made for the account `account` (`pool/account`).
+pub(crate) fn hosted_of(account: &str) -> Vec<Hosted> {
+    HOSTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|hosted| hosted.context.account.as_deref() == Some(account))
+        .cloned()
+        .collect()
+}
+
+/// An account provider of the AI6 kind, written in Rust: it asks its host for everything it may and keeps the answers.
+#[derive(guatiao::Provider, Debug, Default)]
+#[provider(
+    Ai6AccountProvider,
+    id = "test_host_accounts",
+    name = "Test host accounts",
+    crate = ::guatiao,
+    config = Config
+)]
+pub(crate) struct HostEcho;
+
+impl From<Config> for HostEcho {
+    fn from(_: Config) -> Self {
+        Self
+    }
+}
+
+impl Ai6AccountProvider for HostEcho {
+    fn describe(&self) -> Result<AccountProviderInfo, ProviderError> {
+        Ok(AccountProviderInfo::new("Test host accounts"))
+    }
+
+    fn offers(&self) -> Result<AccountOffer, ProviderError> {
+        let mut offer = offer();
+        offer.kinds.retain(|kind| kind.id == KIND);
+        offer.kinds[0].id = HOST_KIND.to_owned();
+        offer.usage = vec![HOST_KIND.to_owned()];
+        Ok(offer)
+    }
+
+    fn provides(&self, account: AccountRef) -> Result<Vec<String>, ProviderError> {
+        if account.kind == HOST_KIND {
+            Ok(vec![ANTHROPIC_API.to_owned()])
+        } else {
+            Err(ProviderError::new(
+                Status::GUATIAO_ERR_BAD_VALUE,
+                "this provider keeps no account of that kind",
+            ))
+        }
+    }
+
+    fn login(
+        &self,
+        _: LoginRequest,
+        _: Object<dyn ProcessSpawner>,
+        _: Object<dyn LoginPrompter>,
+        _: Object<dyn AccountHost>,
+    ) -> Result<LoginOutcome, ProviderError> {
+        Err(nothing())
+    }
+
+    fn renew(
+        &self,
+        _: RenewRequest,
+        _: Object<dyn ProcessSpawner>,
+        _: Object<dyn AccountHost>,
+    ) -> Result<RenewReport, ProviderError> {
+        Err(nothing())
+    }
+
+    fn watch(
+        &self,
+        _: WatchRequest,
+        _: Object<dyn ProcessSpawner>,
+        _: Object<dyn AccountKeeper>,
+        _: Object<dyn AccountHost>,
+    ) -> Result<Object<dyn AccountWatch>, ProviderError> {
+        Err(nothing())
+    }
+
+    fn usage(
+        &self,
+        query: AccountUsageQuery,
+        _: Object<dyn ProcessSpawner>,
+        _: Object<dyn AccountKeeper>,
+        host: Object<dyn AccountHost>,
+    ) -> Result<AccountUsage, ProviderError> {
+        let context = host.context()?;
+        let key = host
+            .secret("api_key")
+            .map(|secret| secret.expose().clone())
+            .map_err(|error| error.status);
+        let other_secret = host.secret("somebody-elses-key").err().map(|e| e.status);
+        let other_egress = host.egress("other").err().map(|e| e.status);
+        let own_egress = host.egress("").is_ok();
+        HOSTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Hosted {
+                context,
+                key,
+                other_secret,
+                other_egress,
+                own_egress,
+            });
+        let mut usage = AccountUsage::new();
+        usage.account = Some(query.account.id.clone());
+        let mut bucket = Bucket::new("from-the-host");
+        bucket.limit = Some(1000);
+        bucket.used = Some(10);
+        bucket.models = Coverage::All;
+        bucket.refill = Refill::FixedWindow {
+            length: None,
+            resets_at: Some(4_000_000_000),
+        };
+        usage.buckets = vec![bucket];
+        Ok(usage)
+    }
+
+    fn models(
+        &self,
+        _: AccountModelsQuery,
+        _: Object<dyn ProcessSpawner>,
+        _: Object<dyn AccountKeeper>,
+        _: Object<dyn AccountHost>,
+    ) -> Result<ModelListing, ProviderError> {
+        Err(nothing())
+    }
+
+    fn signed_in(
+        &self,
+        _: SignedInQuery,
+        _: Object<dyn AccountHost>,
+    ) -> Result<SignedInCheck, ProviderError> {
+        Err(nothing())
+    }
+}
+
 guatiao::local_providers!(
     id = "ai6-test-account-provider",
     version = "0.0.0",
-    providers = [Gateway]
+    providers = [Gateway, HostEcho]
 );
 
 /// A loopback server that answers every request with a model list and Anthropic's rate-limit headers, and the

@@ -4255,6 +4255,7 @@ credential = "auth_token"
             pool,
             pool.get("one").unwrap(),
             "usage-gw",
+            None,
         )
         .expect("the provider answered");
         assert!(report.supported, "{report:?}");
@@ -4302,6 +4303,7 @@ secret = "gw-bare"
             pool,
             pool.get("bare").unwrap(),
             "usage-gw",
+            None,
         )
         .expect("said so");
         assert!(!report.supported);
@@ -4516,6 +4518,7 @@ secret = "team-key"
             pool,
             pool.get("k").unwrap(),
             "usage-gw",
+            None,
         )
         .expect("the vendor's provider answered");
         assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
@@ -4548,8 +4551,9 @@ secret = "team-key"
         let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
         let pool = catalog.pool("gw").unwrap();
         let account = pool.get("c").unwrap();
-        let report = super::super::provided::usage(&state, &broker, pool, account, "usage-gw")
-            .expect("the vendor's provider answered");
+        let report =
+            super::super::provided::usage(&state, &broker, pool, account, "usage-gw", None)
+                .expect("the vendor's provider answered");
         assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
         // The models of the same account, asked of the same provider with the same grant.
         let resolved = super::super::provided::resolve(&state, pool, account).unwrap();
@@ -4580,6 +4584,110 @@ secret = "team-key"
                 && requests.contains("authorization: bearer key-canary-5521"),
             "{requests}"
         );
+    }
+
+    const HOST_ONE: &str = r#"
+[pool.gw.account.hosted]
+provider = "test_host_accounts"
+kind = "test-host-native"
+[pool.gw.account.hosted.settings]
+base_url = "http://127.0.0.1:1"
+api_key = { secret = "gw-key" }
+"#;
+
+    #[test]
+    fn a_provider_of_the_ai6_kind_is_lent_the_context_of_its_read_and_only_its_accounts_own_secret()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, HOST_ONE);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let account = pool.get("hosted").unwrap();
+        let report =
+            super::super::provided::usage(&state, &broker, pool, account, "usage-gw", Some("op-a"))
+                .expect("the provider answered");
+        assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
+        let [hosted] = account_testing::hosted_of("gw/hosted")
+            .try_into()
+            .unwrap_or_else(|left: Vec<_>| panic!("one read, got {}", left.len()));
+        let context = &hosted.context;
+        assert_eq!(context.station, state.station_id);
+        assert_eq!(context.operation.as_deref(), Some("op-a"), "{context:?}");
+        assert_eq!(context.pool.as_deref(), Some("gw"));
+        assert_eq!(context.account.as_deref(), Some("gw/hosted"));
+        assert_eq!(
+            (context.run.as_deref(), context.agent.as_deref()),
+            (None, None)
+        );
+        assert_eq!(
+            context.egress, None,
+            "a read for the Station runs under its own egress"
+        );
+        assert_eq!(hosted.key, Ok("fake-gw-key-0451".to_owned()));
+        assert_eq!(
+            hosted.other_secret,
+            Some(crate::guatiao::Status::GUATIAO_ERR_NOT_FOUND)
+        );
+        assert_eq!(
+            hosted.other_egress,
+            Some(crate::guatiao::Status::GUATIAO_ERR_NOT_FOUND)
+        );
+        assert!(hosted.own_egress);
+        let audited = state.intake.audit_records().unwrap();
+        let named = |action: &str| -> Vec<_> {
+            audited
+                .iter()
+                .filter(|record| record.action == action)
+                .collect()
+        };
+        let (answered, refused_secret, refused_egress) = (
+            named("account.host.secret"),
+            named("account.host.secret.refused"),
+            named("account.host.egress.refused"),
+        );
+        assert_eq!(
+            (answered.len(), refused_secret.len(), refused_egress.len()),
+            (1, 1, 1)
+        );
+        for record in answered
+            .iter()
+            .chain(&refused_secret)
+            .chain(&refused_egress)
+        {
+            assert_eq!(record.resource.as_deref(), Some("pool:gw"));
+            assert_eq!(record.operation, "op-a");
+            assert!(!format!("{record:?}").contains("fake-gw-key"));
+        }
+        assert_eq!(answered[0].target, "gw-key", "audited by the secret's name");
+        assert_eq!(refused_secret[0].target, "somebody-elses-key");
+    }
+
+    #[test]
+    fn a_read_for_a_pool_open_to_every_operation_names_none() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            HOST_ONE.replace("hosted", "unnamed").as_str(),
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        assert_eq!(pool.sole_operation(), None);
+        super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("unnamed").unwrap(),
+            "usage-gw",
+            pool.sole_operation(),
+        )
+        .expect("the provider answered");
+        let [hosted] = account_testing::hosted_of("gw/unnamed")
+            .try_into()
+            .unwrap_or_else(|left: Vec<_>| panic!("one read, got {}", left.len()));
+        assert_eq!(hosted.context.operation, None);
     }
 
     fn env_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -4686,6 +4794,7 @@ base_url = "http://127.0.0.1:9"
             pool,
             pool.get("refused").unwrap(),
             "usage-gw",
+            None,
         )
         .expect_err("codex takes no anthropic-api");
         assert!(refused.contains("anthropic-api"), "{refused}");

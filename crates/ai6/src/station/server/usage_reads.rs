@@ -441,7 +441,14 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     let holder = format!("usage-{}", account.account);
     // An account of a kind an account provider defines is read by that provider, with every credential it holds.
     if member.kind() == AccountKind::Provided {
-        return match super::provided::usage(state, &broker, pool, member, &holder) {
+        return match super::provided::usage(
+            state,
+            &broker,
+            pool,
+            member,
+            &holder,
+            pool.sole_operation(),
+        ) {
             Ok(report) => from_report(Ok(report)),
             Err(reason) => Read::Failed(reason),
         };

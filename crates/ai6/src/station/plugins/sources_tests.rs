@@ -1603,3 +1603,273 @@ fn a_script_account_provider_is_pinned_serves_its_kind_and_is_lent_the_stations_
     assert_eq!(usage.account.as_deref(), Some("station-echo"));
     assert_eq!(usage.buckets.len(), 1);
 }
+
+const ACCOUNT_HOST_JS: &str = include_str!("../../../tests/provlang/account_host.js");
+
+fn account_host_library(dir: &Path) -> PathBuf {
+    let code = ACCOUNT_HOST_JS.replace("__KINDS__", &crate::kinds::json());
+    library(
+        dir,
+        "account_host",
+        "type = \"js\"\nname = \"account_host\"\nkinds = [\"ai6_account_provider\"]\nversion = \"1.0.0\"\nmain = \"host.js\"\npaths = [\".\"]\n",
+        &[
+            ("host.js", &code),
+            (
+                "package.json",
+                "{\"name\":\"account_host\",\"version\":\"1.0.0\"}",
+            ),
+        ],
+    )
+}
+
+/// Plugins that hold the script account providers of the fixtures, pinned and strict, and the directories they live
+/// in.
+struct ScriptAccounts {
+    plugins: Plugins,
+    _scratch: tempfile::TempDir,
+    _verified: tempfile::TempDir,
+}
+
+fn script_accounts(source_file: &Path) -> ScriptAccounts {
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let source = scratch.path().join(source_file.file_name().unwrap());
+    std::fs::copy(source_file, &source).unwrap();
+    let echo = account_js_library(scratch.path(), "ai6_account_provider");
+    let host = account_host_library(scratch.path());
+    let pins = PinSet::new()
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&echo).unwrap())
+        .library(pin_entry(&host).unwrap());
+    let plugins = strict(pins, verified.path()).scan(&paths_of(scratch.path()));
+    let summary = plugins.scan_summary();
+    assert!(
+        summary.refused.is_empty() && summary.failed.is_empty(),
+        "{summary:?}"
+    );
+    ScriptAccounts {
+        plugins,
+        _scratch: scratch,
+        _verified: verified,
+    }
+}
+
+/// A usage read of the provider `provider` for the account `gw/k`, lent `host`; the account's settings are
+/// `base_url` and `probe`.
+fn script_usage(
+    plugins: &Plugins,
+    provider: &str,
+    kind: &str,
+    host: guatiao::library::Object<dyn ai6_api::account::AccountHost>,
+    settings: serde_json::Value,
+) -> Result<coqui_acp_api::AccountUsage, guatiao::library::ProviderError> {
+    use coqui_acp_api::{AccountKeeper as _, ProcessSpawner as _};
+    let settings = crate::provider_settings::ChosenSettings::from_serde(&settings).unwrap();
+    let grant = coqui_acp_api::AccountGrant::new("gw/k", kind)
+        .provides(vec!["anthropic-api".to_owned()])
+        .settings(settings.value().clone());
+    plugins.account_provider(provider, None).unwrap().usage(
+        coqui_acp_api::AccountUsageQuery::new(grant),
+        coqui_acp_harness::LocalSpawner::new().into_object(),
+        crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+        host,
+    )
+}
+
+fn script_host(
+    audit: crate::station::account_host::HostAudit,
+) -> crate::station::account_host::StationAccountHost {
+    use crate::bounds::{Limit, TimeLimit};
+    use crate::station::account_host::testing::lease_of;
+    use crate::station::account_host::{FetchLimits, StationAccountHost};
+    StationAccountHost::new(
+        ai6_api::account::AccountHostContext::new("station-js")
+            .operation("op-a")
+            .pool("gw")
+            .account("gw/k"),
+        FetchLimits {
+            bytes: Limit::at(1024),
+            timeout: TimeLimit::secs(5),
+        },
+        audit,
+    )
+    .secrets(
+        lease_of(&["team-key"]),
+        std::collections::BTreeMap::from([("api_key".to_owned(), "team-key".to_owned())]),
+    )
+}
+
+#[test]
+fn a_script_provider_reads_usage_through_the_stations_egress_with_the_accounts_own_key() {
+    use crate::station::account_host::testing::{Reply, Standin, audit_log, value_of};
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let loaded = script_accounts(&source_file);
+    let gateway = Standin::start(|_| Reply::ok(br#"{"used":7,"limit":100}"#.to_vec()));
+    let (audit, kept) = audit_log();
+    let usage = script_usage(
+        &loaded.plugins,
+        "account_host_host",
+        "test-host",
+        script_host(audit).object(),
+        serde_json::json!({ "base_url": gateway.address }),
+    )
+    .expect("the script read the gateway through the host");
+    assert_eq!(usage.account.as_deref(), Some("station-js op-a - -"));
+    let [bucket] = usage.buckets.as_slice() else {
+        panic!("one bucket: {usage:?}");
+    };
+    assert_eq!((bucket.used, bucket.limit), (Some(7), Some(100)));
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].starts_with("GET /usage "), "{requests:?}");
+    assert!(
+        requests[0]
+            .to_lowercase()
+            .contains(&format!("authorization: bearer {}", value_of("team-key"))),
+        "the gateway got the account's own key: {requests:?}"
+    );
+    let kept = kept.lock().unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].action, "account.host.secret");
+    assert_eq!(kept[0].target, "team-key");
+    assert!(!format!("{kept:?}").contains(&value_of("team-key")));
+}
+
+#[test]
+fn a_script_provider_on_a_run_goes_out_through_its_theaters_proxy() {
+    use crate::directorates::m::theaters::Egress as TheaterEgress;
+    use crate::station::account_host::testing::{Reply, Standin, audit_log, value_of};
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let loaded = script_accounts(&source_file);
+    let proxy = Standin::start(|_| Reply::ok(br#"{"used":3,"limit":9}"#.to_vec()));
+    let (audit, _) = audit_log();
+    let usage = script_usage(
+        &loaded.plugins,
+        "account_host_host",
+        "test-host",
+        script_host(audit)
+            .in_theater("th-1", TheaterEgress::Proxy(proxy.address.clone()))
+            .object(),
+        serde_json::json!({ "base_url": "http://127.0.0.1:1" }),
+    )
+    .expect("the script read the gateway through the Theater's proxy");
+    assert_eq!(
+        usage.account.as_deref(),
+        Some("station-js op-a - theater:th-1")
+    );
+    let requests = proxy.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the proxy stand-in saw a tunnel and the request in it: {requests:?}"
+    );
+    assert!(
+        requests[0].starts_with("CONNECT 127.0.0.1:1 "),
+        "{requests:?}"
+    );
+    assert!(requests[1].starts_with("GET /usage "), "{requests:?}");
+    assert!(
+        requests[1]
+            .to_lowercase()
+            .contains(&format!("authorization: bearer {}", value_of("team-key"))),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn a_script_provider_is_refused_what_its_call_may_not_reach() {
+    use crate::directorates::m::theaters::Egress as TheaterEgress;
+    use crate::station::account_host::testing::{Reply, Standin, audit_log, value_of};
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let loaded = script_accounts(&source_file);
+    let beyond = Standin::start(|_| Reply::ok(b"followed".to_vec()));
+    let target = format!("{}/elsewhere", beyond.address);
+    let gateway = Standin::start(move |head| {
+        if head.starts_with("GET /redirect ") {
+            Reply::redirect(&target)
+        } else {
+            Reply::ok(vec![b'x'; 2048])
+        }
+    });
+    let (audit, kept) = audit_log();
+    let said = |probe: &str, isolated: bool| -> String {
+        let mut host = script_host(audit.clone());
+        if isolated {
+            host = host.in_theater("th-1", TheaterEgress::Isolated);
+        }
+        script_usage(
+            &loaded.plugins,
+            "account_host_host",
+            "test-host",
+            host.object(),
+            serde_json::json!({ "base_url": gateway.address, "probe": probe }),
+        )
+        .unwrap_or_else(|error| panic!("{probe}: {}", error.message()))
+        .account
+        .unwrap()
+    };
+    assert!(
+        said("other_egress", false).starts_with("NotFound"),
+        "egress"
+    );
+    assert!(
+        said("other_secret", false).starts_with("NotFound"),
+        "secret"
+    );
+    assert_eq!(said("redirect", false), "302", "a redirect is handed back");
+    assert!(beyond.requests().is_empty(), "and not followed");
+    assert!(
+        said("big", false).starts_with("BadValue"),
+        "an answer past the limit"
+    );
+    assert!(
+        said("big_request", false).starts_with("BadValue"),
+        "a request past the limit"
+    );
+    assert!(
+        said("file", false).starts_with("BadValue"),
+        "a file address"
+    );
+    assert!(
+        said("fetch", true).starts_with("Unsupported"),
+        "an isolated Theater"
+    );
+    let kept = kept.lock().unwrap();
+    let actions: Vec<&str> = kept.iter().map(|record| record.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["account.host.egress.refused", "account.host.secret.refused"],
+        "each refused lookup, and only those, was audited"
+    );
+    assert_eq!(kept[0].target, "other");
+    assert_eq!(kept[1].target, "somebody-elses-key");
+    assert!(!format!("{kept:?}").contains(&value_of("team-key")));
+}
+
+#[test]
+fn a_script_provider_keeps_the_slot_names_the_kind_describes() {
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let loaded = script_accounts(&source_file);
+    for provider in ["account_echo_echo", "account_host_host"] {
+        let built = loaded.plugins.account_provider(provider, None).unwrap();
+        let host = ai6_api::account::NoAccountHost::object(
+            ai6_api::account::AccountHostContext::new("station-js"),
+        );
+        let refused = built
+            .signed_in(coqui_acp_api::SignedInQuery::new(), host)
+            .expect_err("the fixture's own refusal");
+        assert_eq!(
+            refused.message(),
+            "this provider offers no local account",
+            "{provider}: the slot `signed_in` is `signedIn` in a script"
+        );
+    }
+}

@@ -226,8 +226,9 @@ fn what_a_litellm_sign_in_made_is_read_for_usage_and_models_and_never_shown() {
         let pool = catalog.pool("gw").unwrap();
         (pool, pool.get("a").unwrap())
     };
-    let report = super::super::super::provided::usage(&state, &broker, pool, account, "usage-gw")
-        .expect("the proxy answered");
+    let report =
+        super::super::super::provided::usage(&state, &broker, pool, account, "usage-gw", None)
+            .expect("the proxy answered");
     assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
     assert!(
         proxy
@@ -520,6 +521,7 @@ fn an_open_webui_key_a_sign_in_made_reaches_claude_and_codex_and_is_read_for_usa
             pool,
             pool.get("a").unwrap(),
             "usage-gw",
+            None,
         )
         .expect("the server answered");
         assert!(
@@ -671,8 +673,9 @@ fn a_sign_in_is_never_sent_to_an_address_the_record_names_after_it() {
         let pool = catalog.pool("gw").unwrap();
         (pool, pool.get("a").unwrap())
     };
-    let read = super::super::super::provided::usage(&moved, &broker, pool, account, "usage-gw")
-        .expect_err("a usage read sends the key nowhere new");
+    let read =
+        super::super::super::provided::usage(&moved, &broker, pool, account, "usage-gw", None)
+            .expect_err("a usage read sends the key nowhere new");
     assert!(said(&read), "{read}");
     let Err(resolved) = super::super::super::provided::resolve(&moved, pool, account) else {
         panic!("the account is not read at an address it was not signed in at");

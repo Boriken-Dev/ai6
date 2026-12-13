@@ -209,6 +209,7 @@ fn an_open_webui_account_signs_in_with_a_password_and_its_key_reaches_claude_and
             pool,
             pool.get("a").unwrap(),
             "usage-gw",
+            None,
         )
         .expect("the server answered");
         assert!(
