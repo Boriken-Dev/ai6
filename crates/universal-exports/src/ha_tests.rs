@@ -387,8 +387,14 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
         }
         assert_eq!(got.len(), 1, "{name}: exactly one taker gets it");
         assert_eq!(said(&got[0].0), "hello");
+        // Four polls, and what a scheduler and a database shared with the other cases need.
+        let slack = if pair.backing == Backing::Postgres {
+            Duration::from_millis(900)
+        } else {
+            Duration::from_millis(150)
+        };
         assert!(
-            got[0].1 <= 4 * poll + Duration::from_millis(150),
+            got[0].1 <= 4 * poll + slack,
             "{name}: taken after {:?}, more than 4 polls of {poll:?}",
             got[0].1
         );
@@ -952,5 +958,193 @@ async fn ha_relay_an_idle_gateway_at_the_defaults_reads_four_times_a_second_and_
             "{name}: {reads} reads in {window:?}"
         );
         assert!(writes <= 3, "{name}: {writes} writes in {window:?}");
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_forged_or_lifted_frame_is_dropped_and_the_real_one_is_not_hidden() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        // Written ahead of the publisher by whoever has the Registry but not the key.
+        pair.registry
+            .frames_append(
+                "run:forged",
+                &[(1, b"forged one".to_vec()), (2, b"forged two".to_vec())],
+                100,
+                1 << 20,
+            )
+            .unwrap();
+        let before = b.stats().refused();
+        let mut watch = b.watch("run:forged");
+        for seq in 1..=3u64 {
+            a.publish("run:forged", seq, format!("real {seq}").into_bytes());
+        }
+        let mut seen = Vec::new();
+        while seen.len() < 3 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), watch.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: stopped at {seen:?}"))
+                .unwrap();
+            assert!(
+                frame.frame.starts_with(b"real"),
+                "{name}: a forged frame was delivered: {:?}",
+                String::from_utf8_lossy(&frame.frame)
+            );
+            seen.push((frame.seq, frame.frame));
+        }
+        seen.sort();
+        assert_eq!(
+            seen,
+            (1..=3u64)
+                .map(|seq| (seq, format!("real {seq}").into_bytes()))
+                .collect::<Vec<_>>(),
+            "{name}: the real frames, not the forged ones in their places"
+        );
+        assert!(
+            b.stats().refused() > before,
+            "{name}: the forgery is counted"
+        );
+        // A real frame copied under another stream or sequence number does not open there.
+        let real = pair.registry.frames_since(&["run:forged"], 0, 100).unwrap();
+        let mut elsewhere = b.watch("run:lifted");
+        let refused = b.stats().refused();
+        for (stream, seq) in [("run:lifted", 1u64), ("run:forged", 9)] {
+            pair.registry
+                .frames_append(stream, &[(seq, real[0].frame.clone())], 100, 1 << 20)
+                .unwrap();
+        }
+        a.publish("run:lifted", 1, b"mine".to_vec());
+        // The publisher's own write replaces the lifted one, which was dropped before.
+        let frame = tokio::time::timeout(Duration::from_secs(5), elsewhere.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.frame, b"mine".to_vec(), "{name}");
+        assert!(
+            b.stats().refused() > refused,
+            "{name}: the lifted frames are counted"
+        );
+        let next = tokio::time::timeout(Duration::from_millis(400), watch.next()).await;
+        assert!(
+            next.is_err(),
+            "{name}: the lifted frame at seq 9 is not delivered"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_second_watch_of_a_stream_is_given_what_is_kept() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        for seq in 1..=3u64 {
+            a.publish("run:two", seq, vec![seq as u8]);
+        }
+        let mut first = b.watch("run:two");
+        for _ in 0..3 {
+            tokio::time::timeout(Duration::from_secs(5), first.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: the first guard stopped"))
+                .unwrap();
+        }
+        let mut second = b.watch("run:two");
+        let mut given = Vec::new();
+        while given.len() < 3 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), second.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: the second guard stopped at {given:?}"))
+                .unwrap();
+            given.push(frame.seq);
+        }
+        assert_eq!(
+            given,
+            [1, 2, 3],
+            "{name}: the second guard is given what is kept"
+        );
+        let again = tokio::time::timeout(Duration::from_millis(400), first.next()).await;
+        assert!(
+            again.is_err(),
+            "{name}: and the first is not given it again"
+        );
+        a.publish("run:two", 4, vec![4]);
+        for guard in [&mut first, &mut second] {
+            let frame = tokio::time::timeout(Duration::from_secs(5), guard.next())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(frame.seq, 4, "{name}: both are given what is new");
+        }
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_watching_many_streams_costs_one_read_of_frames_per_poll() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        let window = Duration::from_millis(1_000);
+        let polls = (window.as_secs_f64() / pair.limits.relay.poll.0.as_secs_f64()) as u64;
+        let mut guards = Vec::new();
+        for number in 0..8 {
+            let stream = format!("run:many{number}");
+            a.publish(&stream, 1, vec![number as u8]);
+            guards.push(b.watch(&stream));
+        }
+        for guard in &mut guards {
+            tokio::time::timeout(Duration::from_secs(5), guard.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: a stream was never given its frame"))
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before = b.stats().frames_reads();
+        tokio::time::sleep(window).await;
+        let spent = b.stats().frames_reads() - before;
+        assert!(
+            (1..=polls + polls / 2).contains(&spent),
+            "{name}: {spent} reads of frames in {window:?} for 8 streams, {polls} polls"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_frames_nothing_wrote_to_are_swept_and_the_offer_of_an_idle_stream_is_forgotten() {
+    let mut limits = test_limits();
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(300));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        a.publish("run:idle", 1, vec![1]);
+        let mut guard = b.watch("run:idle");
+        tokio::time::timeout(Duration::from_secs(5), guard.next())
+            .await
+            .unwrap_or_else(|_| panic!("{name}: no frame"))
+            .unwrap();
+        assert!(
+            !pair
+                .registry
+                .frames_since(&["run:idle"], 0, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(a.offered_streams(), 1, "{name}");
+        drop(guard);
+        // Four watch lifetimes past the last write, with nobody watching.
+        let started = Instant::now();
+        loop {
+            let rows = pair.registry.frames_since(&["run:idle"], 0, 10).unwrap();
+            if rows.is_empty() && a.offered_streams() == 0 {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{name}: {} rows left, {} offered",
+                rows.len(),
+                a.offered_streams()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }

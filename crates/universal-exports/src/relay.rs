@@ -381,6 +381,7 @@ pub struct RelayStats {
     reads: AtomicU64,
     writes: AtomicU64,
     refused: AtomicU64,
+    frames_reads: AtomicU64,
 }
 
 impl RelayStats {
@@ -398,6 +399,16 @@ impl RelayStats {
     /// delivered before, or of no body it knows.
     pub fn refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
+    }
+
+    /// The reads of frames the relay has made: one per poll however many streams are shown, and one
+    /// of its own for a guard new to a stream.
+    pub fn frames_reads(&self) -> u64 {
+        self.frames_reads.load(Ordering::Relaxed)
+    }
+
+    fn frames_read(&self) {
+        self.frames_reads.fetch_add(1, Ordering::Relaxed);
     }
 
     fn read(&self) {
@@ -543,18 +554,25 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
 /// What one flush writes: the stream, its frames, and the highest sequence number written before.
 type Flush = (String, Vec<(u64, Vec<u8>)>, u64);
 
-/// A stream this gateway shows that another ingests.
-struct Watched {
+/// One guard's share of a watched stream.
+struct Subscriber {
+    id: u64,
     frames: broadcast::Sender<FrameRow>,
-    holders: usize,
-    /// What the Registry's frames were last read up to.
-    cursor: u64,
+    /// The guard has not been given what the Registry keeps of the stream yet.
+    needs_history: bool,
+    /// Rows of revision up to this one were given to it by that catch-up.
+    after: u64,
+}
+
+/// A stream this gateway shows that another ingests.
+#[derive(Default)]
+struct Watched {
+    subscribers: Vec<Subscriber>,
     /// When the watch document was last written; `None` until it is.
     renewed: Option<Instant>,
 }
 
 /// A stream this gateway ingests and keeps the latest of, to write when another gateway shows it.
-#[derive(Default)]
 struct Published {
     ring: VecDeque<(u64, Vec<u8>)>,
     bytes: usize,
@@ -562,6 +580,20 @@ struct Published {
     flushed: u64,
     /// The gateways that were watching at the last write.
     known: HashSet<String>,
+    /// When a frame was last offered; a stream nothing is offered to for long is forgotten.
+    last: Instant,
+}
+
+impl Published {
+    fn new() -> Self {
+        Self {
+            ring: VecDeque::new(),
+            bytes: 0,
+            flushed: 0,
+            known: HashSet::new(),
+            last: Instant::now(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -572,6 +604,10 @@ struct Frames {
     watchers: HashMap<String, HashMap<String, f64>>,
     /// What the watch documents were last read up to.
     cursor: u64,
+    /// What the one read of every watched stream's frames was last read up to.
+    read_cursor: u64,
+    /// The next guard's number.
+    next_guard: u64,
     /// Until when a gateway that published something keeps looking at the watch documents.
     looking_until: Option<Instant>,
 }
@@ -688,6 +724,12 @@ impl Relay {
             let _ = relay.failed.set(error.to_string());
         }
         relay
+    }
+
+    /// How many streams this gateway holds frames of to offer.
+    #[cfg(test)]
+    pub(crate) fn offered_streams(&self) -> usize {
+        locked(&self.frames).published.len()
     }
 
     /// This gateway process.
@@ -968,31 +1010,40 @@ impl Relay {
         }
     }
 
-    /// Shows `stream`, which another gateway ingests: the frames that gateway publishes arrive on
-    /// the guard in sequence order, the ones it kept first. Dropping the guard ends the watch.
+    /// Shows `stream`, which another gateway ingests: the frames that gateway kept arrive on the
+    /// guard first, then each it publishes, in the order they were written to the Registry. A second
+    /// guard on a stream already shown is given what is kept too, and the first none of it again.
+    /// A frame written again under its sequence number arrives again: a consumer keeps the latest
+    /// of each sequence number it is given. Frames that do not open under the relay key for their
+    /// stream and sequence number are dropped. Dropping the guard ends the watch.
     #[must_use]
     pub fn watch(self: &Arc<Self>, stream: &str) -> WatchGuard {
         let capacity = usize::try_from(self.limits().relay.frames_rows)
             .unwrap_or(usize::MAX)
             .clamp(16, 1 << 16);
-        let receiver = {
+        let (sender, receiver) = broadcast::channel(capacity);
+        let id = {
             let mut frames = locked(&self.frames);
-            let watched = frames
+            frames.next_guard += 1;
+            let id = frames.next_guard;
+            frames
                 .watched
                 .entry(stream.to_owned())
-                .or_insert_with(|| Watched {
-                    frames: broadcast::channel(capacity).0,
-                    holders: 0,
-                    cursor: 0,
-                    renewed: None,
+                .or_default()
+                .subscribers
+                .push(Subscriber {
+                    id,
+                    frames: sender,
+                    needs_history: true,
+                    after: 0,
                 });
-            watched.holders += 1;
-            watched.frames.subscribe()
+            id
         };
         self.kick.kick();
         WatchGuard {
             relay: Arc::downgrade(self),
             stream: stream.to_owned(),
+            id,
             receiver,
         }
     }
@@ -1006,7 +1057,11 @@ impl Relay {
         let keep_bytes = usize::try_from(limits.frames_bytes).unwrap_or(usize::MAX);
         {
             let mut frames = locked(&self.frames);
-            let published = frames.published.entry(stream.to_owned()).or_default();
+            let published = frames
+                .published
+                .entry(stream.to_owned())
+                .or_insert_with(Published::new);
+            published.last = Instant::now();
             published.bytes += bytes.len();
             published.ring.push_back((seq, bytes));
             while published.ring.len() > keep_rows || published.bytes > keep_bytes {
@@ -1020,7 +1075,9 @@ impl Relay {
         self.kick.kick();
     }
 
-    /// Ends the offer of `stream`: what the Registry holds of it is removed.
+    /// Ends the offer of `stream`: what the Registry holds of it is removed. Whatever ingests a
+    /// stream calls this when the stream ends (a Run does), or the frames wait for the sweep that
+    /// removes a stream nothing wrote to for a while, and the gateway keeps its copy until then.
     pub fn unpublish(&self, stream: &str) {
         let had = locked(&self.frames).published.remove(stream);
         if had.is_some_and(|published| published.flushed > 0) {
@@ -1042,6 +1099,7 @@ impl Relay {
 pub struct WatchGuard {
     relay: Weak<Relay>,
     stream: String,
+    id: u64,
     receiver: broadcast::Receiver<FrameRow>,
 }
 
@@ -1074,7 +1132,9 @@ impl Drop for WatchGuard {
             return;
         };
         if let Some(watched) = locked(&relay.frames).watched.get_mut(&self.stream) {
-            watched.holders = watched.holders.saturating_sub(1);
+            watched
+                .subscribers
+                .retain(|subscriber| subscriber.id != self.id);
         }
         relay.kick.kick();
     }
@@ -1269,6 +1329,26 @@ impl Relay {
                 holders.retain(|_, expires| *expires + stale > now);
             }
             frames.watchers.retain(|_, holders| !holders.is_empty());
+            // A stream nothing was offered to for long is forgotten, and what the Registry holds of one
+            // that nothing wrote to is swept while nobody shows anything.
+            let idle = stale;
+            frames
+                .published
+                .retain(|_, held| held.last.elapsed().as_secs_f64() <= idle);
+        }
+        let nobody = {
+            let frames = locked(&self.frames);
+            frames.watched.is_empty()
+                && frames
+                    .watchers
+                    .values()
+                    .all(|holders| holders.values().all(|expires| *expires <= now))
+        };
+        if nobody {
+            self.stats.read();
+            if let Err(error) = self.registry.frames_sweep(now - stale) {
+                self.say("sweeping frames", &error);
+            }
         }
         self.stats.read();
         match self.registry.factor_documents(WATCH_FAMILY) {
@@ -1342,7 +1422,7 @@ impl Relay {
             let mut ended = Vec::new();
             for (stream, watched) in &mut frames.watched {
                 let due = watched.renewed.is_none_or(|at| at.elapsed() >= every);
-                if watched.holders == 0 {
+                if watched.subscribers.is_empty() {
                     ended.push(stream.clone());
                     jobs.push((stream.clone(), 0.0));
                 } else if due {
@@ -1355,6 +1435,10 @@ impl Relay {
             }
             for stream in ended {
                 frames.watched.remove(&stream);
+            }
+            if frames.watched.is_empty() {
+                // Nothing shown: the next stream starts its shared read from the beginning.
+                frames.read_cursor = 0;
             }
             jobs
         };
@@ -1377,35 +1461,128 @@ impl Relay {
         }
     }
 
+    /// Gives each guard what it is owed: a guard new to a stream is given what the Registry keeps
+    /// of it by one read of that stream, and then every guard is given what is new by one read of
+    /// all the streams shown, however many there are.
     fn read_frames(&self, limits: &UnexRelayLimits) {
+        let Ok(key) = self.sealing_key() else {
+            return;
+        };
         let page = usize::try_from(limits.frames_rows).unwrap_or(usize::MAX);
-        let streams: Vec<(String, u64)> = locked(&self.frames)
+        // Streams with a guard that has been given nothing yet; their watch is on record.
+        let new: Vec<String> = locked(&self.frames)
             .watched
             .iter()
-            .filter(|(_, watched)| watched.renewed.is_some())
-            .map(|(stream, watched)| (stream.clone(), watched.cursor))
+            .filter(|(_, watched)| {
+                watched.renewed.is_some()
+                    && watched
+                        .subscribers
+                        .iter()
+                        .any(|subscriber| subscriber.needs_history)
+            })
+            .map(|(stream, _)| stream.clone())
             .collect();
-        for (stream, cursor) in streams {
+        for stream in new {
             self.stats.read();
-            match self.registry.frames_since(&[stream.as_str()], cursor, page) {
+            self.stats.frames_read();
+            match self.registry.frames_since(&[stream.as_str()], 0, page) {
                 Ok(rows) => {
+                    let latest = rows.iter().map(|row| row.revision).max().unwrap_or(0);
                     let mut frames = locked(&self.frames);
                     let Some(watched) = frames.watched.get_mut(&stream) else {
                         continue;
                     };
-                    for row in rows {
-                        watched.cursor = watched.cursor.max(row.revision);
-                        // Nobody listening is no failure: the next guard starts from the Registry.
-                        let _ = watched.frames.send(row);
+                    for subscriber in &mut watched.subscribers {
+                        if subscriber.needs_history {
+                            subscriber.needs_history = false;
+                            subscriber.after = latest;
+                            self.deliver(key, &rows, std::slice::from_ref(subscriber));
+                        }
                     }
                 }
                 Err(error) => self.say("reading frames", &error),
             }
         }
+        let (streams, cursor) = {
+            let frames = locked(&self.frames);
+            let streams: Vec<String> = frames
+                .watched
+                .iter()
+                .filter(|(_, watched)| {
+                    watched.renewed.is_some()
+                        && watched
+                            .subscribers
+                            .iter()
+                            .any(|subscriber| !subscriber.needs_history)
+                })
+                .map(|(stream, _)| stream.clone())
+                .collect();
+            (streams, frames.read_cursor)
+        };
+        if streams.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = streams.iter().map(String::as_str).collect();
+        self.stats.read();
+        self.stats.frames_read();
+        match self.registry.frames_since(&names, cursor, page) {
+            Ok(rows) => {
+                let mut frames = locked(&self.frames);
+                if let Some(latest) = rows.iter().map(|row| row.revision).max() {
+                    frames.read_cursor = frames.read_cursor.max(latest);
+                }
+                for row in &rows {
+                    if let Some(watched) = frames.watched.get(&row.stream) {
+                        let fit: Vec<&Subscriber> = watched
+                            .subscribers
+                            .iter()
+                            .filter(|subscriber| {
+                                !subscriber.needs_history && row.revision > subscriber.after
+                            })
+                            .collect();
+                        for subscriber in fit {
+                            self.deliver(
+                                key,
+                                std::slice::from_ref(row),
+                                std::slice::from_ref(subscriber),
+                            );
+                        }
+                    }
+                }
+            }
+            Err(error) => self.say("reading frames", &error),
+        }
     }
 
-    /// Writes the frames this gateway holds of a stream that another gateway watches.
+    /// Opens each of `rows` and gives it to `to`; a row that does not open for its own stream and
+    /// sequence number was not written by a gateway holding the key, and is dropped.
+    fn deliver(&self, key: &RelayKey, rows: &[FrameRow], to: &[Subscriber]) {
+        for row in rows {
+            let opened = std::str::from_utf8(&row.frame)
+                .ok()
+                .and_then(|sealed| key.open(&frame_aad(&row.stream, row.seq), sealed));
+            let Some(frame) = opened else {
+                self.refuse(&format!(
+                    "frame {} of {} does not open under this gateway's relay key",
+                    row.seq, row.stream
+                ));
+                continue;
+            };
+            let mut opened = row.clone();
+            opened.frame = frame;
+            for subscriber in to {
+                // Nobody listening is no failure: the next guard starts from the Registry.
+                let _ = subscriber.frames.send(opened.clone());
+            }
+        }
+    }
+
+    /// Writes the frames this gateway holds of a stream that another gateway watches, each sealed
+    /// for its stream and sequence number.
     fn flush_frames(&self, limits: &UnexRelayLimits) {
+        let Ok(key) = self.sealing_key() else {
+            return;
+        };
         let now = unix_now();
         let jobs: Vec<Flush> = {
             let mut frames = locked(&self.frames);
@@ -1435,12 +1612,16 @@ impl Relay {
                     held.flushed = 0;
                 }
                 held.known = live;
-                let rows: Vec<(u64, Vec<u8>)> = held
-                    .ring
-                    .iter()
-                    .filter(|(seq, _)| *seq > held.flushed)
-                    .cloned()
-                    .collect();
+                let mut rows = Vec::new();
+                for (seq, frame) in held.ring.iter().filter(|(seq, _)| *seq > held.flushed) {
+                    match key.seal(&frame_aad(stream, *seq), frame) {
+                        Ok(sealed) => rows.push((*seq, sealed.into_bytes())),
+                        Err(error) => {
+                            self.say("sealing a frame", &io::Error::other(error.to_string()));
+                            break;
+                        }
+                    }
+                }
                 if let Some(last) = rows.last().map(|(seq, _)| *seq) {
                     let before = held.flushed;
                     held.flushed = last;
