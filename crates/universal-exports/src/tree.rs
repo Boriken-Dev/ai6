@@ -109,7 +109,7 @@ pub(crate) fn audit_resource(resource: Option<&str>, operation: &str) -> String 
     match resource {
         Some(resource)
             if !resource.starts_with("mission:")
-                && !(resource.starts_with("pool:") && !operation.is_empty()) =>
+                && (!resource.starts_with("pool:") || operation.is_empty()) =>
         {
             resource.to_owned()
         }
