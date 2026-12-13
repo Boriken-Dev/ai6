@@ -157,7 +157,10 @@ the Codex documentation. Not exercised against a live Codex.
 A Mission's app server gets `-c web_search="..."` from `AgentStart::web` (`RunNetwork`, the
 Operation's `web` narrowed by the brief): `live` when it is `open`, otherwise `disabled`, since a
 search takes no host list, so `limited` has none. A thread held to `desk` keeps its
-`web_search="disabled"` of the no-built-in-tool list, and a trial's is `disabled` whatever the policy.
+`web_search="disabled"` of the no-built-in-tool list, and a trial's is `disabled` whatever the policy. A thread at `field` or `00`
+keeps its shell and gets that list less `features.shell_tool=false` and `web_search` (`field_argv`): no sub-agent tools, no
+`request_user_input`, no app connectors, a skills catalog of one token. `codex debug prompt-input` renders 54 KB for it, not 85 KB
+(Codex 0.166.0).
 When `AgentStart::answer_only` (or `AgentResume::answer_only`) is `true`, which AI6 sets for
 a Chief of Staff review, app-server receives `-c mcp_servers={}`, `-c` for
 `features.shell_tool=false`, `web_search="disabled"`, `features.multi_agent=false`,

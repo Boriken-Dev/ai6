@@ -177,12 +177,13 @@ A field Run, one neither answer-only nor an assistant, on start and resume gets,
 `field` and `00`:
 
 ```text
---tools Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,WebFetch[,WebSearch]][,the tool of each allowed_tools rule]
+--tools Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,WebFetch[,WebSearch]][,the tool of each allowed_tools rule][,ToolSearch]
 --permission-mode dontAsk
 --disallowedTools [WebFetch,][WebSearch,]Agent[,denied_tools]
 --allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read,Glob,Grep,Edit(/**),Bash,PowerShell,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the web rules][,allowed_tools]
 ```
 
+`ToolSearch` closes `--tools` when the Run has the Cable endpoint and no Theater endpoint, and no `denied_tools` rule names it.
 The web entries are `AgentStart::web` (`RunNetwork`, the Operation's `web` narrowed by the Mission's
 brief); `denied`, the default, has none of them. `limited` with hosts adds `WebFetch` and
 `WebFetch(domain:<host>)` per host; `open` adds `WebFetch`, `WebSearch`, `WebFetch(domain:*)` and
@@ -200,7 +201,7 @@ At `desk` and any clearance that is not one of the three (`ai6::clearance_runs_c
 one included:
 
 ```text
---tools Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the tool of each allowed_tools rule]
+--tools Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the tool of each allowed_tools rule][,ToolSearch]
 --permission-mode dontAsk
 --disallowedTools WebFetch,WebSearch,Agent,Bash,PowerShell[,denied_tools]
 --allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read,Glob,Grep,Edit(/**),TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,allowed_tools]
@@ -255,7 +256,10 @@ allow rules alone, on Windows, `Agent`, `CronCreate` and `SendMessage` ran, and 
   command it denied did not run, ended up in `permission_denials` as `Bash`, and left the turn a
   success.
 
-MCP tools are offered directly under `--tools`: without `ToolSearch` Claude Code does not defer them.
+MCP tools are offered directly under `--tools` unless `ToolSearch` is in it: with it Claude Code defers every MCP tool and
+the `Task` and `NotebookEdit` tools. `add_field_tools` appends `ToolSearch` last when the Run has the Cable endpoint, has no
+Theater endpoint (remote hands keeps its tools loaded) and no `denied_tools` rule names it; a `read` Run, which has
+one Cable tool, is not deferred.
 
 `result.permission_denials` lists a turn's refused calls, per turn (a second turn in the same process
 listed none). A `result` with any becomes two events: first one of kind `denied` (`DENIED_EVENT`)

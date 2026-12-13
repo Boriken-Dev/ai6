@@ -158,6 +158,12 @@ in the first two rows (`--tools`), so anything else is not there to call.
 | Allowed | Editing inside the working directory: `Edit`, `Write`, `NotebookEdit`, by the one rule `Edit(/**)`; `.git` and `.claude` stay refused to these tools. A checklist: `TodoWrite` and the `Task` tools that replace it. AI6's own MCP servers. At `field` and `00` clearance, commands: `Bash`, `PowerShell` |
 | Not allowed | `WebFetch` and `WebSearch` unless the Operation's `web` offers them ([Web tools](#web-tools-of-a-mission)), `Agent` sub-agents, skills, any other MCP server, every other built-in tool, and writing outside the working directory through the file tools. At `desk` clearance, or a clearance the handler does not know, `Bash` and `PowerShell` too |
 
+A Run that holds the Cable tools is also offered `ToolSearch`, which makes Claude Code defer every MCP tool and the
+`Task` and `NotebookEdit` tools: the model sees their names and loads a definition when it searches for it, so a
+field Run's first request carries 16.5k tokens, not 29.4k (Claude Code 2.1.330, Haiku 5.5). The allow rules
+are unchanged, so a deferred `mcp__ai6-cables` tool is called under the same rule. A Run in remote-hands mode keeps the
+Theater's tools loaded, and an Agent whose `denied_tools` names `ToolSearch` keeps everything loaded.
+
 `PowerShell` is allowed but only there when Claude Code has it on: set
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` in the Agent's `env`. [Green ink](missions.md#green-ink) stays
 the check on commands: its hook decides each `Bash` and `PowerShell` call of a gated Run, under
@@ -417,6 +423,11 @@ other than messages, reasoning, a plan, compaction and review-mode markers, or a
 another server. This backs up the flags and the tool check below, which decide what the
 harness is offered.
 
+A Codex Mission thread at `field` and `00` keeps its shell and has the built-in tools no headless Run can use
+switched off: the questions to a person, the sub-agent tools, app connectors and the skills catalog (the
+[answer-only list](#codex-tool-check) less the shell and the web search, which the Operation's `web` sets). Codex
+renders about 36% less input for it. A thread at `desk` has none of the built-in tools, as before.
+
 ### Codex tool check
 
 A Codex release can offer its model tools no setting this handler passes switches off, and
@@ -497,8 +508,10 @@ permissions at delivery. Cables are durable messages; terminal output and live s
 events are DipTels.
 
 A Mission linked to tracker issues ([Linked issues](missions.md#linked-issues)) also gives its
-Agent the **issue tools**. Every `issue` argument is `TRACKER:ITEM` and must be an active link
-of the Agent's own Mission; anything else answers "not linked to this Mission".
+Agent the **issue tools**; a Mission linked to none is not listed them, since each acts on a linked
+issue or starts from one, and the listing is read when the harness connects. Every `issue` argument
+is `TRACKER:ITEM` and must be an active link of the Agent's own Mission; anything else answers "not
+linked to this Mission".
 
 Use `issue_comment`, or an AI6 skill that calls it, to post to a linked issue. The
 Headquarters Station sends the post using the Source's tracker identity.

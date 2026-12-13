@@ -408,7 +408,8 @@ impl CompiledCompartments {
 pub fn current(provider: &dyn ConfigProvider) -> Result<CompiledCompartments, RosterError>;
 ```
 
-A Run's tools (feature `cables-mcp`), listed only while it holds a compartment and working
+A Run's issue tools are listed only while its Mission is linked to an issue (`IssueDesk::is_linked`;
+`list_tools` hides `issue_tools::NAMES` and every call still checks the link). A Run's tools (feature `cables-mcp`), listed only while it holds a compartment and working
 before the harness reports its Run ID: `compartments`, `missions_in`, `mission_brief`,
 `mission_products`; `propose_mission` takes `operation`. A brief or a product marks the Run
 `product:<operation>` first; a proposal into another Operation is `brief:compartment` there. Cable
