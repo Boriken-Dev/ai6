@@ -1536,6 +1536,47 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   read them), and a kind whose address has no default (`api-gateway`'s, and so `anthropic-auth-token`'s) is not read for
   an account that names none, and says `no endpoint`: a credential is sent only to the address its Runs use.
 
+**Account providers in a script.** A provider written in JavaScript, Lua or Python serves the Guatiao kind
+`ai6_account_provider` (a library that declares `account_provider` is refused: that kind is for providers that are
+code the Station links). It is coqui-acp's account provider with one more argument on `login`, `renew`, `watch`,
+`usage`, `models` and `signed_in`: a **host** the Station lends for that call alone. A script library passes the same
+pin, publisher and `strict` checks as every other, and is chosen by an account's `provider` like any other. Loading one
+is not reported as a weakening: the pin is the consent to run it. A Rust provider of `account_provider` is wrapped as
+it is and is lent nothing; a Rust provider keeps the Station's process-wide HTTP client, so the egress below is for
+scripts only.
+
+The host answers three things:
+
+- **`host.context()`** says where the call runs: `station`, and, when the call has them, `operation`, `pool`,
+  `account` (`pool/account`), `run`, `agent` and `egress`. A plan usage read is made for the Station: it names the
+  pool and the account, and the Operation only when the pool is open to exactly one by its ID (a pool open to every
+  Operation, to several, or to a pattern is read for none of them). It names no Run.
+- **`host.egress("")`** is the call's own place to send requests from, and no other. For a call made for a Run it is
+  that Run's Theater's egress (`direct`, through its `proxy`, or `none`, which refuses every request); otherwise it is
+  the Station's own client, with the environment's proxies. `""` and the context's own `egress` name it. **Any other id
+  is `not_found`**: an Operation cannot lend its egress to another Operation's accounts, and a provider cannot tell a
+  Theater that exists from one that does not.
+- **`host.secret(name)`** answers a loadout secret the call's own account record references, by the secret's name or by
+  the credential key of its kind that reads it (`api_key`), from the lease the Station holds for that call. **Any other
+  name is `not_found`**, as is every name for a call with no account. The audit record `account.host.secret` (resource
+  `pool:<id>`, target the secret's name, the Operation when the call has one) is written before the value is returned,
+  and a lookup that cannot be audited is refused. No record holds a value.
+
+A refused lookup (`account.host.secret.refused`, `account.host.egress.refused`, with the name asked, cut to 200 bytes
+and with control characters replaced) is audited as well.
+
+An egress's `fetch` takes a method, an address (`http` or `https` only), headers and a body, and answers the status,
+headers and body as they came. A redirect is handed back and never followed. The request body and the answer's body are
+each held to `station.accounts.host_fetch_bytes` (default 1 MiB), and a request to `station.accounts.host_fetch_timeout`
+(default 30 seconds); a request or answer past the first is refused (`BAD_VALUE`) and one past the second fails.
+
+| Setting (`station` record, `[accounts]`) | Default | Weakened by |
+| --- | --- | --- |
+| `host_fetch_bytes` | 1 MiB | a larger value, or `null` |
+| `host_fetch_timeout` | 30 seconds | a longer value, or `null` (0 is refused) |
+
+Each weakening is reported at check-in (`station.accounts.host_fetch_bytes 2097152 is looser than the default 1048576`).
+
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
 secret: it is leased from the same provider, never written to the Registry, the safe house or
