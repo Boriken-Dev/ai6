@@ -48,7 +48,7 @@ impl KeyFiles {
 
     /// These files with the relay key kept at `path`.
     #[must_use]
-    pub fn with_relay_key(mut self, path: impl Into<PathBuf>) -> Self {
+    pub fn relay_key(mut self, path: impl Into<PathBuf>) -> Self {
         self.relay_key = Some(path.into());
         self
     }
@@ -97,6 +97,7 @@ mod tests {
             root.join("browser-link-identity"),
             root.join("pages"),
         )
+        .relay_key(root.join("relay-key"))
     }
 
     #[test]

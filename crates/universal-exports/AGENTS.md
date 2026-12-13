@@ -118,7 +118,7 @@ second and for who else is up every 5 s, and is written to every 5 s; nothing el
 `GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
 `this`); it needs `config.read` on `config:unex`.
 
-`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.with_relay_key(path)`) names the key files the gateway keeps
+`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.relay_key(path)`) names the key files the gateway keeps
 (`[unex] relay_key`, `[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
 in the pages directory); `keep_private()` takes every access but the owner's off those that have
 more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `weakenings()`). The

@@ -384,11 +384,48 @@ async fn run(cli: Cli) -> Result<(), String> {
             vec!["which Station each /v1/station request comes from".to_owned()],
         ));
     }
-    // Every gateway sharing the Registry holds this key; the first to start makes it.
     let relay_key_path = settings
         .located
         .relay_key()
         .map_err(|error| format!("[unex] relay_key: {error}"))?;
+    // The gateway owns its key files: what is open to other users is closed before they are used.
+    let key_files = universal_exports::KeyFiles::new(
+        settings
+            .located
+            .agent_link_identity()
+            .map_err(|error| format!("the own-agent link key's directory: {error}"))?,
+        settings
+            .located
+            .liaison_identity()
+            .map_err(|error| format!("[unex.liaison] identity: {error}"))?,
+        browser_link_identity(&settings)?,
+        settings
+            .located
+            .pages_dir()
+            .map_err(|error| format!("[unex.pages] dir: {error}"))?,
+    )
+    .relay_key(relay_key_path.clone());
+    let kept = key_files.keep_private();
+    if let Some(report) = kept.report() {
+        log("universal-exports", SettingsNotice::configured(report));
+    }
+    for (path, why) in &kept.refused {
+        log(
+            "universal-exports",
+            SettingsNotice::fallback(format!(
+                "{} is open to other users and could not be made private: {why}",
+                path.display()
+            )),
+        );
+        degraded.push(ai6::Degradation::new(
+            "key-file",
+            path.display().to_string(),
+            format!("it is open to other users and could not be made private: {why}"),
+            vec!["the key staying readable by this user alone".to_owned()],
+        ));
+    }
+    // Every gateway sharing the Registry holds this key; the first to start makes it. A key file
+    // open to other users was closed above, before it is read.
     if let Some(directory) = relay_key_path.parent() {
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("[unex] relay_key: {}: {error}", directory.display()))?;
@@ -422,42 +459,6 @@ async fn run(cli: Cli) -> Result<(), String> {
                 SettingsNotice::fallback(format!("the relay key is not checked yet: {error}")),
             ),
         }
-    }
-    // The gateway owns its key files: what is open to other users is closed before they are used.
-    let key_files = universal_exports::KeyFiles::new(
-        settings
-            .located
-            .agent_link_identity()
-            .map_err(|error| format!("the own-agent link key's directory: {error}"))?,
-        settings
-            .located
-            .liaison_identity()
-            .map_err(|error| format!("[unex.liaison] identity: {error}"))?,
-        browser_link_identity(&settings)?,
-        settings
-            .located
-            .pages_dir()
-            .map_err(|error| format!("[unex.pages] dir: {error}"))?,
-    )
-    .with_relay_key(relay_key_path);
-    let kept = key_files.keep_private();
-    if let Some(report) = kept.report() {
-        log("universal-exports", SettingsNotice::configured(report));
-    }
-    for (path, why) in &kept.refused {
-        log(
-            "universal-exports",
-            SettingsNotice::fallback(format!(
-                "{} is open to other users and could not be made private: {why}",
-                path.display()
-            )),
-        );
-        degraded.push(ai6::Degradation::new(
-            "key-file",
-            path.display().to_string(),
-            format!("it is open to other users and could not be made private: {why}"),
-            vec!["the key staying readable by this user alone".to_owned()],
-        ));
     }
     gateway = gateway
         .roster(provider.clone())
