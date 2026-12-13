@@ -7527,7 +7527,7 @@ async fn resume_mission(
         .map_err(|reason| conflict(&reason))?
     };
     // Its web policy is read again: a change to the Operation or the brief applies at once.
-    let resumed_web = if review || plan_stage {
+    let resumed_web = if review || plan_stage || mission.trial.is_some() {
         Default::default()
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())

@@ -46,7 +46,15 @@ pub(super) fn for_launch(
 ) -> RunNetwork {
     let asked = match state.intake.filed_brief(mission_id) {
         Ok(Some(filed)) => filed.brief.web,
-        _ => None,
+        Ok(None) => None,
+        Err(error) => {
+            // The brief may only narrow the Operation's value, so what it cannot say changes none.
+            tracing::warn!(
+                "Mission {mission_id:?} web: its brief could not be read ({error}); the Run \
+                 gets the Operation's value"
+            );
+            None
+        }
     };
     let (network, notes) = decide(&state.roster, operation, asked.as_ref());
     for note in notes {

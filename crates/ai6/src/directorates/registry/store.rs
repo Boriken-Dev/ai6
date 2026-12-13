@@ -178,6 +178,16 @@ impl Brief {
         if let Some(id) = &self.mission_id {
             validate_registry_key(id).map_err(|error| invalid_data(error.to_string()))?;
         }
+        if let Some(host) = self
+            .web
+            .iter()
+            .flat_map(|web| &web.hosts)
+            .find(|host| !crate::directorates::section_00::assistant::host_pattern(host))
+        {
+            return Err(invalid_data(format!(
+                "a brief's web host {host:?} is not a host name or *.name"
+            )));
+        }
         if let Some(handle) = &self.handle
             && (self.mission_id.is_none() || !mission_ids::valid_handle(handle))
         {
@@ -6118,6 +6128,27 @@ mod tests {
             registry.headquarters().unwrap().unwrap().station(),
             "new/station"
         );
+    }
+
+    #[test]
+    fn a_brief_whose_web_host_is_no_host_name_is_not_valid() {
+        for host in [
+            "evil.com,x),WebFetch(domain:evil.com),WebFetch(domain:a.example.org",
+            "a.example.org)",
+            "a b.example.org",
+        ] {
+            let text = format!(
+                r#"{{"title":"t","id":"a","source":"s","web":{{"policy":"limited","hosts":[{host:?}]}}}}"#
+            );
+            let brief: Brief = serde_json::from_str(&text).unwrap();
+            let error = brief.validate().unwrap_err().to_string();
+            assert!(error.contains("not a host name"), "{error}");
+        }
+        let fine: Brief = serde_json::from_str(
+            r#"{"title":"t","id":"a","source":"s","web":{"policy":"limited","hosts":["*.example.org"]}}"#,
+        )
+        .unwrap();
+        fine.validate().unwrap();
     }
 
     #[test]
