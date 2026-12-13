@@ -1300,6 +1300,7 @@ mod tests {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         }
     }
 

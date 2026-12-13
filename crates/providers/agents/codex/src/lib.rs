@@ -3146,6 +3146,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3181,6 +3182,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3307,6 +3309,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 ProcessTerminal::new().into_object(),
                 approvals_gate(approved.clone()),
@@ -3642,6 +3645,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3668,6 +3672,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3978,6 +3983,7 @@ mod tests {
                 loadout: Default::default(),
                 web: Default::default(),
                 ledger: None,
+                cache_lifetime: Default::default(),
             },
             terminal.into_object(),
         )
@@ -4493,6 +4499,7 @@ mod tests {
                 overlays: Default::default(),
                 loadout: Default::default(),
                 web: Default::default(),
+                cache_lifetime: Default::default(),
             },
             terminal.into_object(),
         ) else {
@@ -4550,6 +4557,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4633,6 +4641,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4844,6 +4853,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4891,6 +4901,7 @@ mod tests {
                 overlays: Default::default(),
                 loadout: Default::default(),
                 web: Default::default(),
+                cache_lifetime: Default::default(),
             },
             terminal.into_object(),
         );
@@ -5115,6 +5126,7 @@ mod tests {
             loadout: Default::default(),
             web: Default::default(),
             ledger: Some(ledger),
+            cache_lifetime: Default::default(),
         };
         assert!(handler.start(request, terminal.into_object()).is_err());
         let sessions = codex_home.path().join("sessions");
@@ -5337,6 +5349,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5363,6 +5376,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5519,6 +5533,7 @@ mod tests {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         }
     }
 
@@ -5635,6 +5650,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5693,6 +5709,7 @@ mod tests {
                         overlays: Default::default(),
                         loadout: Default::default(),
                         web: Default::default(),
+                        cache_lifetime: Default::default(),
                     },
                     terminal.into_object(),
                 )
@@ -5779,6 +5796,7 @@ mod tests {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         }
     }
 
@@ -6787,6 +6805,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: Some(ledger),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )

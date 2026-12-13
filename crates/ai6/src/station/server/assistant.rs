@@ -1405,6 +1405,7 @@ impl Desk {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         };
         let resume = previous
             .and_then(|previous| RunId::try_new(previous).ok())
@@ -1426,6 +1427,7 @@ impl Desk {
                 overlays: Default::default(),
                 loadout: Default::default(),
                 web: Default::default(),
+                cache_lifetime: Default::default(),
             });
         let launched = Launched {
             harness: self.harness.clone(),
@@ -5735,6 +5737,7 @@ auth_token = { secret = "gateway-key" }
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
             )
             .unwrap();

@@ -6604,6 +6604,7 @@ async fn start_mission(
         loadout: run_loadout,
         web: run_web,
         ledger: seed_ledger,
+        cache_lifetime: Default::default(),
     };
     let resuming = resume_from.is_some();
     let ledger_prompt = start_request.prompt.clone();
@@ -7752,6 +7753,7 @@ async fn resume_mission(
         overlays: resumed_overlays,
         loadout: resumed_loadout,
         web: resumed_web,
+        cache_lifetime: Default::default(),
     };
     let attachment = runner.as_ref().map(|_| RunnerAttachment {
         key: reattach.as_ref().map_or_else(

@@ -41,9 +41,9 @@ use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::micro_usd;
 use ai6::{
-    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, DENIED_EVENT, LIMIT_EVENT,
-    LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend, UsageReport,
-    UsageSource, UsageSupport, infer_limit,
+    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CacheLifetime, DENIED_EVENT,
+    LIMIT_EVENT, LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend,
+    UsageReport, UsageSource, UsageSupport, infer_limit,
 };
 use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, TurnEnd};
 use coqui_acp_claude::harness::mode::Mode as NeutralMode;
@@ -547,10 +547,13 @@ impl AgentHandler for ClaudeHandler {
             terminal,
             flags: argv,
             cwd: &request.working_directory,
-            environment: harness_environment(
-                &request.environment,
-                request.answer_only || request.assistant.is_some(),
-                request.assistant.as_ref(),
+            environment: with_cache_lifetime(
+                harness_environment(
+                    &request.environment,
+                    request.answer_only || request.assistant.is_some(),
+                    request.assistant.as_ref(),
+                ),
+                request.cache_lifetime,
             ),
             session,
             expected_run_id,
@@ -641,10 +644,13 @@ impl AgentHandler for ClaudeHandler {
             terminal,
             flags: argv,
             cwd: &request.working_directory,
-            environment: harness_environment(
-                &request.environment,
-                request.answer_only || request.assistant.is_some(),
-                request.assistant.as_ref(),
+            environment: with_cache_lifetime(
+                harness_environment(
+                    &request.environment,
+                    request.answer_only || request.assistant.is_some(),
+                    request.assistant.as_ref(),
+                ),
+                request.cache_lifetime,
             ),
             session: SessionStart::Resume(request.run_id.to_string()),
             expected_run_id: Some(expected_run_id),
@@ -903,6 +909,50 @@ fn harness_environment(
         if mode.network.reaches_nothing() {
             environment.insert(DISABLE_WEB_FETCH_ENV.to_owned(), "1".to_owned());
         }
+    }
+    environment
+}
+
+/// What `CLAUDE_CODE_PROMPT_CACHE_TTL` and its sub-agent twin are set to for a Run asking for
+/// [`CacheLifetime::Short`]: Claude Code's 5-minute write, which costs 1.25 times the input price.
+const SHORT_CACHE_TTL: &str = "5m";
+
+/// The same for [`CacheLifetime::Long`]: the 1-hour write, 2 times the input price.
+const LONG_CACHE_TTL: &str = "1h";
+
+/// Claude Code's variables for how long its prompt cache lives, for the conversation and for its
+/// sub-agents, compaction and helpers (code.claude.com/docs/en/env-vars, 2.1.242 or later).
+const CACHE_TTL_ENVS: [&str; 2] = [
+    "CLAUDE_CODE_PROMPT_CACHE_TTL",
+    "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
+];
+
+/// Turns Claude Code's prompt cache off altogether.
+const DISABLE_PROMPT_CACHING_ENV: &str = "DISABLE_PROMPT_CACHING";
+
+/// `environment` with the prompt cache lifetime the Station asked for, as coqui-acp's Claude
+/// provider maps it: `short` sets both lifetime variables to `5m`, `long` to `1h`, `off` sets
+/// [`DISABLE_PROMPT_CACHING_ENV`], and `default` sets nothing. A value the Agent's own
+/// environment already holds wins, so an operator can still choose.
+fn with_cache_lifetime(
+    mut environment: BTreeMap<String, String>,
+    lifetime: CacheLifetime,
+) -> BTreeMap<String, String> {
+    let ttl = match lifetime {
+        CacheLifetime::Short => SHORT_CACHE_TTL,
+        CacheLifetime::Long => LONG_CACHE_TTL,
+        CacheLifetime::Off => {
+            environment
+                .entry(DISABLE_PROMPT_CACHING_ENV.to_owned())
+                .or_insert_with(|| "1".to_owned());
+            return environment;
+        }
+        _ => return environment,
+    };
+    for name in CACHE_TTL_ENVS {
+        environment
+            .entry(name.to_owned())
+            .or_insert_with(|| ttl.to_owned());
     }
     environment
 }
@@ -3513,6 +3563,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3547,6 +3598,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3577,6 +3629,180 @@ mod tests {
                 .iter()
                 .any(|argument| *argument == format!("--resume={run_id}"))
         );
+    }
+
+    /// The environment Claude Code is started with for each lifetime the Station can ask for:
+    /// `short` and `long` set both lifetime variables, `off` disables the cache, `default` sets
+    /// none of them, and a value the Agent's own environment holds is kept.
+    #[test]
+    fn a_runs_launch_environment_carries_the_cache_lifetime_it_asked_for() {
+        fn env_of(spec: &Spec) -> BTreeMap<String, String> {
+            spec.env.clone().unwrap_or_default().into_iter().collect()
+        }
+        let ttl = |env: &BTreeMap<String, String>| {
+            (
+                env.get("CLAUDE_CODE_PROMPT_CACHE_TTL").cloned(),
+                env.get("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL").cloned(),
+                env.get("DISABLE_PROMPT_CACHING").cloned(),
+            )
+        };
+        let launch = |lifetime: CacheLifetime, own: &[(&str, &str)], resume: bool| {
+            let terminal = ProcessTerminal::new();
+            let run_id = RunId::try_new("claude-cache-session").unwrap();
+            let mut environment =
+                BTreeMap::from([("CLAUDE_FIXTURE_RUN_ID".to_owned(), run_id.to_string())]);
+            for (name, value) in own {
+                environment.insert((*name).to_owned(), (*value).to_owned());
+            }
+            let handler = ClaudeHandler::try_from(ClaudeConfig {
+                executable: "claude-process-fixture".to_owned(),
+                ..ClaudeConfig::default()
+            })
+            .unwrap();
+            let working_directory = std::env::current_dir()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let run = if resume {
+                handler.resume(
+                    AgentResume {
+                        mission_id: "mission-cache".parse().unwrap(),
+                        run_id,
+                        message: Some("again".to_owned()),
+                        working_directory,
+                        clearance: "field".to_owned(),
+                        environment,
+                        model: None,
+                        effort: None,
+                        max_cost_micro_usd: None,
+                        project_settings: false,
+                        project_mcp: false,
+                        answer_only: false,
+                        assistant: None,
+                        initial_context: Vec::new(),
+                        overlays: Default::default(),
+                        loadout: Default::default(),
+                        web: Default::default(),
+                        cache_lifetime: lifetime,
+                    },
+                    terminal.clone().into_object(),
+                )
+            } else {
+                handler.start(
+                    AgentStart {
+                        mission_id: "mission-cache".parse().unwrap(),
+                        agent_id: "007".to_owned(),
+                        prompt: "work".to_owned(),
+                        initial_context: Vec::new(),
+                        working_directory,
+                        clearance: "field".to_owned(),
+                        environment,
+                        model: None,
+                        effort: None,
+                        max_cost_micro_usd: None,
+                        project_settings: false,
+                        project_mcp: false,
+                        answer_only: false,
+                        assistant: None,
+                        overlays: Default::default(),
+                        loadout: Default::default(),
+                        web: Default::default(),
+                        ledger: None,
+                        cache_lifetime: lifetime,
+                    },
+                    terminal.clone().into_object(),
+                )
+            }
+            .unwrap();
+            run.close().unwrap();
+            let specs = terminal.specs.lock().unwrap();
+            env_of(&specs[0])
+        };
+        let five = Some("5m".to_owned());
+        let hour = Some("1h".to_owned());
+        assert_eq!(
+            ttl(&launch(CacheLifetime::Short, &[], false)),
+            (five.clone(), five.clone(), None),
+            "a Mission, a Sleeper window and a review ask for the short cache"
+        );
+        assert_eq!(
+            ttl(&launch(CacheLifetime::Long, &[], true)),
+            (hour.clone(), hour.clone(), None),
+            "a resumed Run asks again"
+        );
+        assert_eq!(
+            ttl(&launch(CacheLifetime::Off, &[], false)),
+            (None, None, Some("1".to_owned()))
+        );
+        assert_eq!(
+            ttl(&launch(CacheLifetime::Default, &[], false)),
+            (None, None, None),
+            "the harness's own choice: nothing is set"
+        );
+        assert_eq!(
+            ttl(&launch(
+                CacheLifetime::Short,
+                &[("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")],
+                false
+            )),
+            (hour, five, None),
+            "the Agent's own environment wins"
+        );
+    }
+
+    /// Moneypenny's harness is started with the long cache, as the Station asks for her.
+    #[test]
+    fn an_assistants_launch_environment_carries_the_long_cache() {
+        let terminal = ProcessTerminal::new();
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-assistant-fixture".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let started = handler
+            .start(
+                AgentStart {
+                    mission_id: "assistant-conversation".parse().unwrap(),
+                    agent_id: "moneypenny".to_owned(),
+                    prompt: "Which Stations are busy?".to_owned(),
+                    initial_context: vec!["You are Moneypenny.".to_owned()],
+                    working_directory: std::env::current_dir()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    clearance: "desk".to_owned(),
+                    environment: assistant_environment(),
+                    model: None,
+                    effort: None,
+                    max_cost_micro_usd: None,
+                    project_settings: true,
+                    project_mcp: true,
+                    answer_only: false,
+                    assistant: Some(AssistantMode::moneypenny()),
+                    overlays: Default::default(),
+                    loadout: Default::default(),
+                    web: Default::default(),
+                    ledger: None,
+                    cache_lifetime: CacheLifetime::Long,
+                },
+                terminal.clone().into_object(),
+            )
+            .unwrap();
+        read_to_completion(&started);
+        started.close().unwrap();
+        let specs = terminal.specs.lock().unwrap();
+        let env: BTreeMap<String, String> = specs[0]
+            .env
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        for name in [
+            "CLAUDE_CODE_PROMPT_CACHE_TTL",
+            "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
+        ] {
+            assert_eq!(env.get(name).map(String::as_str), Some("1h"), "{name}");
+        }
     }
 
     /// A model, effort or context starting with `-` stays the value of its own option.
@@ -4070,6 +4296,7 @@ mod tests {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         }
     }
 
@@ -4196,6 +4423,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4295,6 +4523,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4360,6 +4589,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4443,6 +4673,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4580,6 +4811,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4732,6 +4964,7 @@ mod tests {
                         overlays: Default::default(),
                         loadout: Default::default(),
                         web: Default::default(),
+                        cache_lifetime: Default::default(),
                     },
                     ResumeTerminal {
                         spec: Arc::new(Mutex::new(None)),
@@ -4792,6 +5025,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4840,6 +5074,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -5402,6 +5637,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -6024,6 +6260,7 @@ mod tests {
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6050,6 +6287,7 @@ mod tests {
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6258,6 +6496,7 @@ denied_tools = [\"Bash(rm *)\"]
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6284,6 +6523,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6600,6 +6840,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -6776,6 +7017,7 @@ denied_tools = [\"Bash(rm *)\"]
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6802,6 +7044,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6857,6 +7100,7 @@ denied_tools = [\"Bash(rm *)\"]
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
+            cache_lifetime: Default::default(),
         };
         for mode in [
             (false, false, false),
@@ -6890,6 +7134,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7049,6 +7294,7 @@ denied_tools = [\"Bash(rm *)\"]
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7075,6 +7321,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7199,6 +7446,7 @@ denied_tools = [\"Bash(rm *)\"]
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7225,6 +7473,7 @@ denied_tools = [\"Bash(rm *)\"]
                     overlays: Default::default(),
                     loadout: Default::default(),
                     web: Default::default(),
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7588,6 +7837,7 @@ denied_tools = [\"Bash(rm *)\"]
                     loadout: Default::default(),
                     web: Default::default(),
                     ledger: None,
+                    cache_lifetime: Default::default(),
                 },
                 terminal.clone().into_object(),
             )

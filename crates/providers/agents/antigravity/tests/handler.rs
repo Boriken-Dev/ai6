@@ -346,6 +346,7 @@ fn start_request(wd: &str, clearance: &str) -> AgentStart {
         loadout: Default::default(),
         web: Default::default(),
         ledger: None,
+        cache_lifetime: Default::default(),
     }
 }
 
@@ -368,6 +369,7 @@ fn resume_request(wd: &str, id: &str, clearance: &str) -> AgentResume {
         overlays: Default::default(),
         loadout: Default::default(),
         web: Default::default(),
+        cache_lifetime: Default::default(),
     }
 }
 

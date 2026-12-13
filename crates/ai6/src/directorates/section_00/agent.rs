@@ -2,7 +2,7 @@
 //! events it reports, are `coqui_acp_provider`'s agent run kind, shared with every host of
 //! agent providers.
 
-use coqui_acp_api::{UsageReport, UsageSupport};
+use coqui_acp_api::{CacheLifetime, UsageReport, UsageSupport};
 use coqui_acp_history::Document;
 use coqui_acp_provider::AgentSession;
 use guatiao::library::{Object, ProviderError};
@@ -84,6 +84,56 @@ pub struct AgentStart {
     /// A Mission's or charge's Run ledger to seed this Run from, when it continues an earlier one.
     #[serde(default)]
     pub ledger: Option<StartLedger>,
+    /// How long the harness's prompt cache should live, as the Station chose for this kind of
+    /// Run (the `cache` record). A hint: a handler whose harness has no control for it, such
+    /// as Codex, ignores it, and [`CacheLifetime::Default`] leaves the harness's own choice.
+    #[map(default)]
+    #[serde(default, with = "cache_lifetime_text")]
+    pub cache_lifetime: CacheLifetime,
+}
+
+/// The name a [`CacheLifetime`] has in a record, on the wire and in the usage ledger.
+pub fn cache_lifetime_name(lifetime: CacheLifetime) -> &'static str {
+    match lifetime {
+        CacheLifetime::Off => "off",
+        CacheLifetime::Short => "short",
+        CacheLifetime::Long => "long",
+        _ => "default",
+    }
+}
+
+/// The [`CacheLifetime`] that [`cache_lifetime_name`] gives `name` to.
+pub fn cache_lifetime_named(name: &str) -> Option<CacheLifetime> {
+    Some(match name {
+        "default" => CacheLifetime::Default,
+        "off" => CacheLifetime::Off,
+        "short" => CacheLifetime::Short,
+        "long" => CacheLifetime::Long,
+        _ => return None,
+    })
+}
+
+/// Serde's form of a [`CacheLifetime`], which coqui-acp declares for Guatiao only: its name.
+pub(crate) mod cache_lifetime_text {
+    use super::{CacheLifetime, cache_lifetime_name, cache_lifetime_named};
+
+    pub(crate) fn serialize<S: serde::Serializer>(
+        lifetime: &CacheLifetime,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(cache_lifetime_name(*lifetime))
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<CacheLifetime, D::Error> {
+        let name = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+        cache_lifetime_named(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "cache_lifetime {name:?} is not default, off, short or long"
+            ))
+        })
+    }
 }
 
 /// A Mission's or charge's Run ledger carried on [`AgentStart::ledger`] so a handler can start a
@@ -465,6 +515,11 @@ pub struct AgentResume {
     #[map(default)]
     #[serde(default)]
     pub web: RunNetwork,
+    /// How long the harness's prompt cache should live, decided again on every resume; see
+    /// [`AgentStart::cache_lifetime`].
+    #[map(default)]
+    #[serde(default, with = "cache_lifetime_text")]
+    pub cache_lifetime: CacheLifetime,
 }
 
 /// One model a harness says an account may use.
@@ -844,6 +899,65 @@ mod tests {
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972
         );
+    }
+
+    fn a_start(lifetime: CacheLifetime) -> AgentStart {
+        AgentStart {
+            mission_id: "mission-1".parse().unwrap(),
+            agent_id: "007".to_owned(),
+            prompt: "work".to_owned(),
+            initial_context: Vec::new(),
+            working_directory: ".".to_owned(),
+            clearance: "field".to_owned(),
+            environment: BTreeMap::new(),
+            model: None,
+            effort: None,
+            max_cost_micro_usd: None,
+            project_settings: false,
+            project_mcp: false,
+            answer_only: false,
+            assistant: None,
+            overlays: Default::default(),
+            loadout: Default::default(),
+            web: Default::default(),
+            ledger: None,
+            cache_lifetime: lifetime,
+        }
+    }
+
+    /// A start carries the cache lifetime by its name, and one written before the field existed
+    /// (a runner on an older build) reads as the harness's own choice.
+    #[test]
+    fn a_start_carries_its_cache_lifetime_by_name_and_defaults_to_the_harnesss_own() {
+        for (lifetime, name) in [
+            (CacheLifetime::Default, "default"),
+            (CacheLifetime::Off, "off"),
+            (CacheLifetime::Short, "short"),
+            (CacheLifetime::Long, "long"),
+        ] {
+            let mut json = serde_json::to_value(a_start(lifetime)).unwrap();
+            assert_eq!(json["cache_lifetime"], name);
+            assert_eq!(cache_lifetime_named(name), Some(lifetime));
+            assert_eq!(cache_lifetime_name(lifetime), name);
+            assert_eq!(
+                serde_json::from_value::<AgentStart>(json.clone())
+                    .unwrap()
+                    .cache_lifetime,
+                lifetime
+            );
+            json.as_object_mut().unwrap().remove("cache_lifetime");
+            assert_eq!(
+                serde_json::from_value::<AgentStart>(json)
+                    .unwrap()
+                    .cache_lifetime,
+                CacheLifetime::Default,
+                "a start with no cache_lifetime"
+            );
+        }
+        let mut json = serde_json::to_value(a_start(CacheLifetime::Short)).unwrap();
+        json["cache_lifetime"] = "forever".into();
+        let error = serde_json::from_value::<AgentStart>(json).unwrap_err();
+        assert!(error.to_string().contains("forever"), "{error}");
     }
 
     #[test]

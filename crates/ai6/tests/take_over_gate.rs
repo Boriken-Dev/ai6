@@ -221,6 +221,7 @@ fn start() -> AgentStart {
         loadout: Default::default(),
         web: Default::default(),
         ledger: None,
+        cache_lifetime: Default::default(),
     }
 }
 
@@ -259,6 +260,7 @@ fn resume_options(message: Option<&str>) -> AcpOptions {
         overlays: Default::default(),
         loadout: Default::default(),
         web: Default::default(),
+        cache_lifetime: Default::default(),
     };
     let mut options = AcpOptions {
         cwd: resume.working_directory.clone(),

@@ -80,6 +80,7 @@ fn start(environment: BTreeMap<String, String>) -> AgentStart {
         loadout: Default::default(),
         web: Default::default(),
         ledger: None,
+        cache_lifetime: Default::default(),
     }
 }
 
@@ -500,6 +501,7 @@ fn a_run_resumes_when_the_agent_can() {
         overlays: Default::default(),
         loadout: Default::default(),
         web: Default::default(),
+        cache_lifetime: Default::default(),
     };
     let run = handler("").resume(request, terminal()).unwrap();
     let events = until(&run, &["completed", "failed"]);
@@ -523,6 +525,7 @@ fn a_run_resumes_when_the_agent_can() {
         overlays: Default::default(),
         loadout: Default::default(),
         web: Default::default(),
+        cache_lifetime: Default::default(),
     };
     let error = handler("")
         .resume(request, terminal())
@@ -556,6 +559,7 @@ fn launched(clearance: &str, extra: &str) -> [Result<(), String>; 2] {
         overlays: Default::default(),
         loadout: Default::default(),
         web: Default::default(),
+        cache_lifetime: Default::default(),
     };
     let handler = handler(extra);
     [

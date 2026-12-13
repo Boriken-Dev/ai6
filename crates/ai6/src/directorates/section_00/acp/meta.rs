@@ -9,6 +9,7 @@ use agent_client_protocol::schema::v1::{
     SessionCloseCapabilities, SessionResumeCapabilities,
 };
 use agent_client_protocol::{Error, UntypedMessage};
+use coqui_acp_api::CacheLifetime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +110,12 @@ pub struct LaunchMeta {
     /// A Mission's or charge's Run ledger to seed the new Run from.
     #[serde(default)]
     pub ledger: Option<StartLedger>,
+    /// How long the harness's prompt cache should live.
+    #[serde(
+        default,
+        with = "crate::directorates::section_00::agent::cache_lifetime_text"
+    )]
+    pub cache_lifetime: CacheLifetime,
     /// The handler a field runner starts; absent where the façade serves one handler.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -144,6 +151,7 @@ impl LaunchMeta {
             loadout: start.loadout.clone(),
             web: start.web.clone(),
             ledger: start.ledger.clone(),
+            cache_lifetime: start.cache_lifetime,
             handler: None,
             terminal: None,
             key: None,
@@ -200,6 +208,7 @@ impl LaunchMeta {
             loadout: self.loadout,
             web: self.web,
             ledger: self.ledger,
+            cache_lifetime: self.cache_lifetime,
         }
     }
 }
@@ -276,6 +285,12 @@ pub struct ResumeMeta {
     /// What the Run's web tools may reach.
     #[serde(default)]
     pub web: RunNetwork,
+    /// How long the harness's prompt cache should live.
+    #[serde(
+        default,
+        with = "crate::directorates::section_00::agent::cache_lifetime_text"
+    )]
+    pub cache_lifetime: CacheLifetime,
     /// The handler a field runner starts.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -311,6 +326,7 @@ impl ResumeMeta {
             overlays: resume.overlays.clone(),
             loadout: resume.loadout.clone(),
             web: resume.web.clone(),
+            cache_lifetime: resume.cache_lifetime,
             handler: None,
             terminal: None,
             key: None,
@@ -366,6 +382,7 @@ impl ResumeMeta {
             overlays: self.overlays,
             loadout: self.loadout,
             web: self.web,
+            cache_lifetime: self.cache_lifetime,
         }
     }
 }

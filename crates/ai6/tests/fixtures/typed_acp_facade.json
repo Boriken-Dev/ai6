@@ -60,6 +60,7 @@
           "locked": false
         },
         "ledger": null,
+        "cache_lifetime": "default",
         "handler": null,
         "terminal": null,
         "key": null,
