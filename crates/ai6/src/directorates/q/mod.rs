@@ -22,6 +22,8 @@ pub mod safehouse;
 #[cfg(feature = "daemon")]
 pub mod sealing;
 pub mod secret_kind;
+#[cfg(feature = "daemon")]
+pub mod sign_in;
 pub mod terminal;
 pub mod transport;
 pub mod usage_standing;
@@ -29,8 +31,8 @@ pub mod usage_standing;
 pub use harness_accounts::CREDENTIAL_VARIABLES;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
-    CommandLogin, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding, choose_pools,
-    choose_route, default_provider_of, legacy_credential_keys,
+    CommandLogin, CredentialsSource, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding,
+    SIGN_IN_FILE, choose_pools, choose_route, default_provider_of, legacy_credential_keys,
 };
 pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};
@@ -931,6 +933,8 @@ struct RawAccount {
     #[serde(default)]
     #[map(default)]
     settings: crate::provider_settings::ChosenSettings,
+    /// `secret` (the default) or `sign-in`: where a provided kind's credentials come from.
+    credentials: Option<String>,
     secret: Option<String>,
     dir: Option<String>,
     env: Option<String>,
@@ -1070,6 +1074,12 @@ impl RawAccount {
                     self.kind
                 )));
             }
+            if self.credentials.is_some() {
+                return Err(at(format!(
+                    "kind {:?} is the harness's own and takes no `credentials` source",
+                    self.kind
+                )));
+            }
             return Ok(Account::new(name, kind));
         }
         let provider = pools::provider_for(self.provider.as_deref(), &self.kind).ok_or_else(|| {
@@ -1088,6 +1098,12 @@ impl RawAccount {
         let kind = pools::provider_kind(named, &self.kind);
         let held = pools::provider_settings(named, &self.kind, &self.settings);
         let mut provided = ProvidedAccount::new(provider, kind);
+        if let Some(named) = &self.credentials {
+            provided = provided
+                .credentials_from(CredentialsSource::parse(named).ok_or_else(|| {
+                    at(format!("credentials {named:?} is not secret or sign-in"))
+                })?);
+        }
         let mut settings = crate::provider_settings::ChosenSettings::new();
         for (key, value) in held.iter() {
             match secret_reference(value) {
@@ -2713,6 +2729,71 @@ kind = "openai-api-key"
                 .unwrap()
                 .contains("has no accounts")
         );
+    }
+
+    fn pool_of(account: &str) -> Result<LoadoutCatalog, String> {
+        LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            &format!(
+                "[pool.p]\nhandler = \"claude\"\n[pool.p.account.a]\nkind = \"litellm\"\n{account}\n\
+                 [pool.p.account.a.settings]\nbase_url = \"http://127.0.0.1:1\"\n"
+            ),
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    #[cfg(feature = "daemon")]
+    #[test]
+    fn an_account_names_where_its_credentials_come_from_and_secret_is_the_default() {
+        let catalog = pool_of("credentials = \"sign-in\"").unwrap();
+        let account = catalog.pool("p").unwrap().get("a").unwrap();
+        assert!(account.signs_in());
+        assert_eq!(
+            account.provided().unwrap().credentials_source(),
+            super::CredentialsSource::SignIn
+        );
+        // What a harness login has, it has: one sealed file, a login the round renews, and no secret to lease.
+        assert_eq!(account.login_files(), [super::SIGN_IN_FILE]);
+        assert!(account.keeps_login_files());
+        assert_eq!(account.secret_name(), None);
+        assert!(account.secret_names().is_empty());
+        assert!(super::Loadout::for_account(catalog.pool("p").unwrap(), account).is_none());
+        assert_eq!(
+            super::logins::login_accounts(catalog.pools()).len(),
+            1,
+            "the renewal round takes it"
+        );
+
+        let keyed = pool_of("secret = \"mine\"").unwrap();
+        let account = keyed.pool("p").unwrap().get("a").unwrap();
+        assert!(!account.signs_in(), "a secret is the default source");
+        assert_eq!(
+            account.provided().unwrap().credentials_source(),
+            super::CredentialsSource::Secret
+        );
+        assert!(!account.keeps_login_files());
+        assert!(super::logins::login_accounts(keyed.pools()).is_empty());
+        assert!(pool_of("credentials = \"secret\"").is_ok());
+    }
+
+    #[test]
+    fn a_sign_in_account_takes_no_secret_no_files_and_only_the_sources_there_are() {
+        for extra in [
+            "credentials = \"sign-in\"\nsecret = \"mine\"",
+            "credentials = \"sign-in\"\nfiles = [\"auth.json\"]",
+        ] {
+            let why = pool_of(extra).expect_err(extra);
+            assert!(why.contains("sign-in"), "{why}");
+        }
+        let why = pool_of("credentials = \"keyring\"").unwrap_err();
+        assert!(why.contains("not secret or sign-in"), "{why}");
+        let own = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]\nhandler = \"claude\"\n[pool.p.account.a]\nkind = \"claude-oauth-token\"\ncredentials = \"sign-in\"\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(own.contains("harness's own"), "{own}");
     }
 
     #[test]

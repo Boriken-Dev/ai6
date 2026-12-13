@@ -154,6 +154,14 @@ fn span(seconds: f64) -> String {
     }
 }
 
+/// What to run to sign an account whose credentials are its provider's sign-in (`credentials = "sign-in"`) in again.
+pub fn sign_in_command(account: &AccountRef) -> String {
+    format!(
+        "ai6 pools sign-in {} {} --replace",
+        account.pool, account.account
+    )
+}
+
 /// What to run, on a host where the CLI is signed in, to give an account a login again.
 pub fn add_login_command(account: &AccountRef, handler: &str) -> String {
     format!(

@@ -84,9 +84,17 @@ fn board_login(
     sealed: bool,
     account: &AccountRef,
     handler: &str,
+    kind: &str,
     now: f64,
 ) -> Option<BoardLogin> {
-    let fix = || ai6::directorates::q::login_standing::add_login_command(account, handler);
+    // Only a sign-in keeps its credentials sealed for a kind a provider defines; the harness's own kinds keep a login.
+    let fix = || {
+        if ai6::AccountKind::parse(kind).is_some() {
+            ai6::directorates::q::login_standing::add_login_command(account, handler)
+        } else {
+            ai6::directorates::q::login_standing::sign_in_command(account)
+        }
+    };
     let Some(login) = login else {
         return sealed.then(|| BoardLogin {
             stations: Vec::new(),
@@ -237,7 +245,14 @@ fn entry(
     let (own, others): (Vec<_>, Vec<_>) = state
         .live_claims(now)
         .partition(|claim| claim.operation.as_deref() == operation);
-    let login = board_login(state.login.as_ref(), sealed, &state.account, &handler, now);
+    let login = board_login(
+        state.login.as_ref(),
+        sealed,
+        &state.account,
+        &handler,
+        &kind,
+        now,
+    );
     BoardAccount {
         login,
         usage_read: state.usage_request.as_ref().map(|ask| BoardUsageRead {
@@ -860,6 +875,36 @@ mod tests {
         assert_eq!(login["renewed_at"], 1_790_000_000.0);
         assert_eq!(login["renewal_held_by"], serde_json::Value::Null);
         assert_eq!(login["needs_person"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn an_account_that_signs_in_is_told_to_sign_in_and_not_to_add_a_harness_login() {
+        let served = served_with(ROLES).await;
+        let pool = AccountPool::new("fleet", "claude").account(Account::from_provider(
+            "proxy",
+            ai6::ProvidedAccount::new("litellm_accounts", "litellm")
+                .credentials_from(ai6::CredentialsSource::SignIn),
+        ));
+        served
+            .registry
+            .declare_account(
+                &AccountRef::new("fleet", "proxy"),
+                "worker",
+                &AccountProfile::of(&pool, "proxy", vec!["G".to_owned()]).unwrap(),
+            )
+            .unwrap();
+        let text = board(&served, &served.viewer, "G")
+            .await
+            .text()
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let login = &body["accounts"][0]["login"];
+        assert_eq!(
+            login["needs_person_command"], "ai6 pools sign-in fleet proxy --replace",
+            "{text}"
+        );
+        assert!(!text.contains("add-login"), "{text}");
     }
 
     async fn board(served: &Served, token: &str, operation: &str) -> reqwest::Response {

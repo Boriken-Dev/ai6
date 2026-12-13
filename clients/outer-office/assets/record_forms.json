@@ -7810,6 +7810,26 @@
                 "description": "The kind's settings, drawn from the schema its provider reports. A credential is `{ secret = \"<name>\" }`.",
                 "default": {}
               },
+              "credentials": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "secret",
+                      "sign-in"
+                    ],
+                    "x-enum-labels": {
+                      "secret": "Secrets named in the record",
+                      "sign-in": "The provider's sign-in, sealed in the Registry"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Credentials",
+                "description": "Where a provided kind's credentials come from: the secrets its settings name (the default), or the sign-in its provider made, sealed in the Registry (`ai6 pools sign-in`) and renewed by the provider."
+              },
               "secret": {
                 "type": [
                   "string",

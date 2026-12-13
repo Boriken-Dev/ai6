@@ -16,9 +16,11 @@ use std::time::Duration;
 use super::login_standing::{self as standing, describe, sealed_name};
 use super::logins::{
     LoginError, LoginFiles, LoginNotice, LoginRenewer, NoticeKind, RenewEnd, add_login as seal,
+    seal_login,
 };
 use super::pools::Account;
 use super::sealing::{Recipient, Vault, VaultError};
+use super::sign_in::SignedIn;
 use crate::directorates::registry::accounts::{AccountRef, LoginRequest, LoginRequestAction};
 use crate::directorates::registry::backend::RegistryBackend;
 
@@ -35,6 +37,8 @@ pub enum AdminError {
     NoLogin,
     /// This Station is not one the login is sealed to, so it cannot open it.
     NotHolder,
+    /// The account's credentials are not the ones a provider's sign-in makes (`credentials = "sign-in"`).
+    NotSignIn,
     /// The account declares no sign-out command.
     NoSignOut,
     /// The sign-out command did not end with success, so the login was kept.
@@ -52,6 +56,7 @@ impl fmt::Display for AdminError {
             Self::Exists => f.write_str("the account already holds a login; pass --replace to replace it"),
             Self::NoFiles => f.write_str("the account declares no login `files`, so it keeps no login in the Registry"),
             Self::NoLogin => f.write_str("the account holds no login"),
+            Self::NotSignIn => f.write_str("the account's credentials are not a provider's sign-in: set `credentials = \"sign-in\"` on it"),
             Self::NotHolder => f.write_str("this Station is not one the login is sealed to"),
             Self::NoSignOut => f.write_str("the account declares no `logout_command`, so it cannot be signed out at its provider; nothing was changed"),
             Self::SignOut(why) => write!(f, "signing out failed ({why}); the login was kept"),
@@ -184,6 +189,61 @@ pub fn add_login(
         from,
         declared.login_files(),
         stations,
+        now,
+    )?)
+}
+
+/// Who may hold a sign-in, and whether it may replace one.
+#[derive(Debug, Clone, Copy)]
+pub struct SignInTo<'a> {
+    /// The Stations it is sealed to.
+    pub stations: &'a [Recipient],
+    /// Whether it may replace a sign-in the account already holds.
+    pub replace: bool,
+}
+
+/// Seals the credentials a provider's sign-in made as `account`'s, to `to.stations`. The act is audited first; nothing
+/// is printed or returned of the credentials.
+///
+/// # Errors
+///
+/// [`AdminError::NotSignIn`] when `declared` does not take its credentials from a sign-in, [`AdminError::Exists`]
+/// without `replace` when the account already holds one, the audit, or an uncertified Station or one with no usable
+/// key.
+pub fn add_sign_in(
+    vault: &Vault,
+    actor: &str,
+    account: &AccountRef,
+    declared: &Account,
+    signed: &SignedIn,
+    to: SignInTo<'_>,
+    now: f64,
+) -> Result<u64, AdminError> {
+    if !declared.signs_in() {
+        return Err(AdminError::NotSignIn);
+    }
+    let registry = vault.registry();
+    if !to.replace && standing::holds_login(registry, account)? {
+        return Err(AdminError::Exists);
+    }
+    audit_first(
+        registry,
+        actor,
+        if to.replace {
+            "pool.sign_in.replace"
+        } else {
+            "pool.sign_in.add"
+        },
+        "",
+        &account.to_string(),
+        Some(format!("station:{}", vault.station())),
+        now,
+    )?;
+    Ok(seal_login(
+        vault,
+        account,
+        &signed.to_login(),
+        to.stations,
         now,
     )?)
 }

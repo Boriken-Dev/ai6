@@ -67,6 +67,7 @@ mod routes;
 mod secret_prompt_tests;
 mod secret_prompts;
 mod settings_report;
+mod sign_in;
 #[cfg(feature = "publisher")]
 mod source_reads;
 mod standing;

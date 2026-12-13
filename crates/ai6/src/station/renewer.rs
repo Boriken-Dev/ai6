@@ -9,8 +9,14 @@
 //! The renewal round hands the renewer a throwaway home that already holds the login's files.
 //! The provider looks at the login there as it is and lets the harness rewrite it in place; the
 //! round reads the files back and decides from them, as it does after a command.
+//!
+//! The credentials a provider's own sign-in made (`credentials = "sign-in"`) are renewed the same way, by that account's
+//! provider: the home holds the one file they are sealed as, the provider is asked to renew them, and what it answers
+//! is written back to the file, for the round to put under the revision check.
 
+use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use coqui_acp_api::guatiao::Status;
@@ -21,7 +27,9 @@ use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
 use coqui_acp_harness::LocalSpawner;
 
 use crate::directorates::q::logins::{CommandRenewer, LoginRenewer, RenewEnd};
-use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE};
+use crate::directorates::q::sign_in::SignedIn;
+use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, SIGN_IN_FILE};
+use crate::station::plugins::Plugins;
 
 /// The harness a login belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,12 +66,23 @@ impl Harness {
     }
 }
 
-/// Renews the logins of Claude Code and Codex through their account providers, and every other
-/// login, and every sign-out, by the account's own commands.
+/// The account providers a Station has loaded, which renew what their own sign-ins made.
+#[derive(Clone)]
+struct Providers(Arc<Plugins>);
+
+impl fmt::Debug for Providers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Providers")
+    }
+}
+
+/// Renews the logins of Claude Code and Codex through their account providers, the credentials a provider's
+/// sign-in made through that provider, and every other login, and every sign-out, by the account's own commands.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderRenewer {
     claude: Option<String>,
     codex: Option<String>,
+    providers: Option<Providers>,
 }
 
 impl ProviderRenewer {
@@ -71,7 +90,16 @@ impl ProviderRenewer {
     pub const DEFAULT: Self = Self {
         claude: None,
         codex: None,
+        providers: None,
     };
+
+    /// Renews the credentials a provider's sign-in made through the account providers `plugins` has loaded. Without
+    /// them such an account is not renewed, and the round says so.
+    #[must_use]
+    pub fn account_providers(mut self, plugins: Arc<Plugins>) -> Self {
+        self.providers = Some(Providers(plugins));
+        self
+    }
 
     /// Renews a Claude Code login with the program `executable` instead of `claude`.
     #[must_use]
@@ -140,12 +168,84 @@ impl ProviderRenewer {
     }
 }
 
+impl ProviderRenewer {
+    /// Whether the provider of the sign-in `account` holds says its kind renews.
+    fn sign_in_renews(&self, account: &Account) -> bool {
+        let (Some(providers), Some(provided)) = (&self.providers, account.provided()) else {
+            return false;
+        };
+        providers
+            .0
+            .account_provider(provided.provider_id(), None)
+            .ok()
+            .and_then(|provider| provider.offers().ok())
+            .and_then(|offer| offer.kind(provided.kind_id()).map(|kind| kind.renews))
+            .unwrap_or(false)
+    }
+
+    /// Asks the account's provider to renew the sign-in sealed in `home`, and writes the answer back there. The
+    /// provider's refusal names no credential.
+    fn renew_sign_in(&self, account: &Account, home: &Path) -> Result<(), String> {
+        let providers = self
+            .providers
+            .as_ref()
+            .ok_or("this Station has no account providers loaded")?;
+        let provided = account
+            .provided()
+            .ok_or("the account is of a kind the harness keeps")?;
+        let provider = providers
+            .0
+            .account_provider(provided.provider_id(), None)
+            .map_err(|error| {
+                format!(
+                    "the account provider {:?} is not available: {error}",
+                    provided.provider_id()
+                )
+            })?;
+        let path = home.join(SIGN_IN_FILE);
+        let held = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| SignedIn::from_bytes(&bytes))
+            .ok_or("the sealed sign-in could not be read")?;
+        let credentials: Credentials = held.credentials().collect();
+        let grant = AccountGrant::new(account.name(), provided.kind_id())
+            .settings(provided.chosen_settings().value().clone())
+            .credentials(credentials);
+        let report = provider
+            .renew(RenewRequest::new(grant), LocalSpawner::new().into_object())
+            .map_err(|error| reason(&error))?;
+        // A renewal that made nothing (not yet due, nothing to renew a given key with) leaves the sign-in as it is, and
+        // the round judges it from the file: one that has ended is a failure there.
+        let Some(renewed) = report.credentials else {
+            return Ok(());
+        };
+        let renewed = held.renewed(
+            renewed
+                .expose()
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+            report.expires_at,
+        );
+        crate::private_file::replace(&path, &renewed.to_bytes())
+            .map_err(|error| format!("the renewed sign-in was not written: {}", error.kind()))
+    }
+}
+
 impl LoginRenewer for ProviderRenewer {
     fn can_renew(&self, account: &Account) -> bool {
+        if account.signs_in() {
+            return self.sign_in_renews(account);
+        }
         Harness::of(account).is_some() || CommandRenewer.can_renew(account)
     }
 
     fn renew(&self, account: &Account, home: &Path, timeout: Duration) -> RenewEnd {
+        if account.signs_in() {
+            return match self.renew_sign_in(account, home) {
+                Ok(()) => RenewEnd::Success,
+                Err(why) => RenewEnd::NotRun(format!("the account provider refused: {why}")),
+            };
+        }
         let Some((harness, file)) = Harness::of(account) else {
             return CommandRenewer.renew(account, home, timeout);
         };

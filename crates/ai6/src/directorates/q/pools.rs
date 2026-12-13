@@ -209,6 +209,48 @@ impl fmt::Display for AccountKind {
     }
 }
 
+/// Where an account of a provided kind gets its credentials.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum CredentialsSource {
+    /// Loadout secrets, named in the record and leased for each Run: the default.
+    #[default]
+    Secret,
+    /// What the provider's own sign-in made (LiteLLM's SSO, an Open WebUI password): a credentials map sealed in the
+    /// Registry to the Stations that may hold it, and renewed by the provider on the Station that holds its renewal
+    /// lease.
+    SignIn,
+}
+
+impl CredentialsSource {
+    /// The configuration spelling: `secret` or `sign-in`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Secret => "secret",
+            Self::SignIn => "sign-in",
+        }
+    }
+
+    /// The source spelled `name`, or `None`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Secret, Self::SignIn]
+            .into_iter()
+            .find(|source| source.as_str() == name)
+    }
+}
+
+impl fmt::Display for CredentialsSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The file the credentials a provider's sign-in made are sealed as: the one file of such an account's login.
+pub const SIGN_IN_FILE: &str = "sign-in.json";
+
+static SIGN_IN_FILES: std::sync::LazyLock<[String; 1]> =
+    std::sync::LazyLock::new(|| [SIGN_IN_FILE.to_owned()]);
+
 /// An account of a kind an account provider defines: the provider, the kind and the kind's settings.
 ///
 /// A setting that holds `{ secret = "<name>" }` is a credential: it names the loadout secret the Station leases
@@ -221,6 +263,7 @@ pub struct ProvidedAccount {
     kind: String,
     settings: ChosenSettings,
     credentials: BTreeMap<String, String>,
+    source: CredentialsSource,
 }
 
 impl ProvidedAccount {
@@ -231,7 +274,20 @@ impl ProvidedAccount {
             kind: kind.into(),
             settings: ChosenSettings::new(),
             credentials: BTreeMap::new(),
+            source: CredentialsSource::Secret,
         }
+    }
+
+    /// Takes the credentials from `source`: the provider's sign-in, sealed in the Registry, instead of loadout secrets.
+    #[must_use]
+    pub fn credentials_from(mut self, source: CredentialsSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Where the account's credentials come from.
+    pub fn credentials_source(&self) -> CredentialsSource {
+        self.source
     }
 
     /// The kind's settings: the ones that are no `{ secret = "<name>" }` reference.
@@ -496,8 +552,7 @@ impl Account {
 
     /// The loadout secret holding the credential; `None` for a `config-dir` account.
     pub fn secret_name(&self) -> Option<&str> {
-        self.kind
-            .reads_secret()
+        (self.kind.reads_secret() && !self.signs_in())
             .then(|| self.secret.as_deref().unwrap_or(&self.name))
     }
 
@@ -536,14 +591,26 @@ impl Account {
         &self.labels
     }
 
-    /// The files its harness keeps its login in, relative to a home.
+    /// Whether its credentials are the ones its provider's sign-in made, sealed in the Registry
+    /// ([`CredentialsSource::SignIn`]).
+    pub fn signs_in(&self) -> bool {
+        self.provided
+            .as_ref()
+            .is_some_and(|provided| provided.source == CredentialsSource::SignIn)
+    }
+
+    /// The files its login is kept in, relative to a home: its harness's own, or for an account that signs in, the
+    /// one file ([`SIGN_IN_FILE`]) its credentials are sealed as.
     pub fn login_files(&self) -> &[String] {
+        if self.signs_in() {
+            return SIGN_IN_FILES.as_slice();
+        }
         &self.files
     }
 
     /// Whether its login is kept sealed in the Registry.
     pub fn keeps_login_files(&self) -> bool {
-        !self.files.is_empty()
+        !self.login_files().is_empty()
     }
 
     /// Whether its login is Claude Code's or Codex's own, which that harness's account provider
@@ -938,6 +1005,18 @@ impl AccountPool {
                     return Err(at(&format!(
                         "credential {key:?} needs a secret name that is a letter or digit, then letters, digits, '.', '_' and '-'"
                     )));
+                }
+                if provided.source == CredentialsSource::SignIn {
+                    if account.secret.is_some() || !provided.credentials.is_empty() {
+                        return Err(at(
+                            "credentials = \"sign-in\" takes its credentials from the provider's sign-in: name no `secret` and no `{ secret = \"<name>\" }` setting",
+                        ));
+                    }
+                    if !account.files.is_empty() {
+                        return Err(at(
+                            "credentials = \"sign-in\" seals one file of its own: no `files`",
+                        ));
+                    }
                 }
                 if account.dir.is_some() {
                     return Err(at("only a config-dir account takes `dir`"));

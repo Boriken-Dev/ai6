@@ -27,6 +27,8 @@ pub(super) enum Source {
     Secret(String),
     /// A value written in the account's record, which the pool allowed.
     Inline,
+    /// The sign-in the account's provider made, sealed in the Registry and opened when a Run or a read asks.
+    SignIn(super::sign_in::Sealed),
 }
 
 /// A provided account, as this Station reads it: its provider, the kind the provider offers, what the account
@@ -103,10 +105,17 @@ pub(super) fn resolve(
     }
     let mut sources = BTreeMap::new();
     let mut settings = ChosenSettings::new();
+    let signs_in =
+        provided.credentials_source() == crate::directorates::q::CredentialsSource::SignIn;
     for (key, value) in provided.chosen_settings().iter() {
         if !keys.iter().any(|credential| credential == key) {
             settings.insert(key, value.clone());
             continue;
+        }
+        if signs_in {
+            return Err(format!(
+                "account {name}: {key:?} is a credential, and the account takes its credentials from the provider's sign-in: leave it out of `settings`"
+            ));
         }
         if !pool.allows_inline_credentials() {
             return Err(format!(
@@ -130,6 +139,13 @@ pub(super) fn resolve(
     }
     for (key, secret) in provided.credential_secrets() {
         sources.insert(key.clone(), Source::Secret(secret.clone()));
+    }
+    if signs_in {
+        let sealed = super::sign_in::Sealed::of(state, pool, account)?;
+        let held = sealed.keys().unwrap_or_else(|| keys.clone());
+        for key in held.into_iter().filter(|key| keys.contains(key)) {
+            sources.insert(key, Source::SignIn(sealed.clone()));
+        }
     }
     // A kind with one credential and none named reads the account's `secret`, else the secret named like it.
     if sources.is_empty()
@@ -263,6 +279,7 @@ fn with_value<T>(
             .and_then(|provided| provided.chosen_settings().get_str(key))
             .map(use_value)
             .ok_or_else(|| format!("{key:?} holds no value")),
+        Source::SignIn(sealed) => sealed.expose(key, use_value),
     }
 }
 
@@ -342,7 +359,7 @@ pub(super) fn hand_over(
         mission_id,
         match source {
             Source::Secret(secret) => vec![secret.clone()],
-            Source::Inline => Vec::new(),
+            Source::Inline | Source::SignIn(_) => Vec::new(),
         },
     )?;
     let grant = resolved.harness_grant(name.clone(), provided.kind_id(), &applying);
@@ -431,7 +448,7 @@ pub(super) fn usage(
         .values()
         .filter_map(|source| match source {
             Source::Secret(secret) => Some(secret.clone()),
-            Source::Inline => None,
+            Source::Inline | Source::SignIn(_) => None,
         })
         .collect();
     names.sort();

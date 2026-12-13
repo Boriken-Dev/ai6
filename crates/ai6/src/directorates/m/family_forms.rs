@@ -374,6 +374,20 @@ pub(crate) enum PoolStrategyForm {
     Priority,
 }
 
+/// Where an account of a provided kind gets its credentials.
+#[derive(Debug, Clone, Copy, Default, ToValue, FromValue, Schema)]
+pub(crate) enum CredentialsSourceForm {
+    /// Loadout secrets, named in the record.
+    #[default]
+    #[map(rename = "secret")]
+    #[schema(label = "Secrets named in the record")]
+    Secret,
+    /// What the provider's own sign-in made, sealed in the Registry.
+    #[map(rename = "sign-in")]
+    #[schema(label = "The provider's sign-in, sealed in the Registry")]
+    SignIn,
+}
+
 /// One provider account of a pool: `[pool.<id>.account.<name>]`.
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -390,6 +404,10 @@ pub(crate) struct AccountForm {
     #[schema(title = "Kind settings", format = "settings-of:kind")]
     #[map(default)]
     settings: ChosenSettings,
+    /// Where a provided kind's credentials come from: the secrets its settings name (the default), or the sign-in its
+    /// provider made, sealed in the Registry (`ai6 pools sign-in`) and renewed by the provider.
+    #[schema(title = "Credentials")]
+    credentials: Option<CredentialsSourceForm>,
     /// The secret that holds the credential.
     #[schema(title = "Secret", format = "record:secrets")]
     secret: Option<String>,

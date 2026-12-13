@@ -85,6 +85,11 @@ impl LoginFiles {
         Ok(Self(read))
     }
 
+    /// A login of the one file `file` holding `bytes`.
+    pub fn from_file(file: &str, bytes: Vec<u8>) -> Self {
+        Self(BTreeMap::from([(file.to_owned(), bytes)]))
+    }
+
     /// Writes each file under `home` readable only by this user, each replaced whole, so a harness
     /// reading one sees the old login or the new.
     ///
@@ -119,7 +124,7 @@ impl LoginFiles {
 
     /// The files as the sealed value's text. The ordered map is the original
     /// ciphertext payload: each filename maps to the base64 of the exact file bytes.
-    fn to_value(&self) -> Zeroizing<String> {
+    pub(crate) fn to_value(&self) -> Zeroizing<String> {
         let base64 = base64::engine::general_purpose::STANDARD;
         let files: BTreeMap<_, _> = self
             .0
@@ -508,6 +513,22 @@ pub fn add_login(
     if let Some(file) = files.iter().find(|file| login.get(file).is_none()) {
         return Err(LoginError::Missing(file.clone()));
     }
+    seal_login(vault, account, &login, stations, now)
+}
+
+/// Seals `login` to `stations` as `account`'s, replacing one it had, and records its standing. The login is whatever
+/// its caller read or made: a harness's files from a home, or the credentials a provider's sign-in made.
+///
+/// # Errors
+///
+/// A Station's key cannot be used, or the Registry refuses.
+pub fn seal_login(
+    vault: &Vault,
+    account: &AccountRef,
+    login: &LoginFiles,
+    stations: &[Recipient],
+    now: f64,
+) -> Result<u64, LoginError> {
     let name = sealed_name(account);
     let revision = vault.seal_to(&name, &login.to_value(), stations, SealedExpect::Any, now)?;
     let names: Vec<String> = stations
@@ -895,7 +916,9 @@ pub fn login_accounts<'a>(
     let mut accounts = Vec::new();
     for pool in pools {
         for account in pool.accounts() {
-            if account.kind() == AccountKind::HarnessLogin && account.keeps_login_files() {
+            if (account.kind() == AccountKind::HarnessLogin || account.signs_in())
+                && account.keeps_login_files()
+            {
                 accounts.push((AccountRef::new(pool.id(), account.name()), account));
             }
         }

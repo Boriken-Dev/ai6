@@ -316,6 +316,12 @@ pub(super) fn hand_over(
     Ok(())
 }
 
+/// The renewer a round uses: Claude Code's and Codex's logins through their providers, a provider's own sign-in through
+/// the account providers this Station has loaded, and any other login by the account's command.
+fn renewer(state: &DaemonState) -> ProviderRenewer {
+    ProviderRenewer::default().account_providers(state.plugins.clone())
+}
+
 fn unix_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -439,7 +445,7 @@ pub(super) fn round(state: &DaemonState) {
     match assign_renewals(
         state.intake.as_ref(),
         &logins,
-        &ProviderRenewer::default(),
+        &renewer(state),
         &state.station_id,
         &live,
         limits,
@@ -479,7 +485,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
     match run_leases(
         vault,
         &logins,
-        &ProviderRenewer::default(),
+        &renewer(state),
         &scratch,
         &state.station.limits().accounts,
         state.clock.now() as f64,
@@ -488,7 +494,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
         Err(error) => tracing::warn!(%error, "leased renewals did not run"),
     }
     let commands = Commands {
-        renewer: &ProviderRenewer::default(),
+        renewer: &renewer(state),
         scratch: &scratch,
         timeout: state.station.limits().accounts.renew_timeout.0,
     };
