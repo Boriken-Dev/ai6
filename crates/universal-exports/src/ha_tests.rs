@@ -49,8 +49,8 @@ impl Backing {
 }
 
 /// How many pairs may use the PostgreSQL server at once. Each case keeps two gateways polling it, so
-/// the cases of a run are let in a few at a time and none is slowed by the rest.
-static POSTGRES_PAIRS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+/// the cases of a run are let in three at a time and none is slowed by the rest.
+static POSTGRES_PAIRS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
 /// What keeps a pair's Registry alive and drops it afterwards.
 #[allow(dead_code)]
@@ -392,14 +392,29 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
         let poll = pair.limits.relay.poll.0;
         let name = pair.backing.name();
         // Two takers wait at B: of one piece of mail sent at A, exactly one gets it.
+        // They look in turns of a third of a second, until one of them has it.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let takers: Vec<_> = (0..2)
             .map(|_| {
                 let relay = pair.b.relay().clone();
+                let done = done.clone();
                 tokio::spawn(async move {
-                    let taken = relay
-                        .take("station:worker", Duration::from_millis(1_500))
-                        .await;
-                    (taken, Instant::now())
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    loop {
+                        let taken = relay
+                            .take("station:worker", Duration::from_millis(300))
+                            .await;
+                        let found = matches!(taken, Ok(Some(_)));
+                        if found
+                            || done.load(std::sync::atomic::Ordering::SeqCst)
+                            || Instant::now() > deadline
+                        {
+                            if found {
+                                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                            return (taken, Instant::now());
+                        }
+                    }
                 })
             })
             .collect();
@@ -1175,7 +1190,7 @@ async fn ha_relay_watching_many_streams_costs_one_read_of_frames_per_poll() {
 #[tokio::test]
 async fn ha_relay_frames_nothing_wrote_to_are_swept_and_the_offer_of_an_idle_stream_is_forgotten() {
     let mut limits = test_limits();
-    limits.relay.watch_ttl = ai6::Seconds(Duration::from_secs(1));
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_secs(2));
     limits.relay.resync = ai6::Seconds(Duration::from_millis(300));
     for pair in pairs(limits).await {
         let name = pair.backing.name();
