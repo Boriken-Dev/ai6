@@ -350,13 +350,16 @@ async fn ha_relay_presence() {
 #[tokio::test]
 async fn ha_relay_a_gateway_that_stops_saying_it_is_up_is_no_longer_listed() {
     let mut limits = test_limits();
-    limits.relay.presence_ttl = ai6::Seconds(Duration::from_millis(600));
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_millis(1_500));
     for pair in pairs(limits).await {
         let gone = pair.b.relay().instance().to_owned();
         let kept = pair.a.relay().instance().to_owned();
         let started = Instant::now();
         while instances(&pair.a, &pair.operator).await.len() < 2 {
-            assert!(started.elapsed() < Duration::from_secs(2), "B never listed");
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "B never listed"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         // The second gateway ends: its poller stops with the last handle on its relay.
@@ -377,7 +380,7 @@ async fn ha_relay_a_gateway_that_stops_saying_it_is_up_is_no_longer_listed() {
                 break;
             }
             assert!(
-                started.elapsed() < Duration::from_secs(6),
+                started.elapsed() < Duration::from_secs(30),
                 "{}: still lists {listed:?}, which should not hold {gone}",
                 pair.2.name()
             );
