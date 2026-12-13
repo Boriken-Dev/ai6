@@ -33,20 +33,6 @@ pub type FactorEdit<'a> = dyn FnMut(Option<&str>) -> io::Result<FactorChange> + 
 /// Whether to keep a document: sees its key and text.
 pub type FactorKeep<'a> = dyn FnMut(&str, &str) -> bool + 'a;
 
-/// What a family holds that moved after a point a reader named: see
-/// [`FactorStore::factor_changes`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FactorChanges {
-    /// The documents as key and text.
-    pub documents: Vec<(String, String)>,
-    /// What to name as `after` the next time: the newest revision seen.
-    pub cursor: u64,
-    /// The documents are every one the family holds, not only the ones that moved; a reader
-    /// replaces what it kept.
-    pub complete: bool,
-}
-
 /// Documents the sign-in factors keep in the Registry.
 pub trait FactorStore {
     /// Every document of `family` as its key and text.
@@ -65,24 +51,6 @@ pub trait FactorStore {
     ///
     /// As [`factor_documents`](Self::factor_documents).
     fn factor_get(&self, family: &str, key: &str) -> io::Result<Option<String>>;
-
-    /// The documents of `family` written after the point `after` names (the `cursor` of an earlier
-    /// answer; 0 for the first), for a reader that keeps a copy and asks again at an interval. A
-    /// document that was removed is not told of: keep a tombstone where a removal must be seen.
-    ///
-    /// A store that cannot tell what moved answers every document with `complete` set, which is
-    /// what this does; the SQL Registry answers only the rows of newer revision.
-    ///
-    /// # Errors
-    ///
-    /// As [`factor_documents`](Self::factor_documents).
-    fn factor_changes(&self, family: &str, after: u64) -> io::Result<FactorChanges> {
-        Ok(FactorChanges {
-            documents: self.factor_documents(family)?,
-            cursor: after,
-            complete: true,
-        })
-    }
 
     /// The documents of `family` written after the revision `since` (0 for every one), as key,
     /// text and the revision of the write that made it, oldest write first, at most `limit` of
@@ -213,7 +181,7 @@ impl FactorStore for FileRegistry {
         for entry in entries {
             let path = entry?.path();
             if let Some(stored) = self.read_factor(&path)?
-                && stored.revision > since
+                && (stored.revision > since || since == 0)
                 && self.factor_path(family, &stored.key) == path
             {
                 moved.push((stored.key, stored.text, stored.revision));

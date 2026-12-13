@@ -4,7 +4,7 @@ use std::io;
 
 use super::SqlRegistry;
 use crate::directorates::registry::factors::{
-    FactorChange, FactorChanges, FactorEdit, FactorKeep, FactorStore, validate_factor_key,
+    FactorChange, FactorEdit, FactorKeep, FactorStore, validate_factor_key,
 };
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
@@ -21,26 +21,6 @@ impl FactorStore for SqlRegistry {
         .next()
         .map(|row| row.text(0))
         .transpose()
-    }
-
-    fn factor_changes(&self, family: &str, after: u64) -> io::Result<FactorChanges> {
-        validate_registry_key(family)?;
-        let from = i64::try_from(after).map_err(|_| invalid_data("a revision out of range"))?;
-        let rows = self.read_one(
-            "SELECT doc_key, text, revision FROM ai6_factors              WHERE family = $1 AND revision > $2 ORDER BY revision",
-            &[family.into(), from.into()],
-        )?;
-        let mut cursor = after;
-        let mut documents = Vec::with_capacity(rows.len());
-        for row in rows {
-            cursor = cursor.max(u64::try_from(row.int(2)?).unwrap_or(0));
-            documents.push((row.text(0)?, row.text(1)?));
-        }
-        Ok(FactorChanges {
-            documents,
-            cursor,
-            complete: after == 0,
-        })
     }
 
     fn factor_since(

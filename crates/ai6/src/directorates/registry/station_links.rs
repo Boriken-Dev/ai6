@@ -216,18 +216,27 @@ pub trait StationLinkStore: FactorStore {
     ///
     /// As [`station_link`](Self::station_link).
     fn station_link_changes(&self, after: u64) -> io::Result<StationLinkChanges> {
-        let changes = self.factor_changes(FAMILY, after)?;
-        let mut records = Vec::with_capacity(changes.documents.len());
-        for (_, text) in changes.documents {
-            // A document that is not one this Registry wrote is no enrolment.
-            if let Ok(record) = decode(&text) {
-                records.push(record);
+        const PAGE: usize = 1_024;
+        let mut cursor = after;
+        let mut records = Vec::new();
+        loop {
+            let rows = self.factor_since(FAMILY, cursor, PAGE)?;
+            let full = rows.len() >= PAGE;
+            for (_, text, revision) in rows {
+                cursor = cursor.max(revision);
+                // A document that is not one this Registry wrote is no enrolment.
+                if let Ok(record) = decode(&text) {
+                    records.push(record);
+                }
+            }
+            if !full {
+                break;
             }
         }
         Ok(StationLinkChanges {
             records,
-            cursor: changes.cursor,
-            complete: changes.complete,
+            cursor,
+            complete: after == 0,
         })
     }
 }
@@ -438,16 +447,10 @@ mod tests {
             .unwrap();
         let next = registry.station_link_changes(first.cursor).unwrap();
         let stations: Vec<&str> = next.records.iter().map(|r| r.station.as_str()).collect();
-        if next.complete {
-            // The file Registry cannot tell what moved and answers every one.
-            assert_eq!(stations, ["a", "b"]);
-        } else {
-            assert_eq!(stations, ["b"], "only what moved");
-            assert!(next.cursor > first.cursor);
-        }
+        assert!(first.complete && !next.complete);
+        assert_eq!(stations, ["b"], "only what moved");
+        assert!(next.cursor > first.cursor);
         let quiet = registry.station_link_changes(next.cursor).unwrap();
-        if !quiet.complete {
-            assert!(quiet.records.is_empty());
-        }
+        assert!(quiet.records.is_empty());
     }
 }

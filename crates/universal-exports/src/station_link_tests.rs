@@ -1085,24 +1085,16 @@ impl ai6::directorates::registry::factors::FactorStore for Counting {
         self.inner.factor_documents(family)
     }
 
-    fn factor_changes(
-        &self,
-        family: &str,
-        after: u64,
-    ) -> std::io::Result<ai6::directorates::registry::factors::FactorChanges> {
-        self.changes.fetch_add(1, Ordering::SeqCst);
-        if self.failing.load(Ordering::SeqCst) {
-            return Err(std::io::Error::other("the Registry is down"));
-        }
-        self.inner.factor_changes(family, after)
-    }
-
     fn factor_since(
         &self,
         family: &str,
         since: u64,
         limit: usize,
     ) -> std::io::Result<Vec<(String, String, u64)>> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the Registry is down"));
+        }
         self.inner.factor_since(family, since, limit)
     }
 
