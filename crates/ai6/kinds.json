@@ -1296,7 +1296,8 @@
           "answer": {
             "type": "value"
           },
-          "doc": "The secret `name`, when the account the call is for references it; any other name, and a\ncall with no account, is `GUATIAO_ERR_NOT_FOUND`."
+          "sensitive": true,
+          "doc": "The secret `name`: the loadout secret the account the call is for references, or the\ncredential key of the kind (`api_key`) that reads one. Any other name, and a call with no\naccount, is `GUATIAO_ERR_NOT_FOUND`. The answer is wiped when it is dropped."
         }
       ]
     },

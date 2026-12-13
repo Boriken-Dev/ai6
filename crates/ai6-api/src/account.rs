@@ -211,8 +211,10 @@ pub trait AccountHost: Send + Sync {
     /// other id is `GUATIAO_ERR_NOT_FOUND`.
     fn egress(&self, id: &str) -> Result<Object<dyn Egress>, ProviderError>;
 
-    /// The secret `name`, when the account the call is for references it; any other name, and a
-    /// call with no account, is `GUATIAO_ERR_NOT_FOUND`.
+    /// The secret `name`: the loadout secret the account the call is for references, or the
+    /// credential key of the kind (`api_key`) that reads one. Any other name, and a call with no
+    /// account, is `GUATIAO_ERR_NOT_FOUND`. The answer is wiped when it is dropped.
+    #[sensitive]
     fn secret(&self, name: &str) -> Result<Secret<String>, ProviderError>;
 }
 
