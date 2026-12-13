@@ -1,0 +1,62 @@
+# coqui-acp/crates/coqui-acp-litellm at 368cbc761930ab03ed77055b023268dde5c73a55, with what it inherits written out.
+test = [{ name = "litellm", required-features = ["standin"] }, { name = "contract", required-features = ["standin"] }]
+[package]
+name = "coqui-acp-litellm"
+description = "LiteLLM proxy accounts, SSO, model listings and usage"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/coqui-acp"
+homepage = "https://boriken-dev.github.io/coqui-acp/"
+readme = "README.md"
+keywords = ["acp", "agent", "litellm"]
+categories = ["development-tools"]
+exclude = [".*", "*.local.*"]
+publish = false
+[features]
+standin = []
+[dependencies]
+[dependencies.coqui-acp-api]
+path = "crates/coqui-acp-api"
+features = ["service"]
+[dependencies.coqui-acp-harness]
+path = "crates/coqui-acp-harness"
+features = ["kind"]
+[dependencies.getrandom]
+version = "0.4"
+[dependencies.percent-encoding]
+version = "2"
+[dependencies.serde_json]
+version = "1"
+[dependencies.sha2]
+version = "0.11"
+default-features = false
+[dependencies.data-encoding]
+version = "2"
+default-features = false
+features = ["alloc"]
+[dependencies.time]
+version = "0.3"
+default-features = false
+features = ["parsing"]
+[dev-dependencies]
+[dev-dependencies.coqui-acp-api]
+path = "crates/coqui-acp-api"
+features = ["contract"]
+[dev-dependencies.guatiao-serde]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "b672601a33984605a4a213fdfe3432bdd248ec9b"
+default-features = false
+[dev-dependencies.time]
+version = "0.3"
+default-features = false
+features = ["parsing", "std"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
+alloc_instead_of_core = "warn"
