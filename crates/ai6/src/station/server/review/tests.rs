@@ -273,6 +273,11 @@ async fn a_reviewer_runs_answer_only_and_sees_the_goals_and_the_output_fenced() 
     );
     assert_eq!(start.clearance, "desk");
     assert!(!start.project_settings && !start.project_mcp);
+    assert_eq!(
+        start.cache_lifetime,
+        coqui_acp_api::CacheLifetime::Short,
+        "a review is one-shot: nothing reads its cache again"
+    );
     let outside = outside_fences(&start.prompt);
     assert!(!outside.contains("my report"), "{outside}");
     assert!(!outside.contains("the goals of rv-fence"), "{outside}");

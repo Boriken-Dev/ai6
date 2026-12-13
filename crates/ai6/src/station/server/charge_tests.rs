@@ -50,6 +50,10 @@ struct Call {
 
 static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
 
+/// The prompt cache lifetime each start or resume of a charge's Run asked for, by Run name.
+static CACHE_ASKED: Mutex<BTreeMap<String, coqui_acp_api::CacheLifetime>> =
+    Mutex::new(BTreeMap::new());
+
 /// What a stand-in charge does in a turn, as a model would: it is given the wake's text and the
 /// environment naming its AI6 tools, and runs before the turn ends.
 type Turn = Arc<dyn Fn(&str, &BTreeMap<String, String>) + Send + Sync>;
@@ -158,6 +162,10 @@ impl AgentHandler for MockChargeHandler {
             request.mission_id,
             NEXT_RUN.fetch_add(1, Ordering::AcqRel)
         );
+        CACHE_ASKED
+            .lock()
+            .unwrap()
+            .insert(request.mission_id.to_string(), request.cache_lifetime);
         CALLS.lock().unwrap().push(Call {
             how: "start",
             key: request.mission_id.to_string(),
@@ -618,6 +626,34 @@ fn assert_no_mission(state: &DaemonState, tag: &str) {
             .all(|mission| !mission.mission_id.as_str().starts_with("charge--")),
         "no Mission"
     );
+}
+
+/// A charge's Run asks for the cache its wake interval pays back: the short one when it wakes on
+/// events only, the long one when it wakes every ten minutes, the short one when it wakes every
+/// half minute.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_asks_for_the_cache_its_wake_interval_pays_back() {
+    for (tag, settings, expected) in [
+        ("wc1", "", coqui_acp_api::CacheLifetime::Short),
+        (
+            "wc2",
+            "wake_every = 600\nwake_every_idle = 600\n",
+            coqui_acp_api::CacheLifetime::Long,
+        ),
+        (
+            "wc3",
+            "wake_every = 30\nwake_every_idle = 30\n",
+            coqui_acp_api::CacheLifetime::Short,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), tag, "test", settings, "");
+        charges::tend(&state, false, true).await;
+        control(&state, tag, "look at the board");
+        tend_until(&state, "a turn for the control", || turns(&state, tag) == 1).await;
+        let asked = CACHE_ASKED.lock().unwrap().get(&key(tag)).copied();
+        assert_eq!(asked, Some(expected), "{tag}: {settings:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

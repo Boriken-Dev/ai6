@@ -1339,7 +1339,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
 }
 
 /// The interval of the timer wake of `charge`, by whether its area has open work.
-fn timer_of(charge: &Charge, open: bool) -> crate::bounds::TimeLimit {
+pub(super) fn timer_of(charge: &Charge, open: bool) -> crate::bounds::TimeLimit {
     if open {
         charge.settings.wake_every
     } else {

@@ -114,6 +114,34 @@ fn recorded_start(mission: &str) -> AgentStart {
         .expect("the handler was started")
 }
 
+/// A Mission's Run asks for the short cache, and the Run the Station keeps notes the ask for the
+/// usage ledger.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missions_run_asks_for_the_short_cache_and_keeps_the_ask_for_the_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let mission = format!("cache-ask-{}", std::process::id());
+    let dir = tools(root.path());
+    let state = overlay_state(root.path(), &dir, "field", &mission);
+    start(&state, &mission).await.unwrap();
+    assert_eq!(
+        recorded_start(&mission).cache_lifetime,
+        coqui_acp_api::CacheLifetime::Short
+    );
+    let kept = state
+        .runs
+        .lock()
+        .unwrap()
+        .get(&mission)
+        .and_then(|operation| operation.cache.clone());
+    assert_eq!(
+        kept,
+        Some(crate::directorates::medical::usage::CacheAsk {
+            kind: "mission".to_owned(),
+            lifetime: "short".to_owned(),
+        })
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mission_gets_its_overlays_outside_the_checkout_and_a_commit_holds_none_of_them() {
     let root = tempfile::tempdir().unwrap();

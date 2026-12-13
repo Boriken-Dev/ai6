@@ -3805,6 +3805,95 @@ mod tests {
         }
     }
 
+    /// Each kind of Run is launched with the lifetime the `cache` record's defaults give its kind:
+    /// a Mission, a Sleeper window and a review the 5-minute cache, Moneypenny the 1-hour one. One
+    /// `ARGV_DUMP` line per kind carries the command line and environment Claude Code gets (secrets
+    /// redacted), so a stand-in capture can start the same program and read what it writes.
+    #[test]
+    fn each_kind_of_run_launches_with_the_cache_lifetime_its_kind_asks_for() {
+        use ai6::directorates::m::cache::{CacheKind, CacheRecord};
+        let record = CacheRecord::default();
+        let kinds: [(&str, CacheKind, bool, bool, &str); 5] = [
+            ("mission", CacheKind::Mission, false, false, "5m"),
+            ("sleeper", CacheKind::Sleeper, false, false, "5m"),
+            ("review", CacheKind::Review, true, false, "5m"),
+            ("assistant", CacheKind::Assistant, false, true, "1h"),
+            ("charge-events-only", CacheKind::Charge, false, false, "5m"),
+        ];
+        for (name, kind, answer_only, assistant, ttl) in kinds {
+            let lifetime = record.lifetime(kind, None);
+            let (executable, mut environment) = if assistant {
+                ("claude-assistant-fixture", assistant_environment())
+            } else {
+                ("claude-field-fixture", cable_environment())
+            };
+            environment.insert("CLAUDE_FIXTURE_RUN_ID".to_owned(), format!("dump-{name}"));
+            let terminal = ProcessTerminal::new();
+            let handler = ClaudeHandler::try_from(ClaudeConfig {
+                executable: executable.to_owned(),
+                ..ClaudeConfig::default()
+            })
+            .unwrap();
+            let started = handler
+                .start(
+                    AgentStart {
+                        mission_id: "mission-dump".parse().unwrap(),
+                        agent_id: "007".to_owned(),
+                        prompt: "work".to_owned(),
+                        initial_context: vec!["CONTEXT".to_owned()],
+                        working_directory: std::env::current_dir()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                        clearance: if assistant { "desk" } else { "field" }.to_owned(),
+                        environment,
+                        model: None,
+                        effort: None,
+                        max_cost_micro_usd: None,
+                        project_settings: false,
+                        project_mcp: false,
+                        answer_only,
+                        assistant: assistant.then(AssistantMode::moneypenny),
+                        overlays: Default::default(),
+                        loadout: Default::default(),
+                        web: Default::default(),
+                        ledger: None,
+                        cache_lifetime: lifetime,
+                    },
+                    terminal.clone().into_object(),
+                )
+                .unwrap();
+            read_to_completion(&started);
+            started.close().unwrap();
+            let specs = terminal.specs.lock().unwrap();
+            let spec = &specs[0];
+            let environment: BTreeMap<String, String> = spec
+                .env
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| {
+                    let secret = name.contains("TOKEN") || name.contains("KEY");
+                    (name, if secret { "redacted".to_owned() } else { value })
+                })
+                .collect();
+            for variable in [
+                "CLAUDE_CODE_PROMPT_CACHE_TTL",
+                "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
+            ] {
+                assert_eq!(
+                    environment.get(variable).map(String::as_str),
+                    Some(ttl),
+                    "{name}: {variable}"
+                );
+            }
+            println!(
+                "ARGV_DUMP {}",
+                json!({"kind": name, "argv": spec.argv, "env": environment})
+            );
+        }
+    }
+
     /// A model, effort or context starting with `-` stays the value of its own option.
     #[test]
     fn launch_option_values_are_never_read_as_options() {

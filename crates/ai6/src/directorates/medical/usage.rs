@@ -84,6 +84,14 @@ impl UsageTotals {
         *self == Self::default()
     }
 
+    /// The share of the prompt tokens the cache served, in thousandths:
+    /// `cache_read / (input + cache_read + cache_write)`. `None` when no prompt token was counted.
+    pub fn cache_hit_permille(&self) -> Option<u16> {
+        let prompt =
+            u128::from(self.input) + u128::from(self.cache_read) + u128::from(self.cache_write);
+        (prompt > 0).then(|| (u128::from(self.cache_read) * 1_000 / prompt) as u16)
+    }
+
     fn from_spend(spend: &Spend) -> Self {
         Self {
             input: spend.input,
@@ -458,6 +466,62 @@ pub fn utc_day(unix_seconds: i64) -> String {
     )
 }
 
+/// What AI6 asked of the harness's prompt cache for one Run: the kind of Run (a name of
+/// [`CacheKind`](crate::directorates::m::cache::CacheKind)) and the lifetime it asked for (a name of
+/// `CacheLifetime`: `default`, `off`, `short` or `long`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheAsk {
+    /// The kind of Run.
+    pub kind: String,
+    /// The lifetime AI6 asked for.
+    pub lifetime: String,
+}
+
+/// One Run's prompt cache in the ledger: what was asked for and how much of its prompt the
+/// cache served.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::Schema,
+    guatiao::ToValue,
+    guatiao::FromValue,
+)]
+pub struct RunCache {
+    /// The kind of Run.
+    pub kind: String,
+    /// The lifetime AI6 asked for.
+    pub lifetime: String,
+    /// Thousandths of the Run's prompt tokens the cache served; absent while none were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_permille: Option<u16>,
+}
+
+/// The prompt cache of every Run of one kind in a Mission.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::Schema,
+    guatiao::ToValue,
+    guatiao::FromValue,
+)]
+pub struct KindCache {
+    /// Runs of this kind.
+    pub runs: u64,
+    /// Thousandths of their prompt tokens the cache served; absent while none were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_permille: Option<u16>,
+}
+
 /// A Mission's usage as recorded in the Registry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -467,9 +531,57 @@ pub struct MissionUsage {
     pub total: UsageTotals,
     /// Each Run's share, keyed by AI6 Run ID.
     pub runs: BTreeMap<String, UsageTotals>,
+    /// Each Run's prompt cache, by AI6 Run ID: the lifetime asked for and the hit rate. A Run
+    /// recorded before this was kept has none.
+    #[map(default)]
+    pub caches: BTreeMap<String, RunCache>,
+    /// The same by kind of Run (`mission`, `sleeper`, `review`).
+    #[map(default)]
+    pub kinds: BTreeMap<String, KindCache>,
     /// Cost per UTC day (`YYYY-MM-DD`) in micro-dollars, for the last few days.
     #[map(default)]
     pub daily_cost_micro_usd: BTreeMap<String, u64>,
+}
+
+impl MissionUsage {
+    /// Notes what `ask` says of the Run `run` (the first ask a Run has stands) and recomputes
+    /// every hit rate from the totals.
+    pub fn note_cache(&mut self, run: &str, ask: Option<&CacheAsk>) {
+        if let Some(ask) = ask {
+            self.caches
+                .entry(run.to_owned())
+                .or_insert_with(|| RunCache {
+                    kind: ask.kind.clone(),
+                    lifetime: ask.lifetime.clone(),
+                    hit_permille: None,
+                });
+        }
+        self.refresh_cache_rates();
+    }
+
+    /// Recomputes each Run's and each kind's hit rate from what the Runs consumed.
+    pub(crate) fn refresh_cache_rates(&mut self) {
+        let mut kinds: BTreeMap<String, (u64, UsageTotals)> = BTreeMap::new();
+        for (run, cache) in &mut self.caches {
+            let totals = self.runs.get(run).copied().unwrap_or_default();
+            cache.hit_permille = totals.cache_hit_permille();
+            let kind = kinds.entry(cache.kind.clone()).or_default();
+            kind.0 += 1;
+            kind.1.add(&totals);
+        }
+        self.kinds = kinds
+            .into_iter()
+            .map(|(kind, (runs, totals))| {
+                (
+                    kind,
+                    KindCache {
+                        runs,
+                        hit_permille: totals.cache_hit_permille(),
+                    },
+                )
+            })
+            .collect();
+    }
 }
 
 #[cfg(test)]

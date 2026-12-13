@@ -168,7 +168,6 @@ impl LiveConfig {
     }
 
     /// The `cache` record this Station runs by now, read where a Run is launched.
-    #[allow(dead_code)]
     pub(super) fn cache(&self) -> crate::directorates::m::cache::CacheRecord {
         self.lock().cache.clone()
     }

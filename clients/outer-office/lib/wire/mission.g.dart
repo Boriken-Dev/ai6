@@ -193,6 +193,8 @@ class WireBoardMissionUsage {
   const WireBoardMissionUsage({
     required this.total,
     this.runs = const {},
+    this.caches = const {},
+    this.kinds = const {},
     this.dailyCostMicroUsd = const {},
   });
 
@@ -202,12 +204,20 @@ class WireBoardMissionUsage {
   /// Each Run's share, keyed by AI6 Run ID.
   final Map<String, WireBoardMissionUsageRuns> runs;
 
+  /// Each Run's prompt cache, by AI6 Run ID: the lifetime asked for and the hit rate. A Run recorded before this was kept has none.
+  final Map<String, WireBoardMissionUsageCaches> caches;
+
+  /// The same by kind of Run (`mission`, `sleeper`, `review`).
+  final Map<String, WireBoardMissionUsageKinds> kinds;
+
   /// Cost per UTC day (`YYYY-MM-DD`) in micro-dollars, for the last few days.
   final Map<String, int> dailyCostMicroUsd;
 
   factory WireBoardMissionUsage.fromJson(Map<String, dynamic> json) => WireBoardMissionUsage(
     total: WireBoardMissionUsageTotal.fromJson(json['total'] as Map<String, dynamic>),
     runs: json['runs'] == null ? const {} : {for (final entry in (json['runs'] as Map<String, dynamic>).entries) entry.key: WireBoardMissionUsageRuns.fromJson(entry.value as Map<String, dynamic>)},
+    caches: json['caches'] == null ? const {} : {for (final entry in (json['caches'] as Map<String, dynamic>).entries) entry.key: WireBoardMissionUsageCaches.fromJson(entry.value as Map<String, dynamic>)},
+    kinds: json['kinds'] == null ? const {} : {for (final entry in (json['kinds'] as Map<String, dynamic>).entries) entry.key: WireBoardMissionUsageKinds.fromJson(entry.value as Map<String, dynamic>)},
     dailyCostMicroUsd: json['daily_cost_micro_usd'] == null ? const {} : {for (final entry in (json['daily_cost_micro_usd'] as Map<String, dynamic>).entries) entry.key: (entry.value as num).toInt()},
   );
 }
@@ -247,6 +257,49 @@ class WireBoardMissionUsageTotal {
 }
 
 typedef WireBoardMissionUsageRuns = WireBoardMissionUsageTotal;
+
+/// The `WireBoardMissionUsageCaches` shape.
+class WireBoardMissionUsageCaches {
+  const WireBoardMissionUsageCaches({
+    required this.kind,
+    required this.lifetime,
+    this.hitPermille,
+  });
+
+  /// The kind of Run.
+  final String kind;
+
+  /// The lifetime AI6 asked for.
+  final String lifetime;
+
+  /// Thousandths of the Run's prompt tokens the cache served; absent while none were counted.
+  final int? hitPermille;
+
+  factory WireBoardMissionUsageCaches.fromJson(Map<String, dynamic> json) => WireBoardMissionUsageCaches(
+    kind: json['kind'] as String,
+    lifetime: json['lifetime'] as String,
+    hitPermille: json['hit_permille'] == null ? null : (json['hit_permille'] as num).toInt(),
+  );
+}
+
+/// The `WireBoardMissionUsageKinds` shape.
+class WireBoardMissionUsageKinds {
+  const WireBoardMissionUsageKinds({
+    required this.runs,
+    this.hitPermille,
+  });
+
+  /// Runs of this kind.
+  final int runs;
+
+  /// Thousandths of their prompt tokens the cache served; absent while none were counted.
+  final int? hitPermille;
+
+  factory WireBoardMissionUsageKinds.fromJson(Map<String, dynamic> json) => WireBoardMissionUsageKinds(
+    runs: (json['runs'] as num).toInt(),
+    hitPermille: json['hit_permille'] == null ? null : (json['hit_permille'] as num).toInt(),
+  );
+}
 
 /// The `WireBoardMissionHistory` shape.
 class WireBoardMissionHistory {

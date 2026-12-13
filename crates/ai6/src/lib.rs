@@ -156,8 +156,9 @@ pub use directorates::medical::quarantine::{
     QuarantineDefinition, QuarantinePolicy,
 };
 pub use directorates::medical::usage::{
-    Budget, BudgetBreach, BudgetDefinition, BudgetLevel, BudgetPreset, BudgetScope,
-    DEFAULT_WARN_AT_PERMILLE, MissionUsage, UsageTotals, UsageTracker, micro_usd, utc_day,
+    Budget, BudgetBreach, BudgetDefinition, BudgetLevel, BudgetPreset, BudgetScope, CacheAsk,
+    DEFAULT_WARN_AT_PERMILLE, KindCache, MissionUsage, RunCache, UsageTotals, UsageTracker,
+    micro_usd, utc_day,
 };
 pub use directorates::medical::watchdog::{
     DEFAULT_BLOCKED_AFTER, DEFAULT_LINE_HISTORY, DEFAULT_LOOP_MIN_LINES, DEFAULT_STALL_TIMEOUT,

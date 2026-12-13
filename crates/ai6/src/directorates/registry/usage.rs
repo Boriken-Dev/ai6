@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use super::limits::UsageLimits;
 use super::store::{FileRegistry, invalid_data, safe_component};
-use crate::directorates::medical::usage::{MissionUsage, UsageTotals, utc_day};
+use crate::directorates::medical::usage::{CacheAsk, MissionUsage, UsageTotals, utc_day};
 
 const NO_OPERATION: &str = "_";
 
@@ -29,6 +29,8 @@ pub(super) fn without_run(usage: &mut MissionUsage, run: &str) -> bool {
     let Some(share) = usage.runs.remove(run) else {
         return false;
     };
+    usage.caches.remove(run);
+    usage.refresh_cache_rates();
     let total = &mut usage.total;
     total.input = total.input.saturating_sub(share.input);
     total.output = total.output.saturating_sub(share.output);
@@ -75,6 +77,24 @@ pub trait UsageStore {
         run: &str,
         delta: &UsageTotals,
         now: i64,
+    ) -> io::Result<MissionUsage> {
+        self.record_run_usage(operation, mission, run, delta, now, None)
+    }
+
+    /// As [`record_usage`](Self::record_usage), and notes the prompt cache lifetime `cache` says
+    /// AI6 asked for the Run, with the hit rate of what it consumed so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the ledger cannot be read or written.
+    fn record_run_usage(
+        &self,
+        operation: Option<&str>,
+        mission: &str,
+        run: &str,
+        delta: &UsageTotals,
+        now: i64,
+        cache: Option<&CacheAsk>,
     ) -> io::Result<MissionUsage>;
 
     /// Returns a Mission's recorded usage, or `None` when nothing was recorded.
@@ -112,19 +132,21 @@ pub trait UsageStore {
 }
 
 impl UsageStore for FileRegistry {
-    fn record_usage(
+    fn record_run_usage(
         &self,
         operation: Option<&str>,
         mission: &str,
         run: &str,
         delta: &UsageTotals,
         now: i64,
+        cache: Option<&CacheAsk>,
     ) -> io::Result<MissionUsage> {
         let _lock = self.lock()?;
         let path = self.usage_path(operation, mission);
         let limits = &self.current_limits().usage;
         let mut usage = read_ledger(&path, limits)?.unwrap_or_default();
         add_usage(&mut usage, run, delta, now, limits);
+        usage.note_cache(run, cache);
         let bytes = serde_json::to_vec(&usage).map_err(io::Error::other)?;
         self.write_atomic(&path, &bytes)?;
         Ok(usage)
@@ -216,7 +238,10 @@ mod tests {
     use super::*;
     use crate::directorates::registry::suite::{Store, backend_tests};
 
-    backend_tests!(additions_accumulate_per_run_and_mission_and_day,);
+    backend_tests!(
+        additions_accumulate_per_run_and_mission_and_day,
+        a_run_keeps_the_cache_lifetime_asked_for_and_its_hit_rate,
+    );
 
     fn totals(input: u64, cost: u64) -> UsageTotals {
         UsageTotals {
@@ -272,5 +297,80 @@ mod tests {
                 .unwrap(),
             1_600
         );
+    }
+
+    /// The ledger records the lifetime a Run was asked to keep its cache for and the share of its
+    /// prompt the cache served, per Run and per kind; a ledger written before it was kept reads
+    /// with none.
+    fn a_run_keeps_the_cache_lifetime_asked_for_and_its_hit_rate(store: &dyn Store) {
+        let registry = store.handle();
+        let spent = |input, cache_read, cache_write| UsageTotals {
+            input,
+            cache_read,
+            cache_write,
+            ..UsageTotals::default()
+        };
+        let ask = |kind: &str, lifetime: &str| CacheAsk {
+            kind: kind.to_owned(),
+            lifetime: lifetime.to_owned(),
+        };
+        let now = 1_790_000_000;
+        // Run a1: 100 input and 900 cache written, then 800 read: 800 of 1,800 prompt tokens, 44.4%.
+        registry
+            .record_run_usage(
+                Some("op"),
+                "m1",
+                "a1",
+                &spent(100, 0, 900),
+                now,
+                Some(&ask("mission", "short")),
+            )
+            .unwrap();
+        let usage = registry
+            .record_run_usage(
+                Some("op"),
+                "m1",
+                "a1",
+                &spent(0, 800, 0),
+                now,
+                Some(&ask("mission", "short")),
+            )
+            .unwrap();
+        assert_eq!(usage.caches["a1"].lifetime, "short");
+        assert_eq!(usage.caches["a1"].kind, "mission");
+        assert_eq!(usage.caches["a1"].hit_permille, Some(444));
+        // A review Run of the same Mission, and a Run recorded with no ask.
+        registry
+            .record_run_usage(
+                Some("op"),
+                "m1",
+                "r1",
+                &spent(0, 0, 500),
+                now,
+                Some(&ask("review", "short")),
+            )
+            .unwrap();
+        let usage = registry
+            .record_usage(Some("op"), "m1", "old", &spent(10, 0, 0), now)
+            .unwrap();
+        assert_eq!(usage.caches["r1"].hit_permille, Some(0));
+        assert!(!usage.caches.contains_key("old"));
+        assert_eq!(usage.kinds["mission"].runs, 1);
+        assert_eq!(usage.kinds["mission"].hit_permille, Some(444));
+        assert_eq!(usage.kinds["review"].hit_permille, Some(0));
+        assert_eq!(
+            registry.mission_usage(Some("op"), "m1").unwrap(),
+            Some(usage)
+        );
+    }
+
+    #[test]
+    fn a_ledger_written_before_the_cache_was_kept_reads_with_none() {
+        let old = r#"{"total":{"input":5,"output":0,"cache_read":0,"cache_write":0,"cost_micro_usd":0},
+            "runs":{"s1":{"input":5}},"daily_cost_micro_usd":{}}"#;
+        let usage = parse_ledger(old.as_bytes(), &UsageLimits::default()).unwrap();
+        assert_eq!(usage.runs["s1"].input, 5);
+        assert!(usage.caches.is_empty() && usage.kinds.is_empty());
+        assert_eq!(usage.runs["s1"].cache_hit_permille(), Some(0));
     }
 }

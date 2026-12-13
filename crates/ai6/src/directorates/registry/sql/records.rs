@@ -10,7 +10,7 @@ use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::AgentRole;
 use crate::directorates::medical::quarantine::Incident;
-use crate::directorates::medical::usage::{MissionUsage, UsageTotals};
+use crate::directorates::medical::usage::{CacheAsk, MissionUsage, UsageTotals};
 use crate::directorates::registry::cables::{Cable, CableState};
 use crate::directorates::registry::limits::{CableLimits, QuarantineLimits, TimelineLimits};
 use crate::directorates::registry::logbook::{LogbookStore, StationReport, append_report};
@@ -1157,13 +1157,14 @@ impl LogbookStore for SqlRegistry {
 }
 
 impl UsageStore for SqlRegistry {
-    fn record_usage(
+    fn record_run_usage(
         &self,
         operation: Option<&str>,
         mission: &str,
         run: &str,
         delta: &UsageTotals,
         now: i64,
+        cache: Option<&CacheAsk>,
     ) -> io::Result<MissionUsage> {
         let operation = operation.unwrap_or("");
         self.write(|tx, revision| {
@@ -1175,6 +1176,7 @@ impl UsageStore for SqlRegistry {
                 None => MissionUsage::default(),
             };
             add_usage(&mut usage, run, delta, now, &self.current_limits().usage);
+            usage.note_cache(run, cache);
             tx.execute(
                 "INSERT INTO ai6_usage (operation, mission, ledger, revision) VALUES ($1, $2, $3, $4) \
                  ON CONFLICT (operation, mission) DO UPDATE SET ledger = excluded.ledger, \

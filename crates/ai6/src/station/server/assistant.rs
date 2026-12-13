@@ -1386,6 +1386,12 @@ impl Desk {
         // A harness cannot spend more than its conversation may in all, so that is the cap it is
         // given; the turn's own budget is held by the pump.
         let conversation_budget = self.outbox.limits().conversation_cost_micro_usd.get();
+        // Her conversation is one a person is waiting on and writes to again within the hour.
+        let (cache_lifetime, _) = super::medical::cache_for(
+            &state,
+            crate::directorates::m::cache::CacheKind::Assistant,
+            None,
+        );
         let start = AgentStart {
             mission_id: mission_id.clone(),
             agent_id: agent.id.clone(),
@@ -1405,7 +1411,7 @@ impl Desk {
             loadout: Default::default(),
             web: Default::default(),
             ledger: None,
-            cache_lifetime: Default::default(),
+            cache_lifetime,
         };
         let resume = previous
             .and_then(|previous| RunId::try_new(previous).ok())
@@ -1427,7 +1433,7 @@ impl Desk {
                 overlays: Default::default(),
                 loadout: Default::default(),
                 web: Default::default(),
-                cache_lifetime: Default::default(),
+                cache_lifetime,
             });
         let launched = Launched {
             harness: self.harness.clone(),

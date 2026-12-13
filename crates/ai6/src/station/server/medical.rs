@@ -9,7 +9,8 @@ use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::medical::exposure::{BRIEF_SOURCE, Exposure, ExposureGate, tool_source};
 use crate::directorates::medical::quarantine::{Incident, IncidentKind};
 use crate::directorates::medical::usage::{
-    Budget, BudgetBreach, BudgetLevel, BudgetScope, MissionUsage, UsageTotals, UsageTracker,
+    Budget, BudgetBreach, BudgetLevel, BudgetScope, CacheAsk, MissionUsage, UsageTotals,
+    UsageTracker,
 };
 use crate::directorates::registry::agent_records::AgentOutcome;
 use crate::directorates::registry::limits::RunLimits;
@@ -32,6 +33,21 @@ pub(super) const QUARANTINED_EVENT: &str = "quarantined";
 
 /// The event kind that reports a new way a Run was exposed; its text is the source.
 pub(super) const EXPOSED_EVENT: &str = "exposed";
+
+/// The prompt cache lifetime a Run of `kind` is launched asking for, from the `cache` record the
+/// Station runs now, and what the usage ledger notes of it. `wake` is how often a charge wakes.
+pub(super) fn cache_for(
+    state: &DaemonState,
+    kind: crate::directorates::m::cache::CacheKind,
+    wake: Option<std::time::Duration>,
+) -> (coqui_acp_api::CacheLifetime, CacheAsk) {
+    let lifetime = state.config.cache().lifetime(kind, wake);
+    let ask = CacheAsk {
+        kind: kind.name().to_owned(),
+        lifetime: crate::directorates::section_00::agent::cache_lifetime_name(lifetime).to_owned(),
+    };
+    (lifetime, ask)
+}
 
 /// What one recorded usage report left behind.
 pub(super) struct Recorded {
@@ -56,12 +72,17 @@ pub(super) fn record_usage(
     super::accounts::record_usage(state, mission_id, delta.tokens());
     let operation_id = operation_of(state, mission_id);
     let run = run_hold(state, mission_id).map_or_else(|| mission_id.to_owned(), |hold| hold.id);
-    match state.intake.record_usage(
+    let ask = state.runs.lock().ok().and_then(|runs| {
+        runs.get(mission_id)
+            .and_then(|operation| operation.cache.clone())
+    });
+    match state.intake.record_run_usage(
         operation_id.as_deref(),
         mission_id,
         &run,
         &delta,
         state.clock.now(),
+        ask.as_ref(),
     ) {
         Ok(mission) => Some(Recorded {
             run: mission.runs.get(&run).copied().unwrap_or_default(),

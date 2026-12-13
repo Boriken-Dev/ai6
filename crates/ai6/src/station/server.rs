@@ -5094,6 +5094,8 @@ struct AgentOperation {
     /// Whether `run_id` is the Run this harness was asked to resume, which what its stream
     /// reports must match.
     resumed: bool,
+    /// The prompt cache lifetime the Run was launched asking for, which the usage ledger notes.
+    cache: Option<crate::directorates::medical::usage::CacheAsk>,
     /// Set when a runner on the Theater supervises the harness.
     runner: Option<RunnerAttachment>,
     /// Whether a harness on another host can still be reached, and why it was lost if not.
@@ -6582,6 +6584,17 @@ async fn start_mission(
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
     };
+    let (cache_lifetime, cache_ask) = medical::cache_for(
+        &state,
+        if review {
+            crate::directorates::m::cache::CacheKind::Review
+        } else if window_run.is_some() {
+            crate::directorates::m::cache::CacheKind::Sleeper
+        } else {
+            crate::directorates::m::cache::CacheKind::Mission
+        },
+        None,
+    );
     let mut start_request = AgentStart {
         mission_id: mission.mission_id,
         agent_id: agent.id,
@@ -6604,7 +6617,7 @@ async fn start_mission(
         loadout: run_loadout,
         web: run_web,
         ledger: seed_ledger,
-        cache_lifetime: Default::default(),
+        cache_lifetime,
     };
     let resuming = resume_from.is_some();
     let ledger_prompt = start_request.prompt.clone();
@@ -7024,6 +7037,7 @@ async fn start_mission(
             run_id: run_id.clone(),
             clearance: launch_clearance.clone(),
             resumed: false,
+            cache: Some(cache_ask),
             runner: attachment,
             reach,
             #[cfg(feature = "cables-mcp")]
@@ -7706,6 +7720,17 @@ async fn resume_mission(
         .await;
         (project.load, project.mcp)
     };
+    let (cache_lifetime, cache_ask) = medical::cache_for(
+        &state,
+        if review {
+            crate::directorates::m::cache::CacheKind::Review
+        } else if standing::of(&state, mission_id.as_str()).is_some() {
+            crate::directorates::m::cache::CacheKind::Sleeper
+        } else {
+            crate::directorates::m::cache::CacheKind::Mission
+        },
+        None,
+    );
     let resume_request = AgentResume {
         mission_id: mission.mission_id.clone(),
         run_id: run_id.clone(),
@@ -7753,7 +7778,7 @@ async fn resume_mission(
         overlays: resumed_overlays,
         loadout: resumed_loadout,
         web: resumed_web,
-        cache_lifetime: Default::default(),
+        cache_lifetime,
     };
     let attachment = runner.as_ref().map(|_| RunnerAttachment {
         key: reattach.as_ref().map_or_else(
@@ -7948,6 +7973,7 @@ async fn resume_mission(
                     run_id: Some(run_id.clone()),
                     clearance: launched_clearance.clone(),
                     resumed: true,
+                    cache: Some(cache_ask),
                     runner: attachment,
                     reach,
                     #[cfg(feature = "cables-mcp")]
@@ -10871,6 +10897,7 @@ queue = 1
                     run_id: Some(run),
                     clearance: "field".to_owned(),
                     resumed: false,
+                    cache: None,
                     runner: None,
                     reach: ReachWatch::default(),
                     #[cfg(feature = "cables-mcp")]
@@ -14318,6 +14345,7 @@ handler = \"mock-agent\"
                 run_id: Some(run_id),
                 clearance: "field".to_owned(),
                 resumed: false,
+                cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
                 #[cfg(feature = "cables-mcp")]
@@ -14436,6 +14464,7 @@ handler = \"mock-agent\"
                 run_id: Some(run_id),
                 clearance: "field".to_owned(),
                 resumed: false,
+                cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
                 #[cfg(feature = "cables-mcp")]
@@ -14637,6 +14666,7 @@ handler = \"mock-agent\"
                 run_id: Some(run_id),
                 clearance: "field".to_owned(),
                 resumed: false,
+                cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
                 #[cfg(feature = "cables-mcp")]
@@ -15265,6 +15295,7 @@ handler = \"mock-agent\"
                 run_id: Some(run_id),
                 clearance: "field".to_owned(),
                 resumed: false,
+                cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
                 #[cfg(feature = "cables-mcp")]

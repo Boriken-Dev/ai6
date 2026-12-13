@@ -369,6 +369,17 @@ fn open(
             .unwrap_or("unversioned")
     );
     let (route_ran, shape_ran) = (on.as_ref().map(|on| on.route.reference()), shape_of(&agent));
+    // How often the charge wakes decides how long its cache is worth keeping, unless the `cache`
+    // record names a lifetime for charges.
+    let (cache_lifetime, _) = super::super::medical::cache_for(
+        state,
+        crate::directorates::m::cache::CacheKind::Charge,
+        super::timer_of(
+            charge,
+            live.open_work.load(std::sync::atomic::Ordering::Acquire),
+        )
+        .get(),
+    );
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
     let mut environment = credentials::run_environment(state, &agent.id, operation, &agent.env);
     if let Some(on) = &on {
@@ -508,7 +519,7 @@ fn open(
             overlays: Default::default(),
             loadout: Default::default(),
             web: Default::default(),
-            cache_lifetime: Default::default(),
+            cache_lifetime,
         };
         let why = match crate::station::acp::resume_deciding(
             built,
@@ -553,7 +564,7 @@ fn open(
                 loadout: Default::default(),
                 web: Default::default(),
                 ledger: seeded,
-                cache_lifetime: Default::default(),
+                cache_lifetime,
             },
             scope,
             &who,
@@ -592,7 +603,7 @@ fn open(
             loadout: Default::default(),
             web: Default::default(),
             ledger: seeded,
-            cache_lifetime: Default::default(),
+            cache_lifetime,
         },
         Some(decider(state, scope)),
     )
