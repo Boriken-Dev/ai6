@@ -11648,6 +11648,80 @@
               "title": "Longest fetch of a provider",
               "description": "Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds.",
               "default": 30.0
+            },
+            "host_fetch_origins": {
+              "type": "string",
+              "enum": [
+                "account",
+                "any"
+              ],
+              "x-enum-labels": {
+                "account": "The account's own addresses",
+                "any": "Any address"
+              },
+              "title": "Addresses a provider's fetch may reach",
+              "description": "Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the account's credential can be sent anywhere the Station can reach.",
+              "default": "account"
+            },
+            "host_secret_lookups": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Secret lookups of one provider call",
+              "description": "Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.",
+              "default": 8
+            },
+            "host_fetches": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Fetches of one provider call",
+              "description": "Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off.",
+              "default": 16
+            },
+            "host_refusals_audited": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Refusals of one provider call audited one by one",
+              "description": "Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4.",
+              "default": 4
             }
           },
           "additionalProperties": false,
@@ -11671,7 +11745,11 @@
             "renew_backoff_max": 21600.0,
             "renew_attempts": 5,
             "host_fetch_bytes": 1048576,
-            "host_fetch_timeout": 30.0
+            "host_fetch_timeout": 30.0,
+            "host_fetch_origins": "account",
+            "host_secret_lookups": 8,
+            "host_fetches": 16,
+            "host_refusals_audited": 4
           }
         },
         "approvals": {

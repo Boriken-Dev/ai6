@@ -894,6 +894,44 @@ pub struct AccountLimits {
     #[schema(title = "Longest fetch of a provider")]
     #[map(default = AccountLimits::default().host_fetch_timeout)]
     pub host_fetch_timeout: TimeLimit,
+    /// Where an account provider written in a script may send a request: `account` (the default) only to the
+    /// scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to
+    /// every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the
+    /// account's credential can be sent anywhere the Station can reach.
+    #[schema(title = "Addresses a provider's fetch may reach")]
+    #[map(default = AccountLimits::default().host_fetch_origins)]
+    pub host_fetch_origins: FetchOrigins,
+    /// Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers
+    /// busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.
+    #[schema(title = "Secret lookups of one provider call")]
+    #[map(default = AccountLimits::default().host_secret_lookups)]
+    pub host_secret_lookups: Limit,
+    /// Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null`
+    /// bounds it. A weakening past 16. 0 turns fetches off.
+    #[schema(title = "Fetches of one provider call")]
+    #[map(default = AccountLimits::default().host_fetches)]
+    pub host_fetches: Limit,
+    /// Refused lookups of one call that are audited one by one; the rest are counted in one
+    /// `account.host.refused.capped` record. `null` audits them all. A weakening past 4.
+    #[schema(title = "Refusals of one provider call audited one by one")]
+    #[map(default = AccountLimits::default().host_refusals_audited)]
+    pub host_refusals_audited: Limit,
+}
+
+/// Where a script account provider's fetch may go, `[accounts] host_fetch_origins`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum FetchOrigins {
+    /// Only the origins (scheme, host and port) of the account's own address settings and its kind's endpoint
+    /// defaults. The default.
+    #[default]
+    #[map(rename = "account")]
+    #[schema(label = "The account's own addresses")]
+    Account,
+    /// Any address but a link-local or cloud metadata one.
+    #[map(rename = "any")]
+    #[schema(label = "Any address")]
+    Any,
 }
 
 impl AccountLimits {
@@ -902,6 +940,34 @@ impl AccountLimits {
     pub fn weakenings(&self) -> Vec<String> {
         let default = Self::default();
         let mut lines = Vec::new();
+        if self.host_fetch_origins == FetchOrigins::Any {
+            lines.push(
+                "station.accounts.host_fetch_origins = any: an account provider written in a script may send the account's credential to any address the Station can reach but link-local and cloud metadata ones"
+                    .to_owned(),
+            );
+        }
+        for (path, now, was, effect) in [
+            (
+                "station.accounts.host_secret_lookups",
+                self.host_secret_lookups,
+                default.host_secret_lookups,
+                "a provider call may ask for more secrets",
+            ),
+            (
+                "station.accounts.host_fetches",
+                self.host_fetches,
+                default.host_fetches,
+                "a provider call may make more requests",
+            ),
+            (
+                "station.accounts.host_refusals_audited",
+                self.host_refusals_audited,
+                default.host_refusals_audited,
+                "more of a provider call's refused lookups are audited one by one",
+            ),
+        ] {
+            lines.extend(looser_limit(path, now, was, effect));
+        }
         if let Some(line) = looser_limit(
             "station.accounts.host_fetch_bytes",
             self.host_fetch_bytes,
@@ -962,6 +1028,10 @@ impl Default for AccountLimits {
             renew_attempts: Limit::at(5),
             host_fetch_bytes: Limit::at(MIB),
             host_fetch_timeout: TimeLimit::secs(30),
+            host_fetch_origins: FetchOrigins::Account,
+            host_secret_lookups: Limit::at(8),
+            host_fetches: Limit::at(16),
+            host_refusals_audited: Limit::at(4),
         }
     }
 }
@@ -2663,6 +2733,56 @@ mod account_fetch_limit_tests {
             ..StationLimits::default()
         };
         assert_eq!(station.weakenings().len(), 1, "reported with the Station's");
+    }
+
+    #[test]
+    fn the_calls_caps_and_the_origins_are_strict_by_default_and_looser_ones_are_reported() {
+        let defaults = AccountLimits::default();
+        assert_eq!(defaults.host_fetch_origins, FetchOrigins::Account);
+        assert_eq!(
+            (
+                defaults.host_secret_lookups,
+                defaults.host_fetches,
+                defaults.host_refusals_audited
+            ),
+            (Limit::at(8), Limit::at(16), Limit::at(4))
+        );
+        let loose = AccountLimits {
+            host_fetch_origins: FetchOrigins::Any,
+            host_secret_lookups: Limit::at(9),
+            host_fetches: Limit::UNBOUNDED,
+            host_refusals_audited: Limit::at(5),
+            ..AccountLimits::default()
+        };
+        let lines = loose.weakenings();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0].starts_with("station.accounts.host_fetch_origins = any"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1]
+                .starts_with("station.accounts.host_secret_lookups 9 is looser than the default 8"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[2]
+                .starts_with("station.accounts.host_fetches none is looser than the default 16"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[3].starts_with(
+                "station.accounts.host_refusals_audited 5 is looser than the default 4"
+            ),
+            "{lines:?}"
+        );
+        let tight = AccountLimits {
+            host_secret_lookups: Limit::at(0),
+            host_fetches: Limit::at(1),
+            host_refusals_audited: Limit::at(0),
+            ..AccountLimits::default()
+        };
+        assert!(tight.weakenings().is_empty());
     }
 
     #[test]

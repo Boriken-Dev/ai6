@@ -1582,6 +1582,10 @@ provider applied before it was a key; the provider's API header lists them with 
 | `renew_attempts` | 5 | **Failed renewals before a person is needed.** Failed renewals in a row before an account is marked as needing a person; `null` never marks one. |
 | `host_fetch_bytes` | 1 MiB | **Longest request and answer of a provider's fetch.** Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A weakening past 1 MiB. |
 | `host_fetch_timeout` | 30 | **Longest fetch of a provider.** Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds. |
+| `host_fetch_origins` | `account` | **Addresses a provider's fetch may reach.** Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the account's credential can be sent anywhere the Station can reach. |
+| `host_secret_lookups` | 8 | **Secret lookups of one provider call.** Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret. |
+| `host_fetches` | 16 | **Fetches of one provider call.** Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off. |
+| `host_refusals_audited` | 4 | **Refusals of one provider call audited one by one.** Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4. |
 <!-- schema:record.station.accounts:end -->
 
 `[approvals]`: green ink steps.
