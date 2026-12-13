@@ -356,13 +356,14 @@ impl MissionProposal {
 }
 
 /// The scopes an audit record's `resource` may use.
-const AUDIT_RESOURCE_KINDS: [&str; 6] = [
+const AUDIT_RESOURCE_KINDS: [&str; 7] = [
     "station:",
     "config:",
     "operation:",
     "mission:",
     "compartment:",
     "sign-in:",
+    "pool:",
 ];
 
 /// Metadata-only audit event stored in the shared file-backed Registry.
@@ -379,7 +380,7 @@ pub struct AuditRecord {
     pub operation: String,
     /// Explicit resource beside the Operation: a Station (`station:<id>`), a configuration
     /// record (`config:roster`), or what a crossing touched (`operation:<id>`, `mission:<id>`,
-    /// `compartment:<id>`).
+    /// `compartment:<id>`, `pool:<id>` for an account pool's lookup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
     /// Safe identifier for the affected resource; never a prompt or payload.
@@ -4634,6 +4635,7 @@ mod tests {
         proposal_approval_promotes_once_and_rejection_stays_out_of_intake,
         submit_brief_writes_once_to_shared_queue,
         audit_entries_are_metadata_only_bounded_and_sorted_newest_first,
+        an_account_pools_lookup_is_audited_under_its_pool,
         one_station_claims_a_brief,
         a_leased_claim_is_listed_and_renewed_only_by_its_holder,
         finish_requires_the_current_station_and_files_the_outcome,
@@ -5122,6 +5124,31 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert_eq!(store.handle().audit_records().unwrap().len(), 2);
+    }
+
+    fn an_account_pools_lookup_is_audited_under_its_pool(store: &dyn Store) {
+        let registry = store.handle();
+        let lookup = AuditRecord {
+            id: "account-host-secret-1".to_owned(),
+            actor: "station-a".to_owned(),
+            action: "account.host.secret".to_owned(),
+            operation: String::new(),
+            resource: Some("pool:team".to_owned()),
+            target: "team-key".to_owned(),
+            at: 100.0,
+        };
+        registry.record_audit(&lookup).unwrap();
+        let elsewhere = AuditRecord {
+            id: "account-host-secret-2".to_owned(),
+            resource: Some("vault:team".to_owned()),
+            ..lookup.clone()
+        };
+        assert_eq!(
+            registry.record_audit(&elsewhere).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+            "only the scopes the Registry names are accepted"
+        );
+        assert_eq!(registry.audit_records().unwrap(), [lookup]);
     }
 
     fn one_station_claims_a_brief(store: &dyn Store) {
