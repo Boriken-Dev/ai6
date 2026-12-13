@@ -9855,7 +9855,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Mail waits",
-              "description": "Seconds a piece of mail waits for its taker before it is dropped, more than 0.",
+              "description": "Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is looser: mail, sealed under the relay key, sits in the database that long.",
               "default": 60.0
             },
             "mail_page": {
@@ -9896,7 +9896,7 @@
               "maximum": 18446744073709551615,
               "format": "bytes",
               "title": "Frame bytes kept per stream",
-              "description": "Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none.",
+              "description": "Bytes of frames kept of one stream, in the Registry and in the gateway, at least 1.",
               "default": 4194304
             },
             "watch_ttl": {

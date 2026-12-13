@@ -678,8 +678,9 @@ impl Default for UnexSecretPromptLimits {
 
 /// `[relay]`: how the gateways that share a Registry send each other mail and frames through it.
 ///
-/// Every key paces the relay or bounds what one gateway holds for it, so none is a weakening. What
-/// the Registry is asked is fixed by these and not by the traffic: per gateway, one read of the
+/// Every key but `mail_ttl` paces the relay or bounds what one gateway holds for it, so none of
+/// those is a weakening; a `mail_ttl` longer than the default is, since it bounds how long mail waits
+/// in the database. What the Registry is asked is fixed by these and not by the traffic: per gateway, one read of the
 /// new mail per `poll`, one write of its presence per `presence_every`, and a full read of each
 /// family it mirrors per `resync`.
 #[non_exhaustive]
@@ -704,7 +705,8 @@ pub struct UnexRelayLimits {
     #[schema(title = "A gateway counts as up for")]
     #[map(default = UnexRelayLimits::default().presence_ttl)]
     pub presence_ttl: Seconds,
-    /// Seconds a piece of mail waits for its taker before it is dropped, more than 0.
+    /// Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is
+    /// looser: mail, sealed under the relay key, sits in the database that long.
     #[schema(title = "Mail waits")]
     #[map(default = UnexRelayLimits::default().mail_ttl)]
     pub mail_ttl: Seconds,
@@ -726,7 +728,7 @@ pub struct UnexRelayLimits {
     #[schema(title = "Frames kept per stream")]
     #[map(default = UnexRelayLimits::default().frames_rows)]
     pub frames_rows: u64,
-    /// Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none.
+    /// Bytes of frames kept of one stream, in the Registry and in the gateway, at least 1.
     #[schema(title = "Frame bytes kept per stream", format = "bytes")]
     #[map(default = UnexRelayLimits::default().frames_bytes)]
     pub frames_bytes: u64,
@@ -760,7 +762,7 @@ impl Default for UnexRelayLimits {
 }
 
 impl UnexRelayLimits {
-    /// Checks what cannot work: a zero where nothing could pass, a zero pace, a presence that
+    /// Checks what cannot work: a zero where nothing could pass or fit, a zero pace, a presence that
     /// lapses before it is renewed.
     ///
     /// # Errors
@@ -771,6 +773,7 @@ impl UnexRelayLimits {
             ("mail_page", self.mail_page),
             ("mail_per_addressee", self.mail_per_addressee),
             ("frames_rows", self.frames_rows),
+            ("frames_bytes", self.frames_bytes),
         ] {
             if value == 0 {
                 return Err(format!("relay.{key}: at least 1"));
@@ -830,7 +833,6 @@ const PACE: &[&str] = &[
     "resync",
     "presence_every",
     "presence_ttl",
-    "mail_ttl",
     "mail_page",
     "mail_per_addressee",
     "frames_flush",
@@ -1085,11 +1087,11 @@ mod tests {
         );
         assert_eq!(defaults.mail_per_addressee, 256);
         assert!(UnexLimits::default().weakenings().is_empty());
-        let limits = read("[relay]\npoll = 0.05\nmail_page = 8\nframes_bytes = 0\n")
+        let limits = read("[relay]\npoll = 0.05\nmail_page = 8\nframes_bytes = 4096\n")
             .unwrap()
             .limits();
         assert_eq!(limits.relay.mail_page, 8);
-        assert_eq!(limits.relay.frames_bytes, 0, "no frames kept is a choice");
+        assert_eq!(limits.relay.frames_bytes, 4096);
         assert!(limits.validate().is_ok());
         assert!(
             limits.weakenings().is_empty(),
@@ -1107,6 +1109,11 @@ mod tests {
                 "frames_rows",
                 "frames_rows = 0",
                 "relay.frames_rows: at least 1",
+            ),
+            (
+                "frames_bytes",
+                "frames_bytes = 0",
+                "relay.frames_bytes: at least 1",
             ),
             ("poll", "poll = 0", "relay.poll: more than 0"),
             ("mail_ttl", "mail_ttl = 0", "relay.mail_ttl: more than 0"),

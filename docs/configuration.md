@@ -1314,8 +1314,9 @@ pending_per_station = 8
 Gateways that share a Registry reach each other through it alone: mail, frames and presence rows that each gateway
 reads at an interval, one delta read per `poll`, so what the Registry is asked is fixed by these keys and does not
 grow with the traffic. Per gateway at the defaults that is about four reads a second and one write every five
-seconds while nothing happens. Every key paces the relay or bounds what one gateway holds for it, so none is a
-weakening; a table that cannot work is refused (a count of 0 where nothing could pass, a duration of 0, a
+seconds while nothing happens. Every key but `mail_ttl` paces the relay or bounds what one gateway holds for it, so none of those is a
+weakening; a `mail_ttl` longer than its default is, since mail (sealed under `relay_key`) sits in the database that
+long. A table that cannot work is refused (a count of 0 where nothing could pass or fit, a duration of 0, a
 `presence_ttl` shorter than `presence_every`). It applies live. The gateways that are up are listed at
 `GET /v1/user/gateways` (`config.read` on `config:unex`).
 
@@ -1326,12 +1327,12 @@ weakening; a table that cannot work is refused (a count of 0 where nothing could
 | `resync` | 60 | **A full read every.** Seconds between a gateway's full reads of what it mirrors, more than 0: the one way it sees a removal. |
 | `presence_every` | 5 | **A gateway says it is up every.** Seconds between the writes that say a gateway is up, more than 0. |
 | `presence_ttl` | 15 | **A gateway counts as up for.** Seconds after its last presence a gateway still counts as up, at least `presence_every`. |
-| `mail_ttl` | 60 | **Mail waits.** Seconds a piece of mail waits for its taker before it is dropped, more than 0. |
+| `mail_ttl` | 60 | **Mail waits.** Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is looser: mail, sealed under the relay key, sits in the database that long. |
 | `mail_page` | 256 | **Mail read at once.** Pieces of new mail one read asks for, at least 1; more are read at once the next time. |
 | `mail_per_addressee` | 256 | **Mail waiting per addressee.** Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused. |
 | `frames_flush` | 0.1 | **Frames are written every.** Seconds between the writes of the frames a gateway holds for another that shows them, more than 0. |
 | `frames_rows` | 2,000 | **Frames kept per stream.** Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, at least 1. |
-| `frames_bytes` | 4 MiB | **Frame bytes kept per stream.** Bytes of frames kept of one stream, in the Registry and in the gateway. 0 keeps none. |
+| `frames_bytes` | 4 MiB | **Frame bytes kept per stream.** Bytes of frames kept of one stream, in the Registry and in the gateway, at least 1. |
 | `watch_ttl` | 15 | **A watch holds for.** Seconds a gateway's watch of a stream holds without being renewed, more than 0. |
 | `hold_ttl` | 30 | **A hold lasts.** Seconds a gateway's hold on a conversation holds without being renewed, more than 0. |
 <!-- schema:record.unex.relay:end -->
