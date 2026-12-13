@@ -1485,6 +1485,13 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   **such a value is stored unsealed in the configuration store, backups included.** It is shown as `<redacted>`
   wherever the record is shown, a write that sends `<redacted>` back (a `PUT`, or `resources/apply`) keeps the stored
   value, and the placeholder is never stored in a credential's place.
+- **Credentials from the provider's sign-in.** `credentials = "sign-in"` (the default is `secret`) takes them from the
+  sign-in the provider itself offers instead of from loadout secrets: LiteLLM's SSO (`litellm-sso`, a page opened in a
+  browser on the host that runs the command, with a loopback redirect) or its key form (`litellm-key`), and Open WebUI's
+  email and password (`openwebui-password`), LDAP (`openwebui-ldap`) or key form (`openwebui-key`). An account of this
+  source names no `secret` and no `{ secret = "<name>" }` setting, and a credential written in its `settings` is refused
+  even where the pool allows inline credentials. What the sign-in made is sealed in the Registry like a harness login,
+  and renewed by the provider ([Credentials from a sign-in](#credentials-from-a-sign-in)).
 - **Which harness takes it.** The standards an account provides decide. A pool keeps its one `handler`, and an account
   is accepted in it exactly when the handler's catalog accepts one of the standards the account provides: Claude Code
   takes `anthropic-api`, and Codex takes `openai-api`. The refusal names both lists
@@ -1695,6 +1702,51 @@ waiting) and a Station that holds it makes them at its next check-in, auditing e
 (`pool.login.station.added` and the like, by the Station). A request nothing can ever make (a Station
 with no certificate or sealing key, the last Station, a sign-out that failed) is cleared with its reason as the
 login's last result.
+
+#### Credentials from a sign-in
+
+An account of a kind an account provider defines can take its credentials from the provider's own sign-in:
+
+```toml
+[pool.fleet.account.proxy]
+kind = "litellm"                       # or "openwebui"
+credentials = "sign-in"                # the default is "secret"
+[pool.fleet.account.proxy.settings]
+base_url = "https://llm.example"
+```
+
+```bash
+ai6 pools sign-in fleet proxy                              # the first method the provider offers
+ai6 pools sign-in fleet proxy --method openwebui-ldap --station host-a --station host-b
+ai6 pools sign-in fleet proxy --replace                    # sign in again
+```
+
+- **The relay.** The command runs the provider's sign-in on this host and relays its steps to the person at the
+  terminal: what it says goes to standard error, a page it asks to open is printed (LiteLLM's SSO redirects to a loopback
+  address, so the browser must be on this host), and a form it asks is answered a line per field on standard input. A
+  secret field (an Open WebUI password) is read with the terminal's echo off where the platform lets it, and travels as
+  a secret of the answer, never as a value; pipe it on standard input to keep it off any screen. `--input NAME=VALUE`
+  sets what the method asks first (the account's own settings fill the rest). The person closing the input, or
+  `[accounts] login_timeout` passing, ends it as cancelled.
+- **The address.** `base_url` is what a harness is given, as written. LiteLLM's is the proxy's root
+  (`https://llm.example`). Open WebUI serves both APIs under `/api`, so write `https://chat.example/api`: the provider
+  accepts the server's bare address too and keeps it as its `/api`, and when it keeps an address another way than the
+  record writes it the command says what to write.
+- **What the Registry holds.** What the sign-in made (LiteLLM's key with the refresh token and client that renew it, an Open WebUI
+  key or session) is one sealed file, `sign-in.json`, of the account's login: sealed to the Stations named (default:
+  this one), added to and removed from like a harness login, audited before it is made (`pool.sign_in.add`,
+  `pool.sign_in.replace`), and never printed, logged or shown by any read of the account. A Run is given only the one
+  credential its harness's slot takes (the key, as `ANTHROPIC_API_KEY` or an OpenAI key); the refresh token and client
+  go to nothing but the provider.
+- **Renewal.** The Headquarters Station's round leases each account's renewal to a Station that holds it, as for a
+  harness login, and that Station asks the account's provider to renew (LiteLLM: the refresh grant, which rotates the
+  refresh token). The new credentials are sealed under a revision check: a renewal made from a revision another Station has
+  since replaced never overwrites it, and one that lost or blanked what the old copy had, or ends sooner, is not kept. A
+  provider that cannot renew its kind (Open WebUI's session, which ends in the time the server says) is told to a person
+  as a login that may lapse; sign in again with `--replace`. A Run that started on a key the renewal since replaced keeps
+  its own until it ends.
+- **A Station that cannot open it** (it holds no sealing key, or the credentials are not sealed to it) refuses the Run
+  with a reason that names the account and the command, and no value.
 
 #### Needs a person
 

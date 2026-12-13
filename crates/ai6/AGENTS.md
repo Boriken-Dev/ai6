@@ -4862,8 +4862,13 @@ impl AccountKind {
 /// An account of a kind an account provider defines: `provider`, `kind` and the kind's settings. A setting that is
 /// `{ secret = "<name>" }` is a credential, kept by its key in `credential_secrets` and not in the settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProvidedAccount;   // ProvidedAccount::new(provider, kind) .settings(ChosenSettings) .credential(key, secret)
+pub struct ProvidedAccount;   // ProvidedAccount::new(provider, kind) .settings(ChosenSettings) .credential(key, secret) .credentials_from(CredentialsSource)
+/// Where a provided account's credentials come from: `secret` (loadout secrets, the default) or `sign-in` (what the
+/// provider's own sign-in made, sealed in the Registry as the one file `SIGN_IN_FILE`, `sign-in.json`, of the account's login).
+pub enum CredentialsSource { Secret, SignIn }   // #[non_exhaustive], Default Secret; as_str() "secret"|"sign-in", parse(&str)
+pub const SIGN_IN_FILE: &str = "sign-in.json";
 impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) -> &str;
+    pub fn credentials_source(&self) -> CredentialsSource;
     pub fn chosen_settings(&self) -> &ChosenSettings; pub fn credential_secrets(&self) -> &BTreeMap<String, String>;
     pub fn base_url(&self) -> Option<&str> }
 /// The account provider AI6 maps a kind to when an account names none: `anthropic-api-key` -> `anthropic_accounts`,
@@ -4891,7 +4896,8 @@ impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
     pub fn provided(&self) -> Option<&ProvidedAccount>; pub fn kind_id(&self) -> &str;   // the kind's spelling, the provider's for a provided kind
     pub fn carries_run_natively(&self) -> Option<bool>;   // a Run may move accounts: the env kinds; None for a provided account, which its slot decides (the Station)
     pub fn secret_names(&self) -> Vec<&str>;   // every secret the account names
-    pub fn login_files(&self) -> &[String]; pub fn keeps_login_files(&self) -> bool;   // sealed in the Registry
+    pub fn login_files(&self) -> &[String]; pub fn keeps_login_files(&self) -> bool;   // sealed in the Registry; `[SIGN_IN_FILE]` for an account that signs in
+    pub fn signs_in(&self) -> bool;   // credentials = "sign-in": no secret is named or leased, the account is a login the renewal round takes
     pub fn renewal(&self) -> &[String]; pub fn renewal_env(&self) -> &BTreeMap<String, String>;
     pub fn renews_through_provider(&self) -> bool;   // files hold CLAUDE_LOGIN_FILE or CODEX_LOGIN_FILE: no renew_command or renew_env is taken
     pub fn variable(&self, handler: &str) -> Option<String>;   // `env`, else the provider's variable for the kind (the directory's for a Codex key or token and a config-dir)
@@ -4993,6 +4999,13 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // lost its tokens or ends sooner is never kept, and exit status proves nothing (Grok exits 0 when refused).
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"
 pub fn add_login(vault, account, dir: &Path, files: &[String], stations: &[Recipient], now) -> Result<u64, LoginError>;   // reads dir, removes nothing
+pub fn seal_login(vault, account, login: &LoginFiles, stations: &[Recipient], now) -> Result<u64, LoginError>;   // seals a login already read or made
+// directorates::q::sign_in: the credentials a provider's sign-in made, as the Registry seals them.
+pub struct SignedIn;   // ::new(credentials, expires_at: Option<RFC 3339 text>) .get(key) .keys() .credentials() .expires_at() .renewed(credentials, expires_at) .to_login() -> LoginFiles; ::from_login(&LoginFiles); Debug shows keys only; wiped on drop
+pub fn open(vault: &Vault, account: &AccountRef) -> Result<(SignedIn, u64 /* revision */), LoginError>;
+// directorates::q::login_admin also: add_sign_in(vault, actor, account, declared: &Account, signed: &SignedIn, SignInTo { stations, replace }, now) -> Result<u64, AdminError>   // audited first (`pool.sign_in.add` / `.replace`); AdminError::NotSignIn for an account that does not sign in
+// station::sign_in (feature `daemon`): `ai6 pools sign-in`. sign_in(SignIn { plugins, account, method, inputs, timeout }, prompter: Object<dyn LoginPrompter>) -> Result<SignedIn, SignInError>;
+// Terminal::new(input: BufRead, out: Write, hide: fn() -> Hidden) .into_prompter(): says and opens-a-page to `out`, reads a form's answers a line per field from `input`, a sensitive field with echo off (`hide_echo()` on Unix) and answered in `secrets`, never `values`; a closed input is `login cancelled`.
 pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .get(file) .expires_at(); Debug shows paths; wiped on drop
 pub struct RunLogin { pub account, pub files, pub home, pub revision, pub started, .. }   // kept beside the home as <home>.login.json
 impl RunLogin { pub fn materialize(vault, account, files, home) -> Result<Self, LoginError>;
@@ -5007,6 +5020,7 @@ pub struct CommandRenewer;   // HOME and USERPROFILE at home, renew_env, PATH an
 // station::renewer (feature `daemon`): renews a Claude Code or Codex login through coqui-acp-claude's or -codex's account provider,
 // run on this machine over a throwaway home; any other login and every sign-out by the account's commands.
 pub struct ProviderRenewer;   // ProviderRenewer::DEFAULT, Default; .claude_program(exe) .codex_program(exe): the programs, `claude` and `codex` by default
+// .account_providers(Arc<Plugins>): renews an account that signs in through its provider (`renew` on the sealed credentials; the answer is merged over what it left out), when the provider's kind says it renews
 pub fn renewal_due(login: &LoginState, limits: &station::limits::AccountLimits, now: f64) -> bool;
 pub fn login_accounts(pools) -> Vec<(AccountRef, &Account)>;
 pub fn assign_renewals(registry, logins, renewer: &dyn LoginRenewer, headquarters: &str, live: &[String], limits, now) -> io::Result<Vec<LoginNotice>>;   // one lease, one write
