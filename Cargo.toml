@@ -138,6 +138,10 @@ coqui-acp-anthropic = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = 
 coqui-acp-openai = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "368cbc761930ab03ed77055b023268dde5c73a55" }
 # API-gateway accounts: the account provider of the `api-gateway` kind, which also keeps `anthropic-auth-token`. Same revision as coqui-acp.
 coqui-acp-gateway = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "368cbc761930ab03ed77055b023268dde5c73a55" }
+# LiteLLM and Open WebUI accounts: the account providers of the `litellm` and `openwebui` kinds, with the sign-ins that
+# make their keys. Same revision as coqui-acp.
+coqui-acp-litellm = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "368cbc761930ab03ed77055b023268dde5c73a55" }
+coqui-acp-openwebui = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "368cbc761930ab03ed77055b023268dde5c73a55" }
 # The relay of `ai6 theater dial`: passes an agent's stdio lines over a proven link, and starts and ends the agent.
 # Same revision as agentic-peer below.
 coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "0363cc0321e60f4302cf5c60b7e830f80c0f85fc" }
