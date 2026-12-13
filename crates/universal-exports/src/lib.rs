@@ -6329,11 +6329,7 @@ async fn user_audit(
             }) {
                 continue;
             }
-            let resource = record
-                .resource
-                .clone()
-                .filter(|resource| !resource.starts_with("mission:"))
-                .unwrap_or_else(|| tree::operation_resource(&record.operation));
+            let resource = tree::audit_resource(record.resource.as_deref(), &record.operation);
             if station_filter
                 .as_ref()
                 .is_some_and(|station_id| resource != format!("station:{station_id}"))

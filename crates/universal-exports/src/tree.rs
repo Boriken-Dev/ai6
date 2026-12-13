@@ -102,6 +102,21 @@ pub(crate) fn operation_resource(operation: &str) -> String {
     format!("operation:{operation}")
 }
 
+/// The resource a reader of an audit record is authorized against: its `resource`, except that a mission's, and a
+/// pool's lookup made for one Operation (an account pool open to exactly that one), belong to the Operation, so
+/// the people who administer it and its ancestors read them.
+pub(crate) fn audit_resource(resource: Option<&str>, operation: &str) -> String {
+    match resource {
+        Some(resource)
+            if !resource.starts_with("mission:")
+                && !(resource.starts_with("pool:") && !operation.is_empty()) =>
+        {
+            resource.to_owned()
+        }
+        _ => operation_resource(operation),
+    }
+}
+
 /// A request for `person` to take `action` on `operation`, naming its ancestors from `tree`
 /// so a rule on a parent Operation reaches it.
 pub(crate) fn operation_request(
@@ -144,6 +159,15 @@ pub(crate) fn resource_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pool_lookup_made_for_one_operation_is_read_as_that_operations() {
+        assert_eq!(audit_resource(Some("pool:team"), "G"), "operation:G");
+        assert_eq!(audit_resource(Some("pool:team"), ""), "pool:team");
+        assert_eq!(audit_resource(Some("station:s"), "G"), "station:s");
+        assert_eq!(audit_resource(Some("mission:m"), "G"), "operation:G");
+        assert_eq!(audit_resource(None, "G"), "operation:G");
+    }
 
     #[test]
     fn a_request_names_its_ancestors_as_operation_scopes() {
