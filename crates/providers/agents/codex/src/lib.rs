@@ -2003,7 +2003,7 @@ fn prepare(
     } else if mode.desk {
         desk_argv(executable, environment)
     } else {
-        app_server_argv(executable, environment, mode.web)
+        field_argv(executable, environment, mode.web)
     };
     if !mode.project_settings || mode.answer_only {
         argv.extend(untrusted_project(cwd));
@@ -2109,6 +2109,31 @@ fn app_server_argv(
     argv
 }
 
+/// The app server of a Mission's thread at `field` and `00`: [`app_server_argv`] and, besides its
+/// shell, none of the built-in tools a headless Run cannot use ([`NO_BUILT_IN_TOOLS`] less
+/// `web_search`, which the Mission's web policy sets): the questions to a person, the
+/// sub-agent tools, app connectors and a skills catalog. Without them Codex 0.166.0 renders
+/// 54 KB for the thread, not 85 KB (`codex debug prompt-input`).
+fn field_argv(
+    executable: &str,
+    environment: &std::collections::BTreeMap<String, String>,
+    web: &RunNetwork,
+) -> Vec<String> {
+    let mut argv = app_server_argv(executable, environment, web);
+    argv.extend(no_built_in_tools_but_web(true));
+    argv
+}
+
+/// [`no_built_in_tools`] without `web_search`, which a Mission's thread sets from its web policy.
+fn no_built_in_tools_but_web(shell: bool) -> Vec<String> {
+    no_built_in_tools(shell)
+        .chunks(2)
+        .filter(|pair| !pair[1].starts_with("web_search="))
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// Codex's `web_search` for a Mission's thread: `live` when its policy is `open`, otherwise
 /// `disabled`, since a search takes no host list so `limited` allows none. A trial has no web
 /// search: its network is the sandbox's.
@@ -2148,13 +2173,7 @@ fn desk_argv(
 ) -> Vec<String> {
     // The app server's own arguments already set `web_search`.
     let mut argv = app_server_argv(executable, environment, &RunNetwork::default());
-    argv.extend(
-        no_built_in_tools(false)
-            .chunks(2)
-            .filter(|pair| !pair[1].starts_with("web_search="))
-            .flatten()
-            .cloned(),
-    );
+    argv.extend(no_built_in_tools_but_web(false));
     if is_remote_hands(environment) {
         argv.extend(["-c".to_owned(), THEATER_TOOLS_OFF.to_owned()]);
     }
@@ -3184,6 +3203,7 @@ mod tests {
                 "-c".to_owned(),
                 "web_search=\"disabled\"".to_owned(),
             ],
+            no_built_in_tools_but_web(true),
             untrusted_project(&cwd.to_string_lossy()).to_vec(),
         ]
         .concat();
@@ -3715,6 +3735,14 @@ mod tests {
             "mcp_servers.ai6-cables.default_tools_approval_mode=\"approve\"",
             "web_search=\"disabled\"",
         ];
+        // A field thread keeps its shell and loses the other built-in tools.
+        let field: Vec<&str> = station
+            .iter()
+            .copied()
+            .chain(NO_BUILT_IN_TOOLS.into_iter().filter(|setting| {
+                !setting.starts_with("web_search=") && !setting.starts_with("features.shell_tool=")
+            }))
+            .collect();
         for (index, clearance) in ["field", "00"].iter().enumerate() {
             let launched = launched_at(
                 clearance,
@@ -3723,7 +3751,7 @@ mod tests {
             );
             assert_eq!(launched.rendered, 0, "{clearance}: no tool check");
             for server in &launched.servers {
-                assert_eq!(settings(server), station, "{clearance}");
+                assert_eq!(settings(server), field, "{clearance}");
             }
             for policy in &launched.policies {
                 assert_eq!(policy["sandbox"], Value::Null, "{clearance}");
@@ -3792,6 +3820,42 @@ mod tests {
                 .iter()
                 .any(|argument| argument.contains("tool_timeout_sec"))
         );
+    }
+
+    /// A Mission's thread at `field` keeps its shell and has none of the other built-in tools,
+    /// whatever its web policy says of `web_search`, which is set once.
+    #[test]
+    fn a_field_thread_keeps_its_shell_and_none_of_the_built_in_tools_a_headless_run_cannot_use() {
+        for web in [RunNetwork::default(), web_of("open", &[])] {
+            let argv = field_argv("codex", &cable(), &web);
+            let settings: Vec<&str> = argv
+                .windows(2)
+                .filter(|pair| pair[0] == "-c")
+                .map(|pair| pair[1].as_str())
+                .collect();
+            for off in NO_BUILT_IN_TOOLS {
+                if off.starts_with("features.shell_tool=") {
+                    assert!(!settings.contains(&off), "{off}: {settings:?}");
+                } else if !off.starts_with("web_search=") {
+                    assert!(settings.contains(&off), "{off}: {settings:?}");
+                }
+            }
+            assert_eq!(
+                settings
+                    .iter()
+                    .filter(|setting| setting.starts_with("web_search="))
+                    .count(),
+                1,
+                "{settings:?}"
+            );
+            assert!(
+                settings
+                    .contains(&"mcp_servers.ai6-cables.default_tools_approval_mode=\"approve\"")
+            );
+        }
+        // A desk thread is the field's servers and web setting, then every built-in tool off.
+        let desk = desk_argv("codex", &cable());
+        assert!(desk.contains(&"features.shell_tool=false".to_owned()));
     }
 
     #[test]
@@ -4503,6 +4567,7 @@ mod tests {
                     "-c".to_owned(),
                     "web_search=\"disabled\"".to_owned(),
                 ],
+                no_built_in_tools_but_web(true),
                 untrusted_project("C:\\station\\mission-42").to_vec(),
             ]
             .concat()
