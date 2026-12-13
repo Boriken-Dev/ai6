@@ -31,6 +31,21 @@ function attempt(lookup) {
   }
 }
 
+// Runs `lookup` 20 times and says how many answered and what refused the rest.
+function count(lookup) {
+  let answered = 0;
+  let last = '';
+  for (let i = 0; i < 20; i++) {
+    try {
+      lookup();
+      answered++;
+    } catch (error) {
+      last = error.name;
+    }
+  }
+  return `${answered} answered, then ${last}`;
+}
+
 function bucket(used, limit) {
   return {
     id: 'host',
@@ -153,13 +168,42 @@ export class Host extends Provider {
           return answered(attempt(() => host.egress('').fetch({ method: 'GET', url: `${base}/big` })), [bucket(1, 10)]);
         case 'big_request':
           return answered(
-            attempt(() => host.egress('').fetch({ method: 'POST', url: `${base}/big`, body: encoder.encode('x'.repeat(2048)) })),
+            attempt(() => host.egress('').fetch({ method: 'POST', url: `${base}/big`, body: Array.from(encoder.encode('x'.repeat(2048))) })),
             [bucket(1, 10)],
           );
         case 'file':
           return answered(attempt(() => host.egress('').fetch({ method: 'GET', url: 'file:///etc/hostname' })), [bucket(1, 10)]);
-        case 'fetch':
-          return answered(attempt(() => host.egress('').fetch({ method: 'GET', url: `${base}/usage` })), [bucket(1, 10)]);
+        case 'elsewhere':
+          return answered(
+            attempt(() => host.egress('').fetch({
+              method: 'GET',
+              url: `${settings.elsewhere}/usage`,
+              headers: [{ name: 'Authorization', value: `Bearer ${host.secret('api_key')}` }],
+            })),
+            [bucket(1, 10)],
+          );
+        case 'metadata':
+          return answered(
+            attempt(() => host.egress('').fetch({ method: 'GET', url: 'http://169.254.169.254/latest/meta-data/' })),
+            [bucket(1, 10)],
+          );
+        case 'loop_secrets':
+          return answered(count(() => host.secret('api_key')), [bucket(1, 10)]);
+        case 'loop_fetches':
+          return answered(count(() => host.egress('').fetch({ method: 'GET', url: `${base}/` })), [bucket(1, 10)]);
+        case 'loop_refusals': {
+          let notFound = 0;
+          let busy = 0;
+          for (let i = 0; i < 20; i++) {
+            try {
+              host.secret('nope');
+            } catch (error) {
+              if (error.name === 'NotFound') notFound++;
+              if (error.name === 'Busy') busy++;
+            }
+          }
+          return answered(`${notFound} NotFound, ${busy} Busy`, [bucket(1, 10)]);
+        }
         default:
           throw new BadValue('no such probe');
       }

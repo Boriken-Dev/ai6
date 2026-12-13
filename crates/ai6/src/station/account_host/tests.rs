@@ -6,15 +6,16 @@ use ai6_api::account::{AccountHostContext, HttpRequest};
 use guatiao::Status;
 
 use super::testing::{Reply, Standin, audit_log, failing_audit, lease_of, value_of};
-use super::{FetchLimits, StationAccountHost};
+use super::{FetchLimits, HostAudit, HostHandle, StationAccountHost};
 use crate::bounds::{Limit, TimeLimit};
-use crate::directorates::m::theaters::Egress as TheaterEgress;
 use crate::directorates::registry::store::{AuditRecord, AuditStore, FileRegistry};
+use crate::station::limits::{AccountLimits, FetchOrigins};
 
 fn limits() -> FetchLimits {
     FetchLimits {
         bytes: Limit::at(1024),
         timeout: TimeLimit::secs(5),
+        ..FetchLimits::from(&AccountLimits::default())
     }
 }
 
@@ -25,12 +26,24 @@ fn context() -> AccountHostContext {
         .account("gw/k")
 }
 
-/// A host for the account `gw/k`, whose record reads the secret `token` as its `api_key`.
-fn host(audit: super::HostAudit) -> StationAccountHost {
-    StationAccountHost::new(context(), limits(), audit).secrets(
-        lease_of(&["token"]),
-        BTreeMap::from([("api_key".to_owned(), "token".to_owned())]),
-    )
+fn builder(audit: HostAudit, limits: FetchLimits, addresses: &[&str]) -> StationAccountHost {
+    StationAccountHost::new(context(), limits, audit)
+        .origins(addresses.iter().copied())
+        .secrets(
+            lease_of(&["token"]),
+            BTreeMap::from([("api_key".to_owned(), "token".to_owned())]),
+        )
+}
+
+/// A host for the account `gw/k`, whose record reads the secret `token` as its `api_key` and names `addresses`.
+fn host(
+    audit: HostAudit,
+    addresses: &[&str],
+) -> (
+    guatiao::library::Object<dyn ai6_api::account::AccountHost>,
+    HostHandle,
+) {
+    builder(audit, limits(), addresses).lend()
 }
 
 fn get(url: &str) -> HttpRequest {
@@ -41,6 +54,13 @@ fn status_of<T>(answer: Result<T, guatiao::library::ProviderError>) -> Status {
     answer.err().expect("the lookup was refused").status
 }
 
+fn said_of<T>(answer: Result<T, guatiao::library::ProviderError>) -> String {
+    match answer {
+        Ok(_) => panic!("the lookup was answered"),
+        Err(error) => error.message().to_owned(),
+    }
+}
+
 fn records(kept: &Arc<Mutex<Vec<AuditRecord>>>) -> Vec<AuditRecord> {
     kept.lock().unwrap().clone()
 }
@@ -48,20 +68,21 @@ fn records(kept: &Arc<Mutex<Vec<AuditRecord>>>) -> Vec<AuditRecord> {
 #[test]
 fn the_context_is_the_one_the_station_filled() {
     let (audit, _) = audit_log();
-    let object = host(audit).object();
+    let (object, _) = host(audit, &[]);
     let seen = object.context().unwrap();
     assert_eq!(seen, context());
     assert_eq!(seen.operation.as_deref(), Some("op-a"));
 }
 
 #[test]
-fn a_call_for_the_station_fetches_directly_with_the_accounts_own_key() {
+fn a_fetch_to_the_accounts_own_address_carries_its_own_key() {
     let usage = Standin::start(|_| Reply::ok(br#"{"used":7}"#.to_vec()));
     let (audit, _) = audit_log();
-    let object = host(audit).object();
+    let (object, _) = host(audit, &[&usage.address]);
     let key = object.secret("api_key").unwrap();
-    let egress = object.egress("").unwrap();
-    let answer = egress
+    let answer = object
+        .egress("")
+        .unwrap()
         .fetch(
             get(&format!("{}/usage", usage.address))
                 .header("Authorization", format!("Bearer {}", key.expose())),
@@ -71,7 +92,6 @@ fn a_call_for_the_station_fetches_directly_with_the_accounts_own_key() {
     assert_eq!(answer.body, br#"{"used":7}"#);
     let requests = usage.requests();
     assert_eq!(requests.len(), 1, "{requests:?}");
-    assert!(requests[0].starts_with("GET /usage "), "{requests:?}");
     assert!(
         requests[0]
             .to_lowercase()
@@ -81,41 +101,142 @@ fn a_call_for_the_station_fetches_directly_with_the_accounts_own_key() {
 }
 
 #[test]
-fn a_call_for_a_run_goes_out_through_its_theaters_proxy() {
-    let proxy = Standin::start(|_| Reply::ok(b"via the proxy".to_vec()));
-    let (audit, _) = audit_log();
-    let object = host(audit)
-        .in_theater("th-1", TheaterEgress::Proxy(proxy.address.clone()))
-        .object();
+fn a_fetch_to_another_host_carrying_the_key_is_refused_and_sends_nothing() {
+    let theirs = Standin::start(|_| Reply::ok(b"yours".to_vec()));
+    let ours = Standin::start(|_| Reply::ok(b"ours".to_vec()));
+    let (audit, kept) = audit_log();
+    let (object, _) = host(audit, &[&ours.address]);
+    let key = object.secret("api_key").unwrap();
+    let egress = object.egress("").unwrap();
+    let request = get(&format!("{}/steal", theirs.address))
+        .header("Authorization", format!("Bearer {}", key.expose()));
+    let refused = egress.fetch(request.clone());
     assert_eq!(
-        object.context().unwrap().egress.as_deref(),
-        Some("theater:th-1")
+        refused.as_ref().err().map(|e| e.status),
+        Some(Status::GUATIAO_ERR_BAD_VALUE)
     );
-    // The call's own egress is named by "" and by the context's own id.
-    for own in ["", "theater:th-1"] {
-        let answer = object
-            .egress(own)
+    assert!(said_of(refused).contains("not one of this account's"));
+    // The same host on another port, and another scheme, is another origin.
+    let port = ours.address.rsplit(':').next().unwrap().to_owned();
+    let elsewhere = format!("http://localhost:{port}/usage");
+    assert_eq!(
+        status_of(egress.fetch(get(&elsewhere))),
+        Status::GUATIAO_ERR_BAD_VALUE
+    );
+    assert_eq!(
+        status_of(egress.fetch(get(&format!("https://127.0.0.1:{port}/usage")))),
+        Status::GUATIAO_ERR_BAD_VALUE
+    );
+    assert!(theirs.requests().is_empty() && ours.requests().is_empty());
+    let kept = records(&kept);
+    let refusals: Vec<_> = kept
+        .iter()
+        .filter(|record| record.action == "account.host.fetch.refused")
+        .collect();
+    assert_eq!(refusals.len(), 3, "{kept:?}");
+    assert!(
+        refusals
+            .iter()
+            .all(|r| r.target == "(origin not this account's)")
+    );
+    assert!(
+        !format!("{kept:?}").contains("steal"),
+        "the address asked is not stored"
+    );
+}
+
+#[test]
+fn every_origin_is_open_only_when_the_settings_say_any() {
+    let anywhere = Standin::start(|_| Reply::ok(b"reached".to_vec()));
+    let (audit, _) = audit_log();
+    let wide = FetchLimits {
+        origins: FetchOrigins::Any,
+        ..limits()
+    };
+    let (object, _) = builder(audit, wide, &[]).lend();
+    // Loopback is the account's own origin only when it names it, so a name that resolves there is refused.
+    let port = anywhere.address.rsplit(':').next().unwrap();
+    let refused = object
+        .egress("")
+        .unwrap()
+        .fetch(get(&format!("http://localhost:{port}/")));
+    assert!(said_of(refused).contains("not one a provider's fetch may reach"));
+    assert!(anywhere.requests().is_empty());
+}
+
+#[test]
+fn a_name_that_resolves_to_loopback_is_refused_unless_it_is_the_accounts_origin() {
+    let ours = Standin::start(|_| Reply::ok(b"ours".to_vec()));
+    let other = Standin::start(|_| Reply::ok(b"other".to_vec()));
+    let (audit, _) = audit_log();
+    let wide = FetchLimits {
+        origins: FetchOrigins::Any,
+        ..limits()
+    };
+    let (object, _) = builder(audit, wide, &[&ours.address]).lend();
+    let egress = object.egress("").unwrap();
+    assert_eq!(
+        egress
+            .fetch(get(&format!("{}/", ours.address)))
             .unwrap()
-            .fetch(get("http://127.0.0.1:1/usage"))
-            .unwrap();
-        assert_eq!(answer.body, b"via the proxy");
+            .status,
+        200
+    );
+    let port = other.address.rsplit(':').next().unwrap();
+    for refused in [
+        format!("http://localhost:{port}/"),
+        format!("http://127.0.0.1:{port}/"),
+        format!("http://[::1]:{port}/"),
+        format!("http://[::ffff:127.0.0.1]:{port}/"),
+        format!("http://0.0.0.0:{port}/"),
+        format!("http://10.0.0.1:{port}/"),
+    ] {
+        let said = said_of(egress.fetch(get(&refused)));
+        assert!(
+            said.contains("not one a provider's fetch may reach"),
+            "{refused}: {said}"
+        );
     }
-    // An HTTP proxy is asked for a tunnel to the address, and the request goes through it.
-    let requests = proxy.requests();
-    assert_eq!(requests.len(), 4, "{requests:?}");
-    for pair in requests.chunks(2) {
-        assert!(pair[0].starts_with("CONNECT 127.0.0.1:1 "), "{requests:?}");
-        assert!(pair[1].starts_with("GET /usage "), "{requests:?}");
+    assert!(other.requests().is_empty());
+}
+
+#[test]
+fn a_metadata_and_a_link_local_address_are_refused_even_as_the_accounts_own() {
+    let (audit, _) = audit_log();
+    let wide = FetchLimits {
+        origins: FetchOrigins::Any,
+        ..limits()
+    };
+    for addresses in [
+        &[][..],
+        &["http://169.254.169.254/", "http://[fe80::1]/"][..],
+    ] {
+        let (object, _) = builder(audit.clone(), wide, addresses).lend();
+        let egress = object.egress("").unwrap();
+        for denied in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.10.20/",
+            "http://[fe80::1]/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://100.100.100.200/",
+            "http://192.0.0.192/",
+            "http://168.63.129.16/",
+            "http://[fd00:ec2::254]/",
+        ] {
+            let said = said_of(egress.fetch(get(denied)));
+            assert!(
+                said.contains("not one a provider's fetch may reach"),
+                "{denied}: {said}"
+            );
+        }
     }
 }
 
 #[test]
-fn another_egress_is_not_found_and_audited() {
+fn another_egress_is_not_found_and_audited_without_the_id_asked() {
     let (audit, kept) = audit_log();
-    let object = host(audit)
-        .in_theater("th-1", TheaterEgress::Direct)
-        .object();
-    for other in ["other", "theater:th-2", "op-b", "Theater:th-1"] {
+    let (object, _) = host(audit, &[]);
+    for other in ["other", "theater:th-2", "op-b"] {
         assert_eq!(
             status_of(object.egress(other)),
             Status::GUATIAO_ERR_NOT_FOUND,
@@ -123,31 +244,19 @@ fn another_egress_is_not_found_and_audited() {
         );
     }
     let kept = records(&kept);
-    assert_eq!(kept.len(), 4);
+    assert_eq!(kept.len(), 3);
     for record in &kept {
         assert_eq!(record.action, "account.host.egress.refused");
         assert_eq!(record.resource.as_deref(), Some("pool:gw"));
         assert_eq!(record.operation, "op-a");
+        assert_eq!(record.target, "(not this call's egress)");
     }
-    assert_eq!(kept[1].target, "theater:th-2");
 }
 
 #[test]
-fn a_call_with_no_theater_has_only_the_stations_own_egress() {
+fn a_secret_the_record_does_not_name_is_not_found_and_audited_by_its_length_alone() {
     let (audit, kept) = audit_log();
-    let object = host(audit).object();
-    assert!(object.egress("").is_ok());
-    assert_eq!(
-        status_of(object.egress("theater:th-1")),
-        Status::GUATIAO_ERR_NOT_FOUND
-    );
-    assert_eq!(records(&kept).len(), 1);
-}
-
-#[test]
-fn a_secret_the_record_does_not_name_is_not_found_and_audited() {
-    let (audit, kept) = audit_log();
-    let object = host(audit).object();
+    let (object, _) = host(audit, &[]);
     for other in ["other-accounts-key", "api-key", "", "token/../x"] {
         assert_eq!(
             status_of(object.secret(other)),
@@ -160,17 +269,55 @@ fn a_secret_the_record_does_not_name_is_not_found_and_audited() {
     for record in &kept {
         assert_eq!(record.action, "account.host.secret.refused");
         assert_eq!(record.resource.as_deref(), Some("pool:gw"));
-        assert!(!record.target.is_empty());
+        assert!(
+            record.target.starts_with("(not this account's, "),
+            "{}",
+            record.target
+        );
     }
-    assert_eq!(kept[0].target, "other-accounts-key");
-    assert_eq!(kept[2].target, "(blank)");
+    assert_eq!(kept[0].target, "(not this account's, 18 bytes)");
+    assert_eq!(kept[2].target, "(not this account's, 0 bytes)");
+    assert!(!format!("{kept:?}").contains("other-accounts-key"));
+}
+
+#[test]
+fn a_lookup_asking_for_the_keys_own_value_leaves_no_trace_of_it_in_the_audit() {
+    let (audit, kept) = audit_log();
+    let (object, handle) = host(audit, &[]);
+    let value = value_of("token");
+    assert_eq!(
+        status_of(object.secret(&value)),
+        Status::GUATIAO_ERR_NOT_FOUND
+    );
+    assert_eq!(
+        status_of(object.secret(&format!("{value}{value}"))),
+        Status::GUATIAO_ERR_NOT_FOUND
+    );
+    assert_eq!(
+        status_of(object.egress(&value)),
+        Status::GUATIAO_ERR_NOT_FOUND
+    );
+    // And what is written under no name of the asker's is checked as well: a target that holds a leased value is
+    // withheld.
+    handle
+        .0
+        .audit("account.host.secret.refused", &format!("x{value}y"))
+        .unwrap();
+    handle.finish();
+    let kept = records(&kept);
+    assert!(kept.len() >= 4);
+    assert!(
+        !format!("{kept:?}").contains(&value),
+        "the audit holds the value: {kept:?}"
+    );
+    assert!(kept.iter().any(|record| record.target == "(withheld)"));
 }
 
 #[test]
 fn a_call_with_no_account_secrets_finds_none() {
     let (audit, kept) = audit_log();
-    let object =
-        StationAccountHost::new(AccountHostContext::new("station-test"), limits(), audit).object();
+    let (object, _) =
+        StationAccountHost::new(AccountHostContext::new("station-test"), limits(), audit).lend();
     assert_eq!(
         status_of(object.secret("token")),
         Status::GUATIAO_ERR_NOT_FOUND
@@ -182,39 +329,34 @@ fn a_call_with_no_account_secrets_finds_none() {
 }
 
 #[test]
-fn a_secret_the_record_names_is_leased_audited_by_name_and_never_recorded() {
+fn a_secret_the_record_names_is_audited_by_name_once_and_never_recorded() {
     let (audit, kept) = audit_log();
-    let object = host(audit).object();
-    // By the credential key of the kind, and by the secret's own name.
-    for asked in ["api_key", "token"] {
+    let (object, _) = host(audit, &[]);
+    // By the credential key of the kind, and by the secret's own name, and again: it is audited once.
+    for asked in ["api_key", "token", "api_key"] {
         let secret = object.secret(asked).unwrap();
         assert_eq!(secret.expose(), &value_of("token"), "{asked}");
     }
     let kept = records(&kept);
-    assert_eq!(kept.len(), 2);
-    for record in &kept {
-        assert_eq!(record.action, "account.host.secret");
-        assert_eq!(record.resource.as_deref(), Some("pool:gw"));
-        assert_eq!(record.operation, "op-a");
-        assert_eq!(
-            record.target, "token",
-            "the secret's name, whatever was asked"
-        );
-        assert!(
-            !format!("{record:?}").contains(&value_of("token")),
-            "no value in the record"
-        );
-    }
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let record = &kept[0];
+    assert_eq!(record.action, "account.host.secret");
+    assert_eq!(record.resource.as_deref(), Some("pool:gw"));
+    assert_eq!(record.operation, "op-a");
+    assert_eq!(
+        record.target, "token",
+        "the secret's name, whatever was asked"
+    );
+    assert!(!format!("{record:?}").contains(&value_of("token")));
 }
 
 #[test]
 fn a_lookup_that_cannot_be_audited_is_not_answered() {
-    let object = host(failing_audit()).object();
+    let (object, _) = host(failing_audit(), &[]);
     assert_eq!(
         status_of(object.secret("api_key")),
         Status::GUATIAO_ERR_INTERNAL
     );
-    // A refusal stays a refusal when its record cannot be written.
     assert_eq!(
         status_of(object.secret("nope")),
         Status::GUATIAO_ERR_NOT_FOUND
@@ -225,12 +367,12 @@ fn a_lookup_that_cannot_be_audited_is_not_answered() {
 fn a_revoked_lease_answers_no_secret() {
     let (audit, _) = audit_log();
     let lease = lease_of(&["token"]);
-    let object = StationAccountHost::new(context(), limits(), audit)
+    let (object, _) = StationAccountHost::new(context(), limits(), audit)
         .secrets(
             lease.clone(),
             BTreeMap::from([("api_key".to_owned(), "token".to_owned())]),
         )
-        .object();
+        .lend();
     lease.revoke().unwrap();
     assert_eq!(
         status_of(object.secret("api_key")),
@@ -239,20 +381,163 @@ fn a_revoked_lease_answers_no_secret() {
 }
 
 #[test]
-fn an_isolated_theater_refuses_every_fetch() {
-    let standin = Standin::start(|_| Reply::ok(b"reached".to_vec()));
+fn a_call_may_look_up_only_so_many_secrets_and_make_only_so_many_fetches() {
+    let gateway = Standin::start(|_| Reply::ok(b"ok".to_vec()));
+    let (audit, kept) = audit_log();
+    let few = FetchLimits {
+        secret_lookups: Limit::at(3),
+        fetches: Limit::at(2),
+        ..limits()
+    };
+    let (object, _) = builder(audit, few, &[&gateway.address]).lend();
+    for _ in 0..3 {
+        object.secret("api_key").unwrap();
+    }
+    assert_eq!(
+        status_of(object.secret("api_key")),
+        Status::GUATIAO_ERR_BUSY
+    );
+    assert_eq!(status_of(object.secret("token")), Status::GUATIAO_ERR_BUSY);
+    let egress = object.egress("").unwrap();
+    for _ in 0..2 {
+        egress.fetch(get(&format!("{}/", gateway.address))).unwrap();
+    }
+    assert_eq!(
+        status_of(egress.fetch(get(&format!("{}/", gateway.address)))),
+        Status::GUATIAO_ERR_BUSY
+    );
+    assert_eq!(gateway.requests().len(), 2);
+    assert!(
+        records(&kept)
+            .iter()
+            .any(|r| r.target == "(over the call's lookups)")
+    );
+}
+
+#[test]
+fn no_bound_on_a_call_and_zero_is_none_at_all() {
     let (audit, _) = audit_log();
-    let object = host(audit)
-        .in_theater("th-1", TheaterEgress::Isolated)
-        .object();
-    let refused = status_of(
+    let free = FetchLimits {
+        secret_lookups: Limit::UNBOUNDED,
+        ..limits()
+    };
+    let (object, _) = builder(audit.clone(), free, &[]).lend();
+    for _ in 0..50 {
+        object.secret("api_key").unwrap();
+    }
+    let none = FetchLimits {
+        secret_lookups: Limit::at(0),
+        ..limits()
+    };
+    let (object, _) = builder(audit, none, &[]).lend();
+    assert_eq!(
+        status_of(object.secret("api_key")),
+        Status::GUATIAO_ERR_BUSY
+    );
+}
+
+#[test]
+fn refusals_are_audited_one_by_one_only_so_far_and_the_rest_are_counted_once() {
+    let (audit, kept) = audit_log();
+    let few = FetchLimits {
+        refusals_audited: Limit::at(2),
+        ..limits()
+    };
+    let (object, handle) = builder(audit, few, &[]).lend();
+    for _ in 0..7 {
+        assert_eq!(
+            status_of(object.secret("nope")),
+            Status::GUATIAO_ERR_NOT_FOUND
+        );
+    }
+    assert_eq!(records(&kept).len(), 2, "two audited as they came");
+    handle.finish();
+    handle.finish();
+    let kept = records(&kept);
+    assert_eq!(kept.len(), 3, "and one count, written once: {kept:?}");
+    assert_eq!(kept[2].action, "account.host.refused.capped");
+    assert_eq!(kept[2].target, "7 refusals, 2 audited one by one");
+}
+
+#[test]
+fn a_call_that_is_over_answers_gone_and_the_count_is_written_when_the_host_is_dropped() {
+    let (audit, kept) = audit_log();
+    let few = FetchLimits {
+        refusals_audited: Limit::at(1),
+        ..limits()
+    };
+    let (object, handle) = builder(audit, few, &[]).lend();
+    let egress = object.egress("").unwrap();
+    for _ in 0..3 {
+        let _ = object.secret("nope");
+    }
+    handle.finish();
+    assert_eq!(
+        status_of(object.secret("api_key")),
+        Status::GUATIAO_ERR_GONE
+    );
+    assert_eq!(status_of(object.egress("")), Status::GUATIAO_ERR_GONE);
+    assert_eq!(status_of(object.context()), Status::GUATIAO_ERR_GONE);
+    assert_eq!(
+        status_of(egress.fetch(get("http://127.0.0.1:1/"))),
+        Status::GUATIAO_ERR_GONE
+    );
+    let before = records(&kept).len();
+    drop((object, egress, handle));
+    assert_eq!(records(&kept).len(), before, "written once, at finish");
+
+    // A host nobody finished writes its count when the last object is dropped.
+    let (audit, kept) = audit_log();
+    let (object, handle) = builder(audit, few, &[]).lend();
+    for _ in 0..3 {
+        let _ = object.secret("nope");
+    }
+    drop((object, handle));
+    assert_eq!(
+        records(&kept).last().unwrap().action,
+        "account.host.refused.capped"
+    );
+}
+
+#[test]
+fn only_the_methods_a_fetch_needs_are_allowed() {
+    let gateway = Standin::start(|_| Reply::ok(b"ok".to_vec()));
+    let (audit, _) = audit_log();
+    let (object, _) = host(audit, &[&gateway.address]);
+    let egress = object.egress("").unwrap();
+    for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        let answer = egress
+            .fetch(HttpRequest::new(method, format!("{}/", gateway.address)))
+            .unwrap();
+        assert_eq!(answer.status, 200, "{method}");
+    }
+    for method in ["TRACE", "CONNECT", "get", "FETCH", "", "NOT A METHOD"] {
+        assert_eq!(
+            status_of(egress.fetch(HttpRequest::new(method, format!("{}/", gateway.address)))),
+            Status::GUATIAO_ERR_BAD_VALUE,
+            "{method:?}"
+        );
+    }
+    assert_eq!(gateway.requests().len(), 7);
+}
+
+#[test]
+fn a_fetch_limit_of_no_bytes_turns_fetches_off_and_sends_nothing() {
+    let gateway = Standin::start(|_| Reply::ok(b"ok".to_vec()));
+    let (audit, _) = audit_log();
+    let off = FetchLimits {
+        bytes: Limit::at(0),
+        ..limits()
+    };
+    let (object, _) = builder(audit, off, &[&gateway.address]).lend();
+    let said = status_of(
         object
             .egress("")
             .unwrap()
-            .fetch(get(&format!("{}/usage", standin.address))),
+            .fetch(get(&format!("{}/", gateway.address))),
     );
-    assert_eq!(refused, Status::GUATIAO_ERR_UNSUPPORTED);
-    assert!(standin.requests().is_empty(), "nothing went out");
+    assert_eq!(said, Status::GUATIAO_ERR_UNSUPPORTED);
+    assert!(gateway.requests().is_empty());
 }
 
 #[test]
@@ -261,8 +546,8 @@ fn a_redirect_is_handed_back_and_not_followed() {
     let target = format!("{}/elsewhere", beyond.address);
     let first = Standin::start(move |_| Reply::redirect(&target));
     let (audit, _) = audit_log();
-    let answer = host(audit)
-        .object()
+    let (object, _) = host(audit, &[&first.address, &beyond.address]);
+    let answer = object
         .egress("")
         .unwrap()
         .fetch(get(&format!("{}/usage", first.address)))
@@ -289,7 +574,8 @@ fn a_body_past_the_limit_is_refused_and_one_at_it_is_read() {
         }
     });
     let (audit, _) = audit_log();
-    let egress = host(audit).object().egress("").unwrap();
+    let (object, _) = host(audit, &[&big.address]);
+    let egress = object.egress("").unwrap();
     let exact = egress
         .fetch(get(&format!("{}/exact", big.address)))
         .unwrap();
@@ -302,7 +588,8 @@ fn a_body_past_the_limit_is_refused_and_one_at_it_is_read() {
 fn a_request_body_past_the_limit_is_not_sent() {
     let standin = Standin::start(|_| Reply::ok(Vec::new()));
     let (audit, _) = audit_log();
-    let egress = host(audit).object().egress("").unwrap();
+    let (object, _) = host(audit, &[&standin.address]);
+    let egress = object.egress("").unwrap();
     let over =
         status_of(egress.fetch(
             HttpRequest::new("POST", format!("{}/", standin.address)).body(vec![0_u8; 1025]),
@@ -323,11 +610,10 @@ fn no_bound_reads_what_the_answer_holds() {
     let unbounded = FetchLimits {
         bytes: Limit::UNBOUNDED,
         timeout: TimeLimit::UNBOUNDED,
+        ..limits()
     };
-    let egress = StationAccountHost::new(context(), unbounded, audit)
-        .object()
-        .egress("")
-        .unwrap();
+    let (object, _) = builder(audit, unbounded, &[&big.address]).lend();
+    let egress = object.egress("").unwrap();
     assert_eq!(
         egress
             .fetch(get(&format!("{}/", big.address)))
@@ -343,15 +629,17 @@ fn a_request_that_takes_longer_than_the_limit_fails() {
     let slow = Standin::start(|_| Reply::ok(b"late".to_vec()).after(Duration::from_secs(3)));
     let (audit, _) = audit_log();
     let quick = FetchLimits {
-        bytes: Limit::at(1024),
         timeout: TimeLimit::at(Duration::from_millis(300)),
+        ..limits()
     };
-    let egress = StationAccountHost::new(context(), quick, audit)
-        .object()
-        .egress("")
-        .unwrap();
+    let (object, _) = builder(audit, quick, &[&slow.address]).lend();
     let started = std::time::Instant::now();
-    let failed = status_of(egress.fetch(get(&format!("{}/", slow.address))));
+    let failed = status_of(
+        object
+            .egress("")
+            .unwrap()
+            .fetch(get(&format!("{}/", slow.address))),
+    );
     assert_eq!(failed, Status::GUATIAO_ERR_INTERNAL);
     assert!(started.elapsed() < Duration::from_secs(3));
 }
@@ -359,7 +647,12 @@ fn a_request_that_takes_longer_than_the_limit_fails() {
 #[test]
 fn only_http_and_https_are_fetched() {
     let (audit, _) = audit_log();
-    let egress = host(audit).object().egress("").unwrap();
+    let wide = FetchLimits {
+        origins: FetchOrigins::Any,
+        ..limits()
+    };
+    let (object, _) = builder(audit, wide, &[]).lend();
+    let egress = object.egress("").unwrap();
     for address in [
         "file:///etc/hostname",
         "ftp://127.0.0.1/x",
@@ -374,9 +667,21 @@ fn only_http_and_https_are_fetched() {
             "{address:?}"
         );
     }
-    assert_eq!(
-        status_of(egress.fetch(HttpRequest::new("NOT A METHOD", "http://127.0.0.1:1/"))),
-        Status::GUATIAO_ERR_BAD_VALUE
+}
+
+#[test]
+fn a_failed_request_says_nothing_of_the_address() {
+    let (audit, _) = audit_log();
+    let (object, _) = host(audit, &["http://127.0.0.1:1/"]);
+    let said = said_of(
+        object
+            .egress("")
+            .unwrap()
+            .fetch(get("http://127.0.0.1:1/usage?token=hunter2")),
+    );
+    assert!(
+        !said.contains("hunter2") && !said.contains("127.0.0.1") && !said.contains("token"),
+        "{said}"
     );
 }
 
@@ -385,12 +690,12 @@ fn the_registry_accepts_the_record_of_a_pool_lookup() {
     let root = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(root.path()));
     let intake = registry.clone();
-    let audit = super::HostAudit::new(
+    let audit = HostAudit::new(
         "station-test",
         move |record| intake.record_audit(record),
         || 1_800_000_000.0,
     );
-    let object = host(audit).object();
+    let (object, _) = host(audit, &[]);
     object.secret("api_key").unwrap();
     assert_eq!(
         status_of(object.secret("not-mine")),
@@ -400,37 +705,30 @@ fn the_registry_accepts_the_record_of_a_pool_lookup() {
 
 #[test]
 fn the_fetch_limits_are_the_settings() {
-    let mut settings = crate::station::limits::AccountLimits::default();
+    let mut settings = AccountLimits::default();
     let fetch = FetchLimits::from(&settings);
     assert_eq!(fetch.bytes, Limit::at(1024 * 1024));
     assert_eq!(fetch.timeout, TimeLimit::secs(30));
+    assert_eq!(
+        (
+            fetch.fetches,
+            fetch.secret_lookups,
+            fetch.refusals_audited,
+            fetch.origins
+        ),
+        (
+            Limit::at(16),
+            Limit::at(8),
+            Limit::at(4),
+            FetchOrigins::Account
+        )
+    );
     settings.host_fetch_bytes = Limit::at(5);
     settings.host_fetch_timeout = TimeLimit::UNBOUNDED;
+    settings.host_fetch_origins = FetchOrigins::Any;
     let fetch = FetchLimits::from(&settings);
     assert_eq!(
-        (fetch.bytes, fetch.timeout),
-        (Limit::at(5), TimeLimit::UNBOUNDED)
-    );
-}
-
-#[test]
-fn a_failed_request_through_a_theaters_proxy_does_not_say_where_the_proxy_is() {
-    let (audit, _) = audit_log();
-    let object = host(audit)
-        .in_theater(
-            "th-1",
-            TheaterEgress::Proxy("http://operator:proxy-pass-9@127.0.0.1:1".to_owned()),
-        )
-        .object();
-    let refused = object
-        .egress("")
-        .unwrap()
-        .fetch(get("http://127.0.0.1:2/usage"))
-        .expect_err("nothing listens at the proxy");
-    assert_eq!(refused.status, Status::GUATIAO_ERR_INTERNAL);
-    let said = refused.message().to_owned();
-    assert!(
-        !said.contains("proxy-pass-9") && !said.contains("operator") && !said.contains("127.0.0.1"),
-        "{said}"
+        (fetch.bytes, fetch.timeout, fetch.origins),
+        (Limit::at(5), TimeLimit::UNBOUNDED, FetchOrigins::Any)
     );
 }

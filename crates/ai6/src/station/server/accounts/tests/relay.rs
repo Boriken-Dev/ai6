@@ -360,7 +360,7 @@ fn a_script_provider_is_never_signed_in_at() {
     let root = tempfile::tempdir().unwrap();
     let proxy = Arc::new(Proxy::start());
     let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
-    state.plugins.mark_scripted("litellm_accounts");
+    state.plugins.pretend_script("litellm_accounts");
     let why = sign_in_options(&state, &[], false)
         .expect_err("a script is no sign-in's provider")
         .to_string();

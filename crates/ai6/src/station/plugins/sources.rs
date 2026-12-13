@@ -671,6 +671,8 @@ pub(super) fn manifests(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// A script library `scan` accepted, ready to be served.
 #[derive(Debug, Clone)]
 pub(super) struct Accepted {
+    /// Whether the library serves `ai6_account_provider`.
+    pub accounts: bool,
     /// The manifest the source reads: the verified copy's under `strict`.
     pub manifest: PathBuf,
     /// What the operator knows it as.
@@ -733,6 +735,9 @@ pub(super) fn check_scripts(
                 "{shown}: it declares no supported AI6 provider kind"
             ));
             continue;
+        }
+        if let Some(why) = unsandboxed_accounts(&script, &shown) {
+            summary.weakened.push(why);
         }
         // A `child` runs a local program no pin covers. Nothing is read for it: not the program,
         // not the library.
@@ -807,6 +812,10 @@ pub(super) fn check_scripts(
                         accepted.push(Accepted {
                             manifest: served,
                             shown,
+                            accounts: script
+                                .kinds
+                                .iter()
+                                .any(|kind| kind == "ai6_account_provider"),
                             serves: script.serves,
                             reach,
                         });
@@ -852,6 +861,10 @@ pub(super) fn check_scripts(
                 accepted.push(Accepted {
                     manifest,
                     shown,
+                    accounts: script
+                        .kinds
+                        .iter()
+                        .any(|kind| kind == "ai6_account_provider"),
                     serves: script.serves,
                     reach: Vec::new(),
                 });
@@ -865,6 +878,10 @@ pub(super) fn check_scripts(
                 accepted.push(Accepted {
                     manifest,
                     shown,
+                    accounts: script
+                        .kinds
+                        .iter()
+                        .any(|kind| kind == "ai6_account_provider"),
                     serves: script.serves,
                     reach: Vec::new(),
                 });
@@ -872,6 +889,10 @@ pub(super) fn check_scripts(
             _ => accepted.push(Accepted {
                 manifest,
                 shown,
+                accounts: script
+                    .kinds
+                    .iter()
+                    .any(|kind| kind == "ai6_account_provider"),
                 serves: script.serves,
                 reach,
             }),
@@ -1293,6 +1314,12 @@ pub(super) fn reach_groups(
     (groups, weakening)
 }
 
+/// How many operations a call of a script that serves `ai6_account_provider` may run, and for how many milliseconds,
+/// when the source's settings give no `limits` of their own: an account provider's call reads a plan's usage, not a
+/// computation.
+const ACCOUNT_SCRIPT_OPERATIONS: u64 = 5_000_000;
+const ACCOUNT_SCRIPT_TIME_MS: u64 = 120_000;
+
 /// Adds each accepted source file to `registry` with the manifests of the type it serves and
 /// `kinds` (the kind descriptions a provider written in a script is built against), refreshes,
 /// and reports what loaded and what did not in `summary`. `copies` is the directory a copy of a source
@@ -1373,6 +1400,18 @@ pub(super) fn serve_with(
                     source.serves
                 ));
             }
+        }
+        // The libraries a source serves that take an account's credential run under limits on their time and work unless
+        // the operator's settings for the source say others.
+        if scripts
+            .iter()
+            .any(|script| script.accounts && script.serves == source.serves)
+            && config.get("limits").is_none()
+        {
+            let mut limits = Map::new();
+            limits.set("operations", ACCOUNT_SCRIPT_OPERATIONS);
+            limits.set("time_ms", ACCOUNT_SCRIPT_TIME_MS);
+            config.set("limits", limits);
         }
         if source.serves == "python" {
             if config.get("isolation").is_none() {
@@ -1501,7 +1540,24 @@ pub(super) fn scoped_copy(
 /// library, which a pin or a signature covers byte for byte as a file, may serve it.
 fn account_provider_refusal(script: &Script) -> Option<String> {
     script.kinds.iter().any(|kind| kind == "account_provider").then(|| {
-        "it declares `account_provider`, which only a native library may serve: a script library would be handed the account's credential; a script serves `ai6_account_provider`, whose calls are lent a host".to_owned()
+        "it declares `account_provider`, which only a native library may serve: that kind's grant carries the account's credential and its calls are lent no host, so nothing a script did with it could be audited; a script serves `ai6_account_provider`, whose grant holds no credential and whose calls are lent a host that audits every lookup".to_owned()
+    })
+}
+
+/// The weakening of a script that serves `ai6_account_provider` in an interpreter that is no sandbox: Python and Lua
+/// libraries run with the Station's privileges, while JavaScript, WebAssembly and Luau ones run in a sandbox that
+/// reaches nothing the host does not lend.
+fn unsandboxed_accounts(script: &Script, shown: &str) -> Option<String> {
+    (script
+        .kinds
+        .iter()
+        .any(|kind| kind == "ai6_account_provider")
+        && matches!(script.serves.as_str(), "python" | "lua"))
+    .then(|| {
+        format!(
+            "{shown} ({}) serves ai6_account_provider and runs with the Station's privileges: that interpreter is no sandbox, so the library could read what the Station can, not only what its host lends",
+            script.serves
+        )
     })
 }
 
@@ -1524,9 +1580,16 @@ pub(super) fn unchecked(
         if let Some(why) = account_provider_refusal(&script) {
             summary.refused.push(format!("{shown}: {why}"));
         } else if script.kinds.iter().any(|kind| is_script_kind(kind)) {
+            if let Some(why) = unsandboxed_accounts(&script, &shown) {
+                summary.weakened.push(why);
+            }
             accepted.push(Accepted {
                 manifest,
                 shown,
+                accounts: script
+                    .kinds
+                    .iter()
+                    .any(|kind| kind == "ai6_account_provider"),
                 serves: script.serves,
                 reach: Vec::new(),
             });

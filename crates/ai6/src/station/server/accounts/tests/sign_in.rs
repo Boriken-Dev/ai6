@@ -912,7 +912,7 @@ fn a_script_provider_is_handed_no_sign_in_and_renews_none() {
     let signed = sso(&state, &proxy);
     seal(&state, &own, &signed, false);
     let reached = proxy.seen().len();
-    state.plugins.mark_scripted("litellm_accounts");
+    state.plugins.pretend_script("litellm_accounts");
     let (_, account) = declared(&state);
     let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
     assert!(

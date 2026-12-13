@@ -174,10 +174,7 @@ impl ProviderRenewer {
         let (Some(providers), Some(provided)) = (&self.providers, account.provided()) else {
             return false;
         };
-        if providers
-            .0
-            .is_scripted_account_provider(provided.provider_id())
-        {
+        if providers.0.is_script(provided.provider_id()) {
             return false;
         }
         providers
@@ -203,10 +200,7 @@ impl ProviderRenewer {
         let Some(provided) = account.provided() else {
             return not_run("the account is of a kind the harness keeps");
         };
-        if providers
-            .0
-            .is_scripted_account_provider(provided.provider_id())
-        {
+        if providers.0.is_script(provided.provider_id()) {
             return RenewEnd::NotRun(format!(
                 "the account provider {:?} is a script, and a script is never handed a sign-in's credentials",
                 provided.provider_id()

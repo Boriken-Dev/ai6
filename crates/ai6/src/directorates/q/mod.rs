@@ -34,7 +34,8 @@ pub(crate) use pools::plain_http_beyond_loopback;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
     CommandLogin, CredentialsSource, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding,
-    SIGN_IN_FILE, choose_pools, choose_route, default_provider_of, legacy_credential_keys,
+    SIGN_IN_FILE, choose_pools, choose_route, default_provider_of, is_default_provider,
+    legacy_credential_keys,
 };
 pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};

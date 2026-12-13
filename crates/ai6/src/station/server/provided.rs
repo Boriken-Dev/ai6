@@ -22,7 +22,7 @@ use crate::provider_settings::ChosenSettings;
 use crate::providers::{check_kind_schema, credential_keys};
 
 use super::DaemonState;
-use crate::station::account_host::{FetchLimits, HostAudit, StationAccountHost};
+use crate::station::account_host::{FetchLimits, HostAudit, HostHandle, StationAccountHost};
 
 /// Where the value of one credential comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,8 @@ pub(super) struct Resolved {
     pub(super) sources: BTreeMap<String, Source>,
     /// The settings the provider is asked with: the account's, without its credentials.
     pub(super) settings: ChosenSettings,
+    /// Whether the provider is a script's: it is handed no credential, and reaches one only through the host.
+    pub(super) scripted: bool,
 }
 
 /// The ID a grant of `account` in `pool` carries.
@@ -169,12 +171,14 @@ pub(super) fn resolve(
     let provides = provider
         .provides(AccountRef::new(&name, provided.kind_id()).settings(settings.value().clone()))
         .map_err(|error| format!("account {name}: {}", error.message()))?;
+    let scripted = state.plugins.is_script(provided.provider_id());
     Ok(Resolved {
         provider,
         info,
         provides,
         sources,
         settings,
+        scripted,
     })
 }
 
@@ -460,9 +464,12 @@ pub(super) fn usage(
     names.dedup();
     let leased = lease(state, broker, pool, account, holder, names)?.map(Arc::new);
     let mut credentials = Credentials::new();
+    let mut granted = Vec::new();
     let mut failed = None;
-    for (key, source) in &resolved.sources {
+    // A script's grant holds no credential: it reaches the account's secrets only through the host's audited lookup.
+    for (key, source) in resolved.sources.iter().filter(|_| !resolved.scripted) {
         match with_value(account, source, key, leased.as_deref(), |value| {
+            granted.push(value.to_owned());
             credentials.insert(key.clone(), value);
         }) {
             Ok(()) => {}
@@ -478,17 +485,55 @@ pub(super) fn usage(
             let grant = resolved
                 .grant(name, provided.kind_id())
                 .credentials(credentials);
-            let host = host_for(state, pool, account, &resolved, operation, leased.clone());
-            harness_accounts::read_through(resolved.provider.as_ref(), grant, host)
+            let (host, handle) =
+                host_for(state, pool, account, &resolved, operation, leased.clone());
+            let read = harness_accounts::read_through(resolved.provider.as_ref(), grant, host);
+            handle.finish();
+            read
         }
     };
+    // What an error may not repeat: every value the call was granted or leased.
+    let mut values = granted;
+    if let Some(leased) = &leased {
+        values.extend(leased_values(leased));
+    }
     // The lease ends with the read: a provider's lookups of the account's secrets answer from it and no longer.
     if let Some(leased) = leased
         && let Err(error) = leased.revoke()
     {
         tracing::warn!("a credential lease for {holder} was not revoked: {error}");
     }
-    read
+    read.map_err(|error| scrub(&error, &values))
+}
+
+/// The values of every secret of `lease`.
+fn leased_values(lease: &SecretLease) -> Vec<String> {
+    lease
+        .names()
+        .iter()
+        .filter_map(|name| lease.expose(name, str::to_owned).ok())
+        .collect()
+}
+
+/// The longest an error from a provider is kept, in bytes.
+const ERROR_BYTES: usize = 512;
+
+/// `text` with every one of `values` replaced by `[removed]` and cut to [`ERROR_BYTES`]: a provider's error is kept and
+/// shown, and it may echo what it was given.
+pub(super) fn scrub(text: &str, values: &[String]) -> String {
+    let mut clean = text.to_owned();
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        clean = clean.replace(value.as_str(), "[removed]");
+    }
+    if clean.len() > ERROR_BYTES {
+        let mut end = ERROR_BYTES;
+        while !clean.is_char_boundary(end) {
+            end -= 1;
+        }
+        clean.truncate(end);
+        clean.push_str("...");
+    }
+    clean
 }
 
 /// The host lent to a provider for a read of `account` of `pool`, made for the Station (a plan usage read names no Run,
@@ -501,7 +546,7 @@ pub(super) fn host_for(
     resolved: &Resolved,
     operation: Option<&str>,
     lease: Option<Arc<SecretLease>>,
-) -> Object<dyn AccountHost> {
+) -> (Object<dyn AccountHost>, HostHandle) {
     let mut context = AccountHostContext::new(state.station_id.clone())
         .pool(pool.id())
         .account(id_of(pool, account));
@@ -520,6 +565,21 @@ pub(super) fn host_for(
         FetchLimits::from(&state.station.limits().accounts),
         audit,
     );
+    // The addresses a fetch may reach: the account's own, which are its URL-valued settings and its kind's endpoint
+    // defaults.
+    let mut addresses: Vec<String> = resolved
+        .settings
+        .iter()
+        .filter_map(|(key, _)| resolved.settings.get_str(key).map(str::to_owned))
+        .collect();
+    addresses.extend(
+        resolved
+            .info
+            .endpoints
+            .iter()
+            .filter_map(|endpoint| endpoint.default.clone()),
+    );
+    host = host.origins(addresses);
     if let Some(lease) = lease {
         let credentials = resolved
             .sources
@@ -531,7 +591,7 @@ pub(super) fn host_for(
             .collect();
         host = host.secrets(lease, credentials);
     }
-    host.object()
+    host.lend()
 }
 
 /// What the pool view shows of `account`: its settings that name no credential (a value the kind marks as a

@@ -139,7 +139,7 @@ pub fn sign_in(
         .filter(|_| account.signs_in())
         .ok_or(SignInError::NotSignIn)?;
     // A sign-in hands what the person types, and what the provider makes, to the provider: never to a script.
-    if plugins.is_scripted_account_provider(provided.provider_id()) {
+    if plugins.is_script(provided.provider_id()) {
         return Err(SignInError::Provider(format!(
             "the account provider {:?} is a script, and a script is never handed a sign-in",
             provided.provider_id()

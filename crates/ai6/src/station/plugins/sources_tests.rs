@@ -1244,6 +1244,7 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
 fn accepted(name: &str, serves: &str, reach: &[&str]) -> super::sources::Accepted {
     super::sources::Accepted {
         manifest: PathBuf::from(format!("/libraries/{name}/{name}.guatiao")),
+        accounts: false,
         shown: name.to_owned(),
         serves: serves.to_owned(),
         reach: reach.iter().map(|kind| (*kind).to_owned()).collect(),
@@ -1678,6 +1679,7 @@ fn script_usage(
 
 fn script_host(
     audit: crate::station::account_host::HostAudit,
+    addresses: &[&str],
 ) -> crate::station::account_host::StationAccountHost {
     use crate::bounds::{Limit, TimeLimit};
     use crate::station::account_host::testing::lease_of;
@@ -1690,9 +1692,11 @@ fn script_host(
         FetchLimits {
             bytes: Limit::at(1024),
             timeout: TimeLimit::secs(5),
+            ..FetchLimits::from(&crate::station::limits::AccountLimits::default())
         },
         audit,
     )
+    .origins(addresses.iter().copied())
     .secrets(
         lease_of(&["team-key"]),
         std::collections::BTreeMap::from([("api_key".to_owned(), "team-key".to_owned())]),
@@ -1712,7 +1716,7 @@ fn a_script_provider_reads_usage_through_the_stations_egress_with_the_accounts_o
         &loaded.plugins,
         "account_host_host",
         "test-host",
-        script_host(audit).object(),
+        script_host(audit, &[&gateway.address]).object(),
         serde_json::json!({ "base_url": gateway.address }),
     )
     .expect("the script read the gateway through the host");
@@ -1738,51 +1742,7 @@ fn a_script_provider_reads_usage_through_the_stations_egress_with_the_accounts_o
 }
 
 #[test]
-fn a_script_provider_on_a_run_goes_out_through_its_theaters_proxy() {
-    use crate::directorates::m::theaters::Egress as TheaterEgress;
-    use crate::station::account_host::testing::{Reply, Standin, audit_log, value_of};
-    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
-        return;
-    };
-    let loaded = script_accounts(&source_file);
-    let proxy = Standin::start(|_| Reply::ok(br#"{"used":3,"limit":9}"#.to_vec()));
-    let (audit, _) = audit_log();
-    let usage = script_usage(
-        &loaded.plugins,
-        "account_host_host",
-        "test-host",
-        script_host(audit)
-            .in_theater("th-1", TheaterEgress::Proxy(proxy.address.clone()))
-            .object(),
-        serde_json::json!({ "base_url": "http://127.0.0.1:1" }),
-    )
-    .expect("the script read the gateway through the Theater's proxy");
-    assert_eq!(
-        usage.account.as_deref(),
-        Some("station-js op-a - theater:th-1")
-    );
-    let requests = proxy.requests();
-    assert_eq!(
-        requests.len(),
-        2,
-        "the proxy stand-in saw a tunnel and the request in it: {requests:?}"
-    );
-    assert!(
-        requests[0].starts_with("CONNECT 127.0.0.1:1 "),
-        "{requests:?}"
-    );
-    assert!(requests[1].starts_with("GET /usage "), "{requests:?}");
-    assert!(
-        requests[1]
-            .to_lowercase()
-            .contains(&format!("authorization: bearer {}", value_of("team-key"))),
-        "{requests:?}"
-    );
-}
-
-#[test]
 fn a_script_provider_is_refused_what_its_call_may_not_reach() {
-    use crate::directorates::m::theaters::Egress as TheaterEgress;
     use crate::station::account_host::testing::{Reply, Standin, audit_log, value_of};
     let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
         return;
@@ -1798,58 +1758,112 @@ fn a_script_provider_is_refused_what_its_call_may_not_reach() {
         }
     });
     let (audit, kept) = audit_log();
-    let said = |probe: &str, isolated: bool| -> String {
-        let mut host = script_host(audit.clone());
-        if isolated {
-            host = host.in_theater("th-1", TheaterEgress::Isolated);
-        }
+    let said = |probe: &str| -> String {
         script_usage(
             &loaded.plugins,
             "account_host_host",
             "test-host",
-            host.object(),
+            script_host(audit.clone(), &[&gateway.address]).object(),
+            serde_json::json!({
+                "base_url": gateway.address,
+                "elsewhere": beyond.address,
+                "probe": probe,
+            }),
+        )
+        .unwrap_or_else(|error| panic!("{probe}: {}", error.message()))
+        .account
+        .unwrap()
+    };
+    assert!(said("other_egress").starts_with("NotFound"), "egress");
+    assert!(said("other_secret").starts_with("NotFound"), "secret");
+    assert_eq!(said("redirect"), "302", "a redirect is handed back");
+    assert!(beyond.requests().is_empty(), "and not followed");
+    assert!(
+        said("big").starts_with("BadValue"),
+        "an answer past the limit"
+    );
+    let big_request = said("big_request");
+    assert!(
+        big_request.contains("request's body is past the limit"),
+        "a request past the limit: {big_request}"
+    );
+    assert!(said("file").starts_with("BadValue"), "a file address");
+    assert!(
+        said("elsewhere").starts_with("BadValue"),
+        "another origin, carrying the key"
+    );
+    assert!(beyond.requests().is_empty(), "nothing went to it");
+    assert!(
+        said("metadata").starts_with("BadValue"),
+        "a metadata address is no origin of the account's"
+    );
+    let kept = kept.lock().unwrap();
+    let mut actions: Vec<&str> = kept.iter().map(|record| record.action.as_str()).collect();
+    actions.sort_unstable();
+    assert_eq!(
+        actions,
+        [
+            "account.host.egress.refused",
+            "account.host.fetch.refused",
+            "account.host.fetch.refused",
+            "account.host.fetch.refused",
+            "account.host.fetch.refused",
+            "account.host.secret",
+            "account.host.secret.refused",
+        ],
+        "each refused lookup, and the one secret answered, was audited"
+    );
+    assert!(!format!("{kept:?}").contains(&value_of("team-key")));
+    assert!(!format!("{kept:?}").contains("somebody-elses-key"));
+}
+
+#[test]
+fn a_script_provider_that_loops_hits_each_cap_of_its_call() {
+    use crate::station::account_host::testing::{Reply, Standin, audit_log};
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let loaded = script_accounts(&source_file);
+    let gateway = Standin::start(|_| Reply::ok(b"{}".to_vec()));
+    let (audit, kept) = audit_log();
+    let looped = |probe: &str| -> String {
+        script_usage(
+            &loaded.plugins,
+            "account_host_host",
+            "test-host",
+            script_host(audit.clone(), &[&gateway.address]).object(),
             serde_json::json!({ "base_url": gateway.address, "probe": probe }),
         )
         .unwrap_or_else(|error| panic!("{probe}: {}", error.message()))
         .account
         .unwrap()
     };
-    assert!(
-        said("other_egress", false).starts_with("NotFound"),
-        "egress"
-    );
-    assert!(
-        said("other_secret", false).starts_with("NotFound"),
-        "secret"
-    );
-    assert_eq!(said("redirect", false), "302", "a redirect is handed back");
-    assert!(beyond.requests().is_empty(), "and not followed");
-    assert!(
-        said("big", false).starts_with("BadValue"),
-        "an answer past the limit"
-    );
-    assert!(
-        said("big_request", false).starts_with("BadValue"),
-        "a request past the limit"
-    );
-    assert!(
-        said("file", false).starts_with("BadValue"),
-        "a file address"
-    );
-    assert!(
-        said("fetch", true).starts_with("Unsupported"),
-        "an isolated Theater"
-    );
+    assert_eq!(looped("loop_secrets"), "8 answered, then Busy");
+    assert_eq!(looped("loop_fetches"), "16 answered, then Busy");
+    assert_eq!(gateway.requests().len(), 16);
+    assert_eq!(looped("loop_refusals"), "8 NotFound, 12 Busy");
     let kept = kept.lock().unwrap();
-    let actions: Vec<&str> = kept.iter().map(|record| record.action.as_str()).collect();
+    let unknown = kept
+        .iter()
+        .filter(|record| record.target.starts_with("(not this account's"))
+        .count();
     assert_eq!(
-        actions,
-        ["account.host.egress.refused", "account.host.secret.refused"],
-        "each refused lookup, and only those, was audited"
+        unknown, 4,
+        "the first four of the unknown names, one by one"
     );
-    assert_eq!(kept[0].target, "other");
-    assert_eq!(kept[1].target, "somebody-elses-key");
-    assert!(!format!("{kept:?}").contains(&value_of("team-key")));
+    let capped: Vec<&str> = kept
+        .iter()
+        .filter(|record| record.action == "account.host.refused.capped")
+        .map(|record| record.target.as_str())
+        .collect();
+    assert_eq!(
+        capped,
+        [
+            "12 refusals, 4 audited one by one",
+            "20 refusals, 4 audited one by one"
+        ],
+        "one count for each call that refused past its cap"
+    );
 }
 
 #[test]
@@ -1872,4 +1886,169 @@ fn a_script_provider_keeps_the_slot_names_the_kind_describes() {
             "{provider}: the slot `signed_in` is `signedIn` in a script"
         );
     }
+}
+
+/// The weakenings a scan of `dir` reports with no check.
+fn weakened_by(dir: &Path) -> Vec<String> {
+    let mut summary = PluginScanSummary::default();
+    let accepted =
+        super::sources::unchecked(&paths_of(dir), &BundleLimits::default(), &mut summary);
+    assert_eq!(accepted.len(), 1, "{summary:?}");
+    summary.weakened
+}
+
+#[test]
+fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() {
+    let scripts = [
+        ("python", "echo_account", "echo_account.py", "x = 1"),
+        ("lua", "echo_account", "echo_account.lua", "return {}"),
+    ];
+    for (serves, module, file, code) in scripts {
+        let scratch = tempfile::tempdir().unwrap();
+        library(
+            scratch.path(),
+            module,
+            &format!(
+                "type = \"{serves}\"\nmodule = \"{module}\"\nkinds = [\"ai6_account_provider\"]\npaths = [\".\"]\n"
+            ),
+            &[(file, code), ("ai6.kinds.json", "{}")],
+        );
+        let weakened = weakened_by(scratch.path());
+        assert_eq!(weakened.len(), 1, "{serves}: {weakened:?}");
+        assert!(
+            weakened[0].contains(&format!("({serves})"))
+                && weakened[0].contains("runs with the Station's privileges"),
+            "{weakened:?}"
+        );
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    account_js_library(scratch.path(), "ai6_account_provider");
+    assert_eq!(
+        weakened_by(scratch.path()),
+        Vec::<String>::new(),
+        "js runs in a sandbox"
+    );
+    // A python library that serves another kind weakens nothing here.
+    let scratch = tempfile::tempdir().unwrap();
+    py_library(scratch.path());
+    assert!(
+        weakened_by(scratch.path())
+            .iter()
+            .all(|line| !line.contains("privileges")),
+    );
+}
+
+#[test]
+fn a_script_may_not_take_the_id_of_the_provider_ai6_maps_a_kind_to() {
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let source = scratch.path().join(source_file.file_name().unwrap());
+    std::fs::copy(&source_file, &source).unwrap();
+    // The library `litellm` and the class `Accounts` make the ID `litellm_accounts`.
+    let code = ACCOUNT_ECHO_JS
+        .replace("__KINDS__", &crate::kinds::json())
+        .replace("export class Echo", "export class Accounts");
+    let manifest = library(
+        scratch.path(),
+        "litellm",
+        "type = \"js\"\nname = \"litellm\"\nkinds = [\"ai6_account_provider\"]\nversion = \"1.0.0\"\nmain = \"echo.js\"\npaths = [\".\"]\n",
+        &[
+            ("echo.js", &code),
+            (
+                "package.json",
+                "{\"name\":\"litellm\",\"version\":\"1.0.0\"}",
+            ),
+        ],
+    );
+    let pins = PinSet::new()
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
+    let plugins = strict(pins, verified.path()).scan(&paths_of(scratch.path()));
+    assert!(
+        plugins.is_script("litellm_accounts"),
+        "{:?}",
+        plugins.scan_summary()
+    );
+    let refused = plugins
+        .account_provider("litellm_accounts", None)
+        .err()
+        .expect("a script took a default provider's ID");
+    assert!(
+        refused.to_string().contains("may not take its ID"),
+        "{refused}"
+    );
+    let entry = plugins
+        .catalog()
+        .into_iter()
+        .find(|entry| entry.id == "litellm_accounts")
+        .expect("listed");
+    assert!(
+        entry
+            .unavailable
+            .as_deref()
+            .is_some_and(|why| why.contains("may not take its ID"))
+    );
+    // Another ID is fine.
+    assert!(!plugins.is_script("anthropic_accounts"));
+}
+
+#[test]
+fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_operator_set_others() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = fake_source(scratch.path(), "src", "source.so", b"a source");
+    let kinds = scratch.path().join("kinds").join("ai6.kinds.json");
+    let sources = [super::sources::AcceptedSource {
+        path,
+        shown: "source.so".to_owned(),
+        serves: "js".to_owned(),
+    }];
+    let limits_given = |scripts: &[super::sources::Accepted],
+                        operator: &BTreeMap<String, guatiao::Map>| {
+        let seen = std::cell::RefCell::new(None);
+        let mut registry = Registry::new("ai6-limits", "0.0.0");
+        let mut summary = PluginScanSummary::default();
+        super::sources::serve_with(
+            &mut registry,
+            &sources,
+            scripts,
+            operator,
+            &kinds,
+            None,
+            &mut summary,
+            |_, path, config| {
+                *seen.borrow_mut() = Some(config.clone());
+                Ok(path.display().to_string())
+            },
+            |_, _, _| Ok(()),
+        );
+        let config = seen.into_inner().expect("the source was added");
+        config.get("limits").and_then(|limits| {
+            let table = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(limits)?;
+            let number = |key: &str| table.get(key).and_then(|v| u64::try_from(v).ok());
+            Some((number("operations"), number("time_ms")))
+        })
+    };
+    let mut account = accepted("acct", "js", &[]);
+    account.accounts = true;
+    assert_eq!(
+        limits_given(&[account.clone()], &BTreeMap::new()),
+        Some((Some(5_000_000), Some(120_000)))
+    );
+    assert_eq!(
+        limits_given(&[accepted("plain", "js", &[])], &BTreeMap::new()),
+        None,
+        "a source with no account provider keeps its own defaults"
+    );
+    let mut own = guatiao::Map::new();
+    let mut limits = guatiao::Map::new();
+    limits.set("time_ms", 10u64);
+    own.set("limits", limits);
+    assert_eq!(
+        limits_given(&[account], &BTreeMap::from([("js".to_owned(), own)])),
+        Some((None, Some(10))),
+        "the operator's own limits are kept whole"
+    );
 }

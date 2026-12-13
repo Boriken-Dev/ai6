@@ -4660,7 +4660,135 @@ api_key = { secret = "gw-key" }
             assert!(!format!("{record:?}").contains("fake-gw-key"));
         }
         assert_eq!(answered[0].target, "gw-key", "audited by the secret's name");
-        assert_eq!(refused_secret[0].target, "somebody-elses-key");
+        assert_eq!(
+            refused_secret[0].target, "(not this account's, 18 bytes)",
+            "the length of what was asked, not the text"
+        );
+    }
+
+    #[test]
+    fn a_native_provider_is_granted_its_credential_and_a_script_is_granted_none() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, &HOST_ONE.replace("hosted", "scripted"));
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        state.plugins.pretend_script("test_host_accounts");
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("scripted").unwrap(),
+            "usage-gw",
+            None,
+        )
+        .expect("the script's provider answered");
+        let [scripted] = account_testing::hosted_of("gw/scripted")
+            .try_into()
+            .unwrap_or_else(|left: Vec<_>| panic!("one read, got {}", left.len()));
+        assert!(
+            scripted.granted.is_empty(),
+            "a script's grant holds no credential: {:?}",
+            scripted.granted.keys()
+        );
+        assert_eq!(
+            scripted.key,
+            Ok("fake-gw-key-0451".to_owned()),
+            "it reaches the key through the host's audited lookup"
+        );
+        assert!(
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .iter()
+                .any(|r| r.action == "account.host.secret")
+        );
+    }
+
+    #[test]
+    fn a_native_providers_grant_still_holds_its_credential() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, &HOST_ONE.replace("hosted", "native"));
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("native").unwrap(),
+            "usage-gw",
+            None,
+        )
+        .expect("answered");
+        let [native] = account_testing::hosted_of("gw/native")
+            .try_into()
+            .unwrap_or_else(|left: Vec<_>| panic!("one read, got {}", left.len()));
+        assert_eq!(
+            native.granted.get("api_key").map(String::as_str),
+            Some("fake-gw-key-0451")
+        );
+    }
+
+    #[test]
+    fn an_error_that_echoes_the_key_is_kept_without_it() {
+        for scripted in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let name = if scripted {
+                "echoes_script"
+            } else {
+                "echoes_native"
+            };
+            let accounts = HOST_ONE
+                .replace("hosted", name)
+                .replace("http://127.0.0.1:1", "http://127.0.0.1:2");
+            let (state, _now, _logins) = pooled_state(
+                root.path(),
+                "",
+                "",
+                &gateway_pool("claude", false, &accounts),
+            );
+            if scripted {
+                state.plugins.pretend_script("test_host_accounts");
+            }
+            let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+            let pool = catalog.pool("gw").unwrap();
+            let refused = super::super::provided::usage(
+                &state,
+                &broker,
+                pool,
+                pool.get(name).unwrap(),
+                "usage-gw",
+                None,
+            )
+            .expect_err("the provider refused");
+            assert!(
+                refused.contains("the gateway refused the key [removed]"),
+                "scripted {scripted}: {refused}"
+            );
+            assert!(!refused.contains("fake-gw-key"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn what_a_provider_says_is_cut_short() {
+        let values = vec!["s3cret-value".to_owned()];
+        let long = format!("{}s3cret-value{}", "a".repeat(600), "b".repeat(600));
+        let kept = super::super::provided::scrub(&long, &values);
+        assert!(
+            kept.len() <= 515 && !kept.contains("s3cret-value"),
+            "{}",
+            kept.len()
+        );
+        assert_eq!(
+            super::super::provided::scrub("no value here", &values),
+            "no value here"
+        );
+        assert_eq!(
+            super::super::provided::scrub("an empty value", &[String::new()]),
+            "an empty value"
+        );
     }
 
     #[test]

@@ -256,6 +256,8 @@ pub(crate) struct Hosted {
     pub(crate) other_egress: Option<Status>,
     /// What the host answered for the call's own egress.
     pub(crate) own_egress: bool,
+    /// The credentials the grant held, by key.
+    pub(crate) granted: BTreeMap<String, String>,
 }
 
 /// Every read [`HOST_PROVIDER`] answered, oldest first.
@@ -357,6 +359,22 @@ impl Ai6AccountProvider for HostEcho {
         let other_secret = host.secret("somebody-elses-key").err().map(|e| e.status);
         let other_egress = host.egress("other").err().map(|e| e.status);
         let own_egress = host.egress("").is_ok();
+        let granted: BTreeMap<String, String> = query
+            .account
+            .credentials
+            .expose()
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let asked_to_fail = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(&query.account.settings)
+            .and_then(|table| table.get("base_url"))
+            .and_then(|value| <&str>::try_from(value).ok())
+            == Some("http://127.0.0.1:2");
+        let echoed = key
+            .clone()
+            .ok()
+            .or_else(|| granted.values().next().cloned())
+            .unwrap_or_default();
         HOSTED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -366,7 +384,14 @@ impl Ai6AccountProvider for HostEcho {
                 other_secret,
                 other_egress,
                 own_egress,
+                granted,
             });
+        if asked_to_fail {
+            return Err(ProviderError::new(
+                Status::GUATIAO_ERR_INTERNAL,
+                &format!("the gateway refused the key {echoed}"),
+            ));
+        }
         let mut usage = AccountUsage::new();
         usage.account = Some(query.account.id.clone());
         let mut bucket = Bucket::new("from-the-host");

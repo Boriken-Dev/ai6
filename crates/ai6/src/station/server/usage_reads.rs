@@ -407,6 +407,30 @@ pub(super) fn read_through(
     )
 }
 
+/// The values in `environment` that are credentials, by the look of their names: what an error of a read may not repeat.
+fn credential_values(environment: &BTreeMap<String, String>) -> Vec<String> {
+    const MARKS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "AUTH", "CREDENTIAL"];
+    environment
+        .iter()
+        .filter(|(name, value)| {
+            value.len() >= 4
+                && MARKS
+                    .iter()
+                    .any(|mark| name.to_ascii_uppercase().contains(mark))
+        })
+        .map(|(_, value)| value.clone())
+        .collect()
+}
+
+/// `read` with `values` removed from the words of its failure or its reason, and those words cut short.
+fn scrubbed(read: Read, values: &[String]) -> Read {
+    match read {
+        Read::Failed(why) => Read::Failed(super::provided::scrub(&why, values)),
+        Read::NotPolled(why) => Read::NotPolled(super::provided::scrub(&why, values)),
+        report => report,
+    }
+}
+
 /// What a report, or a refusal to give one, comes to: an account with no plan limits is not read.
 fn from_report(answer: Result<UsageReport, String>) -> Read {
     match answer {
@@ -472,29 +496,33 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
         return skipped.clone();
     }
     match models::with_account(state, &broker, pool, member, &holder, |environment| {
-        let mut provider = None;
-        if by_provider
-            && let Some(answer) = harness_accounts::read_limits(
-                &profile.handler,
-                pool.id(),
-                member.name(),
-                member.kind(),
-                &environment,
-                None,
-            )
-        {
-            match from_report(answer) {
-                found @ Read::Report(_) => return found,
-                other => provider = Some(other),
+        let values = credential_values(&environment);
+        let read = (|| {
+            let mut provider = None;
+            if by_provider
+                && let Some(answer) = harness_accounts::read_limits(
+                    &profile.handler,
+                    pool.id(),
+                    member.name(),
+                    member.kind(),
+                    &environment,
+                    None,
+                )
+            {
+                match from_report(answer) {
+                    found @ Read::Report(_) => return found,
+                    other => provider = Some(other),
+                }
             }
-        }
-        match by_handler {
-            None => read_through(handler.as_ref(), environment),
-            Some(skipped) => provider.unwrap_or(skipped),
-        }
+            match by_handler {
+                None => read_through(handler.as_ref(), environment.clone()),
+                Some(skipped) => provider.unwrap_or(skipped),
+            }
+        })();
+        scrubbed(read, &values)
     }) {
         Ok(read) => read,
-        Err(reason) => Read::Failed(reason),
+        Err(reason) => Read::Failed(super::provided::scrub(&reason, &[])),
     }
 }
 

@@ -359,7 +359,7 @@ pub struct Plugins {
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
-    /// Account providers a test says a source serves.
+    /// Providers a test says are scripts.
     #[cfg(test)]
     scripted: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
@@ -585,6 +585,15 @@ impl Plugins {
         )
     }
 
+    /// Says, for a test, that the provider `id` is a script's.
+    #[cfg(test)]
+    pub(crate) fn pretend_script(&self, id: &str) {
+        self.scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned());
+    }
+
     #[cfg(test)]
     pub(crate) fn from_registry(mut registry: Registry) -> Self {
         register_builtins(&mut registry);
@@ -664,7 +673,8 @@ impl Plugins {
                         .available()
                         .err()
                         .map(str::to_string)
-                        .or(unreadable),
+                        .or(unreadable)
+                        .or_else(|| self.shadows_a_default(provider.id())),
                     schema,
                     form,
                     schema_omitted: false,
@@ -724,6 +734,34 @@ impl Plugins {
         self.build::<dyn SecretProvider>(provider, config)
     }
 
+    /// Whether the provider `id` is served by a script library: its library came through a source, where a native one is
+    /// loaded by the host itself. A script is handed no credential in a grant and may not take the ID of the provider AI6
+    /// maps a kind to.
+    pub fn is_script(&self, id: &str) -> bool {
+        #[cfg(test)]
+        if self
+            .scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(id)
+        {
+            return true;
+        }
+        self.registry
+            .providers_of(id)
+            .any(|provider| !provider.source().is_empty())
+    }
+
+    /// Why the provider `id` may not serve accounts, when it is a script that took the ID of a provider AI6 maps an
+    /// account kind to.
+    fn shadows_a_default(&self, id: &str) -> Option<String> {
+        (crate::directorates::q::is_default_provider(id) && self.is_script(id)).then(|| {
+            format!(
+                "{id} is the provider AI6 maps an account kind to, and a script may not take its ID"
+            )
+        })
+    }
+
     /// Returns the account providers (`account_provider`, and `ai6_account_provider` for a script's) and their
     /// reported availability.
     pub fn account_providers(&self) -> Vec<ProviderInfo> {
@@ -748,6 +786,12 @@ impl Plugins {
         provider: &str,
         config: Option<&Value>,
     ) -> Result<Box<dyn Ai6AccountProvider>, PluginBuildError> {
+        if let Some(reason) = self.shadows_a_default(provider) {
+            return Err(PluginBuildError::Unavailable {
+                provider: provider.to_owned(),
+                reason,
+            });
+        }
         match self.build::<dyn Ai6AccountProvider>(provider, config) {
             Err(PluginBuildError::WrongKind { .. }) => self
                 .build::<dyn AccountProvider>(provider, config)
@@ -756,33 +800,6 @@ impl Plugins {
                 }),
             built => built,
         }
-    }
-
-    /// Whether the account provider `id` is one a source serves (a script) and not one this program links in or a
-    /// library the host loaded: a credential is never handed to one that is not the host's own code.
-    pub fn is_scripted_account_provider(&self, id: &str) -> bool {
-        #[cfg(test)]
-        if self
-            .scripted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(id)
-        {
-            return true;
-        }
-        self.registry
-            .providers_of(id)
-            .next()
-            .is_some_and(|provider| !provider.source().is_empty())
-    }
-
-    /// Says that a source serves the account provider `id`, for a test.
-    #[cfg(test)]
-    pub(crate) fn mark_scripted(&self, id: &str) {
-        self.scripted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned());
     }
 
     /// Whether a provider of any kind has the ID `id`.
@@ -1460,8 +1477,9 @@ fn is_ai6_kind(kind: &str) -> bool {
 }
 
 /// Whether a library written in a script may serve `kind`: one of AI6's kinds but `account_provider`, which is handed
-/// an account's credential and so only a native library serves. A script serves `ai6_account_provider`, whose
-/// every call is lent a host that decides what the call may reach.
+/// an account's credential in its grant and is lent no host, so only a native library serves it. A script serves
+/// `ai6_account_provider`, whose grant holds no credential and whose every call is lent a host that decides what the
+/// call may reach.
 fn is_script_kind(kind: &str) -> bool {
     kind != "account_provider" && is_ai6_kind(kind)
 }

@@ -159,6 +159,14 @@ pub(crate) fn provider_settings(
     renamed
 }
 
+/// Whether `provider` is one AI6 maps an account kind to.
+#[must_use]
+pub fn is_default_provider(provider: &str) -> bool {
+    DEFAULT_PROVIDERS
+        .iter()
+        .any(|(_, default)| *default == provider)
+}
+
 /// The account provider AI6 maps `kind` to when an account names none.
 #[must_use]
 pub fn default_provider_of(kind: &str) -> Option<&'static str> {
