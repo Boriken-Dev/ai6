@@ -1311,8 +1311,11 @@ impl Relay {
             self.write_presence();
         }
         self.poll_mirrors(&limits);
-        let watching = self.watching();
-        if watching && soon(&mut schedule.watch, limits.poll.0) {
+        let pace = self.watch_pace(&limits);
+        let watching = pace.is_some();
+        if let Some(pace) = pace
+            && soon(&mut schedule.watch, pace)
+        {
             self.poll_watches(&limits);
         }
         if watching && soon(&mut schedule.flush, limits.frames_flush.0) {
@@ -1334,13 +1337,23 @@ impl Relay {
             .clamp(LEAST_SLEEP, LONGEST_SLEEP)
     }
 
-    /// Whether frames are being shown or offered, so the watch documents are worth reading.
-    fn watching(&self) -> bool {
+    /// How often the watch documents are worth reading, if at all: every `poll` while frames are
+    /// shown or were just offered, and every third of a `watch_ttl` (a watch is renewed that often)
+    /// while this gateway only holds frames of a stream to offer, so a gateway that starts to watch
+    /// an idle stream is found and given what is kept.
+    fn watch_pace(&self, limits: &UnexRelayLimits) -> Option<Duration> {
         let frames = locked(&self.frames);
-        !frames.watched.is_empty()
+        if !frames.watched.is_empty()
             || frames
                 .looking_until
                 .is_some_and(|until| until > Instant::now())
+        {
+            Some(limits.poll.0)
+        } else if !frames.published.is_empty() {
+            Some((limits.watch_ttl.0 / 3).max(limits.poll.0))
+        } else {
+            None
+        }
     }
 
     fn poll_mail(&self, limits: &UnexRelayLimits) {

@@ -1325,3 +1325,29 @@ async fn ha_relay_a_gateway_with_another_key_is_reported_and_relays_nothing() {
         assert_eq!(prints.len(), 2, "{name}: {body}");
     }
 }
+
+#[tokio::test]
+async fn ha_relay_a_watcher_that_comes_late_is_given_the_frames_of_a_stream_gone_quiet() {
+    let mut limits = test_limits();
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(500));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        for seq in 1..=3u64 {
+            a.publish("run:quiet", seq, vec![seq as u8]);
+        }
+        // Past the time a gateway looks for watchers at the pace of the traffic, and before what it
+        // holds of an idle stream is let go.
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let mut watch = b.watch("run:quiet");
+        let mut given = Vec::new();
+        while given.len() < 3 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), watch.next())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: stopped at {given:?}"))
+                .unwrap();
+            given.push(frame.seq);
+        }
+        assert_eq!(given, [1, 2, 3], "{name}");
+    }
+}
