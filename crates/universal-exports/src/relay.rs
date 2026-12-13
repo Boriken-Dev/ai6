@@ -1286,10 +1286,11 @@ impl Relay {
     fn work(self: &Arc<Self>, schedule: &mut Schedule) -> Duration {
         let limits = self.limits().relay.clone();
         // A key not yet compared with the Registry's is compared as soon as there is one.
-        if self.key.get().is_some() && *locked(&self.key_state) == KeyState::Unchecked {
-            if let Err(RelayError::Registry(error)) = self.check_key() {
-                self.say("checking the relay key", &error);
-            }
+        if self.key.get().is_some()
+            && *locked(&self.key_state) == KeyState::Unchecked
+            && let Err(RelayError::Registry(error)) = self.check_key()
+        {
+            self.say("checking the relay key", &error);
         }
         let now = Instant::now();
         // A longer interval than the setting now says is cut to it.
