@@ -1098,6 +1098,13 @@ mod tests {
             "pacing and bounding what one gateway holds is no weakening"
         );
         assert!(read("[relay]\nno_such = 1\n").is_err());
+        // Mail waiting longer than the default keeps a sealed bearer in the database longer.
+        let longer = read("[relay]\nmail_ttl = 600\n").unwrap().limits();
+        let found = longer.weakenings();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("unex.relay.mail_ttl 600"), "{found:?}");
+        let shorter = read("[relay]\nmail_ttl = 5\n").unwrap().limits();
+        assert!(shorter.weakenings().is_empty());
         for (key, table, wanted) in [
             ("mail_page", "mail_page = 0", "relay.mail_page: at least 1"),
             (
