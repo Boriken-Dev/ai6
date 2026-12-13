@@ -895,11 +895,14 @@ async fn ha_relay_what_the_registry_is_asked_does_not_follow_the_traffic() {
             );
             assert!(writes <= 15.0, "{name} {what}: {writes:.1} writes a second");
         }
+        // However the traffic goes, what is asked a second stays within what the settings allow: the
+        // mail read, the presence read and write, and the watch read while frames are offered.
+        let allowed = 1.0 / 0.05 + 2.0 / 0.1 + 1.0 / 0.05;
         assert!(
-            traffic.0 <= idle.0 * 3.0,
-            "{name}: reads a second {:.1} idle, {:.1} busy",
-            idle.0,
-            traffic.0
+            traffic.0 <= allowed * 1.5,
+            "{name}: {:.1} reads a second busy, {:.1} idle, {allowed} allowed",
+            traffic.0,
+            idle.0
         );
     }
 }
