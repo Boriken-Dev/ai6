@@ -1,6 +1,6 @@
 [package]
 name = "ai6-api"
-description = "The AI6 provider kinds (Source, Tracker, safe house) and the values they carry, for providers that do not link the Station"
+description = "The AI6 provider kinds (Source, Tracker, safe house, account provider) and the values they carry, for providers that do not link the Station"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 exclude = [".*", "*.local.*"]
 
 [dependencies]
+coqui-acp-api.workspace = true
 guatiao = { workspace = true, features = ["provider"] }
 serde = { workspace = true, features = ["std"] }
 
