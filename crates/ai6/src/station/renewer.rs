@@ -244,8 +244,16 @@ impl ProviderRenewer {
                     let grant = AccountGrant::new(name, kind)
                         .settings(settings.value().clone())
                         .credentials(credentials);
+                    // A script was refused above, and a native provider is lent no host: this one looks nothing up.
+                    let host = ai6_api::account::NoAccountHost::object(
+                        ai6_api::account::AccountHostContext::default(),
+                    );
                     provider
-                        .renew(RenewRequest::new(grant), LocalSpawner::new().into_object())
+                        .renew(
+                            RenewRequest::new(grant),
+                            LocalSpawner::new().into_object(),
+                            host,
+                        )
                         .map_err(|error| (error.status == Status::GUATIAO_ERR_GONE, reason(&error)))
                 })
                 .map(|report| {

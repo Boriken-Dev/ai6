@@ -1501,7 +1501,7 @@ pub(super) fn scoped_copy(
 /// library, which a pin or a signature covers byte for byte as a file, may serve it.
 fn account_provider_refusal(script: &Script) -> Option<String> {
     script.kinds.iter().any(|kind| kind == "account_provider").then(|| {
-        "it declares `account_provider`, which only a native library may serve: a script library would be handed the account's credential".to_owned()
+        "it declares `account_provider`, which only a native library may serve: a script library would be handed the account's credential; a script serves `ai6_account_provider`, whose calls are lent a host".to_owned()
     })
 }
 

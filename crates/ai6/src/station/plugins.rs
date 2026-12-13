@@ -15,6 +15,7 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ai6_api::account::{Ai6AccountProvider, NativeAccountProvider};
 use coqui_access_kit::{CacheOptions, Cached};
 use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
@@ -35,7 +36,9 @@ use crate::directorates::registry::bona_fides::{
     publisher_message,
 };
 use crate::provider_settings::ChosenSettings;
-use crate::providers::{ACCOUNT_PROVIDER_KIND, FoundLibrary, ProviderEntry};
+use crate::providers::{
+    ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, ProviderEntry,
+};
 
 use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, SignInPolicy,
@@ -627,15 +630,14 @@ impl Plugins {
                 .flatten()
                 .as_ref()
                 .map(held);
-                let kinds = if provider
-                    .kinds()
-                    .iter()
-                    .any(|kind| kind == ACCOUNT_PROVIDER_KIND)
-                {
-                    account_kinds(self, provider.id())
-                } else {
-                    Ok(Vec::new())
-                };
+                let kinds =
+                    if provider.kinds().iter().any(|kind| {
+                        kind == ACCOUNT_PROVIDER_KIND || kind == AI6_ACCOUNT_PROVIDER_KIND
+                    }) {
+                        account_kinds(self, provider.id())
+                    } else {
+                        Ok(Vec::new())
+                    };
                 let (account_kinds, unreadable) = match kinds {
                     Ok(kinds) => (kinds, None),
                     Err(why) => (Vec::new(), Some(why)),
@@ -722,12 +724,21 @@ impl Plugins {
         self.build::<dyn SecretProvider>(provider, config)
     }
 
-    /// Returns the account providers (`account_provider`) and their reported availability.
+    /// Returns the account providers (`account_provider`, and `ai6_account_provider` for a script's) and their
+    /// reported availability.
     pub fn account_providers(&self) -> Vec<ProviderInfo> {
-        providers(&self.registry, <dyn AccountProvider>::NAME)
+        let mut found = providers(&self.registry, <dyn AccountProvider>::NAME);
+        for provider in providers(&self.registry, <dyn Ai6AccountProvider>::NAME) {
+            if !found.iter().any(|held| held.id == provider.id) {
+                found.push(provider);
+            }
+        }
+        found
     }
 
-    /// Constructs an account provider from its ID and optional Guatiao config.
+    /// Constructs an account provider from its ID and optional Guatiao config: the one that serves
+    /// `ai6_account_provider` as it is, or one that serves coqui-acp's `account_provider` wrapped in
+    /// [`NativeAccountProvider`], which forwards every slot and drops the host.
     ///
     /// # Errors
     ///
@@ -736,8 +747,15 @@ impl Plugins {
         &self,
         provider: &str,
         config: Option<&Value>,
-    ) -> Result<Box<dyn AccountProvider>, PluginBuildError> {
-        self.build::<dyn AccountProvider>(provider, config)
+    ) -> Result<Box<dyn Ai6AccountProvider>, PluginBuildError> {
+        match self.build::<dyn Ai6AccountProvider>(provider, config) {
+            Err(PluginBuildError::WrongKind { .. }) => self
+                .build::<dyn AccountProvider>(provider, config)
+                .map(|native| {
+                    Box::new(NativeAccountProvider(native)) as Box<dyn Ai6AccountProvider>
+                }),
+            built => built,
+        }
     }
 
     /// Whether the account provider `id` is one a source serves (a script) and not one this program links in or a
@@ -1437,11 +1455,13 @@ fn is_ai6_kind(kind: &str) -> bool {
                 | "ai6_tracker"
                 | "ai6_secret"
                 | "account_provider"
+                | "ai6_account_provider"
         )
 }
 
 /// Whether a library written in a script may serve `kind`: one of AI6's kinds but `account_provider`, which is handed
-/// an account's credential and so only a native library serves.
+/// an account's credential and so only a native library serves. A script serves `ai6_account_provider`, whose
+/// every call is lent a host that decides what the call may reach.
 fn is_script_kind(kind: &str) -> bool {
     kind != "account_provider" && is_ai6_kind(kind)
 }
@@ -2384,6 +2404,33 @@ mod tests {
                 .iter()
                 .filter(|entry| !entry.serves(ACCOUNT_PROVIDER_KIND))
                 .all(|entry| entry.account_kinds.is_empty())
+        );
+    }
+
+    #[test]
+    fn a_rust_account_provider_answers_through_the_ai6_kind_and_ignores_the_host() {
+        use ai6_api::account::{AccountHostContext, NoAccountHost};
+        use coqui_acp_api::{AccountKeeper as _, ProcessSpawner as _};
+        let plugins = mock_x();
+        let provider = plugins
+            .account_provider(account_testing::PROVIDER, None)
+            .expect("a provider of coqui-acp's kind is built wrapped");
+        let offer = provider.offers().expect("offers pass through");
+        assert_eq!(offer.kinds[0].id, account_testing::KIND);
+        let grant = coqui_acp_api::AccountGrant::new("pool/native", account_testing::KIND);
+        let usage = provider
+            .usage(
+                coqui_acp_api::AccountUsageQuery::new(grant),
+                coqui_acp_harness::LocalSpawner::new().into_object(),
+                crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+                NoAccountHost::object(AccountHostContext::new("station-a")),
+            )
+            .expect("the read passes through");
+        assert_eq!(usage.account.as_deref(), Some("pool/native"));
+        assert_eq!(account_testing::asked_of("pool/native").len(), 1);
+        assert!(
+            plugins.account_provider("no-such-provider", None).is_err(),
+            "an unknown id is still refused"
         );
     }
 

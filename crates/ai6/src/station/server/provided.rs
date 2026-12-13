@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountProvider, AccountRef, Credentials};
+use ai6_api::account::{AccountHostContext, Ai6AccountProvider, NoAccountHost};
+use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountRef, Credentials};
 use guatiao::{Map, TryAsRef};
 
 use crate::directorates::q::GATEWAY_KIND;
@@ -34,7 +35,7 @@ pub(super) enum Source {
 /// A provided account, as this Station reads it: its provider, the kind the provider offers, what the account
 /// provides, and where each of its credentials comes from.
 pub(super) struct Resolved {
-    pub(super) provider: Box<dyn AccountProvider>,
+    pub(super) provider: Box<dyn Ai6AccountProvider>,
     pub(super) info: AccountKindInfo,
     /// The standards the account provides, as the provider reads them from its settings.
     pub(super) provides: Vec<String>,
@@ -478,7 +479,12 @@ pub(super) fn usage(
     let grant = resolved
         .grant(name, provided.kind_id())
         .credentials(credentials);
-    harness_accounts::read_through(resolved.provider.as_ref(), grant)
+    let host = NoAccountHost::object(
+        AccountHostContext::new(state.station_id.clone())
+            .pool(pool.id())
+            .account(id_of(pool, account)),
+    );
+    harness_accounts::read_through(resolved.provider.as_ref(), grant, host)
 }
 
 /// What the pool view shows of `account`: its settings that name no credential (a value the kind marks as a

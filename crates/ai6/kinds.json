@@ -893,6 +893,643 @@
           "doc": "Keeps `request` (a [`SecretStore`] as a value) and answers a [`SecretStored`]."
         }
       ]
+    },
+    {
+      "name": "process_spawner",
+      "floor_hash": 4038904472,
+      "object": true,
+      "doc": "Starts programs where the host chooses: on this machine, on another over SSH, in a container or\na virtual machine. The host implements it and hands one to whatever starts programs for it (a\nharness provider's `start`, an environment's caller); that one owns it from then on, starts its\nprograms through it, or never calls it, and destroys it when it is done.\n\nEvery slot takes `&self`, so a provider may call it from several threads at once.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where its programs run and what it can give them; the same on every call."
+        },
+        {
+          "name": "spawn",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "spawned_process"
+          },
+          "doc": "Starts `spec` and hands over the process. Refuses `GUATIAO_ERR_UNSUPPORTED` a spec asking\nwhat [`describe`](Self::describe) says it cannot give, `GUATIAO_ERR_NOT_FOUND` a program\nthat is not there, `GUATIAO_ERR_BAD_VALUE` a spec it cannot read."
+        },
+        {
+          "name": "write_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            },
+            {
+              "name": "bytes",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "private",
+              "type": "bool"
+            }
+          ],
+          "doc": "Writes `bytes` to the file `path` in the private directory the host granted this spawner (an\naccount's `state_dir`, or a login's), making directories on the way and replacing a file\nthere; `private` makes it readable by its owner alone where the system has such a notion.\n\n**The host resolves every path** against that directory and never trusts the provider's:\n`path` is relative, and an absolute path, a `..` part, or a link leading out of the directory\nis `GUATIAO_ERR_NOT_FOUND`, as is any call on a spawner with no such directory. A file\nwith another name for the same data (a hard link) is `GUATIAO_ERR_NOT_FOUND` too, where the\nsystem lets the host see it. `private` is honoured where the file is made: on Unix the file\nis created owner-only (mode 0600) before it holds a byte; on Windows the granted\ndirectory's ACL is the guard. A spawner that cannot give files says `files` false in [`describe`](Self::describe) and refuses all four\nfile methods `GUATIAO_ERR_UNSUPPORTED`."
+        },
+        {
+          "name": "read_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            },
+            {
+              "name": "max_bytes",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The content of the file `path`, whole. `GUATIAO_ERR_NOT_FOUND` for a file that is not there\nor a path [`write_file`](Self::write_file) refuses; `GUATIAO_ERR_BAD_VALUE` for one longer\nthan `max_bytes`, or a file that is not a regular file `GUATIAO_ERR_NOT_FOUND`."
+        },
+        {
+          "name": "file_info",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How long the file `path` is and when it last changed; `None` when it is not there.\n`GUATIAO_ERR_NOT_FOUND` for a path [`write_file`](Self::write_file) refuses."
+        },
+        {
+          "name": "remove_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the file `path`; removing a file that is not there is no error.\n`GUATIAO_ERR_NOT_FOUND` for a path [`write_file`](Self::write_file) refuses."
+        },
+        {
+          "name": "notice",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "notice",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Tells the host something about the connection this spawner serves that is no message of the\nclient's: the harness exited, gave a notice (a version it was not tested with), or a part of\nthe provider's own plumbing failed. The host logs it. Called from a thread of the provider's,\nat any time while the connection runs, and never with client text or a value of the\nenvironment or the credentials; a spawner that has no use for it returns `Ok`, and the\nprovider ignores a failure."
+        }
+      ]
+    },
+    {
+      "name": "spawned_process",
+      "floor_hash": 3306532587,
+      "object": true,
+      "doc": "One program a spawner started, and everything it starts in turn.\n\nEvery slot takes `&self`, so one thread may write or kill while another waits in `read`.\nDestroying it kills the whole tree, as [`kill`](Self::kill) does.",
+      "slots": [
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "bytes",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Writes all of `bytes` to its standard input (its terminal's, with a terminal).\n`GUATIAO_ERR_GONE` once the input is closed or the process has ended."
+        },
+        {
+          "name": "close_input",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Closes its standard input: the program reads the end. Closing it twice is no error."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Copies standard output (a terminal's whole output, with one) into `dst`: the byte count;\n`0` once no more can ever come; [`READ_TIMED_OUT`] after `timeout_ms` with nothing (`0`\npolls); [`READ_LINK_DOWN`] while the link is down. Never skips or repeats a byte, a link\nthat dropped and came back included."
+        },
+        {
+          "name": "read_error",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "The same for standard error, when the spec kept it [`ErrorOutput::Separate`]; `0` at once\notherwise."
+        },
+        {
+          "name": "resize",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "size",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Resizes its terminal. `GUATIAO_ERR_UNSUPPORTED` for a process started without one."
+        },
+        {
+          "name": "wait",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Waits up to `timeout_ms` (`0` polls) for it to end, and answers how it stands."
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends it and every process it started: its process group or job, and those that left it\nwhen [`SpawnerInfo::kills_escaped`] says so. Killing an ended process is no error."
+        },
+        {
+          "name": "link",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the link to where it runs is up, and how often it has dropped."
+        }
+      ]
+    },
+    {
+      "name": "login_prompter",
+      "floor_hash": 2606822037,
+      "object": true,
+      "doc": "How a login relays its steps to the person. The host implements it, hands one to\n[`login`](crate::AccountProvider::login) and renders each call; the provider owns it from then on and\ndestroys it when the login ends. `ask` goes sealed from the person's frontend to where the\nprovider runs, never through a model, a channel the agent reads or a log.\n\nWhen the person cancels, every call answers `GUATIAO_ERR_GONE` and `cancelled` is true.",
+      "slots": [
+        {
+          "name": "say",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "text",
+              "type": "str"
+            }
+          ],
+          "doc": "Shows `text`, a line the CLI printed that the person should read."
+        },
+        {
+          "name": "open_url",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "open",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Asks the person to open a page, and to confirm a code there."
+        },
+        {
+          "name": "ask",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "form",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Asks the person to fill `form` and waits for the answer."
+        },
+        {
+          "name": "cancelled",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Whether the person cancelled the login."
+        }
+      ]
+    },
+    {
+      "name": "account_keeper",
+      "floor_hash": 708146915,
+      "object": true,
+      "doc": "Where an account provider reports what happens to an account's credentials behind the host's\nback. The host implements it and hands one to [`watch`](crate::AccountProvider::watch) and to\n[`usage`](crate::AccountProvider::usage); the provider owns it from then on, and destroys it when\nthe watch stops or the call returns.\n\n**Every live keeper of the account hears each event**, not the first to ask. An event carries a\nsequence the provider counts per account; **the host deduplicates by (account, sequence)** and\norders chained rotations by it, so a keeper that hears an event twice, or two keepers of one\nhost that hear it once each, store it once.\n\nA watch looks at an account's files through the spawner (every `renew_poll_ms`, 30000 by\ndefault) and reports a changed file here. A file deleted or blanked is [`lost`](Self::lost),\nnever [`renewed`](Self::renewed).",
+      "slots": [
+        {
+          "name": "renewed",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "renewal",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "The harness renewed the credentials. The host stores them only when they are newer."
+        },
+        {
+          "name": "lost",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "loss",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "The harness lost the login (a refused refresh blanked or deleted its file). The blank copy\nis never reported as a renewal."
+        }
+      ]
+    },
+    {
+      "name": "account_watch",
+      "floor_hash": 589148782,
+      "object": true,
+      "doc": "A watch of one account, from [`AccountProvider::watch`]. Destroying it stops it, as\n[`stop`](Self::stop) does.",
+      "slots": [
+        {
+          "name": "stop",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends the watch: no keeper call starts after it answers, one under way has finished, and the\nspawner and the keeper it was handed are destroyed. Stopping it twice is no error."
+        }
+      ]
+    },
+    {
+      "name": "ai6_egress",
+      "floor_hash": 3083632033,
+      "object": true,
+      "doc": "A place a call's requests go out from, lent by the host: the Theater's or the Station's own.",
+      "slots": [
+        {
+          "name": "fetch",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Makes `request` and answers what came back. A refusal (an address that is not `http` or\n`https`, an isolated place, a body past the limit, a timeout) is an error that names no\nheader value."
+        }
+      ]
+    },
+    {
+      "name": "ai6_account_host",
+      "floor_hash": 2244263719,
+      "object": true,
+      "doc": "What the Station lends an account provider for one call: where it runs and what it may ask for.\n\nEvery lookup the host does not allow answers `GUATIAO_ERR_NOT_FOUND`, refusal and absence\nalike, so a provider cannot tell a secret or an egress that exists from one that does not.",
+      "slots": [
+        {
+          "name": "context",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where this call runs and for whom."
+        },
+        {
+          "name": "egress",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "id",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_egress"
+          },
+          "doc": "The egress `id` names. `\"\"` and the context's own `egress` are the call's own place; any\nother id is `GUATIAO_ERR_NOT_FOUND`."
+        },
+        {
+          "name": "secret",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The secret `name`, when the account the call is for references it; any other name, and a\ncall with no account, is `GUATIAO_ERR_NOT_FOUND`."
+        }
+      ]
+    },
+    {
+      "name": "ai6_account_provider",
+      "floor_hash": 2755296281,
+      "object": false,
+      "doc": "An account provider, as the Station calls one: coqui-acp's `account_provider` with `host`\nadded last to each slot that does work.\n\nThe slots mean what [`coqui_acp_api::AccountProvider`]'s mean, each with the same requests,\nanswers and refusals. `host` is handed over with the call, like the other objects: the\nprovider destroys it, even when it refuses.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Who the provider is. See `AccountProvider::describe`."
+        },
+        {
+          "name": "offers",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The kinds of account it makes and the ways to sign in. See `AccountProvider::offers`."
+        },
+        {
+          "name": "provides",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "account",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The standards the account provides. See `AccountProvider::provides`."
+        },
+        {
+          "name": "login",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "prompter",
+              "type": "object",
+              "kind": "login_prompter",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Signs in to make an account. See `AccountProvider::login`."
+        },
+        {
+          "name": "renew",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Renews an account's credentials. See `AccountProvider::renew`."
+        },
+        {
+          "name": "watch",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "account_watch"
+          },
+          "doc": "Starts watching an account's credentials. See `AccountProvider::watch`."
+        },
+        {
+          "name": "usage",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What an account's plan has used. See `AccountProvider::usage`."
+        },
+        {
+          "name": "models",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The models an account may use. See `AccountProvider::models`."
+        },
+        {
+          "name": "signed_in",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the program's own login exists. See `AccountProvider::signed_in`."
+        }
+      ]
     }
   ]
 }

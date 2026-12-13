@@ -1448,7 +1448,9 @@ fn a_script_library_cannot_declare_account_provider() {
             summary
                 .refused
                 .iter()
-                .any(|line| line.contains("account_provider") && line.contains("native")),
+                .any(|line| line.contains("account_provider")
+                    && line.contains("native")
+                    && line.contains("serves `ai6_account_provider`")),
             "{profile:?}: {summary:?}"
         );
     }
@@ -1506,4 +1508,98 @@ fn a_manifest_type_and_an_odd_package_json_read_as_recorded() {
         ));
     }
     crate::golden::check("plugin_manifest_reads.txt", &text);
+}
+
+const ACCOUNT_ECHO_JS: &str = include_str!("../../../tests/provlang/account_echo.js");
+
+fn account_js_library(dir: &Path, kinds: &str) -> PathBuf {
+    let code = ACCOUNT_ECHO_JS.replace("__KINDS__", &crate::kinds::json());
+    library(
+        dir,
+        "account_echo",
+        &format!(
+            "type = \"js\"\nname = \"account_echo\"\nkinds = [\"{kinds}\"]\nversion = \"1.0.0\"\nmain = \"echo.js\"\npaths = [\".\"]\n"
+        ),
+        &[
+            ("echo.js", &code),
+            (
+                "package.json",
+                "{\"name\":\"account_echo\",\"version\":\"1.0.0\"}",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_script_library_declaring_ai6_account_provider_is_taken_where_account_provider_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    account_js_library(scratch.path(), "ai6_account_provider");
+    let mut summary = PluginScanSummary::default();
+    let accepted = super::sources::unchecked(
+        &paths_of(scratch.path()),
+        &BundleLimits::default(),
+        &mut summary,
+    );
+    assert_eq!(accepted.len(), 1, "{summary:?}");
+    assert!(
+        summary.refused.is_empty() && summary.skipped.is_empty(),
+        "{summary:?}"
+    );
+    assert!(is_script_kind("ai6_account_provider"));
+    assert!(!is_script_kind("account_provider"));
+}
+
+#[test]
+fn a_script_account_provider_is_pinned_serves_its_kind_and_is_lent_the_stations_context() {
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let source = scratch.path().join(source_file.file_name().unwrap());
+    std::fs::copy(&source_file, &source).unwrap();
+    let manifest = account_js_library(scratch.path(), "ai6_account_provider");
+    let both = PinSet::new()
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
+    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
+    let summary = plugins.scan_summary();
+    assert!(
+        summary.refused.is_empty() && summary.failed.is_empty(),
+        "{summary:?}"
+    );
+    let entry = plugins
+        .catalog()
+        .into_iter()
+        .find(|entry| entry.id == "account_echo_echo")
+        .expect("the provider is listed");
+    assert!(entry.serves(crate::providers::ACCOUNT_PROVIDER_KIND));
+    assert_eq!(entry.unavailable, None);
+    let [kind] = entry.account_kinds.as_slice() else {
+        panic!("one kind: {:?}", entry.account_kinds);
+    };
+    assert_eq!(kind.id, "test-echo");
+    assert!(
+        plugins
+            .account_providers()
+            .iter()
+            .any(|provider| provider.id == "account_echo_echo")
+    );
+
+    use coqui_acp_api::{AccountKeeper as _, ProcessSpawner as _};
+    let provider = plugins.account_provider("account_echo_echo", None).unwrap();
+    let grant = coqui_acp_api::AccountGrant::new("pool/echo", "test-echo");
+    let host = ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::new(
+        "station-echo",
+    ));
+    let usage = provider
+        .usage(
+            coqui_acp_api::AccountUsageQuery::new(grant),
+            coqui_acp_harness::LocalSpawner::new().into_object(),
+            crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+            host,
+        )
+        .expect("the script answers a usage read");
+    assert_eq!(usage.account.as_deref(), Some("station-echo"));
+    assert_eq!(usage.buckets.len(), 1);
 }

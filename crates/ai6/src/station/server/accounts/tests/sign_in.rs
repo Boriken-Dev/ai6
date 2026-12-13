@@ -137,6 +137,9 @@ pub(super) fn sso(state: &DaemonState, proxy: &Arc<Proxy>) -> SignedIn {
             request,
             coqui_acp_harness::LocalSpawner::new().into_object(),
             object,
+            ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::new(
+                "test",
+            )),
         )
         .expect("the proxy signed the person in");
     let kept = crate::provider_settings::ChosenSettings::from_value(&outcome.settings).unwrap();
@@ -250,6 +253,9 @@ fn what_a_litellm_sign_in_made_is_read_for_usage_and_models_and_never_shown() {
             AccountModelsQuery::new(grant),
             coqui_acp_harness::LocalSpawner::new().into_object(),
             crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+            ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::new(
+                "test",
+            )),
         )
         .expect("the proxy lists models");
     assert!(!format!("{models:?}").is_empty());

@@ -16,11 +16,12 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use ai6_api::account::{AccountHost, Ai6AccountProvider};
 use codex::ApplyOptions;
-use coqui_acp_api::guatiao::library::ProviderError;
+use coqui_acp_api::guatiao::library::{Object, ProviderError};
 use coqui_acp_api::{
-    AccountCatalog, AccountGrant, AccountKeeper, AccountLoss, AccountProvider, AccountRenewal,
-    AccountUsage, AccountUsageQuery, Credentials, ProcessSpawner, StandardSettings, UsageReport,
+    AccountCatalog, AccountGrant, AccountKeeper, AccountLoss, AccountRenewal, AccountUsage,
+    AccountUsageQuery, Credentials, ProcessSpawner, StandardSettings, UsageReport,
 };
 use coqui_acp_claude::{ClaudeLaunch, account_usage as claude_usage, accounts as claude};
 use coqui_acp_codex::{CodexLaunch, account_usage as codex_usage, accounts as codex};
@@ -683,14 +684,16 @@ pub(crate) const OPENAI_ACCOUNTS: &str = "openai_accounts";
 /// An account with no plan limits is a report that says so, not an error; the message of an error names no
 /// credential.
 pub(crate) fn read_through(
-    provider: &dyn AccountProvider,
+    provider: &dyn Ai6AccountProvider,
     grant: AccountGrant,
+    host: Object<dyn AccountHost>,
 ) -> Result<UsageReport, String> {
     provider
         .usage(
             AccountUsageQuery::new(grant),
             LocalSpawner::new().into_object(),
             NoKeeper.into_object(),
+            host,
         )
         .map(into_report)
         .map_err(|error| error.message().to_owned())

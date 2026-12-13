@@ -4567,6 +4567,9 @@ secret = "team-key"
                 AccountModelsQuery::new(grant),
                 coqui_acp_harness::LocalSpawner::new().into_object(),
                 crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+                ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::new(
+                    "test",
+                )),
             )
             .expect("listed");
         assert!(models.known, "{models:?}");

@@ -27,6 +27,8 @@ pub mod settings;
 pub mod tls;
 pub mod wire;
 
+/// The account provider kind AI6 calls, and the host lent to it, declared in `ai6-api`.
+pub use ai6_api::account;
 pub use bounds::{Limit, Rate, Seconds, TimeLimit};
 pub use provider_settings::ChosenSettings;
 pub mod directorates;

@@ -238,11 +238,15 @@ pub fn sign_in(
     let login = LoginRequest::new(chosen, state.path().to_string_lossy())
         .inputs(asked.value().clone())
         .timeout_ms(limit);
+    // A script was refused above, and a native provider is lent no host: the one this slot takes looks nothing up.
+    let host =
+        ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::default());
     let outcome = provider
         .login(
             login,
             LocalSpawner::new().files(state.path()).into_object(),
             prompter,
+            host,
         )
         .map_err(|error| {
             let message = error.message();

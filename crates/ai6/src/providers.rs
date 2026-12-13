@@ -158,10 +158,13 @@ impl ProviderEntry {
         self
     }
 
-    /// Whether it serves the Guatiao kind `kind`.
+    /// Whether it serves the Guatiao kind `kind`. A provider of `ai6_account_provider` (a script's) serves
+    /// [`ACCOUNT_PROVIDER_KIND`] as well: both are an account provider to whoever chooses one.
     #[must_use]
     pub fn serves(&self, kind: &str) -> bool {
-        self.kinds.iter().any(|served| served == kind)
+        self.kinds.iter().any(|served| {
+            served == kind || (kind == ACCOUNT_PROVIDER_KIND && served == AI6_ACCOUNT_PROVIDER_KIND)
+        })
     }
 
     /// The configuration schema, when the entry carries one.
@@ -193,6 +196,10 @@ pub const ACCOUNT_KIND_FORMAT: &str = "account-kind:";
 
 /// The Guatiao kind of the providers an account's `provider` field chooses.
 pub const ACCOUNT_PROVIDER_KIND: &str = "account_provider";
+
+/// The Guatiao kind of an account provider a script serves: coqui-acp's with a host lent to each call. A provider
+/// of either kind is one an account's `provider` field may choose.
+pub const AI6_ACCOUNT_PROVIDER_KIND: &str = "ai6_account_provider";
 
 /// The sibling field and the section a `settings-of:` format names.
 #[must_use]
