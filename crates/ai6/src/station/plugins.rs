@@ -2284,6 +2284,34 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_a_linked_provider_serves_is_in_the_kind_document_but_the_native_only_one() {
+        // `from_registry` registers every provider this build links.
+        let registry = Registry::new("ai6-kinds", env!("CARGO_PKG_VERSION"));
+        let plugins = Plugins::from_registry(registry);
+        let catalog = plugins.catalog();
+        let served: Vec<&str> = catalog
+            .iter()
+            .flat_map(|entry| entry.kinds.iter().map(String::as_str))
+            .collect();
+        assert!(
+            served.contains(&"ai6_secret") && served.contains(&"ai6_account_provider"),
+            "the linked providers did not register: {served:?}"
+        );
+        let missing: BTreeSet<String> =
+            guatiao::library::kind::undescribed_kinds(&crate::kinds::json(), served)
+                .expect("the document is a kind description document")
+                .into_iter()
+                .collect();
+        // `account_provider` is the one kind left out: only native libraries serve it (a script is refused it), so
+        // no script author needs it described.
+        let outside: BTreeSet<String> = ["account_provider".to_owned()].into();
+        assert_eq!(
+            missing, outside,
+            "a provider serves a kind crate::kinds::KINDS does not describe (add it to KINDS), or account_provider              is now described (drop it here)"
+        );
+    }
+
+    #[test]
     fn the_catalog_reports_each_provider_with_its_schema_and_form() {
         let catalog = mock_x().catalog();
         let entry = catalog

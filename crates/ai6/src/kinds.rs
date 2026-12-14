@@ -1,65 +1,63 @@
 //! AI6's provider kinds as data, for a provider written in a language with no access to these
 //! Rust traits.
 //!
-//! [`json()`] describes every kind AI6 declares (`ai6_agent_handler`, `ai6_terminal`,
+//! [`json()`] describes every kind AI6 declares ([`KINDS`]: `ai6_agent_handler`, `ai6_terminal`,
 //! `ai6_safehouse`, `ai6_theater_provider`, `ai6_source`, `ai6_tracker`, `ai6_secret`,
-//! `ai6_account_provider`) and the
-//! object kinds their slots name (`agent_session`, `process_spawner`, `spawned_process`, `login_prompter`,
-//! `account_keeper` and `account_watch` from coqui-acp, `ai6_account_host`, `ai6_egress`, `ai6_agent_terminal`,
-//! `ai6_terminal_run`, `ai6_safehouse_run`) in guatiao's description format, the document a
-//! binding reads to build a provider's kinds. `kinds.json` beside this crate's `Cargo.toml` is
-//! that text, committed and held current by a test; a Station hands the same text to the sources
-//! of scripts.
+//! `ai6_account_provider`, ...) and, through their slots, the object kinds they name (`agent_session`,
+//! `process_spawner`, `spawned_process`, `login_prompter`, `account_keeper` and `account_watch` from
+//! coqui-acp, `ai6_account_host`, `ai6_egress`, `ai6_agent_terminal`, `ai6_terminal_run`,
+//! `ai6_safehouse_run`) in guatiao's description format, the document a binding reads to build a
+//! provider's kinds. `kinds.json` beside this crate's `Cargo.toml` is that text, committed and held
+//! current by a test; a Station hands the same text to the sources of scripts.
 
-use ai6_api::account::{AccountHostVtable, Ai6AccountProviderVtable, EgressVtable};
-use ai6_api::safehouse::{SafeHouseProviderVtable, SafeHouseRunVtable};
-use ai6_api::source::SourceVtable;
-use ai6_api::tracker::TrackerVtable;
-use coqui_acp_api::{
-    AccountKeeperVtable, AccountWatchVtable, LoginPrompterVtable, ProcessSpawnerVtable,
-    SpawnedProcessVtable,
-};
-use coqui_acp_provider::AgentSessionVtable;
+use agentic_host::{ExecSource, FilesSource, TerminalSource};
+use ai6_api::account::{AccountHost, Ai6AccountProvider, Egress};
+use ai6_api::safehouse::{SafeHouseProvider, SafeHouseRun};
+use ai6_api::source::Source;
+use ai6_api::tracker::Tracker;
 use guatiao::Alloc;
+use guatiao::library::Kind;
+use guatiao::library::kind::{Describe, kind_document};
 use guatiao_serde::Presentation;
 use guatiao_serde::text::json;
 
-use crate::directorates::q::ephemeral::TheaterProviderVtable;
-use crate::directorates::q::secret_kind::SecretProviderVtable;
-use crate::directorates::q::terminal::{AgentTerminalVtable, TerminalRunVtable, TerminalVtable};
-use crate::directorates::section_00::agent::AgentHandlerVtable;
+use crate::directorates::q::ephemeral::TheaterProvider;
+use crate::directorates::q::secret_kind::SecretProvider;
+use crate::directorates::q::terminal::{AgentTerminal, Terminal, TerminalRun};
+use crate::directorates::section_00::agent::AgentHandler;
 
-/// Every kind AI6 declares, in declaration order, as one pretty-printed JSON document with a
-/// final newline.
+/// AI6's own kinds, the starting points of [`json()`]. A kind one of their slots names (another
+/// of AI6's, or one from a crate AI6 builds on, such as coqui-acp's `agent_session`) is described
+/// with it and need not be listed.
+pub const KINDS: &[Describe] = &[
+    <dyn AgentHandler as Kind>::describe,
+    <dyn AgentTerminal as Kind>::describe,
+    <dyn Terminal as Kind>::describe,
+    <dyn TerminalRun as Kind>::describe,
+    <dyn SafeHouseProvider as Kind>::describe,
+    <dyn SafeHouseRun as Kind>::describe,
+    <dyn TheaterProvider as Kind>::describe,
+    <dyn Source as Kind>::describe,
+    <dyn Tracker as Kind>::describe,
+    <dyn SecretProvider as Kind>::describe,
+    <dyn Egress as Kind>::describe,
+    <dyn AccountHost as Kind>::describe,
+    <dyn Ai6AccountProvider as Kind>::describe,
+    // A script may serve these (agentic-host's way into a Theater), so its author needs them described.
+    <dyn ExecSource as Kind>::describe,
+    <dyn FilesSource as Kind>::describe,
+    <dyn TerminalSource as Kind>::describe,
+];
+
+/// Every kind AI6 declares, and every object kind they reach, as one pretty-printed JSON document
+/// with a final newline.
 ///
 /// # Panics
 ///
 /// Never in a correct build: a kind's description is JSON by construction.
 #[must_use]
 pub fn json() -> String {
-    let kinds = [
-        AgentSessionVtable::description(),
-        AgentHandlerVtable::description(),
-        AgentTerminalVtable::description(),
-        TerminalVtable::description(),
-        TerminalRunVtable::description(),
-        SafeHouseProviderVtable::description(),
-        SafeHouseRunVtable::description(),
-        TheaterProviderVtable::description(),
-        SourceVtable::description(),
-        TrackerVtable::description(),
-        SecretProviderVtable::description(),
-        ProcessSpawnerVtable::description(),
-        SpawnedProcessVtable::description(),
-        LoginPrompterVtable::description(),
-        AccountKeeperVtable::description(),
-        AccountWatchVtable::description(),
-        EgressVtable::description(),
-        AccountHostVtable::description(),
-        Ai6AccountProviderVtable::description(),
-    ];
-    let document = format!("{{\"kinds\":[{}]}}", kinds.join(","));
-    let value = json::from_str(&document, Alloc::rust(), Presentation::new())
+    let value = json::from_str(&kind_document(KINDS), Alloc::rust(), Presentation::new())
         .expect("a kind's description is JSON");
     let mut text = json::to_string_pretty(&value, Presentation::new()).expect("written");
     text.push('\n');
@@ -82,6 +80,28 @@ mod tests {
                 "kinds.json does not list {name}"
             );
         }
+    }
+
+    #[test]
+    fn the_kinds_of_crates_ai6_builds_on_come_with_the_slots_that_name_them() {
+        let document = json();
+        let described = guatiao::library::kind::undescribed_kinds(
+            &document,
+            [
+                "agent_session",
+                "process_spawner",
+                "spawned_process",
+                "login_prompter",
+                "account_keeper",
+                "account_watch",
+            ],
+        )
+        .expect("the document is a kind description document");
+        assert!(
+            described.is_empty(),
+            "no slot of AI6's own kinds names {described:?}, so it is not in the kind document: \
+             list it in KINDS"
+        );
     }
 
     #[test]

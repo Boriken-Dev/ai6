@@ -1,66 +1,6 @@
 {
   "kinds": [
     {
-      "name": "agent_session",
-      "floor_hash": 1414216972,
-      "object": true,
-      "doc": "One provider-owned, resumable agent operation.\n\nEvery method may be called while another runs, from another thread: `next_event` blocks for its\ntimeout, and `interrupt` and `close` have to reach it.",
-      "slots": [
-        {
-          "name": "session_id",
-          "required": true,
-          "fallible": true,
-          "args": [],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "The provider-issued session identity, once the provider has one."
-        },
-        {
-          "name": "send_message",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "message",
-              "type": "value",
-              "pass": "borrowed"
-            }
-          ],
-          "doc": "Submits a message to the running operation."
-        },
-        {
-          "name": "next_event",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "timeout_ms",
-              "type": "i64"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "Reads one event, or returns `None` when `timeout_ms` expires.\n\nA harness's exit must be reported as a `completed` or `failed` event, the `failed` text saying how\nit ended and what it wrote last: a provider that only returns `None` after end-of-file leaves its\nconsumer waiting forever. A method that takes much longer than `timeout_ms` to return counts as\nhung."
-        },
-        {
-          "name": "interrupt",
-          "required": true,
-          "fallible": true,
-          "args": [],
-          "doc": "Asks the provider to interrupt the running turn, which then ends with an event as any turn does."
-        },
-        {
-          "name": "close",
-          "required": true,
-          "fallible": true,
-          "args": [],
-          "doc": "Closes the operation and releases what it holds. It returns once the harness has exited, or after a\nshort wait when that cannot be told, since the caller may remove the working directory next."
-        }
-      ]
-    },
-    {
       "name": "ai6_agent_handler",
       "floor_hash": 3530023424,
       "object": false,
@@ -358,41 +298,6 @@
       ]
     },
     {
-      "name": "ai6_terminal",
-      "floor_hash": 3690241982,
-      "object": false,
-      "doc": "Starts programs on terminals.",
-      "slots": [
-        {
-          "name": "spawn",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "spec",
-              "type": "value",
-              "pass": "borrowed"
-            }
-          ],
-          "answer": {
-            "type": "object",
-            "kind": "ai6_terminal_run"
-          },
-          "doc": "Starts `spec` (a [`Spec`] as a value) and hands over its run."
-        },
-        {
-          "name": "tty",
-          "required": false,
-          "fallible": false,
-          "args": [],
-          "answer": {
-            "type": "bool"
-          },
-          "doc": "Whether a program started here has a terminal for its standard input and output. A\nprovider that gives it plain pipes (`pipe`) answers `false`; the default is `true`."
-        }
-      ]
-    },
-    {
       "name": "ai6_terminal_run",
       "floor_hash": 3148381037,
       "object": true,
@@ -475,6 +380,101 @@
             "type": "value"
           },
           "doc": "Waits up to `timeout_ms` (0 polls) and answers an [`ExitInfo`] as a value."
+        }
+      ]
+    },
+    {
+      "name": "agent_session",
+      "floor_hash": 1414216972,
+      "object": true,
+      "doc": "One provider-owned, resumable agent operation.\n\nEvery method may be called while another runs, from another thread: `next_event` blocks for its\ntimeout, and `interrupt` and `close` have to reach it.",
+      "slots": [
+        {
+          "name": "session_id",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The provider-issued session identity, once the provider has one."
+        },
+        {
+          "name": "send_message",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "message",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Submits a message to the running operation."
+        },
+        {
+          "name": "next_event",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "timeout_ms",
+              "type": "i64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Reads one event, or returns `None` when `timeout_ms` expires.\n\nA harness's exit must be reported as a `completed` or `failed` event, the `failed` text saying how\nit ended and what it wrote last: a provider that only returns `None` after end-of-file leaves its\nconsumer waiting forever. A method that takes much longer than `timeout_ms` to return counts as\nhung."
+        },
+        {
+          "name": "interrupt",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Asks the provider to interrupt the running turn, which then ends with an event as any turn does."
+        },
+        {
+          "name": "close",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Closes the operation and releases what it holds. It returns once the harness has exited, or after a\nshort wait when that cannot be told, since the caller may remove the working directory next."
+        }
+      ]
+    },
+    {
+      "name": "ai6_terminal",
+      "floor_hash": 3690241982,
+      "object": false,
+      "doc": "Starts programs on terminals.",
+      "slots": [
+        {
+          "name": "spawn",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_terminal_run"
+          },
+          "doc": "Starts `spec` (a [`Spec`] as a value) and hands over its run."
+        },
+        {
+          "name": "tty",
+          "required": false,
+          "fallible": false,
+          "args": [],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Whether a program started here has a terminal for its standard input and output. A\nprovider that gives it plain pipes (`pipe`) answers `false`; the default is `true`."
         }
       ]
     },
@@ -916,6 +916,311 @@
       ]
     },
     {
+      "name": "ai6_egress",
+      "floor_hash": 3083632033,
+      "object": true,
+      "doc": "A place a call's requests go out from, lent by the host: the Theater's or the Station's own.",
+      "slots": [
+        {
+          "name": "fetch",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Makes `request` and answers what came back. A refusal (an address that is not `http` or\n`https`, an isolated place, a body past the limit, a timeout) is an error that names no\nheader value."
+        }
+      ]
+    },
+    {
+      "name": "ai6_account_host",
+      "floor_hash": 2244263719,
+      "object": true,
+      "doc": "What the Station lends an account provider for one call: where it runs and what it may ask for.\n\nEvery lookup the host does not allow answers `GUATIAO_ERR_NOT_FOUND`, refusal and absence\nalike, so a provider cannot tell a secret or an egress that exists from one that does not.",
+      "slots": [
+        {
+          "name": "context",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where this call runs and for whom."
+        },
+        {
+          "name": "egress",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "id",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_egress"
+          },
+          "doc": "The egress `id` names. `\"\"` and the context's own `egress` are the call's own place; any\nother id is `GUATIAO_ERR_NOT_FOUND`."
+        },
+        {
+          "name": "secret",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "sensitive": true,
+          "doc": "The secret `name`: the loadout secret the account the call is for references, or the\ncredential key of the kind (`api_key`) that reads one. Any other name, and a call with no\naccount, is `GUATIAO_ERR_NOT_FOUND`. The answer is wiped when it is dropped."
+        }
+      ]
+    },
+    {
+      "name": "ai6_account_provider",
+      "floor_hash": 2755296281,
+      "object": false,
+      "doc": "An account provider, as the Station calls one: coqui-acp's `account_provider` with `host`\nadded last to each slot that does work.\n\nThe slots mean what [`coqui_acp_api::AccountProvider`]'s mean, each with the same requests,\nanswers and refusals. `host` is handed over with the call, like the other objects: the\nprovider destroys it, even when it refuses.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Who the provider is. See `AccountProvider::describe`."
+        },
+        {
+          "name": "offers",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The kinds of account it makes and the ways to sign in. See `AccountProvider::offers`."
+        },
+        {
+          "name": "provides",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "account",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The standards the account provides. See `AccountProvider::provides`."
+        },
+        {
+          "name": "login",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "prompter",
+              "type": "object",
+              "kind": "login_prompter",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Signs in to make an account. See `AccountProvider::login`."
+        },
+        {
+          "name": "renew",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Renews an account's credentials. See `AccountProvider::renew`."
+        },
+        {
+          "name": "watch",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "account_watch"
+          },
+          "doc": "Starts watching an account's credentials. See `AccountProvider::watch`."
+        },
+        {
+          "name": "usage",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What an account's plan has used. See `AccountProvider::usage`."
+        },
+        {
+          "name": "models",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "spawner",
+              "type": "object",
+              "kind": "process_spawner",
+              "pass": "taken"
+            },
+            {
+              "name": "keeper",
+              "type": "object",
+              "kind": "account_keeper",
+              "pass": "taken"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The models an account may use. See `AccountProvider::models`."
+        },
+        {
+          "name": "signed_in",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "host",
+              "type": "object",
+              "kind": "ai6_account_host",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the program's own login exists. See `AccountProvider::signed_in`."
+        }
+      ]
+    },
+    {
       "name": "process_spawner",
       "floor_hash": 4038904472,
       "object": true,
@@ -1249,13 +1554,23 @@
       ]
     },
     {
-      "name": "ai6_egress",
-      "floor_hash": 3083632033,
-      "object": true,
-      "doc": "A place a call's requests go out from, lent by the host: the Theater's or the Station's own.",
+      "name": "host_exec",
+      "floor_hash": 3687812134,
+      "object": false,
+      "doc": "A source of processes.",
       "slots": [
         {
-          "name": "fetch",
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
+        },
+        {
+          "name": "start",
           "required": true,
           "fallible": true,
           "args": [
@@ -1266,47 +1581,102 @@
             }
           ],
           "answer": {
-            "type": "value"
+            "type": "object",
+            "kind": "host_exec_process"
           },
-          "doc": "Makes `request` and answers what came back. A refusal (an address that is not `http` or\n`https`, an isolated place, a body past the limit, a timeout) is an error that names no\nheader value."
+          "doc": "Starts a program in a tree of its own. The host has already decided the grant.\n\n# Errors\n\n`NOT_FOUND` (the program or the working directory), `BAD_VALUE` (a request the source cannot serve), `GONE`\n(the source is unavailable), `BUSY` (the source is running as many programs as it may)."
         }
       ]
     },
     {
-      "name": "ai6_account_host",
-      "floor_hash": 2244263719,
+      "name": "host_exec_process",
+      "floor_hash": 3762830037,
       "object": true,
-      "doc": "What the Station lends an account provider for one call: where it runs and what it may ask for.\n\nEvery lookup the host does not allow answers `GUATIAO_ERR_NOT_FOUND`, refusal and absence\nalike, so a provider cannot tell a secret or an egress that exists from one that does not.",
+      "doc": "One running program. Every method takes `&self`: the host reads both outputs, writes the input and watches the\nexit from threads of its own.",
       "slots": [
         {
-          "name": "context",
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "stream",
+              "type": "u8"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads `stream` ([`STDOUT`] or [`STDERR`]) into `dst`, waiting up to `wait_ms` for some. Answers the bytes\nread; `0` ([`READ_NONE`]) when none came in time; `-1` ([`READ_ENDED`]) when that stream has ended and nothing more will come. A source that\nmerges the two answers everything on [`STDOUT`] and ends [`STDERR`] at once.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Writes `data` to standard input. Answers the bytes taken, all of them unless the input has been closed.\n\n# Errors\n\n`GONE` when the input is closed or the source went away."
+        },
+        {
+          "name": "close_input",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends standard input.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "wait",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the program ended, waiting up to `wait_ms` for it; `None` while it runs.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "kill",
           "required": true,
           "fallible": true,
           "args": [],
           "answer": {
             "type": "value"
           },
-          "doc": "Where this call runs and for whom."
+          "doc": "Ends the program and everything it started, and answers how it ended. Calling it again answers the same.\n\n# Errors\n\nAnything the source cannot end."
         },
         {
-          "name": "egress",
-          "required": true,
+          "name": "pid",
+          "required": false,
           "fallible": true,
-          "args": [
-            {
-              "name": "id",
-              "type": "str"
-            }
-          ],
+          "args": [],
           "answer": {
-            "type": "object",
-            "kind": "ai6_egress"
+            "type": "value"
           },
-          "doc": "The egress `id` names. `\"\"` and the context's own `egress` are the call's own place; any\nother id is `GUATIAO_ERR_NOT_FOUND`."
+          "doc": "The program's process id where it runs, when there is one.\n\n# Errors\n\nNever, by default."
         },
         {
-          "name": "secret",
-          "required": true,
+          "name": "signal",
+          "required": false,
           "fallible": true,
           "args": [
             {
@@ -1317,16 +1687,15 @@
           "answer": {
             "type": "value"
           },
-          "sensitive": true,
-          "doc": "The secret `name`: the loadout secret the account the call is for references, or the\ncredential key of the kind (`api_key`) that reads one. Any other name, and a call with no\naccount, is `GUATIAO_ERR_NOT_FOUND`. The answer is wiped when it is dropped."
+          "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source cannot signal (it lacks `signals`)."
         }
       ]
     },
     {
-      "name": "ai6_account_provider",
-      "floor_hash": 2755296281,
+      "name": "host_files",
+      "floor_hash": 3433662462,
       "object": false,
-      "doc": "An account provider, as the Station calls one: coqui-acp's `account_provider` with `host`\nadded last to each slot that does work.\n\nThe slots mean what [`coqui_acp_api::AccountProvider`]'s mean, each with the same requests,\nanswers and refusals. `host` is handed over with the call, like the other objects: the\nprovider destroys it, even when it refuses.",
+      "doc": "A source of directory trees.",
       "slots": [
         {
           "name": "describe",
@@ -1336,36 +1705,472 @@
           "answer": {
             "type": "value"
           },
-          "doc": "Who the provider is. See `AccountProvider::describe`."
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
         },
         {
-          "name": "offers",
+          "name": "open_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_directory"
+          },
+          "doc": "Opens the directory `path` (absolute, in the source's own syntax) as the handle names below it are resolved\nagainst.\n\n# Errors\n\nA [`failure`] (`not_found`, `denied`, `not_a_directory`...), or `GONE` when the source is unavailable."
+        },
+        {
+          "name": "rename_across",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from_root",
+              "type": "str"
+            },
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to_root",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            },
+            {
+              "name": "overwrite",
+              "type": "bool"
+            }
+          ],
+          "doc": "Renames `from` below the directory `from_root` to `to` below `to_root`, two directories of this source, in\none step. Only a source whose directories can share a file system (the local one) offers it.\n\n# Errors\n\nA [`failure`] (`crosses_devices`, `unsupported`)."
+        }
+      ]
+    },
+    {
+      "name": "host_directory",
+      "floor_hash": 4168229759,
+      "object": true,
+      "doc": "One open directory. A `relative` name is below it, with `.` for the directory itself; a `confined` source refuses\none that leaves it.",
+      "slots": [
+        {
+          "name": "open_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_directory"
+          },
+          "doc": "A handle for the directory `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "stat",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "follow",
+              "type": "bool"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The attributes of `relative`; a symbolic link is followed only when `follow`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "read_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_dir_reader"
+          },
+          "doc": "Starts listing the directory `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "open_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "options",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_file"
+          },
+          "doc": "Opens the file `relative` as `options` say.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "create_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "mode",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "parents",
+              "type": "bool"
+            }
+          ],
+          "doc": "Makes the directory `relative`, with `mode` where the system has modes. With `parents` the missing\ndirectories above it are made too and one that exists is not a failure.\n\n# Errors\n\nA [`failure`] (`exists`, `not_found` for a missing parent)."
+        },
+        {
+          "name": "remove_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the empty directory `relative`.\n\n# Errors\n\nA [`failure`] (`not_empty`)."
+        },
+        {
+          "name": "remove_dir_all",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the directory `relative` and everything in it, without following a link.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "remove_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the file or symbolic link `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "rename",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            },
+            {
+              "name": "overwrite",
+              "type": "bool"
+            }
+          ],
+          "doc": "Renames `from` to `to`, both below this directory. With `overwrite` an existing `to` is replaced in one\nstep; without it an existing `to` is `exists`.\n\n# Errors\n\nA [`failure`] (`exists`; `unsupported` when `overwrite` cannot be done in one step and the source lacks\n`atomic_replace`)."
+        },
+        {
+          "name": "hard_link",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            }
+          ],
+          "doc": "Makes `to` another name of the file `from`.\n\n# Errors\n\nA [`failure`] (`unsupported` for a source that lacks `hard_link`)."
+        },
+        {
+          "name": "symlink",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "target",
+              "type": "str"
+            },
+            {
+              "name": "link",
+              "type": "str"
+            },
+            {
+              "name": "to_directory",
+              "type": "bool"
+            }
+          ],
+          "doc": "Makes the symbolic link `link` to `target` (text, as the link holds it); `to_directory` says a Windows link\nis to a directory.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "read_link",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "The text of the symbolic link `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_times",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "accessed",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "modified",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Sets the times of `relative`; an absent one is left alone.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_mode",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "mode",
+              "type": "u32"
+            }
+          ],
+          "doc": "Sets the permission bits of `relative`.\n\n# Errors\n\nA [`failure`] (`unsupported` where the system has no modes)."
+        },
+        {
+          "name": "set_readonly",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "readonly",
+              "type": "bool"
+            }
+          ],
+          "doc": "Sets or clears the read-only attribute of `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "statvfs",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The space of the file system `relative` is on.\n\n# Errors\n\n`UNSUPPORTED` when the source cannot tell (it lacks `statvfs`)."
+        }
+      ]
+    },
+    {
+      "name": "host_dir_reader",
+      "floor_hash": 3339468807,
+      "object": true,
+      "doc": "A listing in progress.",
+      "slots": [
+        {
+          "name": "next",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "max",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The next entries, at most `max` of them, in no order. An empty answer is the end.\n\n# Errors\n\nA [`failure`]."
+        }
+      ]
+    },
+    {
+      "name": "host_file",
+      "floor_hash": 316669372,
+      "object": true,
+      "doc": "An open file. Reads and writes carry their offset, so one handle serves threads that read different places.",
+      "slots": [
+        {
+          "name": "read_at",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Reads at `offset` into `dst` and answers the bytes read; fewer than `dst` only at the end, `0` at it.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "write_at",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Writes `data` at `offset` and answers the bytes written, all of them unless the file system is full.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_len",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "len",
+              "type": "u64"
+            }
+          ],
+          "doc": "Sets the file's length, cutting it or extending it with zeros.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "sync",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Waits until what was written is on the medium, when the source can say so.\n\n# Errors\n\nA [`failure`]; `unsupported` for a source that lacks `sync`."
+        },
+        {
+          "name": "stat",
           "required": true,
           "fallible": true,
           "args": [],
           "answer": {
             "type": "value"
           },
-          "doc": "The kinds of account it makes and the ways to sign in. See `AccountProvider::offers`."
+          "doc": "The file's attributes.\n\n# Errors\n\nA [`failure`]."
         },
         {
-          "name": "provides",
+          "name": "set_modified",
           "required": true,
           "fallible": true,
           "args": [
             {
-              "name": "account",
+              "name": "time",
               "type": "value",
               "pass": "borrowed"
             }
           ],
+          "doc": "Sets the file's modification time.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_mode",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "mode",
+              "type": "u32"
+            }
+          ],
+          "doc": "Sets the file's permission bits.\n\n# Errors\n\nA [`failure`] (`unsupported` where the system has no modes)."
+        }
+      ]
+    },
+    {
+      "name": "host_terminal",
+      "floor_hash": 4168119332,
+      "object": false,
+      "doc": "A source of terminals.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
           "answer": {
             "type": "value"
           },
-          "doc": "The standards the account provides. See `AccountProvider::provides`."
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
         },
         {
-          "name": "login",
+          "name": "open",
           "required": true,
           "fallible": true,
           "args": [
@@ -1373,183 +2178,116 @@
               "name": "request",
               "type": "value",
               "pass": "borrowed"
-            },
-            {
-              "name": "spawner",
-              "type": "object",
-              "kind": "process_spawner",
-              "pass": "taken"
-            },
-            {
-              "name": "prompter",
-              "type": "object",
-              "kind": "login_prompter",
-              "pass": "taken"
-            },
-            {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "Signs in to make an account. See `AccountProvider::login`."
-        },
-        {
-          "name": "renew",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "request",
-              "type": "value",
-              "pass": "borrowed"
-            },
-            {
-              "name": "spawner",
-              "type": "object",
-              "kind": "process_spawner",
-              "pass": "taken"
-            },
-            {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "Renews an account's credentials. See `AccountProvider::renew`."
-        },
-        {
-          "name": "watch",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "request",
-              "type": "value",
-              "pass": "borrowed"
-            },
-            {
-              "name": "spawner",
-              "type": "object",
-              "kind": "process_spawner",
-              "pass": "taken"
-            },
-            {
-              "name": "keeper",
-              "type": "object",
-              "kind": "account_keeper",
-              "pass": "taken"
-            },
-            {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
             }
           ],
           "answer": {
             "type": "object",
-            "kind": "account_watch"
+            "kind": "host_terminal_session"
           },
-          "doc": "Starts watching an account's credentials. See `AccountProvider::watch`."
-        },
+          "doc": "Opens a terminal. The host has already decided the grant: the request holds what the source needs and nothing\nan agent may not ask.\n\n# Errors\n\n`NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),\n`GONE` (the source is unavailable), `BUSY`."
+        }
+      ]
+    },
+    {
+      "name": "host_terminal_session",
+      "floor_hash": 1879845119,
+      "object": true,
+      "doc": "One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.",
+      "slots": [
         {
-          "name": "usage",
+          "name": "read",
           "required": true,
           "fallible": true,
           "args": [
             {
-              "name": "query",
-              "type": "value",
-              "pass": "borrowed"
+              "name": "dst",
+              "type": "bytes_mut"
             },
             {
-              "name": "spawner",
-              "type": "object",
-              "kind": "process_spawner",
-              "pass": "taken"
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads output into `dst`, waiting up to `wait_ms` for some. Answers the bytes read; `0` when none came in\ntime; `-1` when the terminal has ended and nothing more will come.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Types `data` at the terminal. Answers the bytes taken, all of them unless the terminal has ended.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Ends the terminal's program and everything it started and closes the terminal. A console that starts no\nprogram has nothing to end and only lets go of its attach. Answers how the program ended.\n\n# Errors\n\nAnything the source cannot end."
+        },
+        {
+          "name": "exit",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the program ended, `None` while it runs. A source with no program never ends it by itself.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "pid",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The program's process id on the host, when it has one.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "resize",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "cols",
+              "type": "u16"
             },
             {
-              "name": "keeper",
-              "type": "object",
-              "kind": "account_keeper",
-              "pass": "taken"
-            },
+              "name": "rows",
+              "type": "u16"
+            }
+          ],
+          "doc": "Changes the terminal's size to `cols` columns by `rows` rows: columns first, the other way round from\n[`crate::spawner::TerminalSize::new`], which takes rows first.\n\n# Errors\n\n`UNSUPPORTED` when the source has no size (it lacks `resize`)."
+        },
+        {
+          "name": "signal",
+          "required": false,
+          "fallible": true,
+          "args": [
             {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
+              "name": "name",
+              "type": "str"
             }
           ],
           "answer": {
             "type": "value"
           },
-          "doc": "What an account's plan has used. See `AccountProvider::usage`."
-        },
-        {
-          "name": "models",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "query",
-              "type": "value",
-              "pass": "borrowed"
-            },
-            {
-              "name": "spawner",
-              "type": "object",
-              "kind": "process_spawner",
-              "pass": "taken"
-            },
-            {
-              "name": "keeper",
-              "type": "object",
-              "kind": "account_keeper",
-              "pass": "taken"
-            },
-            {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "The models an account may use. See `AccountProvider::models`."
-        },
-        {
-          "name": "signed_in",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "query",
-              "type": "value",
-              "pass": "borrowed"
-            },
-            {
-              "name": "host",
-              "type": "object",
-              "kind": "ai6_account_host",
-              "pass": "taken"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "Whether the program's own login exists. See `AccountProvider::signed_in`."
+          "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source has no program to signal (it lacks `signals`)."
         }
       ]
     }
