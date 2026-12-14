@@ -1522,6 +1522,15 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   `operations`. A credential in an account that signs in is refused, whatever its kind. **Before deploying this,
   confirm that no stored pool record holds a text in an account's settings (a pool stored by an earlier build may);
   if one does, save each such pool once through the gateway, which moves the value, or name a secret in its place.**
+  Of an account of a kind no Station reports, the gateway refuses any value that is not a `{ secret = "<name>" }`
+  reference or a boolean, nested or not, whether or not it signs in, since it cannot tell which setting is a credential.
+  Only the request's copy of a value is wiped once it is asked; the copies the gateway holds while it reads and rewrites
+  the pool record are not. A person cannot write the marks of a secret the gateway made (`moved_from`, `put_request`,
+  `retired`, `remove_request`, `remove_attempts`, `remove_after`); a mark names the configuration scope, the pool, the
+  account and the setting, and a secret is retired only when no pool of any scope and no other record names it. The
+  sweep runs at `[unex.moved_credentials] sweep_every` (30 seconds) whatever the provider poll is, stops asking for a
+  value whose removal failed `remove_attempts` times (5; more is a weakening) and reports it, and removes values of a
+  moved name that have no record and no pool, once they are older than a request lives.
 - **Credentials from the provider's sign-in.** `credentials = "sign-in"` (the default is `secret`) takes them from the
   sign-in the provider itself offers instead of from loadout secrets: LiteLLM's SSO (`litellm-sso`, a page opened in a
   browser on the host that runs the command, with a loopback redirect) or its key form (`litellm-key`), and Open WebUI's

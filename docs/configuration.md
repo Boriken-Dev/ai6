@@ -1352,7 +1352,6 @@ pending_per_station = 8
 <!-- schema:record.unex.secret_prompts:end -->
 
 `[relay]`
-
 Gateways that share a Registry reach each other through it alone: mail, frames and presence rows that each gateway
 reads at an interval, one delta read per `poll`, so what the Registry is asked is fixed by these keys and does not
 grow with the traffic. Per gateway at the defaults that is about four reads a second and one write every five
@@ -1361,7 +1360,6 @@ weakening; a `mail_ttl` longer than its default is, since mail (sealed under `re
 long. A table that cannot work is refused (a count of 0 where nothing could pass or fit, a duration of 0, a
 `presence_ttl` shorter than `presence_every`). It applies live. The gateways that are up are listed at
 `GET /v1/user/gateways` (`config.read` on `config:unex`).
-
 <!-- schema:record.unex.relay:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -1378,6 +1376,15 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `watch_ttl` | 15 | **A watch holds for.** Seconds a gateway's watch of a stream holds without being renewed, more than 0. |
 | `hold_ttl` | 30 | **A hold lasts.** Seconds a gateway's hold on a conversation holds without being renewed, more than 0. |
 <!-- schema:record.unex.relay:end -->
+`[moved_credentials]` finishes the removal of the Registry secrets the gateway made from credentials written in pool
+records ([Credentials](agents.md#account-pools)): `universal-exports` sweeps at its own interval, whatever the provider poll
+is, and gives up on a value whose removal fails `remove_attempts` times, which it reports.
+<!-- schema:record.unex.moved_credentials:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sweep_every` | 30 | **The sweep runs every.** Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the values of retired ones and deletes their records. |
+| `remove_attempts` | 5 | **Removals asked before giving up.** Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More is looser: a value that cannot be removed is asked about for longer; `none` never stops. |
+<!-- schema:record.unex.moved_credentials:end -->
 
 ### Station runtime limits
 
