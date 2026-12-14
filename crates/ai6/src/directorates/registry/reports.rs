@@ -219,6 +219,13 @@ pub enum ReportFiler {
         /// The person's ID.
         person: String,
     },
+    /// An assistant outside AI6, writing for a person through the key or session token `origin`.
+    Outside {
+        /// The person's ID.
+        person: String,
+        /// The ID of the key or session token.
+        origin: String,
+    },
     /// A probe's check of a deliverable.
     Probe {
         /// The probe's name.
@@ -250,13 +257,14 @@ impl ReportFiler {
     }
 
     /// The key of the source whose reliability this filer carries: `source:NAME`,
-    /// `agent:CODENAME`, `person:ID`, `assistant:ID`, `probe:NAME`, `review` or `watchdog`.
+    /// `agent:CODENAME`, `person:ID`, `assistant:ID`, `outside:ORIGIN`, `probe:NAME`, `review` or `watchdog`.
     pub fn source_key(&self) -> String {
         match self {
             Self::Source { source, .. } => format!("source:{source}"),
             Self::Agent { agent, .. } | Self::Charge { agent, .. } => format!("agent:{agent}"),
             Self::Person { person } => format!("person:{person}"),
             Self::Assistant { person } => format!("assistant:{person}"),
+            Self::Outside { origin, .. } => format!("outside:{origin}"),
             Self::Probe { probe } => format!("probe:{probe}"),
             Self::Review { .. } => "review".to_owned(),
             Self::Watchdog => "watchdog".to_owned(),
@@ -274,6 +282,7 @@ impl ReportFiler {
             } => vec![agent, run, mission],
             Self::Charge { agent, scope, run } => vec![agent, scope, run],
             Self::Person { person } | Self::Assistant { person } => vec![person],
+            Self::Outside { person, origin } => vec![person, origin],
             Self::Probe { probe } => vec![probe],
             Self::Review { mission } => vec![mission],
             Self::Watchdog | Self::BuiltIn => Vec::new(),
