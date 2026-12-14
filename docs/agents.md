@@ -1512,7 +1512,16 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   removed. A value that reaches the store another way (a record written in a configuration directory, or stored before
   this) is read as before and reported, and the next write of the pool through the gateway moves it. A moved credential is
   shown as its reference, a value still in a record as `<redacted>`, a write that sends `<redacted>` back keeps the
-  stored value, and the placeholder is never stored in a credential's place.
+  stored value, and the placeholder is never stored in a credential's place. A secret the gateway made is marked
+  (`moved_from = "pool:<pool>/<account>/<setting>"`): when a write no longer names it, or its pool is removed, it is
+  retired and kept, never deleted at once, and a sweep every gateway runs asks its value removed only once the
+  request that put it and the one that put its replacement are done, and deletes the record when the removal is
+  done, so two quick writes leave one value and a replacement that is not stored leaves the old one usable. The
+  write needs `config.manage` on `config:secrets` and on `config:secret`, refuses a `credential_scope` of an
+  Operation the pool does not list by its ID, and reports in the answer each moved secret that lists no
+  `operations`. A credential in an account that signs in is refused, whatever its kind. **Before deploying this,
+  confirm that no stored pool record holds a text in an account's settings (a pool stored by an earlier build may);
+  if one does, save each such pool once through the gateway, which moves the value, or name a secret in its place.**
 - **Credentials from the provider's sign-in.** `credentials = "sign-in"` (the default is `secret`) takes them from the
   sign-in the provider itself offers instead of from loadout secrets: LiteLLM's SSO (`litellm-sso`, a page opened in a
   browser on the host that runs the command, with a loopback redirect) or its key form (`litellm-key`), and Open WebUI's
