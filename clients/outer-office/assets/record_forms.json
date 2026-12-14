@@ -5960,6 +5960,34 @@
               "title": "Tool calls a minute, per key",
               "description": "Tool calls one key or session token may make in a minute; the next is refused until the minute is over.",
               "default": 120
+            },
+            "proposals": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Proposals waiting per person",
+              "description": "Proposals from assistants outside AI6 that wait for one person's confirmation at once; past it a proposal tool answers the limit.",
+              "default": 16
+            },
+            "proposal_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "An outside proposal waits",
+              "description": "Seconds a proposal from an assistant outside AI6 waits for the person's confirmation.",
+              "default": 86400.0
             }
           },
           "additionalProperties": false,
@@ -5970,7 +5998,9 @@
           "default": {
             "session_token_ttl": 900.0,
             "session_tokens": 4,
-            "tool_calls_per_minute": 120
+            "tool_calls_per_minute": 120,
+            "proposals": 16,
+            "proposal_ttl": 86400.0
           }
         }
       },
