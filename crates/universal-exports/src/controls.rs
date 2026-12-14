@@ -759,24 +759,89 @@ enum Routing {
     Ended(String),
 }
 
+/// A Registry read the routing could not make: which, and why. The reason goes to the log; the
+/// answer names the source only.
+#[derive(Debug)]
+struct SourceFailed {
+    source: &'static str,
+    error: std::io::Error,
+}
+
+impl SourceFailed {
+    fn of(source: &'static str) -> impl FnOnce(std::io::Error) -> Self {
+        move |error| Self { source, error }
+    }
+}
+
+/// The answer for a control whose routing could not read `failed`: a 500 that names the source,
+/// with the error in the log.
+fn read_failed(action: ControlAction, mission: &str, failed: SourceFailed) -> ApiError {
+    tracing::error!(
+        "{} of Mission {mission:?}: the {} could not be read: {}",
+        audit_action(action),
+        failed.source,
+        failed.error
+    );
+    ApiError::refused(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!(
+            "the Registry's {} could not be read; the gateway's log says why",
+            failed.source
+        ),
+    )
+}
+
 /// The Station that should act on a Mission: the one holding its latest Run record, else
 /// the one holding its brief's lease, else the Headquarters Station. A Station that has gone
 /// dark is passed over. The Mission is known only when something names `operation` as its
 /// Operation (a Run record, its lease, its brief in any state, or the board: `on_board`) and
 /// nothing names another; otherwise it is unknown, so nothing about a Mission of another
 /// Operation is routed to, counted or told.
+///
+/// A cancel ends work and starts none, so it must not depend on a record it can do without: an
+/// unreadable Run record, lease or Headquarters record is passed over (and logged), and Stations
+/// that cannot be listed are all taken to be reachable, since the control waits in the queue for
+/// its Station and expires. Any other action refuses, naming the source.
 fn control_target(
     registry: &dyn RegistryBackend,
     operation: &str,
     mission_id: &str,
     on_board: bool,
     action: ControlAction,
-) -> std::io::Result<Routing> {
-    let live = registry
-        .stations(registry.limits().stations.gone_dark_after.0)?
-        .into_iter()
-        .map(|record| record.station().to_owned())
-        .collect::<Vec<_>>();
+) -> Result<Routing, SourceFailed> {
+    let cancel = action == ControlAction::Cancel;
+    // What a cancel does without: the read's error is logged and the source passed over.
+    let optional = |failed: SourceFailed| -> Result<(), SourceFailed> {
+        if cancel {
+            tracing::warn!(
+                "cancel of Mission {mission_id:?}: the {} could not be read ({}); routed without it",
+                failed.source,
+                failed.error
+            );
+            Ok(())
+        } else {
+            Err(failed)
+        }
+    };
+    let live = match registry
+        .stations(registry.limits().stations.gone_dark_after.0)
+        .map_err(SourceFailed::of("Station records"))
+    {
+        Ok(stations) => Some(
+            stations
+                .into_iter()
+                .map(|record| record.station().to_owned())
+                .collect::<Vec<_>>(),
+        ),
+        Err(failed) => {
+            optional(failed)?;
+            None
+        }
+    };
+    let is_live = |station: &str| {
+        live.as_ref()
+            .is_none_or(|live| live.iter().any(|s| s == station))
+    };
     let records: Vec<_> = match registry.runs() {
         Ok(runs) => runs
             .into_iter()
@@ -790,12 +855,17 @@ fn control_target(
             );
             Vec::new()
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(SourceFailed::of("Run records")(error)),
     };
-    let leased = registry
-        .leases()?
-        .into_iter()
-        .find(|lease| lease.meta().mission_id.as_deref() == Some(mission_id));
+    let leased = match registry.leases().map_err(SourceFailed::of("leases")) {
+        Ok(leases) => leases
+            .into_iter()
+            .find(|lease| lease.meta().mission_id.as_deref() == Some(mission_id)),
+        Err(failed) => {
+            optional(failed)?;
+            None
+        }
+    };
     let leased_for = leased
         .as_ref()
         .and_then(|lease| lease.meta().operation.as_deref().map(str::to_owned));
@@ -823,7 +893,7 @@ fn control_target(
         .as_ref()
         .and_then(|record| record.provider_id.clone());
     if let Some(record) = &latest
-        && live.contains(&record.station)
+        && is_live(&record.station)
     {
         return Ok(Routing::To(Target {
             station: record.station.clone(),
@@ -831,7 +901,7 @@ fn control_target(
         }));
     }
     if let Some(lease) = &leased
-        && live.iter().any(|station| station == lease.station())
+        && is_live(lease.station())
     {
         return Ok(Routing::To(Target {
             station: lease.station().to_owned(),
@@ -847,9 +917,18 @@ fn control_target(
         }
         _ => Routing::NoStation,
     };
-    Ok(registry
-        .headquarters()?
-        .filter(|lease| lease.expires() > now && live.iter().any(|s| s == lease.station()))
+    let headquarters = match registry
+        .headquarters()
+        .map_err(SourceFailed::of("Headquarters record"))
+    {
+        Ok(lease) => lease,
+        Err(failed) => {
+            optional(failed)?;
+            None
+        }
+    };
+    Ok(headquarters
+        .filter(|lease| lease.expires() > now && is_live(lease.station()))
         .map_or(nobody, |lease| {
             Routing::To(Target {
                 station: lease.station().to_owned(),
@@ -861,10 +940,19 @@ fn control_target(
 /// Records a cancel of the claimed brief whose lease names `mission`; a Mission no lease names
 /// has nothing to settle.
 fn note_cancel(registry: &dyn RegistryBackend, mission: &str, at: f64) -> std::io::Result<()> {
-    let leased = registry
-        .leases()?
-        .into_iter()
-        .find(|lease| lease.meta().mission_id.as_deref() == Some(mission));
+    // The cancel is already routed: a lease that cannot be read only costs the note that lets
+    // Headquarters settle the brief should its Station never confirm.
+    let leased = match registry.leases() {
+        Ok(leases) => leases
+            .into_iter()
+            .find(|lease| lease.meta().mission_id.as_deref() == Some(mission)),
+        Err(error) => {
+            tracing::warn!(
+                "cancel of Mission {mission:?}: the leases could not be read ({error}); the cancel is not noted on its claim"
+            );
+            None
+        }
+    };
     if let Some(lease) = leased {
         registry.request_cancel(lease.key(), at)?;
     }
@@ -1015,7 +1103,8 @@ pub(crate) async fn request_control(
     let routing = tokio::task::spawn_blocking(move || match named {
         Some(station) => {
             let known = lookup
-                .stations(std::time::Duration::MAX)?
+                .stations(std::time::Duration::MAX)
+                .map_err(SourceFailed::of("Station records"))?
                 .iter()
                 .any(|record| record.station() == station);
             Ok(if known {
@@ -1034,7 +1123,7 @@ pub(crate) async fn request_control(
     })
     .await
     .map_err(|_| ApiError::internal())?
-    .map_err(|_| ApiError::internal())?;
+    .map_err(|failed| read_failed(action, mission.as_str(), failed))?;
     // Refused before anything is audited or queued.
     let target = match routing {
         Routing::To(target) => target,
@@ -2139,6 +2228,87 @@ pub(crate) mod tests {
         assert_eq!(cancel.status(), StatusCode::ACCEPTED);
         let queued: serde_json::Value = cancel.json().await.unwrap();
         assert_eq!(queued["status"], "queued");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_lease_is_named_in_the_refusal_and_does_not_stop_a_cancel() {
+        let served = served().await;
+        // A claim whose lease nothing can read.
+        for directory in ["claimed", "leases"] {
+            std::fs::create_dir_all(served.directory.path().join(directory)).unwrap();
+            std::fs::write(
+                served
+                    .directory
+                    .path()
+                    .join(directory)
+                    .join("lease-stale.json"),
+                "{",
+            )
+            .unwrap();
+        }
+        let retry = ask(
+            &served,
+            &served.operator,
+            "G",
+            "mission-g",
+            serde_json::json!({"action": "retry", "idempotency_key": "retry-l"}),
+        )
+        .await;
+        assert_eq!(retry.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = retry.text().await.unwrap();
+        assert!(
+            body.contains("leases could not be read"),
+            "the answer names the source: {body}"
+        );
+        assert!(!body.contains("lease-stale"), "and no record: {body}");
+        let cancel = ask(
+            &served,
+            &served.operator,
+            "G",
+            "mission-g",
+            serde_json::json!({"action": "cancel", "idempotency_key": "cancel-l"}),
+        )
+        .await;
+        assert_eq!(cancel.status(), StatusCode::ACCEPTED);
+        let queued: serde_json::Value = cancel.json().await.unwrap();
+        assert_eq!(queued["status"], "queued");
+        assert_eq!(queued["station_id"], "worker", "routed by its Run record");
+    }
+
+    #[test]
+    fn a_cancel_is_routed_without_the_stations_leases_or_headquarters_it_cannot_read() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(root.path());
+        let route = |action| control_target(&registry, "G", "mission-g", true, action);
+        let failed = |action| route(action).err().map(|failed| failed.source);
+
+        // The Headquarters record.
+        std::fs::create_dir_all(root.path().join("headquarters")).unwrap();
+        std::fs::write(root.path().join("headquarters/lease.json"), "{").unwrap();
+        assert_eq!(failed(ControlAction::Retry), Some("Headquarters record"));
+        assert!(matches!(
+            route(ControlAction::Cancel).unwrap(),
+            Routing::NoStation
+        ));
+
+        // A lease.
+        for directory in ["claimed", "leases"] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+            std::fs::write(root.path().join(directory).join("lease-stale.json"), "{").unwrap();
+        }
+        assert_eq!(failed(ControlAction::Retry), Some("leases"));
+        assert!(matches!(
+            route(ControlAction::Cancel).unwrap(),
+            Routing::NoStation
+        ));
+
+        // The Station records, which cannot be listed at all.
+        std::fs::write(root.path().join("stations"), "not a directory").unwrap();
+        assert_eq!(failed(ControlAction::Retry), Some("Station records"));
+        assert!(matches!(
+            route(ControlAction::Cancel).unwrap(),
+            Routing::NoStation
+        ));
     }
 
     #[tokio::test]
