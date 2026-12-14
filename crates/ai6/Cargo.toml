@@ -195,16 +195,16 @@ rcgen.workspace = true
 rustls.workspace = true
 # The access plugins are libraries to load, never to link: depending on them has Cargo build
 # each one beside the test binaries, where the plugin tests scan for them.
-coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
-coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
-coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
-coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
+coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
+coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
+coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
+coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
 # Built beside the test binaries for the same reason: the assistant desk's tests load it to
 # clone and commit real repositories.
 ai6-safehouse-git = { path = "../providers/safehouses/git" }
 
 # Windows only: on Unix it links the system's libpam, which a test machine need not have.
 [target.'cfg(windows)'.dev-dependencies]
-coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eaf88e4f0c6ed035a8b613b471b45a26515e230f" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "eecbbd8d34c96bef2261ed57b4aba9f31a9ea61d" }
