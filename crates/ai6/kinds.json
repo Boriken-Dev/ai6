@@ -62,7 +62,7 @@
     },
     {
       "name": "ai6_agent_handler",
-      "floor_hash": 3553645169,
+      "floor_hash": 3530023424,
       "object": false,
       "doc": "Starts or resumes the configured Agent implementation.",
       "slots": [
@@ -291,6 +291,27 @@
             "type": "value"
           },
           "doc": "The usage of the account behind `environment` (the variables a Run would start with),\nread with no model turn. The report holds the account's buckets, each with the models it\ncovers, how much is used and when it refills; a handler never puts a credential from\n`environment` in it. The default: this handler reports no usage."
+        },
+        {
+          "name": "check_model",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "environment",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "model",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Asks the model a Run on the account behind `environment` would use one short line and\nwaits for the answer, for a route whose `model_check` is `completion`: a host that holds\none model at a time lists models it has not loaded, so only a turn tells. `None` when the\nmodel answered; else why not, in a sentence that carries no credential from `environment`\nand nothing the other end said. The default: the handler cannot, which a Station counts\nas the model being unavailable."
         }
       ]
     },

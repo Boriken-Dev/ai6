@@ -884,6 +884,23 @@ pub trait AgentHandler: Send + Sync {
         let _ = environment;
         Ok(UsageReport::unsupported("this handler reads no usage"))
     }
+
+    /// Asks the model a Run on the account behind `environment` would use one short line and
+    /// waits for the answer, for a route whose `model_check` is `completion`: a host that holds
+    /// one model at a time lists models it has not loaded, so only a turn tells. `None` when the
+    /// model answered; else why not, in a sentence that carries no credential from `environment`
+    /// and nothing the other end said. The default: the handler cannot, which a Station counts
+    /// as the model being unavailable.
+    fn check_model(
+        &self,
+        environment: BTreeMap<String, String>,
+        model: Option<String>,
+    ) -> Result<Option<String>, ProviderError> {
+        let _ = (environment, model);
+        Ok(Some(
+            "this handler cannot ask its model a one-line question".to_owned(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -894,7 +911,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3553645169);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3530023424);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

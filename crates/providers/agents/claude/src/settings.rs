@@ -571,6 +571,32 @@ impl<'a> InitializeRequest<'a> {
     }
 }
 
+/// A user message of one line, as stream-json input takes it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct UserLine<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    message: UserBody<'a>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct UserBody<'a> {
+    role: &'static str,
+    content: &'a str,
+}
+
+impl<'a> UserLine<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self {
+            kind: "user",
+            message: UserBody {
+                role: "user",
+                content: text,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

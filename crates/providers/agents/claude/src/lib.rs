@@ -59,7 +59,7 @@ use serde_json::json;
 use settings::{
     Credentials, Denied, DeniedFile, HookCommand, HookGroup, HttpServer, InitializeRequest,
     McpConfig, McpServer, Permissions, Sandbox, ScriptFilesystem, ScriptNetwork, ScriptSandbox,
-    SettingsDocument,
+    SettingsDocument, UserLine,
 };
 use stream::{InitializeAnswer, JsonObject, StreamLine};
 
@@ -176,6 +176,9 @@ impl ClaudeSettings {
 
 /// The `request_id` of the `initialize` request that lists models.
 const MODELS_REQUEST: &str = "ai6-models";
+
+/// The one line a model check asks.
+const CHECK_LINE: &str = "Reply with the single word: ready";
 
 /// The format of Claude Code's Run transcript.
 pub const RECORD_FORMAT: &str = "claude-code-jsonl";
@@ -458,6 +461,47 @@ impl AgentHandler for ClaudeHandler {
             Ok(answer) => models_of(&answer.0),
             Err(reason) => Answer::unknown(reason),
         }))
+    }
+
+    /// One user line to Claude Code on `model`, limited to one turn: the model is there when its
+    /// `result` line is not an error. The reason never repeats what Claude Code printed, which
+    /// may echo the environment.
+    fn check_model(
+        &self,
+        environment: BTreeMap<String, String>,
+        model: Option<String>,
+    ) -> Result<Option<String>, ProviderError> {
+        let wait = std::time::Duration::from_millis(self.config.models_wait_ms);
+        let mut arguments = vec![
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--max-turns",
+            "1",
+        ];
+        if let Some(model) = model.as_deref() {
+            arguments.extend(["--model", model]);
+        }
+        let asked = listing::ask(
+            &self.config.executable,
+            &arguments,
+            &environment,
+            wait,
+            |harness| {
+                harness.send(&UserLine::new(CHECK_LINE))?;
+                harness.next_where(|line: &JsonObject<StreamLine>| {
+                    line.0.kind.text() == Some("result")
+                })
+            },
+        );
+        Ok(match asked {
+            Ok(line) if line.0.is_error.copied() != Some(true) => None,
+            Ok(_) => Some("its model answered the one-line question with an error".to_owned()),
+            Err(reason) => Some(reason),
+        })
     }
 
     fn start(
@@ -9033,5 +9077,87 @@ denied_tools = [\"Bash(rm *)\"]
         let body = std::fs::read_to_string(&transcripts[0]).unwrap();
         assert!(body.contains("fix the parser"), "{body}");
         assert!(body.contains("Read"), "the tool call by its title: {body}");
+    }
+
+    /// A stand-in `claude` that reads the one-line user message and prints `result` as its answer.
+    #[cfg(unix)]
+    fn fake_claude(dir: &std::path::Path, result: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("claude-check-fixture");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nread line\ncase \"$line\" in *ready*) ;; *) exit 2 ;; esac\n\
+                 echo \"$@\" > \"$AI6_FAKE_ARGS\"\n\
+                 echo '{{\"type\":\"system\",\"subtype\":\"init\"}}'\n{result}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[cfg(unix)]
+    fn checked(result: &str, model: Option<&str>) -> (Option<String>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = fake_claude(dir.path(), result);
+        let args = dir.path().join("args");
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable,
+            models_wait_ms: 10_000,
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let environment = BTreeMap::from([
+            (
+                "AI6_FAKE_ARGS".to_owned(),
+                args.to_string_lossy().into_owned(),
+            ),
+            (
+                "ANTHROPIC_AUTH_TOKEN".to_owned(),
+                "fake-check-key-0451".to_owned(),
+            ),
+        ]);
+        let answer = handler
+            .check_model(environment, model.map(str::to_owned))
+            .unwrap();
+        let given = std::fs::read_to_string(&args).unwrap_or_default();
+        (answer, given)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_that_answers_its_one_line_is_there_and_is_asked_by_name_for_one_turn() {
+        let (answer, given) = checked(
+            r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"ready"}'"#,
+            Some("local-27b"),
+        );
+        assert_eq!(answer, None);
+        assert!(given.contains("--model local-27b"), "{given}");
+        assert!(given.contains("--max-turns 1"), "{given}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_that_errors_or_never_answers_is_missing_and_the_reason_repeats_nothing_it_said() {
+        let (answer, _) = checked(
+            r#"echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"bad key $ANTHROPIC_AUTH_TOKEN\"}""#,
+            None,
+        );
+        let reason = answer.expect("an error result is a missing model");
+        assert!(!reason.contains("fake-check-key-0451"), "{reason}");
+        assert!(!reason.contains("bad key"), "{reason}");
+        // No result line: the harness ends, and the reason says so.
+        let (answer, _) = checked("exit 0", None);
+        assert!(answer.unwrap().contains("ended without answering"));
+    }
+
+    #[test]
+    fn the_one_line_is_a_stream_json_user_message() {
+        let line = serde_json::to_value(UserLine::new("hello")).unwrap();
+        assert_eq!(
+            line,
+            json!({"type": "user", "message": {"role": "user", "content": "hello"}})
+        );
     }
 }
