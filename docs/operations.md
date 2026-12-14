@@ -61,6 +61,17 @@ recorded in the Mission report.
 | `settings.isolate` | `true` | `false` works in `source` itself instead of a separate copy |
 | `settings.checkpoint_remote` | none | A Git remote (name or URL) each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. Unset pushes nothing |
 | `settings.checkpoint_secs` | `300` | Seconds between checkpoints while a Run runs. Must be above zero |
+| `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it as a weakening |
+
+A `git` safe house opened on a checkout whose `HEAD` is on no branch (detached) has no branch to
+check against, so the shared-history and ancestry checks cannot run. The Mission's timeline says
+so (`safe-house.detached`) and each Run's start record carries it. A standing Mission whose kept
+safe house cannot be re-attached starts in a fresh one, and the timeline (`safe-house.rolled-over`)
+and the Run's start record say why: the directory is gone, or it is there and the provider refused
+it (not registered with the repository, another branch, a base that is no longer an ancestor), with
+the provider's words, where the abandoned safe house was, how many changes it had reported and
+whether it is still on disk. Nothing of it is removed. `ai6ctl mission` prints both as `WORKSPACE`
+lines under the start.
 
 Two providers ship: `git` (a worktree on its own branch; commits are audited) and `copy`
 (a plain copy of the directory, always kept, no history).

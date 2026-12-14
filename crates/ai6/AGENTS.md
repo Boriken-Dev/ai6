@@ -815,6 +815,7 @@ pub struct Workspace {   // Default: the defaults below
     pub isolate: bool,             // default true
     pub checkpoint_remote: Option<String>, // Git remote checkpoints are pushed to; None (default) pushes nothing
     pub checkpoint_secs: u64,      // between checkpoints; default DEFAULT_CHECKPOINT_SECS (300); above 0
+    pub allow_rewritten_base: bool, // default false: the safe house refuses work on a rewritten base; true is reported (Operation::workspace_weakenings)
 }
 #[non_exhaustive] pub enum OnLost { Retry, Fail }   // serde "retry" | "fail"
 pub const DEFAULT_CHECKPOINT_SECS: u64 = 300;
@@ -2806,9 +2807,16 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
 }
 #[non_exhaustive] pub struct RunStart { pub at: f64, pub handler: String, pub station: String,
-    pub history: RunHistory, pub prompt: PromptRecord }
-    // new(at, handler, station, history, prompt). Added at a Run's first
+    pub history: RunHistory, pub prompt: PromptRecord, pub workspace: Option<WorkspaceNotes> }
+    // new(at, handler, station, history, prompt); workspace(notes) keeps the notes unless they are empty. Added at a Run's first
     // start (NewRun::start) and at each resume (RunUpdate::started); a Station records it once the harness is up.
+#[non_exhaustive] pub struct WorkspaceNotes { pub detached: bool, pub rolled_over: Option<WorkspaceRollover> }
+    // What was unusual about the Run's working area: the source checkout was on a detached HEAD, or a standing
+    // Mission's kept safe house could not be re-attached. new(detached), rolled_over(Option<WorkspaceRollover>), is_empty().
+    // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`.
+#[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
+    pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
+#[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase; as_str(). Missing: the directory is gone
 #[non_exhaustive] pub enum RunHistory { Fresh, Resumed { provider_id: String }, HandOff { run: String } }
     // serde snake_case: where the conversation came from. HandOff: a new conversation briefed on an earlier Run's work.
 #[non_exhaustive] pub struct PromptRecord { pub excerpt: String, pub chars: u64, pub sha256: String }
@@ -7023,6 +7031,7 @@ pub struct SafeHouseSpec {
     pub reopen: Option<SafeHouseReport>, // re-attach to a safe house kept by an earlier run
     pub checkpoint: Option<SafeHouseCheckpoint>, // start a new one from a lost run's work
     pub clone: Option<SafeHouseClone>, // a clone of `source` on branch `base` instead; overrides the rest
+    pub allow_rewritten_base: bool, // default false (key omitted when false): publish work whose base branch was rewritten or whose history left its base
 }
 pub struct SafeHouseClone {
     pub path: String,          // the working directory; must not exist
@@ -7049,6 +7058,7 @@ pub struct SafeHouseInfo {
     pub path: String, pub branch: Option<String>, pub base: Option<String>,
     pub supports_history: bool, // false: cover is "not checkable"
     pub isolated: bool,
+    pub detached: bool,  // the source checkout's HEAD was on no branch when it opened (default false)
 }
 pub struct Change { pub id: String, pub author: String, pub committer: String, pub message: String }
 pub struct ChangeLog { pub changes: Vec<Change> }
@@ -7060,7 +7070,8 @@ a safe house in place alone. Floor hashes are pinned by tests in `safehouse.rs`;
 grows by optional fields only. Providers: `git` (`ai6-safehouse-git`) and `copy` (`ai6-safehouse-copy`, no history).
 
 `station::safehouse::SafeHouse::open(&dyn SafeHouseProvider, &SafeHouseSpec)` wraps a
-run: `path()`, `branch()`, `base()`, `supports_history()`, `is_isolated()`,
+run: `path()`, `branch()`, `base()`, `supports_history()`, `is_isolated()`, `is_detached()`,
+`rollover()` (the `WorkspaceRollover` that gave a standing Mission this safe house; set by `rolled_over(&report, refusal, was_there)`),
 `changes()`, `finish()`, `checkpoint(&CheckpointSpec)`, `exports() -> Result<Option<SafeHouseExports>, _>`
 (`None` when the provider cannot tell), `discard()` and `active_report()`.
 `SafeHouseHygiene` (`Default`: `DEFAULT_CACHE_DIRS` = `target`, `node_modules`, `.dart_tool`
