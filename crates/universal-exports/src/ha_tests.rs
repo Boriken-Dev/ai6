@@ -448,7 +448,10 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
                     let deadline = Instant::now() + Duration::from_secs(30);
                     loop {
                         let taken = relay
-                            .take("station:worker", Duration::from_millis(300))
+                            .take(
+                                "station:worker",
+                                Duration::from_millis(300),
+                            )
                             .await;
                         let found = matches!(taken, Ok(Some(_)));
                         if found
@@ -487,7 +490,9 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
             let taker = tokio::spawn({
                 let b = pair.b.relay().clone();
                 async move {
-                    let taken = b.take("station:latency", Duration::from_secs(20)).await;
+                    let taken = b
+                        .take("station:latency", Duration::from_secs(20))
+                        .await;
                     (taken, Instant::now())
                 }
             });
@@ -544,7 +549,10 @@ async fn ha_relay_mail_keeps_its_order_and_each_piece_goes_to_one_taker() {
                 tokio::spawn(async move {
                     let mut got = Vec::new();
                     while let Some(delivered) = relay
-                        .take("station:worker", Duration::from_millis(300))
+                        .take(
+                            "station:worker",
+                            Duration::from_millis(300),
+                        )
                         .await
                         .unwrap()
                     {
@@ -1077,7 +1085,8 @@ fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl
 }
 
 #[tokio::test]
-async fn ha_relay_an_idle_gateway_at_the_defaults_reads_eight_times_a_second_and_writes_rarely() {
+async fn ha_relay_an_idle_gateway_at_the_defaults_reads_eight_times_a_second_and_writes_rarely()
+ {
     for pair in pairs(UnexLimits::default()).await {
         let name = pair.backing.name();
         let relay = pair.a.relay();
@@ -1384,7 +1393,8 @@ async fn ha_relay_a_gateway_with_another_key_is_reported_and_relays_nothing() {
         );
         assert!(
             matches!(
-                bad.take("x", Duration::from_millis(50)).await,
+                bad.take("x", Duration::from_millis(50))
+                    .await,
                 Err(RelayError::KeyMismatch(_))
             ),
             "{name}"
@@ -1548,6 +1558,8 @@ async fn ha_input_typed_at_a_reaches_the_station_polling_at_b_once_and_in_order(
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
+        known_station(&pair, "x");
+        known_station(&pair, "y");
         assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
         assert_eq!(register_run(a, "run-y", Some("y")).await.status(), 201);
         let (writer_x, writer_y) = (writer_at(a, "run-x").await, writer_at(a, "run-y").await);
@@ -1610,23 +1622,35 @@ async fn ha_input_typed_at_a_reaches_the_station_polling_at_b_once_and_in_order(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_input_for_a_run_no_station_holds_is_taken_by_a_station_that_names_itself() {
+async fn ha_input_for_a_run_no_station_holds_is_refused_and_leaves_nothing_in_the_post() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         assert_eq!(register_run(&pair.a, "run-u", None).await.status(), 201);
         let writer = writer_at(&pair.a, "run-u").await;
-        let frame = keystroke("run-u", 1);
-        pair.a
+        let refused = pair
+            .a
             .gateway
             .submit_input(
                 &ai6_diptel::RunId::new("run-u").unwrap(),
                 &writer.connection_id,
-                frame.clone(),
+                keystroke("run-u", 1),
             )
             .await
-            .unwrap();
-        let (run, taken) = next_input(&pair.b, Some("z"), 3_000).await.expect(name);
-        assert_eq!((run.as_str(), taken), ("run-u", frame), "{name}");
+            .unwrap_err();
+        assert_eq!(refused, crate::GatewayError::NoStation, "{name}");
+        assert_eq!(
+            crate::ApiError::from(refused).status,
+            409,
+            "{name}: a conflict the viewer is told of"
+        );
+        assert!(
+            pair.registry.mail_since(0, 10).unwrap().is_empty(),
+            "{name}: nothing was mailed"
+        );
+        assert!(
+            next_input(&pair.b, Some("z"), 200).await.is_none(),
+            "{name}"
+        );
     }
 }
 
@@ -1812,23 +1836,23 @@ async fn ha_a_registration_names_its_station_and_no_run_record_is_read_for_it() 
                 Duration::from_secs(60),
             )
             .unwrap();
-        // Registered naming no Station, the Run is no Station's, and any Station that names itself
-        // takes what is typed into it.
+        // Registered naming no Station, the Run is no Station's, and what is typed into it is
+        // refused: the Registry's record of it, which names `worker`, is not consulted.
         assert_eq!(register_run(&pair.a, "run-named", None).await.status(), 201);
         let writer = writer_at(&pair.a, "run-named").await;
-        let frame = keystroke("run-named", 1);
-        pair.a
-            .gateway
-            .submit_input(
-                &ai6_diptel::RunId::new("run-named").unwrap(),
-                &writer.connection_id,
-                frame.clone(),
-            )
-            .await
-            .unwrap();
-        let (run, taken) = next_input(&pair.b, Some("other"), 3_000).await.expect(name);
-        assert_eq!((run.as_str(), taken), ("run-named", frame), "{name}");
-        // Naming a Station gives the Run to it, and another Station may not register it.
+        assert_eq!(
+            pair.a
+                .gateway
+                .submit_input(
+                    &ai6_diptel::RunId::new("run-named").unwrap(),
+                    &writer.connection_id,
+                    keystroke("run-named", 1),
+                )
+                .await
+                .unwrap_err(),
+            crate::GatewayError::NoStation,
+            "{name}"
+        );
         assert_eq!(
             register_run(&pair.a, "run-owned", Some("hq"))
                 .await
@@ -1884,6 +1908,7 @@ async fn ha_the_load_on_the_registry_is_fixed_by_the_settings_and_input_adds_a_t
             assert!(writes <= 0.5, "{name}: {writes} writes a second at idle");
         }
         // Fifty inputs typed at A, taken at B.
+        known_station(&pair, "x");
         assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
         let writer = writer_at(a, "run-x").await;
         let (before_a, before_b) = (counters(a), counters(b));
@@ -1947,6 +1972,7 @@ async fn ha_a_station_takes_the_input_in_its_post_and_leaves_the_mail_of_other_k
                 8,
             )
             .unwrap();
+        known_station(&pair, "x");
         assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
         let writer = writer_at(a, "run-x").await;
         let frame = keystroke("run-x", 1);

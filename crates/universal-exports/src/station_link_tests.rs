@@ -438,7 +438,8 @@ async fn terminal_input_reaches_the_station_on_the_link() {
             })
         })
     };
-    // A person attached to the Run with the write lease types.
+    // The Run is its Station's, and a person attached to it with the write lease types.
+    register_for(&rig, "run-g", "worker").await;
     let run = RunId::new("run-g").unwrap();
     let token = rig
         .gateway
@@ -1604,4 +1605,59 @@ async fn the_end_of_an_old_link_does_not_take_away_the_note_of_a_new_one_at_the_
     );
     rig.gateway.note_link_down("worker", &second);
     assert!(link_note(&rig, "worker").is_none());
+}
+
+/// Plants input in `station:`, the post of the Runs no Station holds, as an older gateway left it.
+async fn leave_unowned_input(rig: &Rig) {
+    let relay = rig.gateway.relay().unwrap();
+    relay
+        .send(
+            "station:",
+            &crate::relay::MailBody::AgentInput {
+                operation: "G".to_owned(),
+                mission: "mission-g".to_owned(),
+                run: "run-left".to_owned(),
+                frame: b"left".to_vec(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_station_never_takes_the_input_left_in_the_post_of_unowned_runs() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    leave_unowned_input(&rig).await;
+    let other = certified::credential(&root, "hq", 3);
+    assert_eq!(
+        certified::next_input(&rig.served.base, &other)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT,
+        "a certified Station takes its own post and no other"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_of_the_shared_token_naming_no_station_drains_the_post_of_unowned_runs() {
+    let rig = rig().await;
+    leave_unowned_input(&rig).await;
+    // A Station that names itself is given its own post and what is left in the other one too.
+    let drained = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/station/inputs/next?wait_ms=500&station=worker",
+            rig.served.base
+        ))
+        .bearer_auth(STATION_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(drained.status(), StatusCode::OK);
+    assert_eq!(
+        drained.headers()["x-ai6-run-id"].to_str().unwrap(),
+        "run-left"
+    );
 }

@@ -834,6 +834,8 @@ pub enum GatewayError {
     Backpressure,
     /// An attachment credential is unknown, expired or already consumed.
     InvalidCredential,
+    /// No Station is known to hold the Run, so nothing could take what is typed into it.
+    NoStation,
 }
 
 impl fmt::Display for GatewayError {
@@ -848,6 +850,7 @@ impl fmt::Display for GatewayError {
             Self::InvalidFrame => "the guatiao frame is invalid",
             Self::Backpressure => "the bounded input queue is full",
             Self::InvalidCredential => "the attachment credential is invalid or expired",
+            Self::NoStation => "no Station holds this Run",
         };
         f.write_str(message)
     }
@@ -2176,7 +2179,11 @@ impl Gateway {
             run: run_id.to_string(),
             frame,
         };
-        let post = format!("{INPUT_POST}{}", run.station.as_deref().unwrap_or_default());
+        // A Run no Station is known to hold has nobody to take what is typed into it.
+        let Some(station) = run.station.clone() else {
+            return Err(GatewayError::NoStation);
+        };
+        let post = format!("{INPUT_POST}{station}");
         drop(inner);
         let relay = self.relay.as_ref().ok_or_else(|| {
             tracing::warn!("terminal input needs a Registry to be mailed through");
@@ -2245,8 +2252,8 @@ impl Gateway {
         self.receive_agent_input_from(None, wait).await
     }
 
-    /// Waits at most `wait` for the next input of a Run `station` registered, or of one no Station
-    /// is known to hold; `None` when none came. Input typed into another Station's Run is left for
+    /// Waits at most `wait` for the next input of a Run `station` registered; `None` when none
+    /// came. Input typed into another Station's Run is left for
     /// that Station, on whichever gateway it is taken.
     pub async fn receive_agent_input_for(
         &self,
@@ -2261,7 +2268,7 @@ impl Gateway {
         station: Option<&str>,
         wait: Duration,
     ) -> Option<AgentInput> {
-        match self.take_agent_input(station, wait).await {
+        match self.take_agent_input(station, false, wait).await {
             Ok(input) => input,
             Err(error) => {
                 // A caller that loops must not spin on a relay that cannot answer.
@@ -2277,13 +2284,20 @@ impl Gateway {
     pub(crate) async fn take_agent_input(
         &self,
         station: Option<&str>,
+        drain_unowned: bool,
         wait: Duration,
     ) -> Result<Option<AgentInput>, relay::RelayError> {
         let relay = self.relay.as_ref().ok_or_else(|| {
             relay::RelayError::Unavailable("the gateway has no Registry".to_owned())
         })?;
         let own = station.map(|station| format!("{INPUT_POST}{station}"));
-        let posts: Vec<&str> = own.iter().map(String::as_str).chain([INPUT_POST]).collect();
+        // A Station's own post, and only a caller of the shared token also drains what is left in
+        // the post of the Runs no Station holds (nothing is put there now).
+        let posts: Vec<&str> = own
+            .iter()
+            .map(String::as_str)
+            .chain((drain_unowned || station.is_none()).then_some(INPUT_POST))
+            .collect();
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -6908,7 +6922,13 @@ async fn next_agent_input(
         .max_poll_wait
         .get()
         .map_or(wait, |most| wait.min(most));
-    let input = match gateway.take_agent_input(named.as_deref(), wait).await {
+    // A certified Station takes its own post and no other: only a caller of the shared token also
+    // drains what is left of the Runs no Station holds.
+    let shared = matches!(caller, crate::station_auth::StationCaller::Shared);
+    let input = match gateway
+        .take_agent_input(named.as_deref(), shared, wait)
+        .await
+    {
         Ok(input) => input,
         Err(error) => {
             tracing::warn!("terminal input cannot be taken: {error}");
@@ -7015,8 +7035,18 @@ async fn serve_socket(
             }
             message = receiver.next() => match message {
                 Some(Ok(Message::Binary(frame))) if mode == AttachMode::Write => {
-                    if gateway.submit_input(&run_id, &connection_id, frame.to_vec()).await.is_err() {
-                        let _ = sender.send(close_policy()).await;
+                    if let Err(error) = gateway.submit_input(&run_id, &connection_id, frame.to_vec()).await {
+                        // The viewer shows why the input did not go, when it is no fault of its own.
+                        let close = match error {
+                            GatewayError::NoStation => {
+                                Message::Close(Some(CloseFrame {
+                                    code: 1013,
+                                    reason: error.to_string().into(),
+                                }))
+                            }
+                            _ => close_policy(),
+                        };
+                        let _ = sender.send(close).await;
                         break;
                     }
                 }
@@ -7266,7 +7296,9 @@ impl From<GatewayError> for ApiError {
             }
             GatewayError::Forbidden => StatusCode::FORBIDDEN,
             GatewayError::NotFound => StatusCode::NOT_FOUND,
-            GatewayError::Conflict | GatewayError::Backpressure => StatusCode::CONFLICT,
+            GatewayError::Conflict | GatewayError::Backpressure | GatewayError::NoStation => {
+                StatusCode::CONFLICT
+            }
             GatewayError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             GatewayError::InvalidFrame | GatewayError::InvalidConfiguration => {
                 StatusCode::BAD_REQUEST
@@ -7601,6 +7633,24 @@ mod tests {
             .await
             .unwrap();
         (station, mission, run)
+    }
+
+    /// As [`register`], for a Run held by Station `worker-a`.
+    async fn register_held(gateway: &Gateway) -> (OperationId, MissionId, RunId) {
+        let operation = OperationId::new("station-a").unwrap();
+        let mission = MissionId::new("mission-a").unwrap();
+        let run = RunId::new("provider-id-a").unwrap();
+        gateway
+            .register_run_for(
+                "m-token-that-is-long-enough-for-testing",
+                operation.clone(),
+                mission.clone(),
+                run.clone(),
+                Some("worker-a"),
+            )
+            .await
+            .unwrap();
+        (operation, mission, run)
     }
 
     #[tokio::test]
@@ -8109,7 +8159,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_write_lease_can_submit_valid_input_to_m() {
         let (gateway, _directory) = relayed(test_limits());
-        let (_, _, run) = register(&gateway).await;
+        let (_, _, run) = register_held(&gateway).await;
         let reader_token = grant(&gateway, AttachMode::Read).await;
         let reader_ticket = gateway.exchange_attach_token(&reader_token).await.unwrap();
         let reader = gateway.attach(&run, &reader_ticket, 0).await.unwrap();
@@ -8146,12 +8196,18 @@ mod tests {
             .submit_input(&run, &writer.connection_id, resize_frame)
             .await
             .unwrap();
-        let queued = gateway.receive_agent_input().await.unwrap();
+        let queued = gateway
+            .receive_agent_input_for("worker-a", Duration::from_secs(5))
+            .await
+            .unwrap();
         assert_eq!(queued.run_id, run);
         assert!(!queued.frame.is_empty());
         assert!(format!("{queued:?}").contains("[REDACTED;"));
         assert!(!format!("{queued:?}").contains("ff00"));
-        let queued_resize = gateway.receive_agent_input().await.unwrap();
+        let queued_resize = gateway
+            .receive_agent_input_for("worker-a", Duration::from_secs(5))
+            .await
+            .unwrap();
         assert_eq!(queued_resize.run_id, run);
         assert!(!queued_resize.frame.is_empty());
 
@@ -9965,7 +10021,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap(),
-            Arc::new(registry),
+            Arc::new(FileRegistry::open(directory.path())),
         )
         .access_providers(
             AccessProviders::new(
@@ -11247,7 +11303,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap(),
-            Arc::new(registry),
+            Arc::new(FileRegistry::open(directory.path())),
         );
         let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -11546,7 +11602,7 @@ mod tests {
         let mut limits = test_limits();
         limits.input_queue_capacity = 1;
         let (gateway, _directory) = relayed(limits);
-        let (_, _, run) = register(&gateway).await;
+        let (_, _, run) = register_held(&gateway).await;
         let token = grant(&gateway, AttachMode::Write).await;
         let ticket = gateway.exchange_attach_token(&token).await.unwrap();
         let writer = gateway.attach(&run, &ticket, 0).await.unwrap();
@@ -11569,10 +11625,15 @@ mod tests {
                 assert_eq!(result.unwrap_err(), GatewayError::Backpressure);
             }
         }
-        assert!(gateway.receive_agent_input().await.is_some());
         assert!(
             gateway
-                .receive_agent_input_within(Duration::from_millis(10))
+                .receive_agent_input_for("worker-a", Duration::from_secs(5))
+                .await
+                .is_some()
+        );
+        assert!(
+            gateway
+                .receive_agent_input_for("worker-a", Duration::from_millis(10))
                 .await
                 .is_none(),
             "an idle poll ends with nothing instead of waiting for ever"
