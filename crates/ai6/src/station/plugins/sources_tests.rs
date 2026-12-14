@@ -1974,6 +1974,27 @@ fn a_script_may_not_take_the_id_of_the_provider_ai6_maps_a_kind_to() {
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&manifest).unwrap());
     let plugins = strict(pins, verified.path()).scan(&paths_of(scratch.path()));
+    if cfg!(feature = "daemon") {
+        // The Station links the LiteLLM provider, which keeps its ID: the script never answers for it.
+        assert!(
+            !plugins.is_script("litellm_accounts"),
+            "{:?}",
+            plugins.scan_summary()
+        );
+        let linked = plugins
+            .account_provider("litellm_accounts", None)
+            .unwrap_or_else(|error| panic!("the linked provider answers: {error}"));
+        assert!(
+            linked
+                .offers()
+                .unwrap()
+                .logins
+                .iter()
+                .any(|login| login.id == "litellm-sso")
+        );
+        // Where a script does hold a default provider's ID, it is refused and listed as unavailable.
+        plugins.pretend_script("litellm_accounts");
+    }
     assert!(
         plugins.is_script("litellm_accounts"),
         "{:?}",
