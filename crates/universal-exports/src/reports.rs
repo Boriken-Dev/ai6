@@ -100,6 +100,9 @@ pub(crate) struct Her {
     /// Whether everything she writes waits for a person, even in the scope of the person's own:
     /// a person's own agent is not hers.
     propose_all: bool,
+    /// The key or session token of an assistant outside AI6 this is, not Moneypenny: what it
+    /// writes is filed under it, and only in the person's own scope.
+    outside: Option<String>,
 }
 
 impl Her {
@@ -110,7 +113,14 @@ impl Her {
             marks,
             seen: Mutex::default(),
             propose_all: false,
+            outside: None,
         }
+    }
+
+    /// This as the assistant outside AI6 that holds the key or session token `origin`.
+    pub(crate) fn outside(mut self, origin: String) -> Self {
+        self.outside = Some(origin);
+        self
     }
 
     /// Her, with every write filed as a proposal when `all`.
@@ -297,7 +307,9 @@ impl ReportReader for PersonReader {
     fn filed(&self, filer: &ReportFiler) -> bool {
         matches!(
             filer,
-            ReportFiler::Person { person } | ReportFiler::Assistant { person }
+            ReportFiler::Person { person }
+                | ReportFiler::Assistant { person }
+                | ReportFiler::Outside { person, .. }
                 if *person == self.person.id
         )
     }
@@ -322,7 +334,11 @@ impl ReportReader for PersonReader {
 
 impl KnowledgeCaller for PersonReader {
     fn by(&self) -> String {
-        match self.her {
+        match &self.her {
+            Some(Her {
+                outside: Some(origin),
+                ..
+            }) => format!("assistant:{origin}"),
             Some(_) => format!("moneypenny:{}", self.person.id),
             None => format!("person:{}", self.person.id),
         }
@@ -330,7 +346,14 @@ impl KnowledgeCaller for PersonReader {
 
     fn filer(&self) -> ReportFiler {
         let person = self.person.id.clone();
-        match self.her {
+        match &self.her {
+            Some(Her {
+                outside: Some(origin),
+                ..
+            }) => ReportFiler::Outside {
+                person,
+                origin: origin.clone(),
+            },
             Some(_) => ReportFiler::Assistant { person },
             None => ReportFiler::Person { person },
         }
@@ -341,6 +364,13 @@ impl KnowledgeCaller for PersonReader {
     }
 
     fn writes_scope(&self, scope: &ReportScope) -> KnowledgeRight {
+        // An assistant outside AI6 writes the person's own memory and nothing shared: a stolen
+        // key cannot fill another scope's room or put its text before other people.
+        if self.her.as_ref().is_some_and(|her| her.outside.is_some())
+            && !matches!(scope, ReportScope::Person(id) if *id == self.person.id)
+        {
+            return KnowledgeRight::Refused;
+        }
         let holds = match scope {
             ReportScope::Person(id) => *id == self.person.id,
             ReportScope::Operation(operation) => {

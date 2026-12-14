@@ -43,6 +43,7 @@ pub(crate) mod page_tools;
 pub(crate) mod pages;
 pub(crate) mod proposals;
 pub(crate) mod routes;
+mod stand;
 pub(crate) mod store;
 pub(crate) mod surfaces;
 mod svg;

@@ -1,0 +1,436 @@
+//! Where the records a proposal acts on stand, read as the person: what Confirm compares to learn
+//! that the world moved after the person was shown the card.
+//!
+//! Each kind of request names the record it acts on (a Mission, a Run, an issue, an account, a
+//! charge, a pool, a Station's settings, an Agent, a sleeper, a class authorization, a held
+//! brief or a proposal), and the route that lists or shows it is read with the person's own
+//! credential. What comes back is digested without its clocks and counters, so only a change of
+//! the record itself reads as a change. A request on a kind this table does not know is
+//! [`Reads::Uncovered`]: the card says it is not re-checked at Confirm.
+
+use ai6::wire::OpaqueJson;
+use axum::http::Method;
+use serde::{Deserialize, Serialize};
+// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+use serde_json::Value;
+
+use super::tools::{self, Call, read};
+use super::{actions, digest};
+use crate::Gateway;
+
+/// One read of a record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Read {
+    /// A Mission's own route: its revision, pending state and Runs.
+    Mission { operation: String, mission: String },
+    /// A route that shows or lists records; `pick` names the one record of a list.
+    Get { path: String, pick: Option<String> },
+}
+
+/// What a request's card rests on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// These records, possibly none (a request that acts on no existing record).
+    Covered(Vec<Read>),
+    /// A kind with no read: its card is compared as shown, and says so.
+    Uncovered,
+}
+
+#[derive(Deserialize)]
+struct MissionsBody {
+    #[serde(default)]
+    missions: Vec<String>,
+}
+
+fn get(path: String, pick: Option<&str>) -> Read {
+    Read::Get {
+        path,
+        pick: pick.map(str::to_owned),
+    }
+}
+
+/// The reads the request of `draft` rests on.
+pub(crate) fn reads_of(draft: &actions::Draft) -> Reads {
+    let path = draft.call.path.split('?').next().unwrap_or_default();
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let ["v1", "user", kind, rest @ ..] = segments.as_slice() else {
+        return Reads::Uncovered;
+    };
+    match (*kind, rest) {
+        ("runs", [run]) => Reads::Covered(vec![get(format!("/v1/runs/{run}"), None)]),
+        ("operations", [operation, "missions", "delete"]) => {
+            let missions = draft
+                .call
+                .body
+                .as_ref()
+                .and_then(read::<MissionsBody>)
+                .map(|body| body.missions)
+                .unwrap_or_default();
+            Reads::Covered(
+                missions
+                    .into_iter()
+                    .map(|mission| Read::Mission {
+                        operation: (*operation).to_owned(),
+                        mission,
+                    })
+                    .collect(),
+            )
+        }
+        // Recovering history reads and changes no one Mission, and is safe to repeat.
+        ("operations", [_, "missions", "backfill"]) => Reads::Covered(Vec::new()),
+        ("operations", [_, "missions", "purge"]) => Reads::Uncovered,
+        ("operations", [operation, "missions", mission, tail @ ..]) => {
+            let mut reads = vec![Read::Mission {
+                operation: (*operation).to_owned(),
+                mission: (*mission).to_owned(),
+            }];
+            if let ["issues", issue, ..] = tail {
+                reads.push(get(
+                    format!("/v1/user/operations/{operation}/missions/{mission}/issues"),
+                    Some(issue),
+                ));
+            }
+            Reads::Covered(reads)
+        }
+        // A new Mission or issue acts on no record that exists.
+        ("operations", [_, "missions" | "issues"]) => Reads::Covered(Vec::new()),
+        ("operations", [operation, "pools", ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/pools"),
+            None,
+        )]),
+        ("operations", [operation, "agents", agent, ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/agents"),
+            Some(agent),
+        )]),
+        ("operations", [operation, "agent-roles", role]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/agent-roles"),
+            Some(role),
+        )]),
+        ("operations", [operation, "sleepers", name, ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/sleepers"),
+            Some(name),
+        )]),
+        ("operations", [operation, "class-authorizations", rest @ ..]) => {
+            Reads::Covered(vec![get(
+                format!("/v1/user/operations/{operation}/class-authorizations"),
+                rest.first().copied(),
+            )])
+        }
+        ("operations", [operation, "held-briefs", key, ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/held-briefs"),
+            Some(key),
+        )]),
+        ("operations", [operation, "mission-proposals", id, ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/mission-proposals"),
+            Some(id),
+        )]),
+        ("operations", [operation, "issue-proposals", id, ..]) => Reads::Covered(vec![get(
+            format!("/v1/user/operations/{operation}/issue-proposals"),
+            Some(id),
+        )]),
+        ("accounts", [name, ..]) => {
+            Reads::Covered(vec![get("/v1/user/accounts".to_owned(), Some(name))])
+        }
+        ("charges", [scope, ..]) => {
+            Reads::Covered(vec![get(format!("/v1/user/charges/{scope}"), None)])
+        }
+        ("assistant", ["pools", ..]) => {
+            Reads::Covered(vec![get("/v1/user/assistant/pools".to_owned(), None)])
+        }
+        ("stations", [station, "settings"]) => Reads::Covered(vec![get(
+            format!("/v1/user/stations/{station}/settings"),
+            None,
+        )]),
+        ("quarantine", [agent, "release"]) => {
+            Reads::Covered(vec![get("/v1/user/quarantine".to_owned(), Some(agent))])
+        }
+        _ => Reads::Uncovered,
+    }
+}
+
+/// Where a Mission stands, as its route reports it.
+#[derive(Serialize, Deserialize)]
+struct MissionStand {
+    revision: Option<u64>,
+    #[serde(default)]
+    pending: Option<OpaqueJson>,
+    #[serde(default)]
+    runs: Vec<RunStand>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RunStand {
+    run_id: String,
+    state: Option<String>,
+    sequence: u64,
+}
+
+/// The keys of a record that move without the record changing: clocks and counters.
+fn volatile(key: &str) -> bool {
+    key.ends_with("_at")
+        || key.ends_with("_seen")
+        || key.ends_with("_ahead")
+        || matches!(
+            key,
+            "usage" | "usage_percent" | "used" | "remaining" | "window"
+        )
+}
+
+// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+fn steady(value: &mut Value) {
+    match value {
+        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+        Value::Object(members) => {
+            members.retain(|key, _| !volatile(key));
+            members.values_mut().for_each(steady);
+        }
+        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+        Value::Array(items) => items.iter_mut().for_each(steady),
+        _ => {}
+    }
+}
+
+/// Whether some top-level text of `record` is `pick`.
+// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+fn is_named(record: &Value, pick: &str) -> bool {
+    record
+        .as_object()
+        .is_some_and(|members| members.values().any(|value| value.as_str() == Some(pick)))
+}
+
+async fn fetch(gateway: &Gateway, bearer: &str, path: String) -> Result<OpaqueJson, String> {
+    let call = Call {
+        method: Method::GET,
+        path,
+        body: None,
+    };
+    let chars = super::gateway_limits(gateway).result_chars;
+    match tools::route(gateway, bearer, &call).await {
+        Ok((status, value)) if status.is_success() => Ok(value),
+        Ok((status, value)) => Err(tools::refusal(status, &value, chars)),
+        Err(error) => Err(format!("The request to AI6 failed: {error}")),
+    }
+}
+
+async fn digest_of(gateway: &Gateway, bearer: &str, one: &Read) -> Result<String, String> {
+    match one {
+        Read::Mission { operation, mission } => {
+            let value = fetch(
+                gateway,
+                bearer,
+                format!("/v1/operations/{operation}/missions/{mission}"),
+            )
+            .await?;
+            let stand: MissionStand = read(&value).ok_or("AI6 returned an unreadable Mission")?;
+            Ok(digest(&serde_json::to_string(&stand).unwrap_or_default()))
+        }
+        Read::Get { path, pick } => {
+            let value = fetch(gateway, bearer, path.clone()).await?;
+            // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+            let mut seen: Value = read(&value).ok_or("AI6 returned an unreadable record")?;
+            if let Some(pick) = pick {
+                seen = match seen {
+                    // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+                    Value::Array(items) => items
+                        .into_iter()
+                        .find(|record| is_named(record, pick))
+                        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
+                        .unwrap_or(Value::Null),
+                    other => other,
+                };
+            }
+            steady(&mut seen);
+            Ok(digest(&seen.to_string()))
+        }
+    }
+}
+
+/// SHA-256 of where everything the request of `draft` acts on stands now, read as the person who
+/// holds `bearer`, and whether it was re-checked at all.
+///
+/// # Errors
+///
+/// Why a record could not be read.
+pub(crate) async fn stand(
+    gateway: &Gateway,
+    bearer: &str,
+    draft: &actions::Draft,
+) -> Result<(String, bool), String> {
+    match reads_of(draft) {
+        Reads::Uncovered => Ok((String::new(), false)),
+        Reads::Covered(reads) => {
+            let mut all = String::new();
+            for one in &reads {
+                all.push_str(&digest_of(gateway, bearer, one).await?);
+                all.push(' ');
+            }
+            Ok((if all.is_empty() { all } else { digest(&all) }, true))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::moneypenny::tools::Call;
+    use serde_json::json;
+
+    fn draft(method: Method, path: &str, body: Option<Value>) -> actions::Draft {
+        actions::Draft {
+            call: Call {
+                method,
+                path: path.to_owned(),
+                body: body.map(|body| OpaqueJson::capture(body).unwrap()),
+            },
+            scope: actions::Scope::Resource("config:x".to_owned()),
+            action: "x",
+            summary: String::new(),
+        }
+    }
+
+    fn covered(method: Method, path: &str, body: Option<Value>) -> Vec<Read> {
+        match reads_of(&draft(method, path, body)) {
+            Reads::Covered(reads) => reads,
+            Reads::Uncovered => panic!("{path} is uncovered"),
+        }
+    }
+
+    #[test]
+    fn each_kind_names_the_record_it_acts_on() {
+        let mission = |operation: &str, mission: &str| Read::Mission {
+            operation: operation.to_owned(),
+            mission: mission.to_owned(),
+        };
+        let listed = |path: &str, pick: Option<&str>| get(path.to_owned(), pick);
+        assert_eq!(
+            covered(
+                Method::POST,
+                "/v1/user/operations/G/missions/m1/actions",
+                None
+            ),
+            [mission("G", "m1")]
+        );
+        assert_eq!(
+            covered(
+                Method::POST,
+                "/v1/user/operations/G/missions/delete",
+                Some(json!({"missions": ["a", "b"]}))
+            ),
+            [mission("G", "a"), mission("G", "b")]
+        );
+        assert_eq!(
+            covered(
+                Method::POST,
+                "/v1/user/operations/G/missions/m1/issues/i7/comments",
+                None
+            ),
+            [
+                mission("G", "m1"),
+                listed("/v1/user/operations/G/missions/m1/issues", Some("i7"))
+            ]
+        );
+        assert_eq!(
+            covered(
+                Method::DELETE,
+                "/v1/user/operations/G/missions/m1/issues/i7",
+                None
+            ),
+            [
+                mission("G", "m1"),
+                listed("/v1/user/operations/G/missions/m1/issues", Some("i7"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_backfill_is_no_mission_named_backfill() {
+        assert_eq!(
+            covered(
+                Method::POST,
+                "/v1/user/operations/G/missions/backfill",
+                None
+            ),
+            []
+        );
+        assert_eq!(
+            reads_of(&draft(
+                Method::POST,
+                "/v1/user/operations/G/missions/purge",
+                None
+            )),
+            Reads::Uncovered
+        );
+    }
+
+    #[test]
+    fn records_other_than_missions_are_read_where_they_are_listed() {
+        let listed = |path: &str, pick: Option<&str>| vec![get(path.to_owned(), pick)];
+        let cases = [
+            (
+                Method::DELETE,
+                "/v1/user/runs/r1",
+                Reads::Covered(listed("/v1/runs/r1", None)),
+            ),
+            (
+                Method::POST,
+                "/v1/user/accounts/ann/secret",
+                Reads::Covered(listed("/v1/user/accounts", Some("ann"))),
+            ),
+            (
+                Method::POST,
+                "/v1/user/charges/operation:G/wake",
+                Reads::Covered(listed("/v1/user/charges/operation:G", None)),
+            ),
+            (
+                Method::POST,
+                "/v1/user/operations/G/pools/p/a/clear-limit",
+                Reads::Covered(listed("/v1/user/operations/G/pools", None)),
+            ),
+            (
+                Method::POST,
+                "/v1/user/assistant/pools/p/a/clear-limit",
+                Reads::Covered(listed("/v1/user/assistant/pools", None)),
+            ),
+            (
+                Method::PUT,
+                "/v1/user/stations/hq/settings",
+                Reads::Covered(listed("/v1/user/stations/hq/settings", None)),
+            ),
+            (
+                Method::PUT,
+                "/v1/user/operations/G/agents/007/clearance",
+                Reads::Covered(listed("/v1/user/operations/G/agents", Some("007"))),
+            ),
+            (
+                Method::POST,
+                "/v1/user/operations/G/sleepers/nap/fire",
+                Reads::Covered(listed("/v1/user/operations/G/sleepers", Some("nap"))),
+            ),
+            (
+                Method::DELETE,
+                "/v1/user/operations/G/class-authorizations/c1",
+                Reads::Covered(listed(
+                    "/v1/user/operations/G/class-authorizations",
+                    Some("c1"),
+                )),
+            ),
+            (Method::PUT, "/v1/user/roster/agents/x", Reads::Uncovered),
+        ];
+        for (method, path, expected) in cases {
+            assert_eq!(reads_of(&draft(method, path, None)), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn clocks_and_counters_are_not_part_of_where_a_record_stands() {
+        let mut one = json!({"id": "a", "state": "open", "updated_at": 1, "usage": {"x": 1},
+                             "inner": [{"seen_at": 2, "name": "n"}]});
+        steady(&mut one);
+        assert_eq!(
+            one,
+            json!({"id": "a", "state": "open", "inner": [{"name": "n"}]})
+        );
+        assert!(is_named(&json!({"id": "a"}), "a"));
+        assert!(!is_named(&json!({"id": "a"}), "b"));
+    }
+}

@@ -918,14 +918,17 @@ pub(crate) async fn read(
     }
 
     // What an assistant outside AI6 proposed waits for the person's own sign-in: a key is told
-    // nothing of it, and it belongs to no Operation.
+    // nothing of it, nor is a tool (Moneypenny's, or an outside assistant's, which runs under
+    // the person's sign-in), and it belongs to no Operation.
     if ai6::key_id(&person).is_none()
+        && !headers.contains_key(crate::moneypenny::tools::TOOL_CALL_HEADER)
         && wanted.is_none()
         && let Some(assistant) = gateway.assistant()
     {
         let mut proposed_read =
             Coverage::new("assistant_proposals", "Proposals from your assistant", now);
-        match crate::moneypenny::proposals::waiting_for(&gateway, &assistant, &person.id).await {
+        match crate::moneypenny::proposals::waiting_for(&gateway, &assistant, &person, false).await
+        {
             Ok(waiting) => {
                 proposed_read.checked.push("all".to_owned());
                 for proposal in waiting.into_iter().filter(|proposal| {
@@ -938,7 +941,11 @@ pub(crate) async fn read(
                         Condition::Current,
                         format!(
                             "An assistant outside AI6 proposes: {}",
-                            plain(&proposal.card.summary)
+                            // One line the person reads, as long as a commit's subject.
+                            crate::moneypenny::tools::cut_chars(
+                                &plain(&proposal.card.summary),
+                                crate::moneypenny::gateway_limits(&gateway).change_message_chars,
+                            )
                         ),
                         None,
                         Entity {

@@ -162,6 +162,11 @@ impl<'a> Caller<'a> {
     }
 }
 
+/// What an assistant outside AI6 is told when it names a scope other than the person's own.
+const OUTSIDE_SCOPE: &str = "An assistant outside AI6 writes the person's own memory only: leave \
+     the scope out or name person. Nothing was proposed; a change to a shared scope is made by \
+     a person in the app.";
+
 pub(super) enum KnowledgeArgs {
     Search(ReportsArgs),
     Read(ReadReportArgs),
@@ -233,6 +238,10 @@ impl Assistant {
         let invalid = |problem: String| Outcome::invalid_input(problem);
         let name = input.name();
         let granted = caller.conversation();
+        let outside = match &caller {
+            Caller::External(external) => Some(*external),
+            Caller::Conversation(_) => None,
+        };
         let (person, her) = match caller {
             Caller::Conversation(granted) => {
                 let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
@@ -255,7 +264,9 @@ impl Assistant {
             // writes carry the conversation's, and waits for someone who may change the scope.
             Caller::External(external) => (
                 external.person.clone(),
-                Her::new(external.name(), vec![external.name()]).proposing(true),
+                Her::new(external.name(), vec![external.name()])
+                    .proposing(true)
+                    .outside(external.id().to_owned()),
             ),
         };
         let chars = super::gateway_limits(gateway).result_chars;
@@ -325,6 +336,17 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::File(input) => {
+                if let Some(external) = outside {
+                    if let Err(why) = self.outside_may_change(gateway, external).await {
+                        return Outcome::error(why);
+                    }
+                    if input.scope.as_deref().is_some_and(|scope| {
+                        tool_scope(scope, &person)
+                            .is_ok_and(|scope| scope != ReportScope::Person(person.id.clone()))
+                    }) {
+                        return Outcome::error(OUTSIDE_SCOPE);
+                    }
+                }
                 let target = match (input.id, input.revision) {
                     (Some(id), Some(ToolInteger(revision))) => {
                         KnowledgeTarget::Existing { id, revision }
@@ -392,6 +414,11 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::Forget(ForgetReportArgs { id, revision }) => {
+                if let Some(external) = outside
+                    && let Err(why) = self.outside_may_change(gateway, external).await
+                {
+                    return Outcome::error(why);
+                }
                 let revision = revision.map(|revision| revision.0);
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::forget_report(registry, reader, &reader.rules(), &id, revision)
@@ -427,6 +454,20 @@ impl Assistant {
                 }
             }
         }
+    }
+
+    /// Whether one more change of an outside assistant's fits: its Report proposals count with
+    /// its other proposals against `[assistant.external] proposals`.
+    async fn outside_may_change(
+        &self,
+        gateway: &Gateway,
+        external: &External,
+    ) -> Result<(), String> {
+        // Marked before it is written, so the session token's end closes it.
+        if let super::mcp::external::Credential::Session(id) = &external.credential {
+            self.note_session_proposed(id);
+        }
+        self.room_for_one_more(gateway, &external.person).await
     }
 
     /// Tells the person what she kept, with its diff.

@@ -66,17 +66,35 @@ async fn waiting(served: &Served, bearer: &str) -> Vec<Value> {
     response.json().await.unwrap()
 }
 
-async fn confirm_at(base: &str, bearer: &str, id: &str) -> reqwest::Response {
+async fn confirm_with(base: &str, bearer: &str, id: &str, digest: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{base}/v1/user/assistant/proposals/{id}/confirm"))
         .bearer_auth(bearer)
+        .json(&json!({"digest": digest}))
         .send()
         .await
         .unwrap()
 }
 
+/// The digest of the card the person is shown now, as the list gives it.
+fn card_digest(served: &Served, id: &str) -> String {
+    let Some(text) = served.registry.factor_get(FAMILY, id).unwrap() else {
+        return "no such proposal".to_owned();
+    };
+    let document: Value = serde_json::from_str(&text).unwrap();
+    crate::moneypenny::digest(&format!(
+        "{} {}",
+        document["preview"].as_str().unwrap(),
+        document["reads"].as_str().unwrap()
+    ))
+}
+
+async fn confirm_at(served: &Served, base: &str, bearer: &str, id: &str) -> reqwest::Response {
+    confirm_with(base, bearer, id, &card_digest(served, id)).await
+}
+
 async fn confirm_proposal(served: &Served, bearer: &str, id: &str) -> reqwest::Response {
-    confirm_at(&served.base, bearer, id).await
+    confirm_at(served, &served.base, bearer, id).await
 }
 
 /// A sign-in of `person` that did not exist when the proposal was made.
@@ -494,9 +512,6 @@ async fn an_expired_proposal_shows_as_expired_is_not_confirmed_and_leaves_with_t
     let (_, key) = proposing_key(&served).await;
     let id = proposed_id(&propose_mission(&served, &key, "Fix the build").await);
     run_out(&served);
-    let listed = waiting(&served, &served.operator).await;
-    assert_eq!(listed[0]["status"], "expired", "{listed:?}");
-    assert_eq!(listed[0]["card"]["status"], "expired");
     let before = mission_count(&served).await;
     assert_eq!(
         confirm_proposal(&served, &served.operator, &id)
@@ -507,9 +522,20 @@ async fn an_expired_proposal_shows_as_expired_is_not_confirmed_and_leaves_with_t
     assert_eq!(mission_count(&served).await, before);
     assert!(audits(&served, "assistant.external.confirmed").is_empty());
 
-    // It no longer counts, and the next proposal sweeps it.
+    // The list shows it as expired once and sweeps it, audited.
+    let listed = waiting(&served, &served.operator).await;
+    assert_eq!(listed[0]["status"], "expired", "{listed:?}");
+    assert_eq!(listed[0]["card"]["status"], "expired");
+    assert!(waiting(&served, &served.operator).await.is_empty());
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+    assert_eq!(audits(&served, "assistant.external.expired").len(), 1);
+
+    // An expired one left by no list no longer counts, and the next proposal sweeps it.
     proposed_id(&propose_mission(&served, &key, "Again").await);
+    run_out(&served);
+    proposed_id(&propose_mission(&served, &key, "Once more").await);
     assert_eq!(served.registry.factor_documents(FAMILY).unwrap().len(), 1);
+    assert_eq!(audits(&served, "assistant.external.expired").len(), 2);
 }
 
 #[tokio::test]
@@ -670,7 +696,7 @@ async fn proposals_live_in_the_registry_so_a_second_gateway_lists_and_confirms_o
         .unwrap();
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(listed[0]["id"], id);
-    let confirmed: Value = confirm_at(&serving.base, &served.operator, &id)
+    let confirmed: Value = confirm_at(&served, &serving.base, &served.operator, &id)
         .await
         .json()
         .await
@@ -688,4 +714,606 @@ async fn proposals_live_in_the_registry_so_a_second_gateway_lists_and_confirms_o
     assert!(waiting(&served, &served.operator).await.is_empty());
     assert_eq!(audits(&served, "assistant.external.confirmed").len(), 1);
     serving.server.abort();
+}
+
+#[tokio::test]
+async fn a_card_the_person_was_not_shown_answers_changed_and_runs_nothing() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let before = mission_count(&served).await;
+    let id = proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    let listed = waiting(&served, &served.operator).await;
+    assert_eq!(listed[0]["digest"], card_digest(&served, &id));
+    assert_eq!(listed[0]["rechecked"], true);
+
+    // A tab that holds another card, or none, never confirms this one.
+    let stale = confirm_with(&served.base, &served.operator, &id, "an older card").await;
+    assert_eq!(stale.status(), StatusCode::OK);
+    let stale: Value = stale.json().await.unwrap();
+    assert_eq!(stale["status"], "changed", "{stale}");
+    assert_eq!(stale["proposal"]["digest"], card_digest(&served, &id));
+    assert_eq!(mission_count(&served).await, before);
+    assert!(audits(&served, "assistant.external.confirmed").is_empty());
+
+    // The body names the digest: none is refused.
+    let none = reqwest::Client::new()
+        .post(format!(
+            "{}/v1/user/assistant/proposals/{id}/confirm",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(none.status().is_client_error(), "{}", none.status());
+
+    let right = confirm_proposal(&served, &served.operator, &id).await;
+    assert_eq!(right.headers()["cache-control"], "no-store");
+    let right: Value = right.json().await.unwrap();
+    assert_eq!(right["status"], "done", "{right}");
+    assert_eq!(mission_count(&served).await, before + 1);
+}
+
+#[tokio::test]
+async fn the_proposal_the_withdrawal_and_the_cancel_are_audited() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (key_id, key) = proposing_key(&served).await;
+    let first = proposed_id(&propose_mission(&served, &key, "A").await);
+    proposed_id(&propose_mission(&served, &key, "B").await);
+    let proposed = audits(&served, "assistant.external.proposed");
+    assert_eq!(proposed.len(), 2);
+    assert!(
+        proposed[0]
+            .target
+            .starts_with(&format!("key={key_id} proposal-")),
+        "{}",
+        proposed[0].target
+    );
+    assert!(proposed[0].target.contains("propose_mission body=sha256:"));
+
+    let cancelled = reqwest::Client::new()
+        .delete(format!(
+            "{}/v1/user/assistant/proposals/{first}",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status(), StatusCode::OK);
+    let cancelled = audits(&served, "assistant.external.cancelled");
+    assert_eq!(cancelled.len(), 1);
+    assert!(cancelled[0].target.contains(&first));
+
+    let revoked = reqwest::Client::new()
+        .delete(format!("{}/v1/user/keys/{key_id}", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    let withdrawn = audits(&served, "assistant.external.withdrawn");
+    assert_eq!(withdrawn.len(), 1, "{withdrawn:?}");
+    assert_eq!(
+        withdrawn[0].target,
+        format!("key={key_id} proposals=1 reports=0")
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_that_cannot_be_audited_is_not_made() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let audit = served._directory.path().join("audit");
+    std::fs::remove_dir_all(&audit).unwrap();
+    std::fs::write(&audit, b"").unwrap();
+    let refused = propose_mission(&served, &key, "Fix the build").await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_summary_with_a_line_break_is_refused_and_a_long_one_is_cut_in_attention() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let refused = propose_mission(&served, &key, "One\nTwo").await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(text_of(&refused).contains("line break"), "{refused}");
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+
+    let long = "x".repeat(900);
+    proposed_id(&propose_mission(&served, &key, &long).await);
+    let own = attention_of(&served, &served.operator).await;
+    let item = own["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "assistant_proposal")
+        .unwrap();
+    let title = item["title"].as_str().unwrap();
+    assert!(title.chars().count() < 400, "{}", title.chars().count());
+    assert!(title.ends_with("(cut)"), "{title}");
+}
+
+#[tokio::test]
+async fn a_tool_caller_is_not_told_of_a_waiting_proposal_in_attention() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    // The person's own request sees it; Moneypenny's tool, which runs under the person's
+    // sign-in, and an outside assistant's session token do not.
+    let own = attention_of(&served, &served.operator).await;
+    assert!(
+        own["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "assistant_proposal")
+    );
+
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let by_session = external_tool(&served, &session.token, "attention", json!({})).await;
+    assert_eq!(by_session["isError"], false, "{by_session}");
+    assert!(
+        !text_of(&by_session).contains("assistant_proposal"),
+        "{by_session}"
+    );
+    let by_key = external_tool(&served, &key, "attention", json!({})).await;
+    assert!(!text_of(&by_key).contains("assistant_proposal"), "{by_key}");
+
+    let (_app, job) = accepted(&served, &served.operator, "What needs me?").await;
+    let by_her = call_tool(&served, &job.mcp_token, "attention", json!({})).await;
+    assert_eq!(by_her["isError"], false, "{by_her}");
+    assert!(!text_of(&by_her).contains("assistant_proposal"), "{by_her}");
+}
+
+#[tokio::test]
+async fn a_conversation_token_and_a_page_token_confirm_nothing() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let id = proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    let (socket, ready) = open(&served, &served.operator).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    let page: McpToken = reqwest::Client::new()
+        .post(format!("{}/v1/user/assistant/mcp-tokens", served.base))
+        .bearer_auth(&served.operator)
+        .json(&json!({"conversation": conversation}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    drop(socket);
+    let (_app, job) = accepted(&served, &served.operator, "Hello.").await;
+    for token in [&job.mcp_token, &page.token] {
+        assert_eq!(
+            confirm_proposal(&served, token, &id).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            get_proposals(&served, token).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(waiting(&served, &served.operator).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_who_loses_assistant_external_loses_the_waiting_proposals() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    external_tool(
+        &served,
+        &key,
+        "file_report",
+        json!({"title": "Tea", "text": "Prefers tea."}),
+    )
+    .await;
+    served
+        .denied
+        .lock()
+        .unwrap()
+        .push("assistant.external@operator-007".to_owned());
+    assert!(waiting(&served, &served.operator).await.is_empty());
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+    assert_eq!(open_memory_proposals(&served), 0);
+    assert_eq!(audits(&served, "assistant.external.withdrawn").len(), 1);
+}
+
+#[tokio::test]
+async fn a_key_no_longer_scoped_for_what_a_card_comes_to_confirms_nothing() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (key_id, key) = proposing_key(&served).await;
+    let before = mission_count(&served).await;
+    let id = proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    let mut record = served.registry.api_key(&key_id).unwrap().unwrap();
+    record
+        .scopes
+        .retain(|scope| !scope.starts_with("mission.create"));
+    served.registry.put_api_key(&record).unwrap();
+    let answer: Value = confirm_proposal(&served, &served.operator, &id)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(answer["status"], "failed", "{answer}");
+    assert!(answer["result"].as_str().unwrap().contains("not scoped"));
+    assert_eq!(mission_count(&served).await, before);
+    assert_eq!(waiting(&served, &served.operator).await.len(), 1);
+}
+
+fn open_memory_proposals(served: &Served) -> usize {
+    served
+        .registry
+        .reports(
+            &ai6::directorates::registry::reports::ReportFilter::all()
+                .in_state(ai6::directorates::registry::reports::ReportState::Open),
+        )
+        .unwrap()
+        .iter()
+        .filter(|report| {
+            matches!(
+                report.filer,
+                ai6::directorates::registry::reports::ReportFiler::Outside { .. }
+            )
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn memory_writes_are_filed_by_the_outside_assistant_and_only_in_the_persons_own_scope() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (key_id, key) = proposing_key(&served).await;
+    let filed = external_tool(
+        &served,
+        &key,
+        "file_report",
+        json!({"title": "Likes tea", "text": "Prefers tea."}),
+    )
+    .await;
+    assert_eq!(filed["isError"], false, "{filed}");
+    let own = ReportScope::Person("operator-007".to_owned());
+    let held = served
+        .registry
+        .report_candidates(std::slice::from_ref(&own), &ReportQuery::default())
+        .unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(
+        held[0].filer,
+        ai6::directorates::registry::reports::ReportFiler::Outside {
+            person: "operator-007".to_owned(),
+            origin: key_id.clone(),
+        }
+    );
+    assert_eq!(held[0].updated_by, Some(format!("assistant:{key_id}")));
+    assert_eq!(
+        held[0].filer.source_key(),
+        format!("outside:{key_id}"),
+        "the Reports page names it as outside AI6"
+    );
+
+    // A shared scope is refused with a reason, and nothing is filed there.
+    for scope in ["operation:G", "global"] {
+        let refused = external_tool(
+            &served,
+            &key,
+            "file_report",
+            json!({"title": "Shared", "text": "Everyone reads this.", "scope": scope}),
+        )
+        .await;
+        assert_eq!(refused["isError"], true, "{scope}: {refused}");
+        assert!(text_of(&refused).contains("own memory only"), "{refused}");
+    }
+    assert_eq!(open_memory_proposals(&served), 1);
+}
+
+#[tokio::test]
+async fn flooding_memory_proposals_stops_at_the_cap_shared_with_the_other_proposals() {
+    let served = served_with_keys(external_config(json!({"proposals": 3}))).await;
+    let (_, key) = proposing_key(&served).await;
+    proposed_id(&propose_mission(&served, &key, "One").await);
+    for number in 0..2 {
+        let filed = external_tool(
+            &served,
+            &key,
+            "file_report",
+            json!({"title": format!("Memory {number}"), "text": "Something."}),
+        )
+        .await;
+        assert_eq!(filed["isError"], false, "{filed}");
+    }
+    let refused = external_tool(
+        &served,
+        &key,
+        "file_report",
+        json!({"title": "Memory 3", "text": "Something."}),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(text_of(&refused).contains("3 proposals"), "{refused}");
+    let refused = propose_mission(&served, &key, "Two").await;
+    assert!(text_of(&refused).contains("3 proposals"), "{refused}");
+    assert_eq!(open_memory_proposals(&served), 2);
+}
+
+#[tokio::test]
+async fn revoking_the_key_or_ending_the_session_closes_its_memory_proposals() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (key_id, key) = proposing_key(&served).await;
+    let (_, other) = proposing_key(&served).await;
+    for token in [&key, &key, &other] {
+        let filed = external_tool(
+            &served,
+            token,
+            "file_report",
+            json!({"title": "A memory", "text": "Something."}),
+        )
+        .await;
+        assert_eq!(filed["isError"], false, "{filed}");
+    }
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    external_tool(
+        &served,
+        &session.token,
+        "file_report",
+        json!({"title": "From a session", "text": "Something."}),
+    )
+    .await;
+    assert_eq!(open_memory_proposals(&served), 4);
+
+    let revoked = reqwest::Client::new()
+        .delete(format!("{}/v1/user/keys/{key_id}", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    assert_eq!(
+        open_memory_proposals(&served),
+        2,
+        "only the other key's and the session's"
+    );
+
+    let withdrawn = reqwest::Client::new()
+        .delete(format!(
+            "{}/v1/user/assistant/mcp-tokens/{}",
+            served.base, session.id
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(withdrawn.status(), StatusCode::OK);
+    waiting(&served, &served.operator).await;
+    assert_eq!(open_memory_proposals(&served), 1);
+    let audited = audits(&served, "assistant.external.withdrawn");
+    assert!(
+        audited
+            .iter()
+            .any(|record| record.target == format!("key={key_id} proposals=0 reports=2")),
+        "{audited:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_key_may_not_propose_what_only_a_sign_in_may_do_and_a_session_token_may() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let (spare_id, _) = proposing_key(&served).await;
+    for (tool, arguments) in [
+        ("propose_key_revoke", json!({"id": spare_id})),
+        ("propose_agent_link_revoke", json!({"link_id": "l1"})),
+        ("propose_agent_link_accept", json!({"link_id": "l1"})),
+        ("propose_oo_preferences", json!({"body": {}})),
+    ] {
+        let refused = external_tool(&served, &key, tool, arguments).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert!(
+            text_of(&refused).contains("refuses a key"),
+            "{tool}: {refused}"
+        );
+    }
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let proposed = external_tool(
+        &served,
+        &session.token,
+        "propose_key_revoke",
+        json!({"id": spare_id}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    // And the person's own Confirm revokes the key.
+    let id = proposed_id(&proposed);
+    let confirmed: Value = confirm_proposal(&served, &served.operator, &id)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(confirmed["status"], "done", "{confirmed}");
+}
+
+#[test]
+fn every_tool_whose_route_decides_for_itself_is_one_a_key_may_not_propose() {
+    use super::super::actions::{ROUTE_DECIDES, write_tools};
+    use super::super::proposals::SIGN_IN_ONLY;
+    for (name, input) in [
+        ("propose_key_revoke", json!({"id": "k"})),
+        ("propose_agent_link_revoke", json!({"link_id": "l"})),
+        ("propose_oo_preferences", json!({"body": {}})),
+    ] {
+        let tool = write_tools().iter().find(|tool| tool.name == name).unwrap();
+        assert!(SIGN_IN_ONLY.contains(&name));
+        let draft = tool.draft(&input, "p", None).unwrap();
+        assert_eq!(draft.action, ROUTE_DECIDES, "{name}");
+    }
+    // Accepting a link checks `assistant.own_agent`, and its route takes the sign-in too.
+    assert!(SIGN_IN_ONLY.contains(&"propose_agent_link_accept"));
+}
+
+#[tokio::test]
+async fn a_bulk_delete_is_changed_when_any_of_its_missions_moved() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = make_key(
+        &served,
+        &served.operator,
+        &[EXTERNAL, "mission.read@operation:G"],
+    )
+    .await;
+    let admin_key = make_key(
+        &served,
+        &served.admin,
+        &[
+            EXTERNAL,
+            "mission.read@operation:G",
+            "mission.delete@operation:G",
+        ],
+    )
+    .await
+    .1;
+    let _ = key;
+    run_in_state(&served, "mission-a", "run-a", "working").await;
+    run_in_state(&served, "mission-b", "run-b", "working").await;
+    let id = proposed_id(
+        &external_tool(
+            &served,
+            &admin_key,
+            "propose_mission_delete",
+            json!({"operation_id": "G", "mission_ids": ["mission-a", "mission-b"]}),
+        )
+        .await,
+    );
+    let moved = reqwest::Client::new()
+        .post(format!("{}/v1/station/runs/run-b/lifecycle/2", served.base))
+        .bearer_auth(STATION_TOKEN)
+        .json(&json!({"operation_id": "G", "mission_id": "mission-b", "state": "done"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(moved.status(), StatusCode::ACCEPTED);
+    let first: Value = confirm_proposal(&served, &served.admin, &id)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["status"], "changed", "{first}");
+    assert!(audits(&served, "assistant.external.confirmed").is_empty());
+}
+
+#[tokio::test]
+async fn a_backfill_acts_on_no_mission_and_a_kind_with_no_read_says_it_is_not_rechecked() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let backfill = external_tool(
+        &served,
+        &key,
+        "propose_mission_backfill",
+        json!({"operation_id": "G"}),
+    )
+    .await;
+    // Its path is no Mission named backfill: the preview needs no such Mission to exist.
+    let id = proposed_id(&backfill);
+    let listed = waiting(&served, &served.operator).await;
+    assert_eq!(listed[0]["rechecked"], true);
+    let answer: Value = confirm_proposal(&served, &served.operator, &id)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(answer["status"], "changed", "{answer}");
+
+    // A kind with no read is compared as shown, and the card says so.
+    let (spare_id, _) = proposing_key(&served).await;
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let revoke = external_tool(
+        &served,
+        &session.token,
+        "propose_key_revoke",
+        json!({"id": spare_id}),
+    )
+    .await;
+    proposed_id(&revoke);
+    let listed = waiting(&served, &served.operator).await;
+    let item = listed
+        .iter()
+        .find(|item| item["card"]["tool"] == "propose_key_revoke")
+        .unwrap();
+    assert_eq!(item["rechecked"], false, "{item}");
+}
+
+#[tokio::test]
+async fn a_session_proposal_ends_with_its_sign_in_on_a_gateway_that_never_held_the_token() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (second, serving) = serve_gateway(
+        &served.registry,
+        &served.pages_dir,
+        &served.denied,
+        &served.setup,
+    )
+    .await;
+    assert!(second.assistant().is_some());
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    proposed_id(&propose_mission(&served, &session.token, "Fix the build").await);
+    let list_at_second = |bearer: String| {
+        let base = serving.base.clone();
+        async move {
+            reqwest::Client::new()
+                .get(format!("{base}/v1/user/assistant/proposals"))
+                .bearer_auth(bearer)
+                .send()
+                .await
+                .unwrap()
+                .json::<Vec<Value>>()
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(list_at_second(served.operator.clone()).await.len(), 1);
+    // The sign-in the token was made with ends: the second gateway, which holds no session
+    // tokens, asks the Registry and withdraws it.
+    served
+        .registry
+        .revoke_person_logins("operator-007", &[])
+        .unwrap();
+    let fresh = fresh_sign_in(&served, "operator-007").await;
+    assert!(list_at_second(fresh).await.is_empty());
+    assert!(served.registry.factor_documents(FAMILY).unwrap().is_empty());
+    serving.server.abort();
+}
+
+#[tokio::test]
+async fn a_registry_that_cannot_say_whether_the_key_stands_shows_nothing_of_its_proposals() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    assert_eq!(waiting(&served, &served.operator).await.len(), 1);
+    // The keys' directory becomes a file: reading a key fails, which is not "it stands".
+    let keys = served._directory.path().join("api-keys");
+    std::fs::rename(&keys, served._directory.path().join("api-keys-held")).unwrap();
+    std::fs::write(&keys, b"").unwrap();
+    assert!(waiting(&served, &served.operator).await.is_empty());
 }

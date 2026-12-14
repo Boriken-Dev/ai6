@@ -3,36 +3,52 @@
 //! A proposal is a Registry document (`assistant-proposal/<id>`), so any gateway on the Registry
 //! lists it and confirms it. It records what the person was shown: the request, the card and a
 //! digest of what the preview read. It is bound to the key or session token that made it and
-//! goes with it: revoking the key, the session token ending or being withdrawn, or its time
-//! running out takes it away.
+//! goes with it: revoking the key, the session token ending or being withdrawn, the sign-in it
+//! was made with ending, the person losing `assistant.external`, or its time running out takes it
+//! away. A memory write is a Report proposal of its own kind; the same ends close it.
 //!
 //! Only the proposal's person confirms, signed in; a key or a session token never does. Confirm
-//! reads the preview again as the person. When it is not what the card showed, nothing runs: the
-//! answer is `changed` with the new card, and a second Confirm acts on that. `assistant.external.confirmed`
-//! is audited before the route runs.
+//! carries the digest of the card the person was shown and reads the preview again as the person.
+//! When either differs, nothing runs: the answer is `changed` with the current card, and a second
+//! Confirm acts on that. `assistant.external.confirmed` is audited before the route runs.
 
+use std::collections::BTreeMap;
 use std::io;
 
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::factors::FactorChange;
+use ai6::directorates::registry::reports::{ReportFiler, ReportFilter, ReportScope, ReportState};
 use ai6::wire::OpaqueJson;
 use ai6::wire::assistant_proposals::{
-    AssistantProposal, AssistantProposalStatus, ProposalCancelled, ProposalConfirmStatus,
-    ProposalConfirmed, ProposalOrigin, ProposalOriginKind,
+    AssistantProposal, AssistantProposalStatus, ProposalCancelled, ProposalConfirm,
+    ProposalConfirmStatus, ProposalConfirmed, ProposalOrigin, ProposalOriginKind,
 };
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::mcp::external::{Credential, External};
-use super::tools::{self, Call, Outcome, read};
+use super::mcp::external::{ACTION, Credential, External};
+use super::stand::stand;
+use super::tools::Outcome;
 use super::{Assistant, actions, audit, digest, links, now, plan_proposal, show_proposal_to};
-use crate::{ApiError, Gateway, bearer};
+use crate::{ApiError, Gateway, authorize_resource_action, bearer};
 
 /// The Registry family the documents are kept in.
 pub(crate) const FAMILY: &str = "assistant-proposal";
+
+/// The proposal tools whose route takes the person's own sign-in and refuses a key, whatever the
+/// key is scoped to. A key may not propose them; a session token, which acts with the sign-in it
+/// was made with, may.
+pub(crate) const SIGN_IN_ONLY: &[&str] = &[
+    "propose_key_revoke",
+    "propose_agent_link_revoke",
+    "propose_agent_link_accept",
+    "propose_oo_preferences",
+];
 
 /// A proposal as the Registry keeps it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +61,10 @@ struct Stored {
     /// When a session token stops being accepted: its proposals go with it, on any gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_expires_at: Option<f64>,
+    /// The digest of the sign-in a session token was made with: its end ends the proposal, and
+    /// any gateway can ask after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sign_in: Option<String>,
     /// The tool and its arguments, planned again at Confirm.
     tool: String,
     arguments: OpaqueJson,
@@ -53,13 +73,20 @@ struct Stored {
     card: ai6::wire::assistant_events::ProposalCard,
     /// SHA-256 of what the card shows and the guard says must still hold.
     preview: String,
-    /// SHA-256 of what the preview read of the Mission the request acts on.
+    /// SHA-256 of where the records the request acts on stood.
     reads: String,
+    /// Whether Confirm reads those records again.
+    rechecked: bool,
     created_at: f64,
     expires_at: f64,
 }
 
 impl Stored {
+    /// What Confirm carries back: the card and what it rests on.
+    fn digest(&self) -> String {
+        digest(&format!("{} {}", self.preview, self.reads))
+    }
+
     fn view(&self, at: f64) -> AssistantProposal {
         let expired = self.expires_at <= at;
         let mut card = self.card.clone();
@@ -75,6 +102,8 @@ impl Stored {
             } else {
                 AssistantProposalStatus::Pending
             },
+            digest: self.digest(),
+            rechecked: self.rechecked,
             created_at: self.created_at,
             expires_at: self.expires_at,
         }
@@ -108,6 +137,22 @@ fn parse(text: &str) -> Option<Stored> {
     serde_json::from_str(text).ok()
 }
 
+/// Records `action` for `person_id` on `config:assistant`. Not being able to is not a reason to
+/// leave a withdrawal undone.
+async fn note(gateway: &Gateway, person_id: &str, action: &str, target: &str) {
+    if let Ok(person) = crate::person_by_id(gateway, person_id.to_owned()).await {
+        let _ = audit(
+            gateway,
+            &person,
+            action,
+            String::new(),
+            Some(links::RESOURCE.to_owned()),
+            target,
+        )
+        .await;
+    }
+}
+
 /// Every proposal of `person` as the Registry holds it, with no check of who made it.
 async fn all_of(gateway: &Gateway, person: &str) -> Result<Vec<(String, Stored)>, String> {
     let person = person.to_owned();
@@ -122,36 +167,140 @@ async fn all_of(gateway: &Gateway, person: &str) -> Result<Vec<(String, Stored)>
     .await
 }
 
-/// Removes the proposals of the key or session token `origin`; how many went.
-pub(crate) async fn withdraw(gateway: &Gateway, kind: ProposalOriginKind, id: &str) -> usize {
-    let id = id.to_owned();
+/// Removes the documents `which` picks, and answers them.
+async fn remove_where(
+    gateway: &Gateway,
+    which: impl Fn(&Stored) -> bool + Send + 'static,
+) -> Vec<Stored> {
     on_registry(gateway, move |registry| {
-        registry.factor_retain(FAMILY, &mut |_, text| {
-            !parse(text).is_some_and(|stored| stored.origin.kind == kind && stored.origin.id == id)
-        })
+        let mut removed = Vec::new();
+        for (key, text) in registry.factor_documents(FAMILY)? {
+            let Some(stored) = parse(&text) else { continue };
+            if which(&stored) {
+                registry.factor_update(FAMILY, &key, &mut |_| Ok(FactorChange::Remove))?;
+                removed.push(stored);
+            }
+        }
+        Ok(removed)
     })
     .await
-    .unwrap_or(0)
+    .unwrap_or_default()
+}
+
+/// Closes the open Report proposals an outside assistant made for `person`: those of `origin`,
+/// or all of them. Answers the person and the origin of each.
+async fn close_reports(
+    gateway: &Gateway,
+    person: Option<String>,
+    origin: Option<String>,
+) -> Vec<(String, String)> {
+    on_registry(gateway, move |registry| {
+        let mut filter = ReportFilter::all().in_state(ReportState::Open);
+        if let Some(origin) = &origin {
+            filter = filter.from_source(format!("outside:{origin}"));
+        }
+        if let Some(person) = &person {
+            filter = filter.in_scope(ReportScope::Person(person.clone()));
+        }
+        let mut closed = Vec::new();
+        for report in registry.reports(&filter)? {
+            let ReportFiler::Outside {
+                person: filer,
+                origin: from,
+            } = &report.filer
+            else {
+                continue;
+            };
+            if person.as_ref().is_some_and(|person| person != filer)
+                || origin.as_ref().is_some_and(|origin| origin != from)
+            {
+                continue;
+            }
+            registry.change_report(&report.id, &mut |report| {
+                report.state = ReportState::Closed;
+                Ok(())
+            })?;
+            closed.push((filer.clone(), from.clone()));
+        }
+        Ok(closed)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Audits what a withdrawal took, once for each person and origin.
+async fn note_withdrawn(
+    gateway: &Gateway,
+    kind: Option<ProposalOriginKind>,
+    removed: &[Stored],
+    closed: &[(String, String)],
+) {
+    let mut counts: BTreeMap<(String, String), (usize, usize)> = BTreeMap::new();
+    for stored in removed {
+        counts
+            .entry((stored.person.clone(), reference(&stored.origin)))
+            .or_default()
+            .0 += 1;
+    }
+    for (person, origin) in closed {
+        let kind = kind
+            .or_else(|| {
+                removed
+                    .iter()
+                    .find(|stored| stored.origin.id == *origin)
+                    .map(|stored| stored.origin.kind)
+            })
+            .map_or("origin", |kind| match kind {
+                ProposalOriginKind::Key => "key",
+                ProposalOriginKind::Session => "session",
+            });
+        counts
+            .entry((person.clone(), format!("{kind}={origin}")))
+            .or_default()
+            .1 += 1;
+    }
+    for ((person, origin), (proposals, reports)) in counts {
+        note(
+            gateway,
+            &person,
+            "assistant.external.withdrawn",
+            &format!("{origin} proposals={proposals} reports={reports}"),
+        )
+        .await;
+    }
+}
+
+/// Withdraws what the key or session tokens `ids` proposed: the documents and the open Report
+/// proposals. Audited `assistant.external.withdrawn`.
+async fn withdraw_origins(gateway: &Gateway, kind: ProposalOriginKind, ids: Vec<String>) -> usize {
+    let wanted = ids.clone();
+    let removed = remove_where(gateway, move |stored| {
+        stored.origin.kind == kind && wanted.contains(&stored.origin.id)
+    })
+    .await;
+    let mut closed = Vec::new();
+    for id in ids {
+        closed.extend(close_reports(gateway, None, Some(id)).await);
+    }
+    note_withdrawn(gateway, Some(kind), &removed, &closed).await;
+    removed.len() + closed.len()
+}
+
+/// Removes the proposals of the key or session token `id`; how many went.
+pub(crate) async fn withdraw(gateway: &Gateway, kind: ProposalOriginKind, id: &str) -> usize {
+    withdraw_origins(gateway, kind, vec![id.to_owned()]).await
 }
 
 /// Withdraws the proposals of the session tokens that ended since the last call.
 pub(crate) async fn withdraw_ended(gateway: &Gateway, assistant: &Assistant) {
     let ended = assistant.take_ended_sessions();
-    if ended.is_empty() {
-        return;
+    if !ended.is_empty() {
+        withdraw_origins(gateway, ProposalOriginKind::Session, ended).await;
     }
-    let _ = on_registry(gateway, move |registry| {
-        registry.factor_retain(FAMILY, &mut |_, text| {
-            !parse(text).is_some_and(|stored| {
-                stored.origin.kind == ProposalOriginKind::Session
-                    && ended.contains(&stored.origin.id)
-            })
-        })
-    })
-    .await;
 }
 
-/// Whether the key or session token a proposal was made through still stands.
+/// Whether the key or session token a proposal was made through still stands. A Registry that
+/// cannot say is a no.
 async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored) -> bool {
     match stored.origin.kind {
         ProposalOriginKind::Key => {
@@ -162,124 +311,138 @@ async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored
                     .is_some_and(|key| key.owner == person && !key.expired_at(at)))
             })
             .await
-            .unwrap_or(true)
+            .unwrap_or(false)
         }
         ProposalOriginKind::Session => {
-            if stored.origin_expires_at.is_some_and(|end| end <= now()) {
+            if stored.origin_expires_at.is_none_or(|end| end <= now()) {
                 return false;
             }
-            // Only the gateway that made the token can tell that its sign-in ended.
-            let Some(session) = assistant.session_by_id(&stored.origin.id) else {
-                return true;
-            };
-            let signed_in = session.expires_at > now()
-                && crate::resolve_sign_in_token(gateway, &session.bearer)
-                    .await
-                    .is_ok_and(|person| person.id == session.person_id);
+            // The sign-in the token was made with, asked after in the Registry, which every
+            // gateway shares.
+            let (digest, person) = (stored.sign_in.clone(), stored.person.clone());
+            let signed_in = on_registry(gateway, move |registry| {
+                let Some(digest) = digest else {
+                    return Ok(false);
+                };
+                Ok(registry
+                    .find_access_token(&digest)?
+                    .is_some_and(|token| token.person_id() == person))
+            })
+            .await
+            .unwrap_or(false);
             if !signed_in {
-                assistant.end_session_by_id(&session.id);
+                assistant.end_session_by_id(&stored.origin.id);
             }
             signed_in
         }
     }
 }
 
-/// The proposals of `person` that still stand: those whose key or session token ended are
-/// removed, and expired ones stay, shown as expired, until the next proposal makes room.
+/// The proposals of `person` that still stand: those whose key or session token ended, or whose
+/// person no longer holds `assistant.external`, are removed. Expired ones stay.
 async fn standing(
     gateway: &Gateway,
     assistant: &Assistant,
-    person: &str,
+    person: &ai6::Person,
 ) -> Result<Vec<(String, Stored)>, String> {
     withdraw_ended(gateway, assistant).await;
+    let holds =
+        authorize_resource_action(gateway, person.clone(), links::RESOURCE.to_owned(), ACTION)
+            .await
+            .is_ok();
+    if !holds {
+        let id = person.id.clone();
+        let removed = remove_where(gateway, move |stored| stored.person == id).await;
+        let closed = close_reports(gateway, Some(person.id.clone()), None).await;
+        note_withdrawn(gateway, None, &removed, &closed).await;
+        return Ok(Vec::new());
+    }
     let mut kept = Vec::new();
     let mut gone = Vec::new();
-    for (key, stored) in all_of(gateway, person).await? {
+    for (key, stored) in all_of(gateway, &person.id).await? {
         if origin_stands(gateway, assistant, &stored).await {
             kept.push((key, stored));
         } else {
-            gone.push(key);
+            gone.push(stored);
         }
     }
     if !gone.is_empty() {
-        on_registry(gateway, move |registry| {
-            registry.factor_retain(FAMILY, &mut |key, _| !gone.iter().any(|gone| gone == key))
-        })
-        .await?;
+        let keys: Vec<String> = gone.iter().map(|stored| stored.card.id.clone()).collect();
+        let removed = remove_where(gateway, move |stored| keys.contains(&stored.card.id)).await;
+        let mut closed = Vec::new();
+        for stored in &removed {
+            closed.extend(close_reports(gateway, None, Some(stored.origin.id.clone())).await);
+        }
+        note_withdrawn(gateway, None, &removed, &closed).await;
     }
     Ok(kept)
 }
 
-/// The proposals waiting for `person`, oldest first, for the list and for attention.
+/// Removes the expired proposals among `held` and audits each as `assistant.external.expired`.
+async fn sweep_expired(gateway: &Gateway, held: &[(String, Stored)]) {
+    let at = now();
+    for (key, stored) in held.iter().filter(|(_, stored)| stored.expires_at <= at) {
+        let key = key.clone();
+        let _ = on_registry(gateway, move |registry| {
+            registry.factor_update(FAMILY, &key, &mut |_| Ok(FactorChange::Remove))
+        })
+        .await;
+        note(
+            gateway,
+            &stored.person,
+            "assistant.external.expired",
+            &format!("{} {}", reference(&stored.origin), stored.card.id),
+        )
+        .await;
+    }
+}
+
+/// The proposals waiting for `person`, oldest first, for the list and for attention. With
+/// `sweep`, the expired ones are shown this once and removed.
 pub(crate) async fn waiting_for(
     gateway: &Gateway,
     assistant: &Assistant,
-    person: &str,
+    person: &ai6::Person,
+    sweep: bool,
 ) -> Result<Vec<AssistantProposal>, String> {
     let at = now();
-    let mut held: Vec<Stored> = standing(gateway, assistant, person)
-        .await?
-        .into_iter()
-        .map(|(_, stored)| stored)
-        .collect();
-    held.sort_by(|a, b| a.created_at.total_cmp(&b.created_at));
-    Ok(held.iter().map(|stored| stored.view(at)).collect())
-}
-
-/// What the request names as the Mission it acts on: the Operation and the Mission.
-fn mission_of(path: &str) -> Option<(String, String)> {
-    let rest = path.strip_prefix("/v1/user/operations/")?;
-    let mut parts = rest.split('?').next()?.split('/');
-    let operation = parts.next()?;
-    if parts.next()? != "missions" {
-        return None;
+    let mut held = standing(gateway, assistant, person).await?;
+    held.sort_by(|a, b| a.1.created_at.total_cmp(&b.1.created_at));
+    let views = held.iter().map(|(_, stored)| stored.view(at)).collect();
+    if sweep {
+        sweep_expired(gateway, &held).await;
     }
-    let mission = parts
-        .next()
-        .filter(|mission| !matches!(*mission, "" | "delete" | "purge"))?;
-    Some((operation.to_owned(), mission.to_owned()))
+    Ok(views)
 }
 
-/// Where a Mission stands, as its route reports it: what a request acting on it rests on.
-#[derive(Serialize, Deserialize)]
-struct Stand {
-    revision: Option<u64>,
-    #[serde(default)]
-    pending: Option<OpaqueJson>,
-    #[serde(default)]
-    runs: Vec<RunStand>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RunStand {
-    run_id: String,
-    state: Option<String>,
-    sequence: u64,
-}
-
-/// SHA-256 of where the Mission `draft` acts on stands now, read as the person who holds `bearer`;
-/// empty for a request that acts on no one Mission.
-async fn read_stand(
+/// How many proposals wait for `person`, counting the memory changes an outside assistant left
+/// as Report proposals: what one person holds against `[assistant.external] proposals`.
+pub(crate) async fn waiting_count(
     gateway: &Gateway,
-    bearer: &str,
-    draft: &actions::Draft,
-) -> Result<String, String> {
-    let Some((operation, mission)) = mission_of(&draft.call.path) else {
-        return Ok(String::new());
-    };
-    let call = Call {
-        method: Method::GET,
-        path: format!("/v1/operations/{operation}/missions/{mission}"),
-        body: None,
-    };
-    let chars = super::gateway_limits(gateway).result_chars;
-    let value = match tools::route(gateway, bearer, &call).await {
-        Ok((status, value)) if status.is_success() => value,
-        Ok((status, value)) => return Err(tools::refusal(status, &value, chars)),
-        Err(error) => return Err(format!("The request to AI6 failed: {error}")),
-    };
-    let stand: Stand = read(&value).ok_or("AI6 returned an unreadable Mission")?;
-    Ok(digest(&serde_json::to_string(&stand).unwrap_or_default()))
+    assistant: &Assistant,
+    person: &ai6::Person,
+) -> Result<usize, String> {
+    let at = now();
+    let documents = standing(gateway, assistant, person)
+        .await?
+        .iter()
+        .filter(|(_, stored)| stored.expires_at > at)
+        .count();
+    let id = person.id.clone();
+    let reports = on_registry(gateway, move |registry| {
+        let filter = ReportFilter::all()
+            .in_state(ReportState::Open)
+            .in_scope(ReportScope::Person(id.clone()));
+        Ok(registry
+            .reports(&filter)?
+            .iter()
+            .filter(|report| {
+                matches!(&report.filer, ReportFiler::Outside { person, .. } if *person == id)
+            })
+            .count())
+    })
+    .await?;
+    Ok(documents + reports)
 }
 
 /// SHA-256 of what a card shows: the request, the summary, what it needs and the guard's digest.
@@ -336,6 +499,25 @@ fn proposals_full(limit: ai6::Limit) -> String {
 }
 
 impl Assistant {
+    /// Whether one more proposal of an outside assistant fits for `person`.
+    ///
+    /// # Errors
+    ///
+    /// What to tell the assistant: the limit, or why the Registry could not say.
+    pub(crate) async fn room_for_one_more(
+        &self,
+        gateway: &Gateway,
+        person: &ai6::Person,
+    ) -> Result<(), String> {
+        let limit = self.config().external.proposals;
+        let waiting = waiting_count(gateway, self, person).await?;
+        if limit.allows(waiting + 1) {
+            Ok(())
+        } else {
+            Err(proposals_full(limit))
+        }
+    }
+
     /// Runs the write tool `tool` for an assistant outside AI6: checks the input and that the
     /// person, narrowed to the credential's scopes, may do it, and keeps a proposal for the
     /// person to confirm. Nothing else happens.
@@ -349,6 +531,13 @@ impl Assistant {
         let refused = |why: String| Outcome::error(format!("Nothing was proposed: {why}"));
         if gateway.registry.is_none() {
             return refused("this gateway keeps no Registry to keep it in".to_owned());
+        }
+        if matches!(external.credential, Credential::Key(_)) && SIGN_IN_ONLY.contains(&tool.name) {
+            return refused(
+                "the route this reaches takes the person's own sign-in and refuses a key, so a \
+                 key may not propose it; a session token may"
+                    .to_owned(),
+            );
         }
         let id = format!("proposal-{}", Uuid::new_v4().simple());
         let (preview, mut draft) = match plan_proposal(gateway, tool, call, &id).await {
@@ -367,8 +556,16 @@ impl Assistant {
             Ok(guard) => guard,
             Err(outcome) => return outcome,
         };
-        let reads = match read_stand(gateway, &external.bearer, &draft).await {
-            Ok(reads) => reads,
+        // A card is one line the person reads: a line break could pass one request for another.
+        if draft.summary.chars().any(char::is_control) {
+            return refused(
+                "the summary holds a line break or another control character; write the text \
+                 without one"
+                    .to_owned(),
+            );
+        }
+        let (reads, rechecked) = match stand(gateway, &external.bearer, &draft).await {
+            Ok(stood) => stood,
             Err(why) => return refused(why),
         };
         let Ok(arguments) = OpaqueJson::capture(&call.arguments) else {
@@ -376,6 +573,11 @@ impl Assistant {
         };
         let shown = shown_digest(&draft, guard.as_ref());
         let summary = draft.summary.clone();
+        let body = draft
+            .call
+            .body
+            .as_ref()
+            .map_or_else(|| "null".to_owned(), OpaqueJson::canonical);
         let card = card_of(&id, tool.name, draft, guard, "pending").shown();
         let limits = self.config().external.clone();
         let at = now();
@@ -383,22 +585,21 @@ impl Assistant {
             Credential::Key(id) => (ProposalOriginKind::Key, id.clone()),
             Credential::Session(id) => (ProposalOriginKind::Session, id.clone()),
         };
-        let origin_expires_at = match &external.credential {
-            Credential::Session(id) => self.session_by_id(id).map(|session| session.expires_at),
-            Credential::Key(_) => None,
+        let origin = ProposalOrigin {
+            kind,
+            id: origin_id.clone(),
         };
         let stored = Stored {
             person: external.person.id.clone(),
-            origin: ProposalOrigin {
-                kind,
-                id: origin_id.clone(),
-            },
-            origin_expires_at,
+            origin: origin.clone(),
+            origin_expires_at: external.expires_at,
+            sign_in: external.sign_in.clone(),
             tool: tool.name.to_owned(),
             arguments,
             card,
             preview: shown,
             reads,
+            rechecked,
             created_at: at,
             expires_at: at + limits.proposal_ttl.0.as_secs_f64(),
         };
@@ -407,26 +608,39 @@ impl Assistant {
         };
         // Room is made by the proposals that ended; one that expired and was not decided leaves
         // with the next proposal.
-        let person = external.person.id.clone();
-        let held = match standing(gateway, self, &person).await {
+        let held = match standing(gateway, self, &external.person).await {
             Ok(held) => held,
             Err(why) => return refused(why),
         };
-        let (live, spent): (Vec<_>, Vec<_>) = held
+        let (_, spent): (Vec<_>, Vec<_>) = held
             .into_iter()
             .partition(|(_, stored)| stored.expires_at > at);
-        if !spent.is_empty() {
-            let spent: Vec<String> = spent.into_iter().map(|(key, _)| key).collect();
-            if let Err(why) = on_registry(gateway, move |registry| {
-                registry.factor_retain(FAMILY, &mut |key, _| !spent.iter().any(|gone| gone == key))
-            })
-            .await
-            {
-                return refused(why);
-            }
+        sweep_expired(gateway, &spent).await;
+        if let Err(full) = self.room_for_one_more(gateway, &external.person).await {
+            return Outcome::error(full);
         }
-        if !limits.proposals.allows(live.len() + 1) {
-            return Outcome::error(proposals_full(limits.proposals));
+        // The proposal is audited before it is kept: one that cannot be audited is not made.
+        let target = format!(
+            "{} {id} {} body=sha256:{}",
+            reference(&origin),
+            tool.name,
+            digest(&body)
+        );
+        if let Err(why) = audit(
+            gateway,
+            &external.person,
+            "assistant.external.proposed",
+            String::new(),
+            Some(links::RESOURCE.to_owned()),
+            &target,
+        )
+        .await
+        {
+            return refused(format!("it could not be audited: {why}"));
+        }
+        // Marked before it is written, so an end in between withdraws it.
+        if kind == ProposalOriginKind::Session {
+            self.note_session_proposed(&origin_id);
         }
         let key = id.clone();
         if let Err(why) = on_registry(gateway, move |registry| {
@@ -438,19 +652,9 @@ impl Assistant {
         }
         // Two gateways may each have counted room for the last place: the later one takes its
         // own back.
-        let counted = on_registry(gateway, {
-            let person = person.clone();
-            move |registry| {
-                Ok(registry
-                    .factor_documents(FAMILY)?
-                    .into_iter()
-                    .filter_map(|(_, text)| parse(&text))
-                    .filter(|other| other.person == person && other.expires_at > at)
-                    .count())
-            }
-        })
-        .await
-        .unwrap_or(0);
+        let counted = waiting_count(gateway, self, &external.person)
+            .await
+            .unwrap_or(usize::MAX);
         if !limits.proposals.allows(counted) {
             let key = id.clone();
             let _ = on_registry(gateway, move |registry| {
@@ -458,9 +662,6 @@ impl Assistant {
             })
             .await;
             return Outcome::error(proposals_full(limits.proposals));
-        }
-        if kind == ProposalOriginKind::Session {
-            self.note_session_proposed(&origin_id);
         }
         Outcome {
             text: format!(
@@ -473,7 +674,8 @@ impl Assistant {
     }
 }
 
-/// The person signed in with a sign-in token; a key or a session token is refused with 403.
+/// The person signed in with a sign-in token; a key or a session token is refused with 403, and a
+/// conversation's or a page's token, which is no sign-in, with 401.
 async fn signed_in(
     gateway: &Gateway,
     assistant: &Assistant,
@@ -493,14 +695,14 @@ pub(crate) async fn list(
 ) -> Result<Json<Vec<AssistantProposal>>, ApiError> {
     let assistant = gateway.assistant().ok_or_else(ApiError::not_found)?;
     let person = signed_in(&gateway, &assistant, &headers).await?;
-    waiting_for(&gateway, &assistant, &person.id)
+    waiting_for(&gateway, &assistant, &person, true)
         .await
         .map(Json)
         .map_err(|_| ApiError::unavailable())
 }
 
 /// `DELETE /v1/user/assistant/proposals/{id}`: the person turns it down. Another person's is
-/// not found.
+/// not found. Audited `assistant.external.cancelled`.
 pub(crate) async fn cancel(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -510,32 +712,44 @@ pub(crate) async fn cancel(
     let person = signed_in(&gateway, &assistant, &headers).await?;
     let (key, owner) = (id.clone(), person.id.clone());
     let removed = on_registry(&gateway, move |registry| {
-        let mut removed = false;
-        registry.factor_update(FAMILY, &key, &mut |held| {
-            if held
-                .and_then(parse)
-                .is_some_and(|stored| stored.person == owner)
-            {
-                removed = true;
+        let mut removed = None;
+        registry.factor_update(FAMILY, &key, &mut |held| match held
+            .and_then(parse)
+            .filter(|stored| stored.person == owner)
+        {
+            Some(stored) => {
+                removed = Some(stored);
                 Ok(FactorChange::Remove)
-            } else {
-                Ok(FactorChange::Keep)
             }
+            None => Ok(FactorChange::Keep),
         })?;
         Ok(removed)
     })
     .await
     .map_err(|_| ApiError::unavailable())?;
-    if removed {
-        Ok(Json(ProposalCancelled { id }))
-    } else {
-        Err(ApiError::not_found())
-    }
+    let Some(stored) = removed else {
+        return Err(ApiError::not_found());
+    };
+    let _ = audit(
+        &gateway,
+        &person,
+        "assistant.external.cancelled",
+        String::new(),
+        Some(links::RESOURCE.to_owned()),
+        &format!("{} {id} {}", reference(&stored.origin), stored.tool),
+    )
+    .await;
+    Ok(Json(ProposalCancelled { id }))
+}
+
+/// The answer of a Confirm: never cached, for it may carry a password shown once.
+fn answer(confirmed: ProposalConfirmed) -> Response {
+    ([(CACHE_CONTROL, "no-store")], Json(confirmed)).into_response()
 }
 
 /// How a Confirm that ran nothing answers: the proposal as it stands, and why.
-fn unchanged(stored: &Stored, why: String) -> Json<ProposalConfirmed> {
-    Json(ProposalConfirmed {
+fn unchanged(stored: &Stored, why: String) -> Response {
+    answer(ProposalConfirmed {
         status: ProposalConfirmStatus::Failed,
         proposal: stored.view(now()),
         result: Some(why),
@@ -543,22 +757,60 @@ fn unchanged(stored: &Stored, why: String) -> Json<ProposalConfirmed> {
     })
 }
 
+/// `stored` with the card that it comes to now.
+fn changed(stored: &Stored, why: &str) -> Response {
+    answer(ProposalConfirmed {
+        status: ProposalConfirmStatus::Changed,
+        proposal: stored.view(now()),
+        result: Some(why.to_owned()),
+        secret: None,
+    })
+}
+
+/// What a take of the document found.
+enum Take {
+    Done,
+    Moved,
+    OriginGone,
+}
+
+/// The person as the key `key` narrows them: what the proposal was allowed when it was made.
+async fn narrowed_to_key(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    key: &str,
+) -> Option<ai6::Person> {
+    let id = key.to_owned();
+    let record = on_registry(gateway, move |registry| registry.api_key(&id))
+        .await
+        .ok()??;
+    let scopes: Vec<ai6::KeyScope> = record
+        .scopes
+        .iter()
+        .filter_map(|text| text.parse().ok())
+        .collect();
+    let mut narrowed = person.clone();
+    ai6::narrow_to_key(&mut narrowed, &record.id, &scopes);
+    Some(narrowed)
+}
+
 /// `POST /v1/user/assistant/proposals/{id}/confirm`: the signed-in person confirms what an
-/// assistant proposed.
+/// assistant proposed, naming the digest of the card they were shown.
 ///
-/// The preview is read again as the person. If it is not what the card showed, nothing runs:
-/// the answer is `changed` with the new card, which the next Confirm acts on. Otherwise the
-/// confirmation is audited, and only then does the request run, once.
+/// The preview is read again as the person. If it, or the card, is not what the person was
+/// shown, nothing runs: the answer is `changed` with the current card, which the next Confirm
+/// acts on. Otherwise the confirmation is audited, and only then does the request run, once.
 pub(crate) async fn confirm(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<ProposalConfirmed>, ApiError> {
+    Json(shown_to_the_person): Json<ProposalConfirm>,
+) -> Result<Response, ApiError> {
     let assistant = gateway.assistant().ok_or_else(ApiError::not_found)?;
     let person = signed_in(&gateway, &assistant, &headers).await?;
     let token = bearer(&headers)?;
     let (stored, key) = {
-        let held = standing(&gateway, &assistant, &person.id)
+        let held = standing(&gateway, &assistant, &person)
             .await
             .map_err(|_| ApiError::unavailable())?;
         let found = held
@@ -571,6 +823,15 @@ pub(crate) async fn confirm(
         return Err(ApiError::refused(
             StatusCode::CONFLICT,
             "the proposal has expired; ask the assistant to propose it again".to_owned(),
+        ));
+    }
+    // The person confirms the card they were shown: another tab, or a Confirm that answered
+    // `changed`, may have put another in its place.
+    if shown_to_the_person.digest != stored.digest() {
+        return Ok(changed(
+            &stored,
+            "The card is not the one you were shown. Nothing was run; read this one, then \
+             confirm again.",
         ));
     }
     let Some(tool) = actions::write_tools()
@@ -592,10 +853,28 @@ pub(crate) async fn confirm(
         Ok(guard) => guard,
         Err(outcome) => return Ok(unchanged(&stored, outcome.text)),
     };
-    // A Mission that cannot be read now has moved on from the one that was shown.
-    let reads = read_stand(&gateway, token, &draft)
+    // A record that cannot be read now has moved on from the one that was shown.
+    let (reads, _) = stand(&gateway, token, &draft)
         .await
-        .unwrap_or_else(|why| digest(&format!("unreadable: {why}")));
+        .unwrap_or_else(|why| (digest(&format!("unreadable: {why}")), true));
+    // What the key was allowed to propose is judged again against what it now comes to.
+    if stored.origin.kind == ProposalOriginKind::Key {
+        let Some(narrowed) = narrowed_to_key(&gateway, &person, &stored.origin.id).await else {
+            return Err(ApiError::not_found());
+        };
+        if draft.action != actions::ROUTE_DECIDES
+            && authorize_resource_action(&gateway, narrowed, draft.scope.resource(), draft.action)
+                .await
+                .is_err()
+        {
+            return Ok(unchanged(
+                &stored,
+                "The key that proposed this is not scoped for what it comes to now. Nothing was \
+                 run."
+                    .to_owned(),
+            ));
+        }
+    }
     let shown = shown_digest(&draft, guard.as_ref());
     let proposal = card_of(&id, tool.name, draft, guard, "pending");
     if shown != stored.preview || reads != stored.reads {
@@ -607,12 +886,13 @@ pub(crate) async fn confirm(
         };
         let text = serde_json::to_string(&renewed).map_err(|_| ApiError::internal())?;
         let (before, key) = (stored.preview.clone(), key.clone());
+        let before_reads = stored.reads.clone();
         let kept = on_registry(&gateway, move |registry| {
             let mut kept = false;
             registry.factor_update(FAMILY, &key, &mut |held| {
                 if held
                     .and_then(parse)
-                    .is_some_and(|now| now.preview == before)
+                    .is_some_and(|now| now.preview == before && now.reads == before_reads)
                 {
                     kept = true;
                     Ok(FactorChange::Put(text.clone()))
@@ -627,22 +907,31 @@ pub(crate) async fn confirm(
         if !kept {
             return Err(ApiError::not_found());
         }
-        return Ok(Json(ProposalConfirmed {
-            status: ProposalConfirmStatus::Changed,
-            proposal: renewed.view(now()),
-            result: Some(
-                "What confirming does is not what the card showed any more. Nothing was run; \
-                 read the new card, then confirm again."
-                    .to_owned(),
-            ),
-            secret: None,
-        }));
+        return Ok(changed(
+            &renewed,
+            "What confirming does is not what the card showed any more. Nothing was run; read \
+             the new card, then confirm again.",
+        ));
     }
 
     // Taken by one Confirm only: the document goes, so a second one, on any gateway, finds none.
+    // The key is asked after again in the same step: a key revoked meanwhile leaves nothing to
+    // confirm.
     let taken = {
         let (key, preview) = (key.clone(), stored.preview.clone());
+        let origin = stored.origin.clone();
+        let owner = stored.person.clone();
+        let at = now();
         on_registry(&gateway, move |registry| {
+            if origin.kind == ProposalOriginKind::Key {
+                let stands = registry
+                    .api_key(&origin.id)?
+                    .is_some_and(|record| record.owner == owner && !record.expired_at(at));
+                if !stands {
+                    registry.factor_update(FAMILY, &key, &mut |_| Ok(FactorChange::Remove))?;
+                    return Ok(Take::OriginGone);
+                }
+            }
             let mut taken = false;
             registry.factor_update(FAMILY, &key, &mut |held| {
                 if held
@@ -655,13 +944,14 @@ pub(crate) async fn confirm(
                     Ok(FactorChange::Keep)
                 }
             })?;
-            Ok(taken)
+            Ok(if taken { Take::Done } else { Take::Moved })
         })
         .await
         .map_err(|_| ApiError::unavailable())?
     };
-    if !taken {
-        return Err(ApiError::not_found());
+    match taken {
+        Take::Done => {}
+        Take::Moved | Take::OriginGone => return Err(ApiError::not_found()),
     }
     let (operation, resource) = match &proposal.draft.scope {
         actions::Scope::Operation(operation) => (operation.clone(), None),
@@ -738,7 +1028,7 @@ pub(crate) async fn confirm(
     let mut view = stored.view(now());
     view.card = settled.shown();
     view.status = shown_status;
-    Ok(Json(ProposalConfirmed {
+    Ok(answer(ProposalConfirmed {
         status,
         proposal: view,
         result: Some(result),

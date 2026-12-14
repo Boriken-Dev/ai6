@@ -54,10 +54,24 @@ pub struct AssistantProposal {
     /// of its own, so every one of its proposals is treated as exposed.
     pub exposed: bool,
     pub status: AssistantProposalStatus,
+    /// SHA-256 of what the card shows and what the preview read. Confirm carries it back, so a
+    /// card the person has not seen is never confirmed.
+    pub digest: String,
+    /// Whether Confirm reads again the records the request acts on. When false, the card says
+    /// "not re-checked at Confirm": only the card's own text is compared.
+    pub rechecked: bool,
     /// Unix seconds.
     pub created_at: f64,
     /// Unix seconds; it is no longer confirmed after this.
     pub expires_at: f64,
+}
+
+/// The body of `POST /v1/user/assistant/proposals/{id}/confirm`: the digest of the card the
+/// person was shown. A card that has changed since answers `changed` and runs nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalConfirm {
+    pub digest: String,
 }
 
 /// What a Confirm came to.

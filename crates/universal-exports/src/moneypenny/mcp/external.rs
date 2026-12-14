@@ -61,6 +61,11 @@ pub(crate) struct External {
     /// What the person's routes run under: the key itself, or the sign-in the token was made
     /// with.
     pub(crate) bearer: String,
+    /// When a session token stops being accepted; a key has its own record's.
+    pub(crate) expires_at: Option<f64>,
+    /// The digest of the sign-in a session token was made with, which any gateway on the
+    /// Registry can ask after.
+    pub(crate) sign_in: Option<String>,
 }
 
 impl External {
@@ -188,15 +193,6 @@ impl Assistant {
         key.is_some_and(|key| desk.end_session(&key))
     }
 
-    /// The session token `id` of this gateway, if it holds one.
-    pub(crate) fn session_by_id(&self, id: &str) -> Option<Session> {
-        self.desk()
-            .sessions
-            .values()
-            .find(|session| session.id == id)
-            .cloned()
-    }
-
     /// Whether `token` is a session token this gateway holds, live or ended by time.
     pub(crate) fn is_session_token(&self, token: &str) -> bool {
         self.desk().sessions.contains_key(&digest(token))
@@ -293,6 +289,8 @@ pub(crate) async fn admit(
             External {
                 person,
                 credential: Credential::Session(session.id),
+                expires_at: Some(session.expires_at),
+                sign_in: Some(crate::access_token_digest(&session.bearer)),
                 bearer: session.bearer,
             }
         }
@@ -307,6 +305,8 @@ pub(crate) async fn admit(
                 person,
                 credential: Credential::Key(key),
                 bearer: token.to_owned(),
+                expires_at: None,
+                sign_in: None,
             }
         }
     };

@@ -1310,6 +1310,10 @@ pub(crate) fn is_read(call: &Call) -> bool {
 
 /// Sends one request to the gateway's own routes as the holder of `bearer`, reading at most
 /// `[assistant.gateway] route_bytes` of its answer.
+/// The header a request carries when a tool, and no person at an app, makes it: what an
+/// assistant is not told (a proposal waiting for the person) is left out of the answer.
+pub(crate) const TOOL_CALL_HEADER: &str = "x-ai6-tool-call";
+
 pub(crate) async fn route(
     gateway: &Gateway,
     bearer: &str,
@@ -1322,6 +1326,7 @@ pub(crate) async fn route(
     let request = Request::builder()
         .method(call.method.clone())
         .uri(&call.path)
+        .header(TOOL_CALL_HEADER, "1")
         .header(AUTHORIZATION, format!("Bearer {bearer}"))
         .header(CONTENT_TYPE, "application/json")
         .body(body)
