@@ -575,6 +575,10 @@ impl AssistantConfig {
     /// what AssistantGatewayLimits::validate refuses
     pub fn gateway_limits(self, limits: ai6::AssistantGatewayLimits)
         -> Result<Self, GatewayError>;
+    /// [assistant.external]: the session token's life and count and a key's calls a minute at
+    /// `/v1/mcp`. Err(InvalidConfiguration) for what AssistantExternalLimits::validate refuses
+    pub fn external_limits(self, limits: ai6::AssistantExternalLimits)
+        -> Result<Self, GatewayError>;
     /// The cables record's body_bytes and default_ttl (CableConfig::message_limits): a
     /// proposed Cable with a longer body is refused; one naming no lifetime is shown with it
     pub fn cable_limits(self, body_bytes: ai6::Limit, default_ttl: ai6::Seconds) -> Self;
@@ -883,6 +887,11 @@ read when a socket opens from the config the gateway already holds.
   its kind as `docs/assistant.md` tabulates; a request outside the open session or the turn is cancelled, an
   unanswered card is refused at `permission_timeout`, and `expires_at` and a `link` status (connected or lost)
   ride on the frames. The gateway enforces the modes only for what the agent asks.
+- `moneypenny/mcp/external.rs`: `POST /v1/mcp`, the endpoint of an assistant outside AI6. `admit` resolves the bearer
+  (a live session token of the desk, else `resolve_user` and a personal key: `ai6::key_id`) and asks for
+  `assistant.external` on `config:assistant` at every call; `listed()` is the tool list; `serve` audits each call
+  first. Reads run under the caller's own credential (`tools::run`, the knowledge reads under
+  `knowledge::Caller::External`); a proposal tool is refused until proposals are kept for the person.
 - `moneypenny/mcp_tokens.rs`: `POST` and `DELETE /v1/user/assistant/mcp-tokens` mint and withdraw a token whose
   Station is `page:ID` for a browser page that speaks to an agent itself (the conversation stays a Pool one at the
   gateway: no message of it reaches the gateway). It serves like `link:` (`serves_own_agent`): every call is audited
@@ -1293,8 +1302,10 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/user/assistant/agent-links` | User bearer holding `assistant.own_agent` on `config:assistant`; `{code, expires_at, gateway_peer_id}` (the one-time code, Unix seconds, the gateway's key ID), `no-store`; `409` naming `links_per_person`; `403` without the action, `503` without Moneypenny or the link key. See Links to a person's own agent. |
 | `GET /v1/user/assistant/agent-links[?person_id=ID|all=true]` | A signed-in person (no action needed): `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, their own; another's or all need `account.manage` on `config:accounts` and are audited. |
 | `POST /v1/user/assistant/agent-links/{id}/confirm` | User bearer holding `assistant.own_agent`; the person's own pending link becomes confirmed (`404` another's, `409` revoked or not confirmed within `pending_ttl`). |
+| `POST /v1/mcp` | `Authorization: Bearer` a personal key whose scopes include `assistant.external@config:assistant`, or a session token (below): the MCP endpoint of an assistant outside AI6 (`initialize`, `ping`, `tools/list`, `tools/call`; JSON-RPC, one reply). Listed: every read tool of hers that is no conversation's or page's, `read_report` and the `propose_*` tools; a `propose_*` call answers that nothing was proposed (proposals are not kept yet). Each call is rechecked (`401` revoked, expired or unknown; `403` a sign-in token, a service account's key, or a key or person without the action), counted per key (`[assistant.external] tool_calls_per_minute`), audited `assistant.external.mcp` before it runs (`TOOL id=… key=ID` or `session=ID`, never a body; a call that cannot be audited is refused) and answered fenced in `<ai6-data>`. `/v1/moneypenny/mcp` still takes no key. |
 | `POST /v1/user/assistant/mcp-tokens` | User bearer holding `assistant.own_agent`; body `{conversation}` (`ai6::wire::mcp_tokens`). A token for that conversation of the person's own (`404` another's or unknown), `{id, token, expires_at, url}`, lasting `[assistant.own_agent] page_token_ttl`; its Station is `page:ID`, which serves like `link:` (own-agent tools, proposals, audited calls). |
-| `DELETE /v1/user/assistant/mcp-tokens/{id}` | User bearer; the person's own token (`404` otherwise). |
+| `POST /v1/user/assistant/mcp-tokens` with no `conversation` | A person's own sign-in (a key is `403`) holding `assistant.external`: a session token for `/v1/mcp`, `{id, token, expires_at, url}`, lasting `[assistant.external] session_token_ttl`, at most `session_tokens` a person (the oldest is withdrawn), never renewed and ended with the sign-in it was made with; audited `assistant.external.token_minted`. |
+| `DELETE /v1/user/assistant/mcp-tokens/{id}` | User bearer; the person's own page token or session token (`404` otherwise); audited `moneypenny.own_agent.token_revoked` or `assistant.external.token_revoked`. |
 | `DELETE /v1/user/assistant/agent-links/{id}` | The person's own link, or any with `account.manage`; revokes it, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn, audited}`, then audits. |
 | `GET /v1/assistant/agent-link` | WebSocket of binary messages, no bearer: a cabuya link whose peers prove their keys in-band; a key with a link of a person holding the action is admitted, any other may open one `acp/1` stream with `{"code","label"?}`. `429` past `[assistant.own_agent] unlinked`, `503` without Moneypenny or the link key. |
 | `GET /v1/station/assistant/images/{sha256}?station=&conversation=` | Station token; an image the person of a conversation the Station runs sent; `403` for a conversation another Station runs, `404` for an image not kept for that person. |

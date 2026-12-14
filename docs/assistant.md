@@ -1806,6 +1806,47 @@ The app reads `[oo.agents]` from
 `ai6.cfg`; on the web, from the public one, and `ai6 config public` keeps a number, a boolean and `origins` (when no origin holds a credential, a query or a
 fragment) ([Configuration](configuration.md)).
 
+## An assistant outside AI6
+
+An assistant that runs on its own host, with its own schedule, can use AI6 through the person's MCP endpoint, `POST /v1/mcp`. AI6 does not
+run it and runs nothing for it: AI6 serves the tools and the data, and when and why the assistant calls them is its host's. Moneypenny is a
+different thing: she answers inside a conversation the person opened and has her own endpoint, `/v1/moneypenny/mcp`, which takes neither
+what is described here nor any key.
+
+**How it signs in.** The assistant presents one of two credentials as `Authorization: Bearer ...`:
+
+- A **personal key** whose scopes include `assistant.external@config:assistant` ([API keys](access.md#api-keys)). Its other scopes narrow
+  every read as they narrow the REST routes: a key scoped `assistant.external@config:assistant` and `mission.read@operation:G` reads
+  Operation G's Missions and is refused the audit log, though the person may read it. The key lasts `key_ttl` (90 days) and is
+  revoked from the app or with `DELETE /v1/user/keys/{id}`.
+- A **session token**, for an assistant the person runs while they are signed in: `POST /v1/user/assistant/mcp-tokens` with a body that
+  names no `conversation` (`{}`) answers `{id, token, expires_at, url}`. It needs a person's own sign-in (a key cannot make one) holding
+  `assistant.external`, lasts `[assistant.external] session_token_ttl` (900 seconds), is not renewed, ends with the sign-in it was made
+  with, and is withdrawn with `DELETE /v1/user/assistant/mcp-tokens/{id}`. A person holds at most `session_tokens` (4); the oldest is
+  withdrawn to make room.
+
+Both are judged again at every call: a key that is revoked or expired, a person who lost `assistant.external` or a sign-in that ended is
+refused at the next call (`401` for a credential that no longer exists, `403` for one that lacks the action). A key without the action, a
+service account's key and a sign-in token sent to `/v1/mcp` are all `403`.
+
+**What it may call.** `tools/list` answers every read tool of [her tools](#her-tools) that does not belong to a conversation or a page, and
+`read_report`, and the `propose_*` tools. It has no `show`, `navigate`, page, Cable or memory-writing tool, and no `propose_shared_change`.
+A result is data inside `<ai6-data>`, as on her endpoint. An assistant never changes AI6 itself: a change is a proposal the person
+confirms in Outer Office. Until proposals from an assistant are kept for the person to confirm, a `propose_*` call is audited and
+answers that nothing was proposed.
+
+**Every call is audited** before it runs, as `assistant.external.mcp` on `config:assistant`: the tool, the identifiers it names and the key
+(`key=ID`) or session (`session=ID`), never a body or a credential, with the actor `PERSON via key KEYID` for a key. A call whose audit
+cannot be written is refused and runs nothing. Each key or session token may make `[assistant.external] tool_calls_per_minute` calls a
+minute (120, the gateway's), the next being refused until the minute is over; a refused call is not audited.
+
+| Setting | Default | A value reported as a weakening |
+| --- | --- | --- |
+| `assistant.external` on `config:assistant` | held by every seeded role | none: removing it from every role turns `/v1/mcp` off |
+| `[assistant.external] session_token_ttl` | 900 seconds | any longer |
+| `[assistant.external] session_tokens` | 4 a person | any more, or `none` |
+| `[assistant.external] tool_calls_per_minute` | 120 | any more, or `none` |
+
 ## In the app
 
 With `assistant = false` in the `unex` record she is not served: the profile says so
@@ -2039,6 +2080,7 @@ person's or everyone's for someone who holds both actions.
 | Tool token lifetime | 1 hour, and past it for a turn already running while its Station is heard from | `[assistant.gateway] token_ttl` |
 | Time for a Station to take a message | 60 seconds | `[assistant.gateway] answer_timeout` |
 | Links to a person's own agent | 4 a person; a code lasts 5 minutes and one use | `[assistant.own_agent]` ([Your own agent](#your-own-agent)) |
+| An assistant outside AI6 | a session token lasts 15 minutes, 4 a person; 120 calls a minute a key | `[assistant.external]` ([An assistant outside AI6](#an-assistant-outside-ai6)) |
 | Tool calls per conversation | 120 a minute | `[assistant.gateway] tool_calls_per_minute` |
 | Conversations of one person with a running harness or an answer pending | 2 (the least recently used idle harness is closed to make room) | `[assistant.gateway] live_per_person` |
 | How long an answer may go without word from its Station | 10 minutes, then it is given up | `[assistant.gateway] answer_deadline` |

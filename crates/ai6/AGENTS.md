@@ -79,7 +79,7 @@ pub const SCOPE_KINDS: [&str; 5] = ["station", "operation", "theater", "config",
                               // CONFIG_ACCOUNTS ("config:accounts") the accounts
 pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.manage,
                               // agent.configure, agent.read, approval.class,
-                              // approval.decide, assistant.memory.admin, assistant.own_agent, audit.read,
+                              // approval.decide, assistant.external, assistant.memory.admin, assistant.own_agent, audit.read,
                               // cable.read, cable.send, charge.converse, compartment.cover, compartment.manage,
                               // compartment.read, config.manage, config.read, mission.control, mission.create, mission.read, mission.review,
                               // mission.status, mission.verify, pool.manage, pool.read, product.read, roster.manage,
@@ -89,7 +89,8 @@ pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.man
                               // bound Moneypenny's Cables for the person;
                               // assistant.memory.admin on config:assistant reads another
                               // person's memory; assistant.own_agent on config:assistant lets a
-                              // person link their own agent (every seeded role holds it); access.read / access.manage read and change
+                              // person link their own agent (every seeded role holds it); assistant.external on config:assistant
+                              // lets an assistant outside AI6 act for the person at /v1/mcp (every seeded role holds it); access.read / access.manage read and change
                               // a policy at config:access (global) or operation:<id>
 pub const STATION_ACTIONS: &[&str];     // those that mean something at station:<id>: audit.read,
                               // station.configure, station.enroll, station.read
@@ -947,6 +948,11 @@ pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_tim
     // weakenings() reports every raised bound but idle_ping and refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
+pub struct AssistantExternalLimits { pub session_token_ttl: Seconds, pub session_tokens: Limit,
+    pub tool_calls_per_minute: Limit }   // [assistant.external]: 900 s, 4, 120 (the gateway's); validate() refuses a
+    // zero; weakenings() reports every raised bound
+impl AssistantSettings { pub fn external(&self) -> &AssistantExternalLimits;
+                         pub fn external(self, external: AssistantExternalLimits) -> Self; }
 // AssistantLimits also images (4) and image_bytes (5 MiB): what one message carries.
 // AssistantLimits also page_file_bytes (8 MiB), page_files (200), page_bytes (16 MiB): what a
 // Station reads of a page. AssistantPageFile { path, bytes, sha256 } is the manifest

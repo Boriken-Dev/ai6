@@ -130,6 +130,8 @@ person does not hold now is refused when the key is made, a key needs at least o
 the check is made again at every use: a grant the person loses the key loses too, and a person
 removed from the directory takes their keys with them. A key never changes the access policy or
 acts as a chief, and it cannot make keys or drive Moneypenny: a key that tries answers 403, "an API key cannot do this; sign in with a password or a sign-in token". A compartment adds nothing to it.
+The one place a personal key reaches AI6's tools is `/v1/mcp`, and only a key whose scopes include `assistant.external@config:assistant`
+is let in ([An assistant outside AI6](assistant.md#an-assistant-outside-ai6)); `/v1/moneypenny/mcp` still refuses every key.
 
 A key lasts `key_ttl` seconds unless its maker says otherwise (`--expires`): the default is 90
 days, `never` (or `key_ttl = 0`, reported as a weakening) lasts until revoked. The listing shows
@@ -180,7 +182,7 @@ The `access` record of the configuration provider binds people to roles at a sco
 `config:accounts` (the accounts) or `config:<family>` (a [configuration family](configuration.md#families) such as `config:charge`); the
 first rule that matches decides, and no match denies. The actions Universal Exports checks
 are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.read`, `approval.class`, `approval.decide`,
-`assistant.memory.admin`, `assistant.own_agent`, `audit.read`,
+`assistant.external`, `assistant.memory.admin`, `assistant.own_agent`, `audit.read`,
 `cable.read`, `cable.send`, `charge.converse`, `issue.comment`, `issue.create`, `issue.link`, `issue.update`,
 `memory.write`, `mission.control`, `mission.create`, `mission.delete`, `mission.read`,
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
@@ -215,7 +217,10 @@ audited `memory.read`, and change none. `assistant.own_agent` on `config:assista
 [link their own agent](assistant.md#your-own-agent), and every seeded role holds it; each connect of a relay asks again, so a person
 who loses it is refused on the next one, and a deployment that removes it from every role turns the feature off.
 The same action asks for a code, confirms a pending link, and mints the token a browser page hands an agent a
-browser provider offers; a page token stops working at its next call once its person loses it. Listing and
+browser provider offers; a page token stops working at its next call once its person loses it.
+`assistant.external` on `config:assistant` lets an [assistant outside AI6](assistant.md#an-assistant-outside-ai6) act for a person at
+`/v1/mcp`, with a personal key that carries it or a session token the person makes; every seeded role holds it, and each call asks
+again, so a person or key that loses it is refused at the next one. Listing and
 revoking one's own links needs no action, so a person who lost it can still cut a link off. A tool of an own
 agent takes only what the person already holds on the route it calls: the action gives no right over anything else,
 and every change the agent proposes still waits for the person's Confirm. `memory.write` on `operation:<id>` changes that
@@ -833,15 +838,16 @@ The policy has four built-in role names and two places to write more.
 | --- | --- | --- |
 | `chief` | every action, including any added later; not stored and not editable | only through the chief list (`chief = [...]` in the `access` record, `[unex.access] chief` in `ai6.cfg`) |
 | `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `station.enroll`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `mission.delete`, `run.delete`, `secret.provide`, `secret.reveal`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
-| `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create` and `assistant.own_agent` | seeded |
-| `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify`, and `assistant.own_agent` | seeded |
+| `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create`, `assistant.own_agent` and `assistant.external` | seeded |
+| `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify`, and `assistant.own_agent` and `assistant.external` | seeded |
 
 The seeded controller role includes `station.enroll` on new installations. In an existing access
 policy, grant `station.enroll` to the roles and Station scopes responsible for enrollment.
 
-The seeded roles hold `assistant.own_agent` on new installations too, which lets a person [link their own
-agent](assistant.md#your-own-agent). An existing access policy is never rewritten, so a deployment that
-wants it grants it to the roles that should have it, at `config:assistant`.
+The seeded roles hold `assistant.own_agent` and `assistant.external` on new installations too, which let a person [link their own
+agent](assistant.md#your-own-agent) and let an [assistant outside AI6](assistant.md#an-assistant-outside-ai6) act for them. An
+existing access policy is never rewritten, so a deployment that wants either grants it to the roles that should have it, at
+`config:assistant`; removing `assistant.external` from every role turns `/v1/mcp` off.
 
 The first start of Universal Exports with user access and no `access` record writes the last
 three (audited `access.seeded`); a record that exists, even without roles, is never seeded
