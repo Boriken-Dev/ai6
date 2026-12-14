@@ -237,6 +237,10 @@ async fn cancel(state: &DaemonState, mission: &Mission) -> Result<Applied, Strin
         });
     }
     let live = has_live_run(state, mission);
+    // Where a runner holds the harness, which only the runner can say has stopped.
+    let supervised = live
+        .then(|| runner_of(state, mission.mission_id.as_str()))
+        .flatten();
     let cancelled = transition_mission(
         State(state.clone()),
         Path(mission.mission_id.to_string()),
@@ -246,10 +250,77 @@ async fn cancel(state: &DaemonState, mission: &Mission) -> Result<Applied, Strin
     )
     .await
     .map_err(reason)?;
+    // `applied` says the process is gone, not that the stop was asked for.
+    if let Some((theater, key)) = supervised {
+        confirm_runner_stopped(state, &theater, &key).await?;
+    }
     Ok(Applied {
         state: cancelled.0.state,
         announced: live,
     })
+}
+
+/// The Theater and key of the runner that supervises a Mission's harness, when one does.
+fn runner_of(state: &DaemonState, mission_id: &str) -> Option<(String, String)> {
+    let manifest = state.missions.lock().ok()?.operation(mission_id)?;
+    Some((manifest.theater_id?, manifest.runner?))
+}
+
+/// Waits, as long as `[recovery] probe_timeout` allows, for the runner on `theater` to say it
+/// no longer has Run `key`.
+async fn confirm_runner_stopped(
+    state: &DaemonState,
+    theater: &str,
+    key: &str,
+) -> Result<(), String> {
+    let link = match super::runner_link(state, theater) {
+        Ok(Some(link)) => link,
+        Ok(None) => {
+            return Err(unconfirmed(format!(
+                "Theater {theater:?} has no runner now"
+            )));
+        }
+        Err(why) => return Err(unconfirmed(why)),
+    };
+    let wait = state.station.limits().recovery.probe_timeout.0;
+    let key = key.to_owned();
+    tokio::task::spawn_blocking(move || {
+        confirm_gone(
+            || link.status(&key).map(|held| held.is_some()),
+            wait,
+            STOP_CHECK,
+        )
+    })
+    .await
+    .map_err(|error| unconfirmed(error.to_string()))?
+}
+
+/// Asks `held` whether the process is still there until it says it is not, `wait` runs out, or
+/// it cannot say. Answers why the stop is not confirmed.
+fn confirm_gone(
+    mut held: impl FnMut() -> Result<bool, String>,
+    wait: Duration,
+    every: Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match held() {
+            Ok(false) => return Ok(()),
+            Ok(true) if std::time::Instant::now() >= deadline => {
+                return Err(unconfirmed(format!(
+                    "the runner still reports the Run {} seconds after the stop",
+                    wait.as_secs()
+                )));
+            }
+            Ok(true) => std::thread::sleep(every),
+            Err(why) => return Err(unconfirmed(why)),
+        }
+    }
+}
+
+/// The reason a cancel is not applied: the Mission is over, but nothing says the harness is.
+fn unconfirmed(why: impl std::fmt::Display) -> String {
+    format!("cancelled, but the Run's process is not confirmed gone: {why}")
 }
 
 /// What an operator executes. Every start of a Run asked for by a control goes through
@@ -717,6 +788,36 @@ mod tests {
         state.stopping.store(true, Ordering::Release);
     }
 
+    #[test]
+    fn a_stop_is_confirmed_only_when_the_process_is_gone() {
+        let every = Duration::from_millis(1);
+        assert!(confirm_gone(|| Ok(false), Duration::from_secs(1), every).is_ok());
+
+        let mut looks = 0;
+        let later = confirm_gone(
+            || {
+                looks += 1;
+                Ok(looks < 3)
+            },
+            Duration::from_secs(30),
+            every,
+        );
+        assert!(later.is_ok());
+        assert_eq!(looks, 3, "it asks again until the process is gone");
+
+        let still = confirm_gone(|| Ok(true), Duration::from_millis(20), every).unwrap_err();
+        assert!(still.contains("not confirmed gone"), "{still}");
+        assert!(still.contains("still reports the Run"), "{still}");
+
+        let unreachable = confirm_gone(
+            || Err("the runner gave no answer".to_owned()),
+            Duration::from_secs(30),
+            every,
+        )
+        .unwrap_err();
+        assert!(unreachable.contains("not confirmed gone"), "{unreachable}");
+        assert!(unreachable.contains("gave no answer"), "{unreachable}");
+    }
     /// Starts `mission-1`; the mock provider reports it blocked with its Run still live.
     async fn blocked_mission(state: &DaemonState) {
         start_mission_by_id(state, "mission-1").await;
