@@ -22,7 +22,7 @@ use guatiao::value::types::Tag;
 use guatiao::{Alloc, FromValue, Map, Value};
 use guatiao_serde::{Presentation, text};
 use serde::Serialize;
-use serde::de::{self, DeserializeOwned};
+use serde::de::DeserializeOwned;
 
 /// The extensions a configuration file may have, in the order a directory is searched.
 pub const EXTENSIONS: [&str; 5] = ["cfg", "toml", "json", "yaml", "yml"];
@@ -114,86 +114,19 @@ fn failure(error: text::Error) -> CodecError {
             .line(position.line)
             .column(position.column)
     });
-    at.message(error.to_string())
+    let words = error.to_string();
+    // TOML's and YAML's parsers call a repeated key a duplicate; Guatiao's JSON reader says
+    // `a key repeated in its map`. A person sees one word for it in every format.
+    if words.contains("a key repeated in its map") {
+        return at.message(format!("duplicate key: {words}"));
+    }
+    at.message(words)
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str, CodecError> {
     std::str::from_utf8(bytes).map_err(|error| {
         CodecError::at_offset(bytes, error.valid_up_to()).message("not valid UTF-8")
     })
-}
-
-/// A map keeps the last of a repeated key, so JSON's are looked for before one is built. TOML's
-/// and YAML's parsers refuse them.
-fn refuse_repeated_keys(text: &str) -> Result<(), CodecError> {
-    serde_json::from_str::<UniqueKeys>(text)
-        .map(|_| ())
-        .map_err(|error| {
-            let (line, column) = (error.line(), error.column());
-            let message = error.to_string();
-            let position = format!(" at line {line} column {column}");
-            // With every value accepted, the text is a fixed syntax message or the one below.
-            CodecError::new()
-                .line(line)
-                .column(column)
-                .message(message.strip_suffix(&position).unwrap_or(&message))
-        })
-}
-
-/// Any JSON document, read only to look at its keys.
-struct UniqueKeys;
-
-impl<'de> de::Deserialize<'de> for UniqueKeys {
-    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(UniqueKeysVisitor)
-    }
-}
-
-struct UniqueKeysVisitor;
-
-impl<'de> de::Visitor<'de> for UniqueKeysVisitor {
-    type Value = UniqueKeys;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-    fn visit_unit<E>(self) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_bool<E>(self, _: bool) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_i64<E>(self, _: i64) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_u64<E>(self, _: u64) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_f64<E>(self, _: f64) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_str<E>(self, _: &str) -> Result<UniqueKeys, E> {
-        Ok(UniqueKeys)
-    }
-    fn visit_seq<A: de::SeqAccess<'de>>(self, mut items: A) -> Result<UniqueKeys, A::Error> {
-        while items.next_element::<UniqueKeys>()?.is_some() {}
-        Ok(UniqueKeys)
-    }
-    fn visit_map<A: de::MapAccess<'de>>(self, mut entries: A) -> Result<UniqueKeys, A::Error> {
-        let mut seen = std::collections::HashSet::new();
-        while let Some(key) = entries.next_key::<String>()? {
-            let repeated = seen.contains(&key);
-            if repeated {
-                return Err(de::Error::custom(format_args!(
-                    "duplicate key `{}`",
-                    key.escape_default()
-                )));
-            }
-            entries.next_value::<UniqueKeys>()?;
-            seen.insert(key);
-        }
-        Ok(UniqueKeys)
-    }
 }
 
 /// The three formats over one value, with `.cfg` choosing by its first line and then TOML.
@@ -228,9 +161,8 @@ fn formats() -> Result<&'static Formats<Value>, FormatError> {
                         ["json"],
                         Callbacks::new(
                             move |bytes: &[u8]| {
-                                let text = utf8(bytes)?;
-                                refuse_repeated_keys(text)?;
-                                text::json::from_str(text, Alloc::rust(), how()).map_err(failure)
+                                text::json::from_str(utf8(bytes)?, Alloc::rust(), how())
+                                    .map_err(failure)
                             },
                             move |value: &Value| {
                                 text::json::to_string_pretty(value, how())
