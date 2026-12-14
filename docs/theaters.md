@@ -360,8 +360,8 @@ the harness reaches it: for a runner's Run the runner sends it through the Run's
 to the Station attached to the Run (`_ai6/cable_probe`); for a wrapped harness the Station checks the
 endpoint and then posts to it through the forwarded port on the Theater; for a Run in this process, on
 its own endpoint. A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
-does not (`gate-unavailable`) ends the Run's resume before the Run is put in the book, gives the Run up
-and says why. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
+does not (`gate-unavailable`) gives the Run up and says why. The check runs once the Run is being read, since a
+runner's relay is answered by the Station only while it reads the Run. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
 quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`
 (3, a wait of `first_reattach_delay` between tries) sets the tries; `0` skips the check, a weakening that
 each re-attach reports as `gate-check-skipped`. A wrapped harness whose forward cannot be opened again
