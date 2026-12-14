@@ -2065,6 +2065,7 @@ fn register(
         mission_id: mission_id.to_owned(),
         run_id: run_id.as_str().to_owned(),
         mission: mission.cloned(),
+        station: link.station(),
     };
     // On the link when it is up; a link lost on the way means HTTP, and a Run registered twice
     // is registered once.
@@ -2392,6 +2393,8 @@ mod tests {
     struct HeldRun {
         last_sequence: u64,
         brief: bool,
+        /// The Station the registration named, when it named one.
+        station: Option<String>,
         lifecycle: Option<(String, Option<String>)>,
         output: Vec<u8>,
         sequences: Vec<u64>,
@@ -2412,6 +2415,7 @@ mod tests {
         let mut runs = runs.lock().unwrap();
         let held = runs.entry(id).or_default();
         held.brief |= registration.get("mission").is_some();
+        held.station = registration["station"].as_str().map(str::to_owned);
         let mut answer = serde_json::json!({"next_sequence": held.last_sequence + 1});
         if let Some(stated) = *stated.lock().unwrap() {
             answer["terminal_bytes"] = stated.into();
@@ -2889,6 +2893,43 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains("private-token"));
         assert!(debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn a_station_that_takes_its_controls_names_itself_when_it_registers_a_run() {
+        let gateway = Restartable::start();
+        let publisher = Publisher::start(Config::try_new(&gateway.origin(), "t").unwrap()).unwrap();
+        let _controls = publisher.receive_controls("hq").unwrap();
+        publisher
+            .run(
+                "operation-a".to_owned(),
+                MissionId::try_new("mission-a").unwrap(),
+            )
+            .bind(RunId::try_new("run-a").unwrap());
+        until("the Run is registered naming its Station", || {
+            gateway
+                .runs
+                .lock()
+                .unwrap()
+                .get("run-a")
+                .is_some_and(|held| held.station.as_deref() == Some("hq"))
+        });
+    }
+
+    #[test]
+    fn a_station_with_no_name_yet_registers_a_run_naming_none() {
+        let gateway = Restartable::start();
+        let publisher = Publisher::start(Config::try_new(&gateway.origin(), "t").unwrap()).unwrap();
+        publisher
+            .run(
+                "operation-a".to_owned(),
+                MissionId::try_new("mission-a").unwrap(),
+            )
+            .bind(RunId::try_new("run-b").unwrap());
+        until("the Run is registered", || {
+            gateway.runs.lock().unwrap().contains_key("run-b")
+        });
+        assert_eq!(gateway.runs.lock().unwrap()["run-b"].station, None);
     }
 
     #[test]

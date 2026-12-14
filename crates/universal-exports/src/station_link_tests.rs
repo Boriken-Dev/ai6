@@ -334,6 +334,7 @@ async fn a_station_on_the_link_publishes_a_run_and_takes_a_control() {
                             mission_id: "mission-g".to_owned(),
                             run_id: "run-linked".to_owned(),
                             mission: None,
+                            station: None,
                         })),
                         &[],
                     );

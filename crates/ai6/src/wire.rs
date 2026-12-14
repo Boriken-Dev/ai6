@@ -515,6 +515,11 @@ pub struct RunRegistration {
     /// The Mission's brief and sanitized launch manifest, when the Station has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<LaunchManifest>,
+    /// The Station registering the Run, when it names itself: a Station holding the shared token
+    /// has no identity of its own, and the gateway sends the Run's input to the Station named here.
+    /// A certified Station is its certificate's and may name no other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<String>,
 }
 
 /// A deliverable is `kind` or `kind:target`.
