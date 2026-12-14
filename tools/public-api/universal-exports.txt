@@ -154,6 +154,15 @@ pub fn universal_exports::relay::WatchGuard::drop(&mut self)
 #[non_exhaustive] pub enum universal_exports::AttachMode
 pub universal_exports::AttachMode::Read
 pub universal_exports::AttachMode::Write
+#[non_exhaustive] pub enum universal_exports::EffectiveBound
+pub universal_exports::EffectiveBound::AtMost
+pub universal_exports::EffectiveBound::AtMost::most: u64
+pub universal_exports::EffectiveBound::AtMost::usd: bool
+pub universal_exports::EffectiveBound::On
+pub universal_exports::EffectiveBound::OneOf
+pub universal_exports::EffectiveBound::OneOf::allowed: alloc::vec::Vec<alloc::string::String>
+impl core::convert::From<ai6::directorates::m::locks::Bound> for universal_exports::EffectiveBound
+pub fn universal_exports::EffectiveBound::from(ai6::directorates::m::locks::Bound) -> Self
 #[non_exhaustive] pub enum universal_exports::GatewayError
 pub universal_exports::GatewayError::Backpressure
 pub universal_exports::GatewayError::Conflict
@@ -299,10 +308,16 @@ impl universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::local_addr(&self) -> core::net::socket_addr::SocketAddr
 impl core::ops::drop::Drop for universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::drop(&mut self)
+#[non_exhaustive] pub struct universal_exports::EffectiveCeiling
+pub universal_exports::EffectiveCeiling::ancestor: alloc::string::String
+pub universal_exports::EffectiveCeiling::bound: universal_exports::EffectiveBound
+pub universal_exports::EffectiveCeiling::key: alloc::string::String
+pub universal_exports::EffectiveCeiling::shown: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::EffectiveOperation
 pub universal_exports::EffectiveOperation::definition: ai6::directorates::m::config::stored::StoredRecord
 pub universal_exports::EffectiveOperation::inherit: bool
 pub universal_exports::EffectiveOperation::lineage: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::EffectiveOperation::locks_below: alloc::vec::Vec<universal_exports::EffectiveCeiling>
 pub universal_exports::EffectiveOperation::operation_id: alloc::string::String
 pub universal_exports::EffectiveOperation::origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub universal_exports::EffectiveOperation::revision: alloc::string::String
