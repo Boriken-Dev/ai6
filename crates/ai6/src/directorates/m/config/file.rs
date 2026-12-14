@@ -683,6 +683,126 @@ env = \"DAVE_KEY\"
     }
 
     #[test]
+    fn a_stale_record_of_each_family_read_apart_is_left_out_and_named() {
+        let root = tempfile::tempdir().unwrap();
+        let provider = FileProvider::new(root.path());
+        write(
+            root.path(),
+            "operations.toml",
+            "[operation.G]\nroster = [\"007\"]\n",
+        );
+        write(
+            root.path(),
+            "agents.toml",
+            "[agent.007]\nhandler = \"mock-agent\"\n[agent.008]\nhandler = \"mock-agent\"\n",
+        );
+        write(
+            root.path(),
+            "theaters.toml",
+            "[theater.good]\naccess = { ssh = { host = \"a.example\" } }\n\
+             [theater.stale]\nmystery = \"hunter2\"\n",
+        );
+        write(
+            root.path(),
+            "loadouts.toml",
+            "[sandbox.tight]\nbackend = \"bwrap\"\n[sandbox.stale]\nmystery = 1\n\
+             [loadout.007]\nsandbox = \"tight\"\n[loadout.008]\nsandbox = \"stale\"\n",
+        );
+        write(root.path(), "covers.toml", "[cover.stale]\nmystery = 1\n");
+        write(root.path(), "reviews.toml", "[review.stale]\nmystery = 1\n");
+        write(root.path(), "unex.toml", "mystery = 1\n");
+        write(root.path(), "cache.toml", "mystery = 1\n");
+        write(root.path(), "cables.toml", "mystery = 1\n");
+        write(
+            root.path(),
+            "compartments.toml",
+            "[compartment.stale]\nmystery = 1\n",
+        );
+        write(
+            root.path(),
+            "operation_access.toml",
+            "[operation_access.G]\nmystery = 1\n",
+        );
+        assert!(
+            provider.load("").is_err(),
+            "a running Station refuses the whole revision"
+        );
+        let loaded = provider
+            .load_degraded("")
+            .expect("the rest of the configuration loads");
+        let single = ConfigRecord::SINGLETON_KEY;
+        let named: Vec<(&str, &str)> = loaded
+            .refused
+            .iter()
+            .map(|record| (record.family.as_str(), record.key.as_str()))
+            .collect();
+        for expected in [
+            ("theater", "stale"),
+            ("sandbox", "stale"),
+            ("loadout", "008"),
+            ("agent", "008"),
+            ("cover", "stale"),
+            ("review", "stale"),
+            ("unex", single),
+            ("cache", single),
+            ("cables", single),
+            ("compartment", "stale"),
+            ("operation_access", "G"),
+        ] {
+            assert!(named.contains(&expected), "{expected:?} in {named:?}");
+        }
+        assert_eq!(named.len(), 11, "and nothing else: {named:?}");
+        assert!(loaded.settings.theaters.find("good").is_some());
+        assert!(loaded.settings.theaters.find("stale").is_none());
+        assert!(loaded.settings.loadouts.for_agent("007").is_ok());
+        assert!(loaded.settings.loadouts.for_agent("008").is_err());
+        assert!(loaded.roster.agent(Some("G"), "007").is_ok());
+        assert!(
+            loaded.roster.agent(Some("G"), "008").is_err(),
+            "an Agent whose loadout is refused would run with no sandbox"
+        );
+        let said: String = loaded
+            .refused
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!said.contains("hunter2"), "no value is named: {said}");
+    }
+
+    #[test]
+    fn a_record_that_would_loosen_a_check_if_left_out_fails_the_load_and_says_so() {
+        let mut cases = vec![
+            ("access", "access.toml", "mystery = 1\n"),
+            ("station", "station.toml", "mystery = 1\n"),
+            (
+                "plugin",
+                "plugins.toml",
+                "[[library]]\nfile = \"a.so\"\nmystery = 1\n",
+            ),
+            ("unex", "unex.toml", "authorizer = 3\n"),
+        ];
+        #[cfg(feature = "station-tls")]
+        cases.push(("tls", "tls.toml", "mystery = 1\n"));
+        for (family, file, text) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let provider = FileProvider::new(root.path());
+            write(root.path(), "operations.toml", "[operation.G]\n");
+            write(root.path(), file, text);
+            // Beside a record that is left out, so the answer is about this one.
+            write(root.path(), "cache.toml", "mystery = 1\n");
+            let refused = provider
+                .load_degraded("")
+                .expect_err("the record is not left out")
+                .to_string();
+            assert!(
+                refused.contains(&format!("the {family} record is not left out")),
+                "{family}: {refused}"
+            );
+        }
+    }
+
+    #[test]
     fn a_renamed_table_or_family_file_is_refused_by_name_and_never_ignored() {
         let root = tempfile::tempdir().unwrap();
         let provider = FileProvider::new(root.path());

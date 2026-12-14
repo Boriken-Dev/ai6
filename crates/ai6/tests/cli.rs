@@ -1452,9 +1452,69 @@ fn config_keeps_only_what_concerns_the_bootstrap_file() {
     }
     let help = ai6().args(["config", "--help"]).output().unwrap();
     let help = String::from_utf8_lossy(&help.stdout);
-    for kept in ["schema", "path", "public"] {
+    for kept in ["schema", "path", "public", "check"] {
         assert!(help.contains(kept), "{kept}: {help}");
     }
+}
+
+#[test]
+fn config_check_names_what_a_station_on_this_build_would_leave_out_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.G]
+",
+    )
+    .unwrap();
+    let check = || {
+        ai6()
+            .args(["config", "check", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start")
+    };
+    let clean = check();
+    assert!(clean.status.success(), "{clean:?}");
+    assert!(String::from_utf8_lossy(&clean.stdout).contains("every record reads"));
+
+    std::fs::write(
+        dir.path().join("theaters.toml"),
+        "[theater.stale]
+mystery = \"hunter2\"
+",
+    )
+    .unwrap();
+    let before = files_under(dir.path());
+    let stale = check();
+    assert_eq!(stale.status.code(), Some(1), "{stale:?}");
+    let said = String::from_utf8_lossy(&stale.stdout);
+    assert!(said.contains("unreadable theater \"stale\""), "{said}");
+    assert!(
+        said.contains("1 record unreadable: theater stale"),
+        "{said}"
+    );
+    assert!(!said.contains("hunter2"), "no value is printed: {said}");
+    let mut after = files_under(dir.path());
+    let mut before = before;
+    before.sort();
+    after.sort();
+    assert_eq!(before, after, "the check reads and writes nothing");
+
+    // A record that would loosen a check if left out fails the load, and the answer says so.
+    std::fs::write(
+        dir.path().join("access.toml"),
+        "mystery = 1
+",
+    )
+    .unwrap();
+    let closed = check();
+    assert_eq!(closed.status.code(), Some(1), "{closed:?}");
+    let error = String::from_utf8_lossy(&closed.stderr);
+    assert!(
+        error.contains("the access record is not left out"),
+        "{error}"
+    );
 }
 
 /// Every file under `root`, read whole, so a planted value can be looked for in all of them.

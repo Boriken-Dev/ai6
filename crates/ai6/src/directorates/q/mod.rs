@@ -1463,7 +1463,6 @@ fn build_catalog(
     path: Option<PathBuf>,
     limits: &ConfigLimits,
 ) -> Result<LoadoutCatalog, QError> {
-    let chars = limits.loadout_value_chars;
     if document.loadout.is_empty()
         && document.pool.is_empty()
         && document.secret.is_empty()
@@ -1475,6 +1474,75 @@ fn build_catalog(
              [secret_provider.<name>] or [overlay.<name>]",
         ));
     }
+    build_catalog_parts(document, path, limits)
+}
+
+/// The records of the loadout families that cannot be built into a catalog, each as (family,
+/// key, why), the reason naming a key or a position and never a value.
+///
+/// Each record is tried beside the ones already accepted, in the order the families depend on
+/// each other, so a record that is only refused for naming one that is not there says so. The
+/// families are the keys of [`ConfigRecord::name`](crate::directorates::m::config::ConfigRecord::name):
+/// `overlay`, `secret_provider`, `secret`, `mcp`, `sandbox`, `pool` and `loadout`.
+pub(crate) fn unreadable_records(
+    families: &[(
+        &str,
+        Vec<(String, crate::directorates::m::config::StoredRecord)>,
+    )],
+    limits: &ConfigLimits,
+) -> Vec<(String, String, String)> {
+    const ORDER: [&str; 7] = [
+        "overlay",
+        "secret_provider",
+        "secret",
+        "mcp",
+        "sandbox",
+        "pool",
+        "loadout",
+    ];
+    let mut accepted: BTreeMap<&str, Map> = BTreeMap::new();
+    let mut refused = Vec::new();
+    for family in ORDER {
+        let Some((_, records)) = families.iter().find(|(name, _)| *name == family) else {
+            continue;
+        };
+        for (key, definition) in records {
+            let mut trial = accepted.clone();
+            trial
+                .entry(family)
+                .or_default()
+                .set(key, definition.value().clone());
+            match probe_catalog(&trial, limits) {
+                Ok(()) => accepted = trial,
+                Err(reason) => refused.push((family.to_owned(), key.clone(), reason)),
+            }
+        }
+    }
+    refused
+}
+
+/// Whether `tables` build a catalog, without the rule that a catalog declares something.
+fn probe_catalog(tables: &BTreeMap<&str, Map>, limits: &ConfigLimits) -> Result<(), String> {
+    let mut document = Map::new();
+    for (family, table) in tables {
+        document.set(family, table.clone());
+    }
+    let stored = crate::directorates::m::config::StoredRecord::from_value(&document.into())
+        .map_err(|reason| reason.to_string())?;
+    let document = stored
+        .read::<Document>()
+        .map_err(|reason| reason.to_string())?;
+    build_catalog_parts(document, None, limits)
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+fn build_catalog_parts(
+    document: Document,
+    path: Option<PathBuf>,
+    limits: &ConfigLimits,
+) -> Result<LoadoutCatalog, QError> {
+    let chars = limits.loadout_value_chars;
     let mut overlay_records = BTreeMap::new();
     for (name, raw) in document.overlay {
         let record = raw

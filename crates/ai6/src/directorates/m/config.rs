@@ -2367,16 +2367,27 @@ pub(crate) fn assemble_loading(
         Ok(snapshot) => return Ok(snapshot),
         Err(first) => first,
     };
+    let closed = |reason: RosterError| match unreadable::fail_closed_note(&reason.to_string()) {
+        Some(note) => error_of(reason.kind(), note),
+        None => reason,
+    };
     let (kept, refused) = unreadable::without_unreadable(view, source);
     if refused.is_empty() {
-        return Err(first);
+        return Err(closed(first));
     }
     match assemble(revision, &kept, source) {
         Ok(mut snapshot) => {
             snapshot.refused = refused;
             Ok(snapshot)
         }
-        Err(_) => Err(first),
+        // A record the rest cannot do without is never left out: say so, whichever failed first.
+        Err(second) => Err(
+            if unreadable::fail_closed_note(&second.to_string()).is_some() {
+                closed(second)
+            } else {
+                closed(first)
+            },
+        ),
     }
 }
 

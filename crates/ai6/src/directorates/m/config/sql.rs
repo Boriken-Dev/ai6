@@ -1103,6 +1103,92 @@ mod tests {
         run(a_stored_record_a_release_cannot_read_is_refused_alone);
     }
 
+    /// A theater, a loadout-family record and the gateway's sign-in a release cannot read are
+    /// left out and named, and one that would loosen a check when left out is not.
+    fn a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not(
+        location: &str,
+    ) {
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        store_raw(
+            &provider,
+            "ai6_config_theater",
+            "good",
+            r#"{"access": {"ssh": {"host": "a.example"}}}"#,
+        );
+        store_raw(
+            &provider,
+            "ai6_config_theater",
+            "stale",
+            r#"{"mystery": "hunter2"}"#,
+        );
+        store_raw(
+            &provider,
+            "ai6_config_sandbox",
+            "stale",
+            r#"{"mystery": 1}"#,
+        );
+        store_raw(
+            &provider,
+            "ai6_config_loadout",
+            "008",
+            r#"{"sandbox": "stale"}"#,
+        );
+        store_raw(
+            &provider,
+            "ai6_config_unex",
+            ConfigRecord::SINGLETON_KEY,
+            r#"{"mystery": 1}"#,
+        );
+        assert!(provider.load("").is_err());
+        let loaded = provider
+            .load_degraded("")
+            .expect("the rest of the configuration loads");
+        let mut named: Vec<(&str, &str)> = loaded
+            .refused
+            .iter()
+            .map(|record| (record.family.as_str(), record.key.as_str()))
+            .collect();
+        named.sort_unstable();
+        assert_eq!(
+            named,
+            [
+                ("agent", "008"),
+                ("loadout", "008"),
+                // The seeded Operation names Agent 008, so it goes with it.
+                ("operation", "G"),
+                ("sandbox", "stale"),
+                ("theater", "stale"),
+                ("unex", ConfigRecord::SINGLETON_KEY),
+            ]
+        );
+        assert!(loaded.settings.theaters.find("good").is_some());
+        assert!(
+            !loaded
+                .refused
+                .iter()
+                .any(|record| record.to_string().contains("hunter2"))
+        );
+
+        // A narrowing sign-in record is never left out, and the answer says why.
+        store_raw(
+            &provider,
+            "ai6_config_unex",
+            ConfigRecord::SINGLETON_KEY,
+            r#"{"authorizer": 3}"#,
+        );
+        let refused = provider.load_degraded("").unwrap_err().to_string();
+        assert!(
+            refused.contains("the unex record is not left out"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_sql_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not() {
+        run(a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not);
+    }
+
     /// A pool stores the account kinds the release declares; a kind it does not declare, as an
     /// earlier release spelled one, is refused as unknown.
     fn a_stored_pool_reads_the_current_account_kinds_and_refuses_an_unknown_one(location: &str) {

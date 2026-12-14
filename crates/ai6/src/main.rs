@@ -346,6 +346,19 @@ enum ConfigCommand {
         /// `record.unex.gateway`, `record.operation.issues`.
         section: Option<String>,
     },
+    /// Read the stored configuration as a Station starting on this build would, changing
+    /// nothing, and print each record this build cannot read and so would leave out. A record
+    /// whose absence would loosen a check (the TLS policy, the access policy) is not left out:
+    /// the whole configuration is refused and the reason printed. Exits non-zero when anything
+    /// is unreadable or refused, so a deployment can run it before it activates a build.
+    Check {
+        /// The Station whose own records are read over the global ones (default: `[station] id`
+        /// of the bootstrap file, else the global records alone).
+        #[arg(long, value_name = "STATION")]
+        station: Option<String>,
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+    },
     /// Print the bootstrap file in use, or `none (defaults)`.
     Path {
         #[command(flatten)]
@@ -916,6 +929,15 @@ async fn main() -> ExitCode {
             }
         },
         Command::Config {
+            command: ConfigCommand::Check { station, bootstrap },
+        } => match config_check(station.as_deref(), &bootstrap) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("ai6: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Config {
             command: ConfigCommand::Path { bootstrap },
         } => match ai6::bootstrap::SearchPath::new(
             ai6::bootstrap::FILE_NAME,
@@ -1335,8 +1357,43 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
                     .map_err(|error| error.to_string())
             }
         },
-        ConfigCommand::Path { .. } => Ok(String::new()),
+        ConfigCommand::Path { .. } | ConfigCommand::Check { .. } => Ok(String::new()),
         ConfigCommand::Public { output, bootstrap } => public_config(output.as_deref(), &bootstrap),
+    }
+}
+
+/// Runs `ai6 config check`: loads the stored configuration the way a Station starting here does
+/// (`load_degraded`), prints each record left out and why, never its values, and fails when there
+/// is one or when the configuration cannot be loaded at all.
+fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
+    let located = load_bootstrap(bootstrap)?;
+    let provider = open_provider(&station_provider_location(&located)?, &located.value)
+        .map_err(|failure| failure.message)?;
+    let station = station
+        .or(located.value.station.id.as_deref())
+        .unwrap_or_default();
+    let snapshot = provider.load_degraded(station).map_err(|error| {
+        format!(
+            "the configuration cannot be read, and no record can be left out to read it: {error}"
+        )
+    })?;
+    for record in &snapshot.refused {
+        println!("unreadable {record}");
+    }
+    let keys: Vec<String> = snapshot
+        .refused
+        .iter()
+        .map(|record| format!("{} {}", record.family, record.key))
+        .collect();
+    match ai6::unreadable_notice(&keys) {
+        Some(notice) => {
+            println!("{notice}: this build would leave them out");
+            Ok(ExitCode::FAILURE)
+        }
+        None => {
+            println!("every record reads");
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
