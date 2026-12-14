@@ -17,6 +17,7 @@ Map<String, Object?> sleeper(
   String? on,
   Map<String, Object?>? last,
   double? next = 1_900_000_000,
+  String? pinProblem,
 }) => {
   'name': name,
   'title': 'Title of $name',
@@ -34,6 +35,7 @@ Map<String, Object?> sleeper(
   'next_window': on == null ? next : null,
   'last': last,
   'not_fired': null,
+  'pin_problem': pinProblem,
   'run_now_waiting': false,
 };
 
@@ -54,6 +56,7 @@ Future<MissionBoard> signedIn(
   List<Map<String, Object?>>? sleepers,
   List<(String, Object?)>? verbs,
   String? refuse,
+  int refuseStatus = 409,
 }) async {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
@@ -68,7 +71,7 @@ Future<MissionBoard> signedIn(
         if (request.method == 'POST') {
           verbs?.add((path, request.body));
           if (refuse != null) {
-            return http.Response(jsonEncode({'error': refuse}), 409);
+            return http.Response(jsonEncode({'error': refuse}), refuseStatus);
           }
           return http.Response(
             jsonEncode({'state': 'fired', 'window': 'manual-20261129T100000Z'}),
@@ -243,5 +246,52 @@ void main() {
     await tester.tap(find.text('Supersede and run now'));
     await tester.pumpAndSettle();
     expect(jsonDecode('${verbs.single.$2}'), {'supersede': true});
+  });
+
+  testWidgets('a Sleeper whose pinned Agent does not qualify says why', (
+    tester,
+  ) async {
+    const problem =
+        'its pin is unqualified: Agent 007 does not hold role intake (it holds: review)';
+    final board = await signedIn(
+      <Uri>[],
+      sleepers: [
+        sleeper('pinned', authorization: 'waiting', pinProblem: problem),
+        sleeper('free', authorization: 'waiting'),
+      ],
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
+
+    expect(find.text('It cannot be placed: $problem'), findsOneWidget);
+    expect(find.textContaining('It cannot be placed'), findsOneWidget);
+    expect(
+      SleeperSummary.fromJson({'name': 'x', 'pin_problem': problem}).pinProblem,
+      problem,
+    );
+    expect(SleeperSummary.fromJson({'name': 'x'}).pinProblem, isNull);
+  });
+
+  testWidgets('Authorize shows the 422 reason the gateway refused with', (
+    tester,
+  ) async {
+    const reason =
+        'sleeper pinned its pin is unqualified: Agent 007 does not hold role intake (it holds: review)';
+    final verbs = <(String, Object?)>[];
+    final board = await signedIn(
+      <Uri>[],
+      actions: const ['mission.read', 'mission.control'],
+      verbs: verbs,
+      sleepers: [sleeper('pinned', authorization: 'waiting')],
+      refuse: reason,
+      refuseStatus: 422,
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
+
+    await tester.tap(find.text('Authorize').first);
+    await tester.pumpAndSettle();
+    expect(verbs.single.$1, '/v1/user/operations/G/sleepers/pinned/authorize');
+    expect(find.text(reason), findsOneWidget);
   });
 }

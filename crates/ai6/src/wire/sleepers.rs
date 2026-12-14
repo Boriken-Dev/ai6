@@ -78,6 +78,9 @@ pub struct SleeperView {
     pub last: Option<LastWindow>,
     /// Why the latest scheduled window has not fired, when it has not.
     pub not_fired: Option<String>,
+    /// Why the Agent it is pinned to cannot take its briefs (retired, not posted to the
+    /// Operation, or without its role), when that is so; authorizing it is refused meanwhile.
+    pub pin_problem: Option<String>,
     /// Whether a run now is waiting for the Run in flight to be superseded.
     pub run_now_waiting: bool,
 }

@@ -6104,7 +6104,9 @@ enum SleeperAnswer {
 
 /// Prints the Sleepers of `list` (the gateway's answer), one a line.
 fn print_sleepers(list: &SleeperList) {
-    println!("SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY");
+    println!(
+        "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN"
+    );
     for sleeper in &list.sleepers {
         let trigger = match sleeper.trigger {
             SleeperTrigger::Event => sleeper.on.as_deref(),
@@ -6115,7 +6117,7 @@ fn print_sleepers(list: &SleeperList) {
             .map_or_else(|| "-".to_owned(), ai6::window_label);
         let last = |field: fn(&LastWindow) -> &str| plain(sleeper.last.as_ref().map_or("-", field));
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             plain(&sleeper.name),
             plain(trigger.unwrap_or("-")),
             if sleeper.enabled { "yes" } else { "no" },
@@ -6125,6 +6127,7 @@ fn print_sleepers(list: &SleeperList) {
             last(|last| &last.handle),
             last(|last| &last.state),
             plain(sleeper.not_fired.as_deref().unwrap_or("-")),
+            plain(sleeper.pin_problem.as_deref().unwrap_or("-")),
         );
     }
 }

@@ -535,7 +535,8 @@ const SLEEPERS: &str = r#"{"operation_id":"G","sleepers":[
   {"name":"tidy\u0007","title":"Tidy","trigger":"event","schedule":"","on":"source:gh:push",
    "agent":null,"role":"writer","stations":["hq"],"standing":true,"resume":true,"enabled":false,
    "authorization":"waiting","authorized_by":null,"next_window":null,"last":null,
-   "not_fired":"disabled","run_now_waiting":true}]}"#;
+   "not_fired":"disabled","pin_problem":"its pin is unqualified: Agent 009 is retired (on 2026-01-01)",
+   "run_now_waiting":true}]}"#;
 const SLEEPER_STATE: &str = r#"{"operation_id":"G","name":"deps","state":"enabled"}"#;
 const SLEEPER_FIRED: &str =
     r#"{"operation_id":"G","name":"deps","state":"fired","window":"manual-1"}"#;

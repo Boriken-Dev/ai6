@@ -77,6 +77,7 @@ class SleeperSummary {
     this.nextWindow,
     this.last,
     this.notFired,
+    this.pinProblem,
     this.runNowWaiting = false,
   });
 
@@ -111,6 +112,10 @@ class SleeperSummary {
   /// Why the latest scheduled window has not fired, when it has not.
   final String? notFired;
 
+  /// Why the Agent it is pinned to cannot take its briefs, when that is so; the gateway
+  /// refuses to authorize it meanwhile.
+  final String? pinProblem;
+
   /// Whether a run now waits for the Run in flight to be superseded.
   final bool runNowWaiting;
 
@@ -134,6 +139,7 @@ class SleeperSummary {
       _ => null,
     },
     notFired: json['not_fired'] as String?,
+    pinProblem: json['pin_problem'] as String?,
     runNowWaiting: json['run_now_waiting'] as bool? ?? false,
   );
 

@@ -131,6 +131,72 @@ async fn the_list_shows_what_recurs_when_it_fires_next_and_the_last_mission() {
     assert_eq!(fixture.list().await["enabled"], false);
 }
 
+/// A roster whose Agent `007` holds only the role `held`.
+fn pinned_roster(sleeper: Sleeper, held: &str) -> Roster {
+    let mut operation = Operation::new("G");
+    operation.roster = vec!["007".to_owned()];
+    operation.sleepers.insert("deps".to_owned(), sleeper);
+    let mut agent = ai6::Agent::new("007");
+    agent.roles = vec![held.to_owned()];
+    Roster::builder()
+        .operation(operation)
+        .agent(agent)
+        .build()
+        .unwrap()
+}
+
+fn pinned() -> Sleeper {
+    Sleeper {
+        agent: Some("007".to_owned()),
+        role: Some("intake".to_owned()),
+        ..nightly()
+    }
+}
+
+#[tokio::test]
+async fn authorizing_a_sleeper_whose_pinned_agent_does_not_qualify_is_refused_with_the_reason() {
+    let source = Arc::new(MemoryProvider::new(pinned_roster(pinned(), "review")));
+    let served = served_with_roster(crate::controls::tests::ROLES, Some(source.clone())).await;
+    let fixture = Fixture { served, source };
+    let listed = fixture.list().await;
+    let problem = listed["pin_problem"].as_str().unwrap();
+    assert!(
+        problem.contains("Agent 007")
+            && problem.contains("does not hold role intake")
+            && problem.contains("it holds: review"),
+        "{listed}"
+    );
+
+    let (status, body) = fixture.post("G/sleepers/deps/authorize", json!({})).await;
+    assert_eq!(status, 422, "{body}");
+    let said = body["error"].as_str().unwrap();
+    assert!(
+        said.contains("sleeper deps its pin is unqualified: Agent 007")
+            && said.contains("does not hold role intake")
+            && said.contains("it holds: review"),
+        "{body}"
+    );
+    assert!(
+        fixture
+            .served
+            .registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+            .is_none(),
+        "nothing was stored"
+    );
+    assert!(!fixture.audited("sleeper.authorize"));
+
+    // Once the Agent holds the role again the same route approves it.
+    let qualified = pinned_roster(pinned(), "intake");
+    fixture.source.replace(qualified);
+    assert!(fixture.list().await["pin_problem"].is_null());
+    assert_eq!(
+        fixture.post("G/sleepers/deps/authorize", json!({})).await.0,
+        200
+    );
+}
+
 #[tokio::test]
 async fn an_event_sleeper_shows_its_trigger_and_no_next_window() {
     let on_event = Sleeper {

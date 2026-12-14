@@ -5,6 +5,7 @@
 //! audited, as disabling and enabling one is (`orders`). The definitions are the roster's; the
 //! approvals, windows and Missions are the Registry's.
 
+use ai6::Roster;
 use ai6::directorates::registry::backend::*;
 use ai6::{AuditRecord, RunNow, Sleeper};
 use ai6_diptel::OperationId;
@@ -21,14 +22,25 @@ use ai6::wire::sleepers::{
     SleeperState, SleeperTrigger, SleeperVerbState, SleeperView,
 };
 
-/// The Operation's Sleeper `name` and whether an open decision pauses its Mission.
+/// Why the Agent `sleeper` is pinned to cannot take its briefs, when it cannot: the words the
+/// Station skips a window with and `ai6 sleeper authorize` refuses with.
+fn pin_problem(roster: &Roster, operation: &str, sleeper: &Sleeper, now: i64) -> Option<String> {
+    let agent = sleeper.agent.as_deref()?;
+    roster
+        .pin_problem(operation, agent, sleeper.role.as_deref(), now)
+        .map(|reason| format!("its pin is unqualified: Agent {agent} {reason}"))
+}
+
+/// The Operation's Sleeper `name`, whether an open decision pauses its Mission, and what keeps
+/// its pinned Agent from taking its briefs.
 async fn defined(
     gateway: &Gateway,
     operation: &OperationId,
     name: &str,
-) -> Result<(Sleeper, bool), ApiError> {
+) -> Result<(Sleeper, bool, Option<String>), ApiError> {
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let key = operation.to_string();
+    let now = unix_timestamp()? as i64;
     let snapshot = tokio::task::spawn_blocking(move || source.load(""))
         .await
         .map_err(|_| ApiError::internal())?
@@ -37,12 +49,13 @@ async fn defined(
         .roster
         .operation(&key)
         .map_err(|_| ApiError::not_found())?;
-    operation
+    let sleeper = operation
         .sleepers
         .get(name)
         .cloned()
-        .map(|sleeper| (sleeper, operation.green_ink.pause_lane()))
-        .ok_or_else(ApiError::not_found)
+        .ok_or_else(ApiError::not_found)?;
+    let pin = pin_problem(&snapshot.roster, &key, &sleeper, now);
+    Ok((sleeper, operation.green_ink.pause_lane(), pin))
 }
 
 /// `GET /v1/user/operations/{operation_id}/sleepers`: every Sleeper of the Operation, under
@@ -127,6 +140,7 @@ pub(crate) async fn list_sleepers(
                     not_fired: mark
                         .filter(|mark| !mark.settled)
                         .and_then(|m| m.why.clone()),
+                    pin_problem: pin_problem(&snapshot.roster, &key, sleeper, now),
                     run_now_waiting: approval.as_ref().is_some_and(|a| a.fire_request.is_some()),
                 })
             })
@@ -189,7 +203,13 @@ pub(crate) async fn authorize_sleeper(
     Path((operation_id, name)): Path<(String, String)>,
 ) -> Result<Json<SleeperState>, Refused> {
     let (person, operation, registry) = controlled(&gateway, &headers, operation_id, &name).await?;
-    let (sleeper, _) = defined(&gateway, &operation, &name).await?;
+    let (sleeper, _, pin) = defined(&gateway, &operation, &name).await?;
+    if let Some(problem) = pin {
+        return Err(refused(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("sleeper {name} {problem}"),
+        ));
+    }
     let at = unix_timestamp()?;
     let (store, key, sleeper_name, by) = (
         registry.clone(),
@@ -262,7 +282,7 @@ pub(crate) async fn fire_sleeper(
 ) -> Result<(StatusCode, Json<SleeperFired>), Refused> {
     let supersede = request.is_some_and(|Json(request)| request.supersede);
     let (person, operation, registry) = controlled(&gateway, &headers, operation_id, &name).await?;
-    let (sleeper, pause_lane) = defined(&gateway, &operation, &name).await?;
+    let (sleeper, pause_lane, _) = defined(&gateway, &operation, &name).await?;
     let at = unix_timestamp()?;
     let (store, key, sleeper_name, by) = (
         registry.clone(),

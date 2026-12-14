@@ -1,7 +1,7 @@
 $ sleeper list G
 sent: GET /v1/user/operations/G/sleepers 
 ok: true
-stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\ndeps\t0 3 * * *\tyes\tauthorized\t20270115T0800Z\t20261025T0300Z\tG-4\tdone\t-\ntidy�\tsource:gh:push\tno\twaiting\t-\t-\t-\t-\tdisabled\n"
+stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\ndeps\t0 3 * * *\tyes\tauthorized\t20270115T0800Z\t20261025T0300Z\tG-4\tdone\t-\t-\ntidy�\tsource:gh:push\tno\twaiting\t-\t-\t-\t-\tdisabled\tits pin is unqualified: Agent 009 is retired (on 2026-01-01)\n"
 stderr: ""
 
 $ sleeper authorize G deps

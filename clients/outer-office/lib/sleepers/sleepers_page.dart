@@ -442,6 +442,12 @@ class _SleepersPageState extends State<SleepersPage> {
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: sleeper.authorized ? null : tokens.warning),
         ),
+        if (sleeper.pinProblem case final problem?)
+          Text(
+            'It cannot be placed: $problem',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.warning),
+          ),
         if (may)
           Wrap(
             spacing: 4,

@@ -92,6 +92,7 @@
         "reason": null
       },
       "not_fired": null,
+      "pin_problem": null,
       "run_now_waiting": false,
       "route": {
         "page": "sleepers",
@@ -117,6 +118,7 @@
       "next_window": null,
       "last": null,
       "not_fired": "disabled",
+      "pin_problem": null,
       "run_now_waiting": true,
       "route": {
         "page": "sleepers",
