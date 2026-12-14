@@ -127,6 +127,16 @@ bootstrap again (`sh tools/sdk/bootstrap.sh --groups offline` redoes just this s
 `--check` reports it), or set `AI6_OFFLINE=off` to build online. `crates.py offline` never
 replaces a `config.toml` it did not write.
 
+The mirror is all of `Cargo.lock` or nothing, and a smaller one does not build a subset. Cargo resolves every
+member of the workspace before it looks at `-p`, so with a source replacement missing a crate that only
+some other member needs, `cargo check --locked -p ai6-diptel` stops with
+`no matching package named 'agent-client-protocol' found`, naming the member that requires it (and a
+`[patch]` entry whose crate is missing stops it earlier). `crates.py` therefore checks the whole lock, and
+`AI6_OFFLINE=auto` goes online and `on` stops on a mirror that lacks any of it. To build one provider or a
+slim deploy, keep the full mirror and select the packages: `cargo build --locked -p <package>`
+compiles that package and its dependencies only. A mirror of fewer crates needs a workspace of fewer
+members, which is a different manifest and lock.
+
 `crates.py use` is the by-hand route, for a `CARGO_HOME` of your own or a worktree:
 
 ```sh
