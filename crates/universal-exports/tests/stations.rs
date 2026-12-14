@@ -16,6 +16,9 @@ use universal_exports::{Gateway, GatewayConfig, GatewayLimits, SharedStationToke
 
 const TOKEN: &str = "exports-test-credential-with-more-than-32-bytes";
 
+/// 32 bytes, URL-safe base64 without padding.
+const RELAY_KEY: &str = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk";
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -79,6 +82,8 @@ async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
         .unwrap(),
         registry.clone(),
     )
+    // Input for a Station is mailed through the Registry, whose mail is sealed with the relay key.
+    .relay_key(universal_exports::relay::RelayKey::parse(RELAY_KEY).unwrap())
     .secret_trust(trust.clone())
     .station_auth(shared, 1_000);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
