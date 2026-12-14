@@ -16,9 +16,11 @@ use super::Live;
 use crate::SessionCommands;
 use crate::directorates::m::charges::{Charge, ChargeScope};
 use crate::directorates::m::identity::{MissionId, RunId};
+use crate::directorates::m::roster::RouteRef;
 use crate::directorates::medical::usage::{UsageTracker, spend_of};
 use crate::directorates::q::terminal::TerminalBridge;
 use crate::directorates::registry::charges::{ChargeLogEntry, ChargeRecord};
+use crate::directorates::registry::runs::RanOn;
 use crate::directorates::section_00::agent::{AgentResume, AgentStart};
 use crate::station::limits::CompactionMode;
 
@@ -94,6 +96,8 @@ pub(super) struct Harnessed {
     route: Option<crate::directorates::m::roster::RouteRef>,
     /// The handler, model and effort it was started with, to tell when its Agent changed them.
     shape: String,
+    /// The roster revision and route it was started on.
+    ran_on: Option<RanOn>,
 }
 
 /// What an Agent runs as: its handler, model and effort, after its route is applied.
@@ -109,6 +113,7 @@ impl Harnessed {
             commands,
             route: None,
             shape: String::new(),
+            ran_on: None,
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
     }
@@ -128,6 +133,8 @@ pub(super) struct Outcome {
     pub(super) log: Vec<ChargeLogEntry>,
     /// The size of the conversation after the turn, in tokens, when a harness took it.
     pub(super) context_tokens: Option<u64>,
+    /// What the Run that took the turn was started on.
+    pub(super) ran_on: Option<RanOn>,
 }
 
 impl Outcome {
@@ -146,6 +153,7 @@ impl Outcome {
             run: None,
             log: Vec::new(),
             context_tokens: None,
+            ran_on: None,
         }
     }
 }
@@ -358,17 +366,16 @@ fn open(
         .handler
         .clone()
         .ok_or_else(|| format!("Agent {} names no handler", agent.id))?;
-    tracing::info!(
-        "charge {scope} spawns Agent {:?} on roster revision {}",
-        agent.id,
-        state
-            .config
-            .status()
-            .revision
-            .as_deref()
-            .unwrap_or("unversioned")
-    );
     let (route_ran, shape_ran) = (on.as_ref().map(|on| on.route.reference()), shape_of(&agent));
+    let ran_on = RanOn::new(
+        state.config.status().revision,
+        RouteRef::new(
+            handler.clone(),
+            agent.model.clone(),
+            route_ran.as_ref().and_then(|route| route.pool.clone()),
+        ),
+    );
+    tracing::info!("charge {scope} spawns Agent {:?} on {ran_on}", agent.id);
     // How often the charge wakes decides how long its cache is worth keeping, unless the `cache`
     // record names a lifetime for charges.
     let (cache_lifetime, _) = super::super::medical::cache_for(
@@ -530,7 +537,7 @@ fn open(
             Ok(run) => {
                 super::super::log_harness_start(&who, "resumed", &handler, &provider);
                 let mut kept = Harnessed::new(run, handler, commands);
-                (kept.route, kept.shape) = (route_ran, shape_ran);
+                (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
                 return Ok((kept, Opened::Resumed));
             }
             Err(error) => format!("Run {run} did not resume: {error}"),
@@ -571,7 +578,7 @@ fn open(
             why,
         )
         .map(|(mut kept, how)| {
-            (kept.route, kept.shape) = (route_ran, shape_ran);
+            (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
             (kept, how)
         });
     }
@@ -615,7 +622,7 @@ fn open(
         Opened::Fresh("it had no Run to resume".to_owned())
     };
     let mut kept = Harnessed::new(run, handler, commands);
-    (kept.route, kept.shape) = (route_ran, shape_ran);
+    (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
     Ok((kept, opened))
 }
 
@@ -920,7 +927,10 @@ fn take_unmasked(
     let mut moved: Option<String> = None;
     if let Some(kept) = harness.as_ref() {
         match route_check(state, charge, &agent, kept, record) {
-            Ok(None) => {}
+            Ok(None) => tracing::info!(
+                "{}",
+                reuse_line(&charge.scope, &agent, kept.ran_on.as_ref())
+            ),
             Ok(Some(why)) => {
                 close_harness(harness.take());
                 previous = None;
@@ -1124,6 +1134,7 @@ fn take_unmasked(
     if read.lost {
         close_harness(harness.take());
     }
+    let ran_on = harness.as_ref().and_then(|kept| kept.ran_on.clone());
     Outcome {
         ran: true,
         ended: read.ended,
@@ -1131,6 +1142,16 @@ fn take_unmasked(
         run,
         log: by(log, &agent),
         context_tokens: (compacted || window_compacted || read.context > 0).then_some(read.context),
+        ran_on,
+    }
+}
+
+/// The log line for a charge that keeps the harness it has: the Agent, and the roster revision and
+/// route that harness was started on.
+fn reuse_line(scope: &ChargeScope, agent: &str, ran_on: Option<&RanOn>) -> String {
+    match ran_on {
+        Some(ran_on) => format!("charge {scope} reusing Agent {agent:?} on {ran_on}"),
+        None => format!("charge {scope} reusing Agent {agent:?}"),
     }
 }
 
@@ -1247,4 +1268,27 @@ fn decider(
             scope: scope.to_string(),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_harness_is_logged_with_its_revision_and_route() {
+        let scope = ChargeScope::M;
+        let ran_on = RanOn::new(
+            Some("7".to_owned()),
+            RouteRef::new("claude", Some("opus".to_owned()), Some("team".to_owned())),
+        );
+        let line = reuse_line(&scope, "007", Some(&ran_on));
+        assert_eq!(
+            line,
+            "charge m reusing Agent \"007\" on revision 7, route claude opus (pool team)"
+        );
+        assert_eq!(
+            reuse_line(&scope, "007", None),
+            "charge m reusing Agent \"007\""
+        );
+    }
 }

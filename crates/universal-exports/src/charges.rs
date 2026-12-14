@@ -11,6 +11,7 @@
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
+use ai6::directorates::registry::runs::RanOn;
 use ai6::wire::charges::{WakeAnswer, WakeState};
 use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
@@ -41,6 +42,10 @@ pub(crate) struct ChargeView {
     agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     route: Option<RouteView>,
+    /// The roster revision and route (handler, model, pool) of the Run that took its last turn;
+    /// absent until a turn ran, or for a record from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ran_on: Option<RanOn>,
     /// Whether the roster has a record for it.
     configured: bool,
     /// The Station that holds its lease, while the lease is live.
@@ -359,6 +364,7 @@ async fn view(
         scope: scope.to_owned(),
         agent,
         route,
+        ran_on: record.as_ref().and_then(|record| record.ran_on.clone()),
         configured: configured.is_some(),
         station: record
             .as_ref()
@@ -714,6 +720,10 @@ mod tests {
             update.next_wake = Some(Some(4_600.0));
             update.context_tokens = Some(123_456);
             update.turn_at = Some(1_000.0);
+            update.ran_on = Some(ai6::directorates::registry::runs::RanOn::new(
+                Some("12".to_owned()),
+                ai6::RouteRef::new("claude", Some("opus".to_owned()), Some("team".to_owned())),
+            ));
             update.log = vec![ChargeLogEntry::new("turn", "woke on a timer", 1_000.0)];
             served
                 .registry
@@ -745,6 +755,10 @@ mod tests {
         assert_eq!(charge["next_wake"], 4_600.0);
         assert_eq!(charge["context_tokens"], 123_456);
         assert_eq!(charge["last_turn"], "woke on a timer");
+        assert_eq!(
+            charge["ran_on"],
+            json!({"revision": "12", "route": {"handler": "claude", "model": "opus", "pool": "team"}})
+        );
         assert_eq!(charge["can_converse"], true);
         assert_eq!(charge["can_interrupt"], true);
 

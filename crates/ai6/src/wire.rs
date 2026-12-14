@@ -167,8 +167,11 @@ pub struct MissionRun {
     pub last_activity_at: Option<f64>,
     /// The branch its work was last checkpointed to, when it was.
     pub checkpoint_branch: Option<String>,
-    /// The handler, model and pool it ran on, once it was launched.
+    /// The handler, model and pool it ran on: as it was started, else as it was launched.
     pub route: Option<RouteRef>,
+    /// The roster revision it was started on, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster_revision: Option<String>,
     /// The account it drew from, when it drew from a pool.
     pub account: Option<AccountRef>,
     /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.

@@ -21,6 +21,7 @@ use std::time::Duration;
 use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
+use super::runs::RanOn;
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_station_id};
 use crate::bounds::Limit;
 use crate::directorates::m::charges::ChargeScope;
@@ -211,6 +212,9 @@ pub struct ChargeRecord {
     /// The triage Agent's own Run and turns, when the charge has one.
     #[serde(default, skip_serializing_if = "ChargeTriage::is_blank")]
     pub triage: ChargeTriage,
+    /// The roster revision and route the Run that took its last turn was started on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<RanOn>,
 }
 
 /// What the Registry keeps of a charge's triage Agent: its Run, beside the charge's own.
@@ -292,9 +296,18 @@ pub struct ChargeUpdate {
     pub triage_turn_at: Option<f64>,
     /// The size of the triage conversation after the turn, in tokens.
     pub triage_context_tokens: Option<u64>,
+    /// What the Run that took the turn was started on.
+    pub ran_on: Option<RanOn>,
 }
 
 impl ChargeUpdate {
+    /// Records what the Run that took the turn was started on.
+    #[must_use]
+    pub fn ran_on(mut self, ran_on: RanOn) -> Self {
+        self.ran_on = Some(ran_on);
+        self
+    }
+
     /// Records the Run `run`, issued by `handler`.
     #[must_use]
     pub fn run(mut self, handler: impl Into<String>, run: impl Into<String>) -> Self {
@@ -606,6 +619,7 @@ pub(super) fn claim(
             failed_turns: 0,
             running_since: None,
             triage: ChargeTriage::default(),
+            ran_on: None,
         });
     };
     let mut log = Vec::new();
@@ -669,6 +683,9 @@ pub(super) fn apply(
                 record.provider_id = None;
             }
         }
+    }
+    if let Some(ran_on) = update.ran_on {
+        record.ran_on = Some(ran_on);
     }
     if let Some(at) = update.last_wake {
         record.last_wake = Some(at);
@@ -992,9 +1009,49 @@ mod tests {
         a_wake_now_waits_once_and_is_refused_while_a_turn_runs,
         a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept,
         the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges,
+        a_turns_revision_and_route_are_kept_on_the_charge,
     );
 
     const LONG: Duration = Duration::from_secs(600);
+
+    fn a_turns_revision_and_route_are_kept_on_the_charge(store: &dyn Store) {
+        let registry = store.handle();
+        let claimed = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        assert_eq!(claimed.ran_on, None, "nothing has run yet");
+        let ran_on = RanOn::new(
+            Some("12".to_owned()),
+            crate::directorates::m::roster::RouteRef::new(
+                "claude",
+                Some("opus".to_owned()),
+                Some("team".to_owned()),
+            ),
+        );
+        let written = registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                1,
+                None,
+                ChargeUpdate::default().ran_on(ran_on.clone()),
+            )
+            .unwrap();
+        assert_eq!(written.ran_on.as_ref(), Some(&ran_on));
+        let untouched = registry
+            .update_charge("operation:G", "station-a", 1, None, ChargeUpdate::default())
+            .unwrap();
+        assert_eq!(
+            untouched.ran_on.as_ref(),
+            Some(&ran_on),
+            "a later write keeps it"
+        );
+        assert_eq!(
+            registry.charge("operation:G").unwrap().unwrap().ran_on,
+            Some(ran_on),
+            "read back as written"
+        );
+    }
 
     fn the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges(
         store: &dyn Store,

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::placement::ExecutionMode;
+use crate::directorates::m::roster::RouteRef;
 use crate::directorates::medical::exposure::Exposure;
 use crate::directorates::q::safehouse::SafeHouseCheckpoint;
 
@@ -482,6 +483,37 @@ impl std::fmt::Display for RunEnd {
     }
 }
 
+/// What a Run or a charge ran on: the roster revision its Station held when it started it, and the
+/// route its Agent took, which names the handler, the model and the pool the account came from.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RanOn {
+    /// The roster revision, when the roster is versioned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The handler, model and pool it ran on.
+    pub route: RouteRef,
+}
+
+impl RanOn {
+    /// The route `route` on roster revision `revision`.
+    pub fn new(revision: Option<String>, route: RouteRef) -> Self {
+        Self { revision, route }
+    }
+}
+
+impl fmt::Display for RanOn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "revision {}, route {}",
+            self.revision.as_deref().unwrap_or("unversioned"),
+            self.route
+        )
+    }
+}
+
 /// One Agent Run as stored in the shared Registry.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -588,6 +620,9 @@ pub struct RunRecord {
     /// runs as now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<RunStart>,
+    /// The roster revision and route the Run was started on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<RanOn>,
 }
 
 /// What a probe found of one deliverable.
@@ -914,6 +949,7 @@ pub struct NewRun {
     comments_through: Option<String>,
     compacted_to: Option<u64>,
     start: Option<RunStart>,
+    ran_on: Option<RanOn>,
 }
 
 impl NewRun {
@@ -940,6 +976,7 @@ impl NewRun {
             comments_through: None,
             compacted_to: None,
             start: None,
+            ran_on: None,
         }
     }
 
@@ -994,6 +1031,12 @@ impl NewRunBuilder {
     /// the Run's first message.
     pub fn compacted_to(mut self, tokens: Option<u64>) -> Self {
         self.0.compacted_to = tokens;
+        self
+    }
+
+    /// Records the roster revision and route the Run starts on.
+    pub fn ran_on(mut self, ran_on: RanOn) -> Self {
+        self.0.ran_on = Some(ran_on);
         self
     }
 
@@ -1404,6 +1447,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         compacted_to: new.compacted_to,
         recommendation: None,
         starts: new.start.into_iter().collect(),
+        ran_on: new.ran_on,
     }
 }
 
@@ -3125,6 +3169,35 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let record = registry.run("s-1").unwrap().unwrap();
         assert_eq!((record.launch, record.recent.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_run_keeps_what_it_ran_on_and_an_older_record_reads() {
+        use crate::directorates::m::roster::RouteRef;
+
+        let root = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(root.path());
+        let ran_on = RanOn::new(
+            Some("9".to_owned()),
+            RouteRef::new("claude", Some("opus".to_owned()), Some("team".to_owned())),
+        );
+        let new = NewRun::builder("s-1", "mission-1", "station-a")
+            .ran_on(ran_on.clone())
+            .build();
+        let opened = registry.open_run_at(new, TTL, NOW).unwrap();
+        assert_eq!(opened.ran_on.as_ref(), Some(&ran_on));
+        let read = registry.run("s-1").unwrap().unwrap();
+        assert_eq!(read.ran_on, Some(ran_on));
+
+        // A record written before it was kept has none.
+        let path = registry.run_path("s-1");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ran_on");
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let record = registry.run("s-1").unwrap().unwrap();
+        assert_eq!(record.ran_on, None);
     }
 
     #[test]

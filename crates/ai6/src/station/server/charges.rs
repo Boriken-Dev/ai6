@@ -1674,6 +1674,9 @@ async fn run_turn(
     if let Some((handler, run)) = outcome.run {
         update = update.run(handler, run);
     }
+    if let Some(ran_on) = outcome.ran_on {
+        update = update.ran_on(ran_on);
+    }
     update.context_tokens = outcome.context_tokens;
     let mut seen = record.seen.clone();
     seen.extend(events.iter().filter_map(|event| event.key.clone()));
@@ -1904,6 +1907,9 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
         ));
         if let Some((handler, run)) = outcome.run {
             update = update.run(handler, run);
+        }
+        if let Some(ran_on) = outcome.ran_on {
+            update = update.ran_on(ran_on);
         }
     }
     let _ = write(state, live, update).await;

@@ -6632,13 +6632,23 @@ struct UserAuditQuery {
 /// The run a Run record says.
 fn mission_run(record: &ai6::RunRecord) -> MissionRun {
     MissionRun {
-        route: record.launch.as_ref().map(|launch| {
-            ai6::RouteRef::new(
-                launch.handler.clone(),
-                launch.model.clone(),
-                launch.pool.clone(),
-            )
-        }),
+        route: record
+            .ran_on
+            .as_ref()
+            .map(|ran_on| ran_on.route.clone())
+            .or_else(|| {
+                record.launch.as_ref().map(|launch| {
+                    ai6::RouteRef::new(
+                        launch.handler.clone(),
+                        launch.model.clone(),
+                        launch.pool.clone(),
+                    )
+                })
+            }),
+        roster_revision: record
+            .ran_on
+            .as_ref()
+            .and_then(|ran_on| ran_on.revision.clone()),
         account: record.account.clone(),
         state: record.result.as_ref().map(|result| result.state.clone()),
         changes: record.result.as_ref().and_then(|result| result.changes),
@@ -11053,6 +11063,14 @@ mod tests {
                             .model(Some("gemini-free".to_owned()), None)
                             .pool(Some("gateway".to_owned())),
                     )
+                    .ran_on(ai6::RanOn::new(
+                        Some("41".to_owned()),
+                        ai6::RouteRef::new(
+                            "claude",
+                            Some("gemini-pro".to_owned()),
+                            Some("gateway".to_owned()),
+                        ),
+                    ))
                     .build(),
                 Duration::from_secs(60),
             )
@@ -11081,7 +11099,8 @@ mod tests {
                     "provider_id": "run-g",
                     "predecessor": "attempt-1", "station": "worker", "theater": "local",
                     "status": "active", "lost": null, "checkpoint_branch": null,
-                    "route": {"handler": "claude", "model": "gemini-free", "pool": "gateway"},
+                    "route": {"handler": "claude", "model": "gemini-pro", "pool": "gateway"},
+                    "roster_revision": "41",
                     "account": {"pool": "gateway", "account": "key"}
                 }
             ])

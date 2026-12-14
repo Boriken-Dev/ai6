@@ -434,6 +434,7 @@ mod tests {
             failed_turns: 2,
             running_since: Some(112.0),
             triage: crate::directorates::registry::charges::ChargeTriage::default(),
+            ran_on: None,
         }
     }
 

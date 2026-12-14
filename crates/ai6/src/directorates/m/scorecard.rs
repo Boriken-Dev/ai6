@@ -683,6 +683,7 @@ mod tests {
             compacted_to: None,
             recommendation: None,
             starts: Vec::new(),
+            ran_on: None,
         }
     }
 

@@ -1678,6 +1678,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_records_the_route_it_ran_on() {
+        let root = tempfile::tempdir().unwrap();
+        let state = standing_state(root.path(), false);
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+        let first = runs(&state, &mission);
+        let ran_on = first[0].ran_on.as_ref().expect("the route is recorded");
+        assert_eq!(ran_on.route.handler, "mock-standing");
+        assert_eq!(ran_on.revision, None, "an unversioned roster");
+        stop(&state);
+    }
+
+    #[tokio::test]
     async fn a_launch_exposure_that_differs_from_mint_is_logged() {
         let root = tempfile::tempdir().unwrap();
         let state = standing_state(root.path(), false);

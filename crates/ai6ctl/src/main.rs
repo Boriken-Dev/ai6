@@ -1348,6 +1348,12 @@ enum ChargeCommand {
         /// The charge's scope: `m`, `operation:CODENAME` or `station:ID`.
         scope: String,
     },
+    /// Show what a charge's last turn ran on: the roster revision and the route (handler, model,
+    /// pool) of its Run.
+    Show {
+        /// The charge's scope: `m`, `operation:CODENAME` or `station:ID`.
+        scope: String,
+    },
     /// Ask a charge to run its next turn now, as if its timer had fired (needs charge.converse
     /// and the control that interrupts its turn on its scope). It says whether the wake was
     /// requested, is already waiting, or a turn is already running, in which case no second
@@ -1590,6 +1596,19 @@ fn route_column(run: &MissionRun) -> String {
         column.push_str(&account.to_string());
     }
     plain(&column)
+}
+
+/// The roster revision a run started on, when recorded.
+fn ran_line(run: &MissionRun) -> Option<String> {
+    run.roster_revision
+        .as_deref()
+        .map(|revision| format!("RAN	{}", plain(revision)))
+}
+
+fn print_ran(run: &MissionRun) {
+    if let Some(line) = ran_line(run) {
+        println!("{line}");
+    }
 }
 
 /// The Mission's handle, or its ID when an older gateway omits the handle.
@@ -2723,6 +2742,13 @@ async fn run() -> Result<(), String> {
             println!("{}\tyes", plain(&acknowledged.scope));
         }
         Command::Charge {
+            command: ChargeCommand::Show { scope },
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            let shown: ShownCharge = get_charge(&client, &server, &token, &scope).await?;
+            print_charge(&shown);
+        }
+        Command::Charge {
             command: ChargeCommand::Wake { scope },
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
@@ -3169,6 +3195,7 @@ async fn run() -> Result<(), String> {
                     record.run_id == run_id || record.provider_id.as_deref() == Some(&run_id)
                 })
             {
+                print_ran(record);
                 print_starts(record);
                 print_lost(record);
             }
@@ -4549,6 +4576,60 @@ async fn quarantine(
     Ok(())
 }
 
+/// A charge as `GET /v1/user/charges/{scope}` answers, as far as `charge show` reads it.
+#[derive(Debug, Deserialize)]
+struct ShownCharge {
+    scope: String,
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    ran_on: Option<ai6::RanOn>,
+}
+
+/// The charge's Agent and what its last turn ran on, as data.
+fn charge_row(charge: &ShownCharge) -> String {
+    format!(
+        "{}	{}	{}	{}",
+        plain(&charge.scope),
+        plain(charge.agent.as_deref().unwrap_or("-")),
+        plain(
+            charge
+                .ran_on
+                .as_ref()
+                .and_then(|ran_on| ran_on.revision.as_deref())
+                .unwrap_or("-")
+        ),
+        charge
+            .ran_on
+            .as_ref()
+            .map_or("-".to_owned(), |ran_on| plain(&ran_on.route.to_string()))
+    )
+}
+
+fn print_charge(charge: &ShownCharge) {
+    println!("SCOPE	AGENT	REVISION	ROUTE");
+    println!("{}", charge_row(charge));
+}
+
+async fn get_charge<T: DeserializeOwned>(
+    client: &Client,
+    server: &Url,
+    access_token: &str,
+    scope: &str,
+) -> Result<T, String> {
+    let mut url = server.clone();
+    url.path_segments_mut()
+        .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
+        .extend(["v1", "user", "charges", scope]);
+    let response = client
+        .get(url)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|error| crate::contact_failure(&error))?;
+    read_charge(response).await
+}
+
 async fn post_to_charge<T: DeserializeOwned>(
     client: &Client,
     server: &Url,
@@ -4566,6 +4647,11 @@ async fn post_to_charge<T: DeserializeOwned>(
         .send()
         .await
         .map_err(|error| crate::contact_failure(&error))?;
+    read_charge(response).await
+}
+
+/// A charge route's answer, naming what each refusal means.
+async fn read_charge<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
     let status = response.status();
     if !status.is_success() {
         let detail = match status {
@@ -5834,6 +5920,7 @@ fn print_mission(mission: &BoardMission) {
                 plain(&run.status),
                 route_column(run)
             );
+            print_ran(run);
             print_starts(run);
             print_lost(run);
             if let Some(verdict) = &run.verdict {
@@ -6017,6 +6104,35 @@ mod tests {
         assert_eq!(
             contact_failure_after(false, Some((2.5, started))),
             "could not contact Universal Exports"
+        );
+    }
+
+    #[test]
+    fn a_run_and_a_charge_show_what_they_ran_on() {
+        let run: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 1, "run_id": "r", "handle": null, "provider_id": null, "predecessor": null,
+            "station": "s", "theater": null, "status": "ended", "lost": null,
+            "checkpoint_branch": null, "route": null, "account": null,
+            "roster_revision": "41"
+        }))
+        .unwrap();
+        assert_eq!(ran_line(&run).unwrap(), "RAN	41");
+        let older: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 1, "run_id": "r", "handle": null, "provider_id": null, "predecessor": null,
+            "station": "s", "theater": null, "status": "ended", "lost": null,
+            "checkpoint_branch": null, "route": null, "account": null
+        }))
+        .unwrap();
+        assert_eq!(ran_line(&older), None, "a record from before shows nothing");
+
+        let charge: ShownCharge = serde_json::from_value(serde_json::json!({
+            "scope": "operation:G", "agent": "007",
+            "ran_on": {"revision": "12", "route": {"handler": "claude", "model": "opus", "pool": "team"}}
+        }))
+        .unwrap();
+        assert_eq!(
+            charge_row(&charge),
+            "operation:G	007	12	claude opus (pool team)"
         );
     }
 

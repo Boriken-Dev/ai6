@@ -146,8 +146,8 @@ use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
-    NewRun, PromptRecord, RunEnd, RunEndKind, RunError, RunHistory, RunRecord, RunResult, RunStart,
-    RunStatus, RunUpdate,
+    NewRun, PromptRecord, RanOn, RunEnd, RunEndKind, RunError, RunHistory, RunRecord, RunResult,
+    RunStart, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
@@ -6994,7 +6994,15 @@ async fn start_mission(
         .theater(theater_id.as_str())
         .start(start)
         .number(attempt, predecessor)
-        .exposure(exposure.exposures());
+        .exposure(exposure.exposures())
+        .ran_on(RanOn::new(
+            state.config.status().revision,
+            roster::RouteRef::new(
+                handler_provider.as_str(),
+                model.clone(),
+                on_route.as_ref().and_then(|on| on.route.reference().pool),
+            ),
+        ));
     if let Some(run) = &window_run {
         new_run = new_run
             .window(run.window.as_str())
