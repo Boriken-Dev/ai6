@@ -8186,6 +8186,18 @@ async fn resume_mission(
             .ledgers
             .prompt(&state, &mission_id, Some(run_id.as_str()), text);
     }
+    // A Station attaches to a runner's Run when it first reads it. That read returns no event, so
+    // none is lost, and the relay has someone to ask by the time the pump starts.
+    #[cfg(feature = "cables-mcp")]
+    if matches!(gate_path, Some(recovery::GatePath::Runner { .. })) {
+        let attaching = resumed.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(run) = attaching.lock() {
+                let _ = run.next_event(0);
+            }
+        })
+        .await;
+    }
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;
     // The Run goes on only when its gate answers. The Mission is Working and its pump runs, so a

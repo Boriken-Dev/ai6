@@ -672,9 +672,11 @@ fn cancel_of(mission: &str) -> ai6_diptel::MissionControl {
 
 /// What this Station does to let go of a runner's Run without stopping it: the Run leaves the
 /// book, and closing this side leaves the harness running, as when a Station gives a Run up or
-/// goes away. The runner then has no Station attached to it.
+/// goes away. The runner then has no Station attached to it. The harness has opened its Cable
+/// session by now; one that starts after the Station's endpoint is gone ends at once.
 #[cfg(feature = "cables-mcp")]
-fn detach_from_runner(state: &DaemonState, mission: &str) {
+async fn detach_from_runner(state: &DaemonState, mission: &str) {
+    tokio::time::sleep(Duration::from_secs(2)).await;
     let operation = state.runs.lock().unwrap().remove(mission).unwrap();
     operation
         .runner
@@ -718,7 +720,7 @@ async fn a_cancel_of_a_live_runner_run_is_applied_once_the_runner_has_ended_it()
 async fn a_cancel_stops_and_confirms_a_runner_run_this_station_is_not_attached_to() {
     let root = tempfile::tempdir().unwrap();
     let (state, runner, key) = live_on_a_runner(root.path()).await;
-    detach_from_runner(&state, "mission-1");
+    detach_from_runner(&state, "mission-1").await;
     let link = runner_link(&state, "near").unwrap().unwrap();
     assert!(
         link.status(&key)
@@ -747,7 +749,7 @@ async fn a_cancel_stops_and_confirms_a_runner_run_this_station_is_not_attached_t
 async fn a_cancel_the_runner_cannot_confirm_is_rejected_each_time_it_is_asked() {
     let root = tempfile::tempdir().unwrap();
     let (state, runner, key) = live_on_a_runner(root.path()).await;
-    detach_from_runner(&state, "mission-1");
+    detach_from_runner(&state, "mission-1").await;
     // The runner goes away: nothing can say the harness stopped.
     drop(runner);
     let link = runner_link(&state, "near").unwrap().unwrap();
@@ -827,7 +829,7 @@ async fn a_runner_runs_gate_is_checked_through_its_relay_and_a_detached_tunnel_i
     assert_eq!(attached, Ok(()), "the Station attached to the Run answers");
     assert_eq!(events("gate-checked"), 1);
 
-    detach_from_runner(&state, "mission-1");
+    detach_from_runner(&state, "mission-1").await;
     // The runner lets the Station's connection go when it ends.
     let mut refused = Ok(());
     for _ in 0..200 {
