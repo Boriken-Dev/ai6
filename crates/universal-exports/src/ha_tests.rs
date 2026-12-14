@@ -450,6 +450,7 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
                         let taken = relay
                             .take(
                                 "station:worker",
+                                MailBody::KINDS,
                                 Duration::from_millis(300),
                             )
                             .await;
@@ -491,7 +492,7 @@ async fn ha_relay_mail_wakes_the_other_gateway() {
                 let b = pair.b.relay().clone();
                 async move {
                     let taken = b
-                        .take("station:latency", Duration::from_secs(20))
+                        .take("station:latency", MailBody::KINDS, Duration::from_secs(20))
                         .await;
                     (taken, Instant::now())
                 }
@@ -551,6 +552,7 @@ async fn ha_relay_mail_keeps_its_order_and_each_piece_goes_to_one_taker() {
                     while let Some(delivered) = relay
                         .take(
                             "station:worker",
+                            MailBody::KINDS,
                             Duration::from_millis(300),
                         )
                         .await
@@ -586,7 +588,7 @@ async fn ha_relay_an_answer_comes_back_and_the_whole_body_is_sealed_in_the_regis
             let b = b.clone();
             async move {
                 let delivered = b
-                    .take("handler", Duration::from_secs(20))
+                    .take("handler", MailBody::KINDS, Duration::from_secs(20))
                     .await
                     .unwrap()
                     .expect("mail for the handler");
@@ -674,7 +676,7 @@ async fn ha_relay_mail_written_without_the_key_is_refused() {
         let taken = pair
             .b
             .relay()
-            .take("x", Duration::from_millis(300))
+            .take("x", MailBody::KINDS, Duration::from_millis(300))
             .await
             .unwrap();
         assert_eq!(
@@ -705,7 +707,7 @@ async fn ha_relay_mail_written_without_the_key_is_refused() {
         let taken = pair
             .a
             .relay()
-            .take("x", Duration::from_millis(300))
+            .take("x", MailBody::KINDS, Duration::from_millis(300))
             .await
             .unwrap();
         assert_eq!(taken, None, "{name}");
@@ -739,7 +741,7 @@ async fn ha_relay_a_sealed_body_lifted_into_another_mail_does_not_open() {
             let taken = pair
                 .b
                 .relay()
-                .take(to, Duration::from_millis(300))
+                .take(to, MailBody::KINDS, Duration::from_millis(300))
                 .await
                 .unwrap();
             assert_eq!(taken, None, "{name}: lifted to {to}");
@@ -749,7 +751,7 @@ async fn ha_relay_a_sealed_body_lifted_into_another_mail_does_not_open() {
         let taken = pair
             .b
             .relay()
-            .take("x", Duration::from_secs(15))
+            .take("x", MailBody::KINDS, Duration::from_secs(15))
             .await
             .unwrap();
         assert_eq!(
@@ -774,7 +776,7 @@ async fn ha_relay_a_mail_put_back_after_it_was_taken_is_refused() {
         let first = pair
             .b
             .relay()
-            .take("x", Duration::from_secs(15))
+            .take("x", MailBody::KINDS, Duration::from_secs(15))
             .await
             .unwrap();
         assert!(first.is_some(), "{name}: the mail itself is delivered");
@@ -783,7 +785,7 @@ async fn ha_relay_a_mail_put_back_after_it_was_taken_is_refused() {
         let again = pair
             .a
             .relay()
-            .take("x", Duration::from_millis(300))
+            .take("x", MailBody::KINDS, Duration::from_millis(300))
             .await
             .unwrap();
         assert_eq!(again, None, "{name}: delivered before");
@@ -791,7 +793,7 @@ async fn ha_relay_a_mail_put_back_after_it_was_taken_is_refused() {
         let again = pair
             .b
             .relay()
-            .take("x", Duration::from_millis(300))
+            .take("x", MailBody::KINDS, Duration::from_millis(300))
             .await
             .unwrap();
         assert_eq!(again, None, "{name}");
@@ -814,7 +816,7 @@ async fn ha_relay_mail_of_a_kind_this_gateway_does_not_know_stays_in_the_post() 
         let taken = pair
             .b
             .relay()
-            .take("x", Duration::from_millis(300))
+            .take("x", MailBody::KINDS, Duration::from_millis(300))
             .await
             .unwrap();
         assert_eq!(taken, None, "{name}");
@@ -1393,7 +1395,7 @@ async fn ha_relay_a_gateway_with_another_key_is_reported_and_relays_nothing() {
         );
         assert!(
             matches!(
-                bad.take("x", Duration::from_millis(50))
+                bad.take("x", MailBody::KINDS, Duration::from_millis(50))
                     .await,
                 Err(RelayError::KeyMismatch(_))
             ),
@@ -1774,7 +1776,7 @@ async fn ha_mail_that_waited_past_its_expiry_is_counted_when_it_is_dropped() {
         tokio::time::sleep(Duration::from_millis(600)).await;
         let before = b.stats().expired();
         let taken = b
-            .take("z", Duration::from_millis(200))
+            .take("z", MailBody::KINDS, Duration::from_millis(200))
             .await
             .unwrap();
         assert!(taken.is_none(), "{name}: expired mail is not delivered");
@@ -2174,5 +2176,42 @@ async fn ha_the_same_idempotency_key_sent_to_both_gateways_at_once_makes_one_con
         // And the same ask again, later, is answered with the control it made.
         let again = ask_as(&pair, &pair.b, "same-1", "drop").await;
         assert_eq!(again.status(), 200, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn ha_relay_a_taker_of_one_kind_leaves_the_mail_of_another_where_it_is() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        a.send("k", &note("a probe")).await.unwrap();
+        a.send(
+            "k",
+            &MailBody::Echo {
+                note: "an echo".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        // The probe is first in the post, and is not what this taker reads.
+        let echo = b
+            .take("k", &["echo"], Duration::from_secs(5))
+            .await
+            .unwrap()
+            .expect(name);
+        assert_eq!(said(&echo), "an echo", "{name}");
+        assert!(
+            b.take("k", &["echo"], Duration::from_millis(200))
+                .await
+                .unwrap()
+                .is_none(),
+            "{name}"
+        );
+        let probe = b
+            .take("k", &["probe"], Duration::from_secs(5))
+            .await
+            .unwrap()
+            .expect(name);
+        assert_eq!(said(&probe), "a probe", "{name}");
     }
 }

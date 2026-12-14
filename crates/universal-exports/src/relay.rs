@@ -1016,8 +1016,10 @@ impl Relay {
         Ok(())
     }
 
-    /// Takes the oldest mail in `to`'s post, waiting up to `wait` for some to come. Of any number
-    /// of takers on any number of gateways, each piece goes to exactly one.
+    /// Takes the oldest piece of one of `kinds` in `to`'s post, waiting up to `wait` for some to
+    /// come. Of any number of takers on any number of gateways, each piece goes to exactly one. A
+    /// taker names the kinds it reads: mail of any other kind stays where it is, for the taker that
+    /// reads it.
     ///
     /// # Errors
     ///
@@ -1026,17 +1028,16 @@ impl Relay {
     pub async fn take(
         self: &Arc<Self>,
         to: &str,
+        kinds: &[&str],
         wait: Duration,
     ) -> Result<Option<Delivered>, RelayError> {
-        self.take_any(&[to], MailBody::KINDS, wait).await
+        self.take_any(&[to], kinds, wait).await
     }
 
     /// As [`take`](Self::take) for several posts and some of the kinds of mail: the oldest piece of
     /// one of `kinds` in the first of `to` that has any, so the posts are served in the order they
     /// are named and each in revision order. Mail of any other kind stays where it is, for a taker
     /// that reads it.
-    ///
-    /// [`take`](Self::take) takes every kind this gateway knows (`MailBody::KINDS`).
     ///
     /// # Errors
     ///
@@ -1194,7 +1195,7 @@ impl Relay {
     ) -> Result<MailBody, RelayError> {
         let id = uuid::Uuid::new_v4().to_string();
         self.send_as(&id, to, body, usize::MAX).await?;
-        self.take(&answer_address(&id), wait)
+        self.take(&answer_address(&id), MailBody::KINDS, wait)
             .await?
             .map(|delivered| delivered.body)
             .ok_or(RelayError::Timeout)
