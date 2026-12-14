@@ -2376,6 +2376,29 @@
                 "description": "Whether the source of this route may train on what it is sent (a free tier's terms often say so). A private Operation, or a Run carrying a private overlay, is never placed on a route marked so; an Operation that is not `private` and no private overlay can use it.",
                 "x-advanced": true,
                 "default": false
+              },
+              "model_check": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "models",
+                      "readiness",
+                      "completion"
+                    ],
+                    "x-enum-labels": {
+                      "models": "Models: the gateway's model list names the route's model",
+                      "readiness": "Readiness: the gateway says it is ready",
+                      "completion": "Completion: the handler asks the model one line"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Model check",
+                "description": "How a Station learns that this route's model is loaded, where a gateway or a host serves models it may not hold (a GPU that keeps one at a time). A route whose check fails is not chosen, so the next route or Agent takes the work, and it counts again once the check passes; none means the route is taken as available, as before. `[roster.model_check] every` says how often the answer is asked again.",
+                "x-advanced": true
               }
             },
             "additionalProperties": false,
@@ -6095,6 +6118,25 @@
           "description": "`[roster.usage]`: how long a reading of a pool account's usage stands.",
           "default": {
             "keep": 60.0
+          }
+        },
+        "model_check": {
+          "type": "object",
+          "properties": {
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Keep a model check's answer for",
+              "description": "Seconds an answer to a route's model check stands, whether the model was there or not. 0 asks at every weighing of the route, and there is no least value; a larger one is a weakening, since a model that left is trusted for that long.",
+              "default": 60.0
+            }
+          },
+          "additionalProperties": false,
+          "title": "Model checks",
+          "description": "`[roster.model_check]`: how often a route's model check is asked again.",
+          "default": {
+            "every": 60.0
           }
         }
       },

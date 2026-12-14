@@ -207,6 +207,44 @@ pub struct AgentRoute {
     #[schema(title = "Trains on its input", advanced)]
     #[map(default)]
     pub trains_on_input: bool,
+    /// How a Station learns that this route's model is loaded, where a gateway or a host serves
+    /// models it may not hold (a GPU that keeps one at a time). A route whose check fails is not
+    /// chosen, so the next route or Agent takes the work, and it counts again once the check
+    /// passes; none means the route is taken as available, as before. `[roster.model_check]
+    /// every` says how often the answer is asked again.
+    #[schema(title = "Model check", advanced)]
+    pub model_check: Option<ModelCheck>,
+}
+
+/// What a route's model check asks (`model_check` of a route). The credential the route's
+/// `secrets` give is sent as a bearer token, and neither it nor anything the other end answers
+/// ever reaches a log or a reason.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(rename_all = "snake_case")]
+pub enum ModelCheck {
+    /// The gateway's `/v1/models` lists the route's model (any 2xx answer when the route names
+    /// none). The base is the route's `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
+    #[schema(label = "Models: the gateway's model list names the route's model")]
+    Models,
+    /// The gateway's `/health/readiness` answers 2xx.
+    #[schema(label = "Readiness: the gateway says it is ready")]
+    Readiness,
+    /// The route's handler asks the model a one-line question and gets an answer: for a host
+    /// whose listing names models it has not loaded. It spends one short model turn per check.
+    #[schema(label = "Completion: the handler asks the model one line")]
+    Completion,
+}
+
+impl ModelCheck {
+    /// The name used in configuration.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Models => "models",
+            Self::Readiness => "readiness",
+            Self::Completion => "completion",
+        }
+    }
 }
 
 impl AgentRoute {
@@ -986,6 +1024,36 @@ pub struct RosterSettings {
     #[schema(title = "Account usage")]
     #[map(default)]
     pub usage: UsageSettings,
+    /// `[roster.model_check]`: how often a route's model check is asked again.
+    #[schema(title = "Model checks")]
+    #[map(default)]
+    pub model_check: ModelCheckSettings,
+}
+
+/// How often a route's [`ModelCheck`] is asked: the `model_check` table of the `roster` record.
+/// A Station asks only when a route is weighed for work, and an answer stands for `every`
+/// seconds.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct ModelCheckSettings {
+    /// Seconds an answer to a route's model check stands, whether the model was there or not.
+    /// 0 asks at every weighing of the route, and there is no least value; a larger one is a
+    /// weakening, since a model that left is trusted for that long.
+    #[schema(title = "Keep a model check's answer for")]
+    #[map(default = ModelCheckSettings::default().every)]
+    pub every: Seconds,
+}
+
+/// Seconds a model check's answer stands when the roster does not say.
+pub const DEFAULT_MODEL_CHECK_EVERY: u64 = 60;
+
+impl Default for ModelCheckSettings {
+    fn default() -> Self {
+        Self {
+            every: Seconds::new(DEFAULT_MODEL_CHECK_EVERY),
+        }
+    }
 }
 
 /// How long a reading of a pool account's usage stands: the `usage` table of the `roster` record.
@@ -1019,6 +1087,7 @@ impl Default for RosterSettings {
             max_compartment_rules: Limit::at(DEFAULT_MAX_COMPARTMENT_RULES as u64),
             reports: ReportSettings::default(),
             usage: UsageSettings::default(),
+            model_check: ModelCheckSettings::default(),
         }
     }
 }
@@ -1087,6 +1156,13 @@ impl RosterSettings {
                 "roster.max_compartment_rules {} is looser than the default \
                  {DEFAULT_MAX_COMPARTMENT_RULES}",
                 self.max_compartment_rules
+            ));
+        }
+        if self.model_check.every.0 > ModelCheckSettings::default().every.0 {
+            weakened.push(format!(
+                "roster.model_check.every {} is looser than the default \
+                 {DEFAULT_MODEL_CHECK_EVERY}",
+                self.model_check.every.0.as_secs_f64()
             ));
         }
         weakened
@@ -3790,6 +3866,49 @@ effort = "low"
         );
         assert!(agent.runs_on(&["codex".to_owned()]));
         assert!(!agent.runs_on(&["acp".to_owned()]));
+    }
+
+    #[test]
+    fn a_route_names_a_model_check_and_the_interval_is_a_roster_setting_that_weakens_above_60() {
+        let agent = routed_roster(
+            "[agent.007]\n[[agent.007.route]]\nhandler = \"claude\"\nmodel_check = \"readiness\"\n\
+             [[agent.007.route]]\nhandler = \"codex\"\n",
+        )
+        .unwrap()
+        .agent(None, "007")
+        .unwrap();
+        let routes = agent.route_list();
+        assert_eq!(routes[0].model_check, Some(ModelCheck::Readiness));
+        assert_eq!(
+            routes[1].model_check, None,
+            "no check unless a route names one"
+        );
+        assert!(
+            routed_roster(
+                "[agent.007]\n[[agent.007.route]]\nhandler = \"claude\"\nmodel_check = \"ping\"\n"
+            )
+            .is_err(),
+            "a check that is not one of the three is refused"
+        );
+
+        let settings = RosterSettings::default();
+        assert_eq!(
+            settings.model_check.every.0.as_secs(),
+            DEFAULT_MODEL_CHECK_EVERY
+        );
+        assert!(settings.weakenings().is_empty());
+        let mut looser = settings.clone();
+        looser.model_check.every = Seconds::new(0);
+        assert!(
+            looser.weakenings().is_empty(),
+            "0 asks most, and is not looser"
+        );
+        looser.model_check.every = Seconds::new(61);
+        let weakened = looser.weakenings();
+        assert_eq!(weakened.len(), 1, "{weakened:?}");
+        assert!(
+            weakened[0].starts_with("roster.model_check.every 61 is looser than the default 60")
+        );
     }
 
     #[test]

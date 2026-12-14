@@ -291,7 +291,8 @@ fn full_example(record: ConfigRecord) -> Value {
                 "rating_confirms": ["mission_done"],
                 "rating_bands": [80, 60, 40, 20]
             },
-            "usage": {"keep": 90}
+            "usage": {"keep": 90},
+            "model_check": {"every": 30}
         }),
         ConfigRecord::Review => json!({
             "panel": [

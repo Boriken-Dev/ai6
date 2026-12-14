@@ -119,9 +119,9 @@ pub use directorates::m::review::{
 };
 pub use directorates::m::roster::{
     Agent, AgentQuery, AgentRole, AgentRoute, CoverIdentity, DEFAULT_CHECKPOINT_SECS,
-    DEFAULT_MAX_OPERATION_DEPTH, DEFAULT_RETIRE_WARNING_DAYS, OnLost, OnRetire, Operation,
-    PinProblem, Retirement, Roster, RosterBuilder, RosterError, RosterErrorKind, RosterSettings,
-    RouteBalance, RouteRef, Workspace,
+    DEFAULT_MAX_OPERATION_DEPTH, DEFAULT_MODEL_CHECK_EVERY, DEFAULT_RETIRE_WARNING_DAYS,
+    ModelCheck, ModelCheckSettings, OnLost, OnRetire, Operation, PinProblem, Retirement, Roster,
+    RosterBuilder, RosterError, RosterErrorKind, RosterSettings, RouteBalance, RouteRef, Workspace,
 };
 pub use directorates::m::scorecard::{
     AgentCard, DEFAULT_SMALL_SAMPLE, DEFAULT_WINDOW_DAYS, Judgment, ModelCard, RouteCard, RunRef,

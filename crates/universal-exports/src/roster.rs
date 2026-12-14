@@ -2648,6 +2648,56 @@ mod tests {
     }
 
     #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_model_check_interval_is_served_with_the_roster_record_and_takes_zero() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let station = SqlProvider::open(&location).unwrap();
+        let served = served_with_roster(ROLES, Some(source)).await;
+
+        let form = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            "roster/roster/schema",
+            None,
+        )
+        .await;
+        let form: serde_json::Value = form.json().await.unwrap();
+        assert_eq!(
+            form["schema"]["properties"]["model_check"]["properties"]["every"]["title"],
+            "Keep a model check's answer for",
+            "{form}"
+        );
+
+        for every in [0, 300] {
+            let set = call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                "roster/roster/settings",
+                Some(json!({"model_check": {"every": every}})),
+            )
+            .await;
+            assert_eq!(set.status(), StatusCode::OK, "{every}");
+            let settings = station.load("").unwrap().roster.settings().clone();
+            assert_eq!(settings.model_check.every.0.as_secs(), every);
+        }
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/roster/settings",
+            Some(json!({"model_check": {"every": -1}})),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[cfg(feature = "cli")]
     fn sql_source(directory: &tempfile::TempDir) -> (Arc<ai6::SqlProvider>, String) {
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         (
