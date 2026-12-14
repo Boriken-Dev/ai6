@@ -97,6 +97,12 @@ impl SafeHouse {
         self.info.isolated
     }
 
+    /// Whether the source checkout was on a detached `HEAD` when the safe house opened: the
+    /// work has no branch of the source to be compared with or published to.
+    pub fn is_detached(&self) -> bool {
+        self.info.detached
+    }
+
     /// The changes made since the base, newest first; empty without history.
     pub fn changes(&self) -> Result<Vec<Change>, SafeHouseError> {
         let log = self.run.changes().map_err(fail)?;
@@ -282,6 +288,7 @@ mod tests {
                     base: self.history.then(|| "base".to_owned()),
                     supports_history: self.history,
                     isolated: spec.isolate,
+                    detached: false,
                 },
             }
             .into_object())

@@ -250,6 +250,9 @@ pub struct RunStart {
     pub history: RunHistory,
     /// What it was told.
     pub prompt: PromptRecord,
+    /// What was unusual about its working area, when anything was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceNotes>,
 }
 
 impl RunStart {
@@ -267,7 +270,40 @@ impl RunStart {
             station: station.into(),
             history,
             prompt,
+            workspace: None,
         }
+    }
+
+    /// Records what was unusual about the working area; nothing when `notes` has nothing.
+    #[must_use]
+    pub fn workspace(mut self, notes: WorkspaceNotes) -> Self {
+        self.workspace = (!notes.is_empty()).then_some(notes);
+        self
+    }
+}
+
+/// What a Station found unusual about a Run's working area when it started.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
+pub struct WorkspaceNotes {
+    /// The source checkout was on a detached `HEAD`: the work has no branch to be compared
+    /// with or published to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default)]
+    pub detached: bool,
+}
+
+impl WorkspaceNotes {
+    /// Notes for a working area whose source checkout was `detached` or not.
+    pub fn new(detached: bool) -> Self {
+        Self { detached }
+    }
+
+    /// Whether there is nothing to tell.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 }
 

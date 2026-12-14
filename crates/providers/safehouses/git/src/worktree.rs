@@ -66,6 +66,9 @@ pub(crate) struct Worktree {
     pub(crate) target: Option<String>,
     pub(crate) isolated: bool,
     pub(crate) cloned: bool,
+    /// Whether the source checkout was on a detached `HEAD` when this safe house opened, so
+    /// the work has no branch of the source to be compared with or published to.
+    pub(crate) detached: bool,
     /// A clone's git directory: every command names it and the working tree outright.
     pub(crate) git_dir: Option<PathBuf>,
     /// How its Git commands run.
@@ -113,6 +116,7 @@ impl Worktree {
         };
         git(run, &repository, &["check-ref-format", "--branch", &branch])?;
         let base_branch = target_branch(run, &repository, &spec.base);
+        let detached = source_detached(run, &repository, &spec.base);
         if spec.checkpoint.is_none()
             && run.require_shared_root
             && let Some(target) = &base_branch
@@ -129,8 +133,14 @@ impl Worktree {
         // Forget worktrees whose directory is gone, so their branches can be used again.
         git(run, &repository, &["worktree", "prune"])?;
         if path.exists() {
-            if let Some(house) = Self::adopt(run, &repository, &path, &commit, base_branch.clone())?
-            {
+            if let Some(house) = Self::adopt(
+                run,
+                &repository,
+                &path,
+                &commit,
+                base_branch.clone(),
+                detached,
+            )? {
                 return Ok(house);
             }
             if !was_worktree_of(run, &repository, &path)? {
@@ -170,6 +180,7 @@ impl Worktree {
             target: base_branch,
             isolated: true,
             cloned: false,
+            detached,
             git_dir: None,
             run: *run,
         })
@@ -183,6 +194,7 @@ impl Worktree {
         path: &Path,
         commit: &str,
         target: Option<String>,
+        detached: bool,
     ) -> Result<Option<Self>, Failure> {
         let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
         if !registered(run, repository, &path)? {
@@ -202,6 +214,7 @@ impl Worktree {
             target,
             isolated: true,
             cloned: false,
+            detached,
             git_dir: None,
             run: *run,
         }))
@@ -322,6 +335,7 @@ impl Worktree {
             return Err("safe-house branch does not match its Mission report".to_owned());
         }
         verify_base(run, &path, base)?;
+        let detached = source_detached(run, &repository, &spec.base);
         Ok(Self {
             target: target_branch(run, &repository, &spec.base),
             repository,
@@ -330,6 +344,7 @@ impl Worktree {
             base: base.clone(),
             isolated: true,
             cloned: false,
+            detached,
             git_dir: None,
             run: *run,
         })
@@ -352,6 +367,7 @@ impl Worktree {
                 .trim()
                 .to_owned(),
         };
+        let detached = source_detached(run, &path, "HEAD");
         Ok(Self {
             target: target_branch(run, &path, &spec.base),
             repository: path.clone(),
@@ -360,6 +376,7 @@ impl Worktree {
             base,
             isolated: false,
             cloned: false,
+            detached,
             git_dir: None,
             run: *run,
         })
@@ -657,7 +674,19 @@ fn registered(run: &Runner, repository: &Path, path: &Path) -> Result<bool, Fail
     }))
 }
 
-/// Whether the local branch `branch` exists in `repository`.
+/// Whether `base` is `HEAD` and `repository`'s `HEAD` is on no branch: the work then starts from
+/// a bare commit, so there is no branch to compare it with or to publish to.
+fn source_detached(run: &Runner, repository: &Path, base: &str) -> bool {
+    base == "HEAD"
+        && git(run, repository, &["symbolic-ref", "--quiet", "HEAD"]).is_err()
+        && git(
+            run,
+            repository,
+            &["rev-parse", "--verify", "--quiet", "HEAD"],
+        )
+        .is_ok()
+}
+
 /// The branch `base` names in `repository`: the branch itself, or the one `HEAD` is on.
 fn target_branch(run: &Runner, repository: &Path, base: &str) -> Option<String> {
     if branch_exists(run, repository, base) {

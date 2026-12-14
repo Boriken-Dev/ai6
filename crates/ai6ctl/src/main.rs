@@ -24,7 +24,7 @@ mod secrets;
 mod stations_pairing;
 
 use ai6::directorates::registry::mission_issues::LinkRelation;
-use ai6::directorates::registry::runs::RunHistory;
+use ai6::directorates::registry::runs::{RunHistory, WorkspaceNotes};
 use ai6::directorates::registry::trials::TrialSuite;
 use ai6::guatiao::{Map, TryAsRef};
 use ai6::guatiao_serde::SerdeValue;
@@ -5762,6 +5762,19 @@ fn print_starts(run: &MissionRun) {
             start.prompt.chars,
             plain(&start.prompt.sha256),
             plain(&start.prompt.excerpt)
+        );
+        if let Some(workspace) = &start.workspace {
+            print_workspace(workspace);
+        }
+    }
+}
+
+/// What was unusual about the working area a start used, one line each.
+fn print_workspace(workspace: &WorkspaceNotes) {
+    if workspace.detached {
+        println!(
+            "WORKSPACE\tdetached\tthe source checkout was on a detached HEAD: the work has no \
+             branch to be compared with or published to"
         );
     }
 }

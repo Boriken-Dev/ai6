@@ -469,3 +469,72 @@ fn a_worktree_based_on_a_branch_the_origin_has_reset_is_refused() {
     });
     assert!(weak.open(&spec.to_value().unwrap()).is_ok());
 }
+
+/// A repository on `main` with one commit.
+fn committed_repo(dir: &Path) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    fs::write(dir.join("input"), "first").unwrap();
+    git(dir, &["add", "input"]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "first",
+        ],
+    );
+}
+
+fn detached_of(provider: &Git, spec: &SafeHouseSpec) -> bool {
+    let run = provider.open(&spec.to_value().unwrap()).unwrap();
+    SafeHouseInfo::from_value(&run.info().unwrap())
+        .unwrap()
+        .detached
+}
+
+#[test]
+fn a_source_on_a_detached_head_is_reported_by_the_safe_house() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("checkout");
+    fs::create_dir_all(&source).unwrap();
+    committed_repo(&source);
+    let state = root.path().join("state");
+
+    let attached = spec(&source, &state);
+    assert!(!detached_of(&Git::default(), &attached), "on a branch");
+    let attached_in_place = SafeHouseSpec {
+        isolate: false,
+        ..attached
+    };
+    assert!(!detached_of(&Git::default(), &attached_in_place));
+
+    git(&source, &["checkout", "--quiet", "--detach"]);
+    let isolated = spec(&source, &state);
+    assert!(
+        detached_of(&Git::default(), &isolated),
+        "a worktree cut from a detached HEAD says so"
+    );
+    let in_place = SafeHouseSpec {
+        isolate: false,
+        mission_id: "mission-2".to_owned(),
+        ..spec(&source, &state)
+    };
+    let run = Git::default().open(&in_place.to_value().unwrap()).unwrap();
+    let info = SafeHouseInfo::from_value(&run.info().unwrap()).unwrap();
+    assert!(info.detached && info.branch.is_none(), "{info:?}");
+
+    // Naming a branch as the base is not a detached start, whatever HEAD is.
+    let named = SafeHouseSpec {
+        base: "main".to_owned(),
+        mission_id: "mission-3".to_owned(),
+        ..spec(&source, &state)
+    };
+    assert!(!detached_of(&Git::default(), &named));
+}

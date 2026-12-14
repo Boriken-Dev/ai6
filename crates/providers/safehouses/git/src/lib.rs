@@ -133,6 +133,7 @@ impl SafeHouseRun for GitSafeHouse {
             base: Some(self.0.base.clone()),
             supports_history: true,
             isolated: self.0.isolated,
+            detached: self.0.detached,
         })
     }
 

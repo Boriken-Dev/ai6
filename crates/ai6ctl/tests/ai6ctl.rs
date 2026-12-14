@@ -2444,15 +2444,18 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
             &opened.id,
             "worker-01",
             opened.fence,
-            ai6::RunUpdate::default().started(ai6::RunStart::new(
-                1_800_000_100.0,
-                "claude",
-                "worker-01",
-                ai6::RunHistory::Resumed {
-                    provider_id: "provider-id-007".to_owned(),
-                },
-                ai6::PromptRecord::new("carry on", 12),
-            )),
+            ai6::RunUpdate::default().started(
+                ai6::RunStart::new(
+                    1_800_000_100.0,
+                    "claude",
+                    "worker-01",
+                    ai6::RunHistory::Resumed {
+                        provider_id: "provider-id-007".to_owned(),
+                    },
+                    ai6::PromptRecord::new("carry on", 12),
+                )
+                .workspace(ai6::WorkspaceNotes::new(true)),
+            ),
         )
         .unwrap();
 
@@ -2482,6 +2485,15 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
     assert!(
         shown.contains("START\t1800000100\tclaude\tworker-01\tresumed provider-id-007\t8\t"),
         "{shown}"
+    );
+    assert!(
+        shown.contains("WORKSPACE\tdetached\t"),
+        "a start in a detached source says so: {shown}"
+    );
+    assert_eq!(
+        shown.matches("WORKSPACE\t").count(),
+        1,
+        "only the start that had one: {shown}"
     );
 
     let run = ai6ctl(server, Some(access_token), &["run", "provider-id-007"]).await;

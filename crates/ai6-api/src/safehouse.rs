@@ -156,6 +156,10 @@ pub struct SafeHouseInfo {
     pub supports_history: bool,
     /// Whether `path` is a separate directory made for this Mission.
     pub isolated: bool,
+    /// Whether the source checkout was on a detached `HEAD` when the safe house opened: the
+    /// work has no branch of the source to be compared with or published to.
+    #[map(default)]
+    pub detached: bool,
 }
 
 /// One change made since the base: a commit, for a version-control provider.

@@ -501,6 +501,7 @@ impl Worktree {
             target: Some(spec.base.clone()),
             isolated: true,
             cloned: true,
+            detached: false,
             git_dir: Some(git_dir),
             run,
         };

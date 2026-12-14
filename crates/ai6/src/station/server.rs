@@ -88,6 +88,7 @@ mod web_run;
 mod web_run_tests;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
+mod workspace_notes;
 
 pub use secret_prompts::{ActiveClaim, PromptRelay, PromptRelayBuilder, RelayError};
 
@@ -6058,6 +6059,8 @@ async fn start_mission(
     })
     .await
     .map_err(|error| runtime_error(format!("working-area worker failed: {error}")))??;
+    let workspace = workspace_notes::notes_of(area.safe_house.as_ref());
+    workspace_notes::tell(&state, &mission, &workspace);
     let cover_audit = if trial.is_some() {
         None
     } else {
@@ -6894,7 +6897,8 @@ async fn start_mission(
         state.station_id.as_str(),
         history,
         prompt_record,
-    );
+    )
+    .workspace(workspace);
     let mut new_run = NewRun::builder(new_uid(), mission_id.as_str(), state.station_id.as_str())
         .handle(current_handle(&state, mission_id.as_str()))
         .theater(theater_id.as_str())
@@ -11753,6 +11757,7 @@ queue = 1
                     base: Some("base0".to_owned()),
                     supports_history: true,
                     isolated: true,
+                    detached: false,
                 },
             }
             .into_object())
@@ -11838,6 +11843,7 @@ queue = 1
                     base: None,
                     supports_history: false,
                     isolated: false,
+                    detached: false,
                 },
             }
             .into_object())
