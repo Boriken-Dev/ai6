@@ -29,6 +29,8 @@ pub mod transport;
 pub mod usage_standing;
 
 pub use harness_accounts::CREDENTIAL_VARIABLES;
+#[cfg(feature = "daemon")]
+pub(crate) use pools::plain_http_beyond_loopback;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
     CommandLogin, CredentialsSource, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding,

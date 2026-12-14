@@ -73,6 +73,7 @@ fn sign_in_as(
             method,
             inputs: &[],
             timeout: std::time::Duration::from_secs(30),
+            allow_plain_http: false,
         },
         prompter,
     )
@@ -246,6 +247,7 @@ fn a_method_the_provider_does_not_offer_and_an_account_that_does_not_sign_in_are
             method: None,
             inputs: &[],
             timeout: std::time::Duration::from_secs(5),
+            allow_plain_http: false,
         },
         Terminal::new(Cursor::new(Vec::new()), Screen::default(), Hidden::shown).into_prompter(),
     )
@@ -281,4 +283,86 @@ fn a_typed_secret_is_answered_as_a_secret_and_a_closed_input_cancels() {
         "{}",
         closed.message()
     );
+}
+
+/// Signs the account in as a person typing nothing, with these options.
+fn sign_in_options(
+    state: &DaemonState,
+    inputs: &[(String, String)],
+    allow_plain_http: bool,
+) -> Result<Signed, crate::station::sign_in::SignInError> {
+    let (_, account) = declared(state);
+    sign_in_through(
+        SignIn {
+            plugins: &state.plugins,
+            account,
+            method: None,
+            inputs,
+            timeout: std::time::Duration::from_secs(5),
+            allow_plain_http,
+        },
+        Terminal::new(Cursor::new(Vec::new()), Screen::default(), Hidden::shown).into_prompter(),
+    )
+}
+
+#[test]
+fn an_address_that_is_plain_http_beyond_this_computer_is_refused_before_anything_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, _own, _other) = station(
+        root.path(),
+        &pool("claude", "litellm", "http://llm.example"),
+    );
+    let why = sign_in_options(&state, &[], false)
+        .expect_err("nothing crosses the network in the clear unasked");
+    let why = why.to_string();
+    assert!(
+        why.contains("plain http") && why.contains("--allow-plain-http"),
+        "{why}"
+    );
+    let (_, account) = declared(&state);
+    assert_eq!(
+        crate::station::sign_in::plain_http_address(account, &[]),
+        Some("http://llm.example".to_owned())
+    );
+    // An address the person names with `--input` is the one judged, and this computer is no exception.
+    let loopback = [("base_url".to_owned(), "http://127.0.0.1:1".to_owned())];
+    assert_eq!(
+        crate::station::sign_in::plain_http_address(account, &loopback),
+        None
+    );
+    let beyond = [("base_url".to_owned(), "http://192.0.2.7".to_owned())];
+    assert!(crate::station::sign_in::plain_http_address(account, &beyond).is_some());
+}
+
+#[test]
+fn an_input_the_method_does_not_ask_for_is_refused_before_anything_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    for name in ["nonsense", "api_key", "refresh_token"] {
+        let given = [(name.to_owned(), "sk-typed-canary".to_owned())];
+        let why = sign_in_options(&state, &given, false)
+            .expect_err(name)
+            .to_string();
+        assert!(
+            why.contains(&format!("asks no {name:?}"))
+                && why.contains("base_url")
+                && !why.contains("canary"),
+            "{why}"
+        );
+    }
+    assert!(proxy.seen().is_empty(), "{:?}", proxy.seen());
+}
+
+#[test]
+fn a_script_provider_is_never_signed_in_at() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    state.plugins.mark_scripted("litellm_accounts");
+    let why = sign_in_options(&state, &[], false)
+        .expect_err("a script is no sign-in's provider")
+        .to_string();
+    assert!(why.contains("script"), "{why}");
+    assert!(proxy.seen().is_empty(), "{:?}", proxy.seen());
 }

@@ -36,6 +36,10 @@ pub enum SignInError {
     Method(String),
     /// The provider's own refusal, which holds no credential.
     Refused(String),
+    /// An `--input` the method does not ask for, or that is a secret (a secret is typed at the prompt only).
+    Input(String),
+    /// The address is plain `http` to a host that is not this computer, which nothing but a person's say-so allows.
+    PlainHttp(String),
 }
 
 impl fmt::Display for SignInError {
@@ -44,7 +48,11 @@ impl fmt::Display for SignInError {
             Self::NotSignIn => f.write_str(
                 "the account does not take its credentials from a sign-in: set `credentials = \"sign-in\"` on it",
             ),
-            Self::Provider(why) | Self::Method(why) | Self::Refused(why) => f.write_str(why),
+            Self::Provider(why)
+            | Self::Method(why)
+            | Self::Refused(why)
+            | Self::Input(why)
+            | Self::PlainHttp(why) => f.write_str(why),
         }
     }
 }
@@ -65,6 +73,19 @@ pub struct SignIn<'a> {
     pub inputs: &'a [(String, String)],
     /// The longest the whole sign-in may take.
     pub timeout: Duration,
+    /// Whether an address that is plain `http` beyond this computer may be signed in at: the person said so.
+    pub allow_plain_http: bool,
+}
+
+/// The address `account` would sign in at (its `base_url`, or the one `inputs` gives) when it is plain `http` to a host
+/// that is not this computer, which only a person's say-so allows.
+pub fn plain_http_address(account: &Account, inputs: &[(String, String)]) -> Option<String> {
+    let given = inputs
+        .iter()
+        .find(|(name, _)| name == "base_url")
+        .map(|(_, value)| value.as_str());
+    let address = given.or_else(|| account.provided().and_then(|provided| provided.base_url()))?;
+    crate::directorates::q::plain_http_beyond_loopback(address).then(|| address.to_owned())
 }
 
 /// What a sign-in made: the credentials to seal, and the settings the provider keeps for the account.
@@ -111,11 +132,19 @@ pub fn sign_in(
         method,
         inputs,
         timeout,
+        allow_plain_http,
     } = request;
     let provided = account
         .provided()
         .filter(|_| account.signs_in())
         .ok_or(SignInError::NotSignIn)?;
+    // A sign-in hands what the person types, and what the provider makes, to the provider: never to a script.
+    if plugins.is_scripted_account_provider(provided.provider_id()) {
+        return Err(SignInError::Provider(format!(
+            "the account provider {:?} is a script, and a script is never handed a sign-in",
+            provided.provider_id()
+        )));
+    }
     let provider = plugins
         .account_provider(provided.provider_id(), None)
         .map_err(|error| {
@@ -155,9 +184,49 @@ pub fn sign_in(
             ))
         })?,
     };
+    // What the method asks first is what `--input` may set; a secret is typed at the prompt, where nothing keeps it.
+    let method_inputs = offer
+        .logins
+        .iter()
+        .find(|login| login.id == chosen)
+        .and_then(|login| SchemaRef::new(&login.inputs));
+    for (key, _) in inputs {
+        let field = method_inputs.as_ref().and_then(|schema| schema.find(key));
+        match field {
+            None => {
+                let takes: Vec<&str> = method_inputs
+                    .iter()
+                    .flat_map(|schema| schema.fields())
+                    .map(|field| field.key())
+                    .collect();
+                return Err(SignInError::Input(format!(
+                    "sign-in method {chosen:?} asks no {key:?} first (it asks {})",
+                    if takes.is_empty() {
+                        "nothing".to_owned()
+                    } else {
+                        takes.join(", ")
+                    }
+                )));
+            }
+            Some(field) if field.is_sensitive() => {
+                return Err(SignInError::Input(format!(
+                    "{key:?} is a secret: it is typed at the prompt and never given as `--input`, which shell history and process lists show"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
     let mut asked = provided.chosen_settings().clone();
     for (key, value) in inputs {
         asked.insert(key, value.as_str());
+    }
+    if let Some(address) = asked.get_str("base_url")
+        && crate::directorates::q::plain_http_beyond_loopback(address)
+        && !allow_plain_http
+    {
+        return Err(SignInError::PlainHttp(
+            "the address is plain http to a host that is not this computer, so what is typed and made there crosses the network in the clear: sign in at an https address, or pass --allow-plain-http".to_owned(),
+        ));
     }
     let state = tempfile::tempdir().map_err(|error| {
         SignInError::Refused(format!(
@@ -195,9 +264,19 @@ pub fn sign_in(
         .expose()
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()));
+    let kept = ChosenSettings::from_value(&outcome.settings).unwrap_or_default();
+    // What was made is sealed with the address the provider kept: it is the only one the credentials are ever sent to.
+    let made = SignedIn::new(credentials, outcome.expires_at).kept(kept.iter().filter_map(
+        |(key, value)| Some((key.to_owned(), <&str>::try_from(value).ok()?.to_owned())),
+    ));
+    if !made.made_for(provided.base_url()) {
+        return Err(SignInError::Refused(
+            "the sign-in was made at another address than the account's `base_url`, so it is not sealed".to_owned(),
+        ));
+    }
     Ok(Signed {
-        credentials: SignedIn::new(credentials, outcome.expires_at),
-        settings: ChosenSettings::from_value(&outcome.settings).unwrap_or_default(),
+        credentials: made,
+        settings: kept,
     })
 }
 
@@ -225,6 +304,12 @@ impl Hidden {
         Self(None)
     }
 
+    /// A guard that runs `restore` when it drops: the echo is off until then.
+    #[cfg(windows)]
+    fn restoring(restore: Box<dyn FnOnce() + Send>) -> Self {
+        Self(Some(restore))
+    }
+
     /// Whether the echo is off.
     pub fn is_hidden(&self) -> bool {
         self.0.is_some()
@@ -249,8 +334,17 @@ pub fn hide_echo() -> Hidden {
     })))
 }
 
+/// Turns the console's echo off for standard input, when it is a console.
+#[cfg(windows)]
+pub fn hide_echo() -> Hidden {
+    windows::hide_echo()
+}
+
+#[cfg(windows)]
+mod windows;
+
 /// This platform's terminal is left as it is: pipe a secret on standard input to keep it off the screen.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn hide_echo() -> Hidden {
     Hidden::shown()
 }

@@ -163,13 +163,14 @@ tracing-subscriber = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 agentic-host-wsl = { workspace = true, optional = true }
-# Owner-only key files (`private_file`) and the processor queue
-# counter behind a load average, which Windows does not keep.
+# Owner-only key files (`private_file`), the processor queue
+# counter behind a load average, which Windows does not keep, and the console mode a sign-in turns the echo off by.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Performance",
     "Win32_System_Threading",
 ] }

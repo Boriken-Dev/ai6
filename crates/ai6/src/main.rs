@@ -672,14 +672,22 @@ enum PoolsCommand {
         #[arg(long)]
         method: Option<String>,
         /// What the method asks first, as `NAME=VALUE`; the account's own settings fill the rest. Repeat for several.
+        /// Only what the method lists, and never a secret: the value shows in shell history and process lists, and a
+        /// secret is typed at the prompt.
         #[arg(long = "input", value_name = "NAME=VALUE")]
         inputs: Vec<String>,
-        /// A Station that may hold the credentials; repeat for several (default: this Station).
+        /// A Station that may hold the credentials; repeat for several (default: this Station, or with --replace the
+        /// Stations that hold them now).
         #[arg(long = "station", value_name = "STATION")]
         stations: Vec<String>,
-        /// Replace the credentials the account already holds.
+        /// Replace the credentials the account already holds, sealing them to the Stations that hold them now unless
+        /// `--station` names others.
         #[arg(long)]
         replace: bool,
+        /// Sign in at an address that is plain `http` to a host that is not this computer (refused otherwise): what is
+        /// typed and made there crosses the network in the clear. Audited.
+        #[arg(long)]
+        allow_plain_http: bool,
     },
     /// Let one more Station hold the login. Run on a host whose Station already holds it.
     AddStation {
@@ -2800,6 +2808,7 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
             inputs,
             stations,
             replace,
+            allow_plain_http,
             ..
         } => {
             let mut asked = Vec::new();
@@ -2810,13 +2819,29 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
                     .ok_or_else(|| format!("--input {input:?} is not NAME=VALUE"))?;
                 asked.push((name.to_owned(), value.to_owned()));
             }
-            let named = if stations.is_empty() {
+            // Replacing without naming Stations seals to whoever holds the sign-in now; adding, to this one.
+            let named = if stations.is_empty() && !replace {
                 vec![station.clone()]
             } else {
                 stations
             };
             let recipients: Vec<Recipient> = named.iter().map(Recipient::named).collect();
             let plugins = ai6::station::plugins::Plugins::scan(&[]);
+            if allow_plain_http
+                && let Some(address) = ai6::station::sign_in::plain_http_address(declared, &asked)
+            {
+                eprintln!(
+                    "warning: {address} is plain http to a host that is not this computer: what is typed and made there crosses the network in the clear"
+                );
+                admin::audit_plain_http_sign_in(
+                    opened.registry.as_ref(),
+                    &actor,
+                    &reference,
+                    &station,
+                    now,
+                )
+                .map_err(refused)?;
+            }
             let prompter = ai6::station::sign_in::Terminal::new(
                 std::io::BufReader::new(std::io::stdin()),
                 std::io::stderr(),
@@ -2830,6 +2855,7 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
                     method: method.as_deref(),
                     inputs: &asked,
                     timeout: settings.station.accounts.login_timeout.0,
+                    allow_plain_http,
                 },
                 prompter,
             )
@@ -2847,15 +2873,19 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
                 now,
             )
             .map_err(refused)?;
-            let mut done = format!(
-                "Signed {reference} in and sealed its credentials to {}
-",
-                named.join(", ")
-            );
+            let mut done = if named.is_empty() {
+                format!(
+                    "Signed {reference} in and sealed its credentials to the Stations that held them\n"
+                )
+            } else {
+                format!(
+                    "Signed {reference} in and sealed its credentials to {}\n",
+                    named.join(", ")
+                )
+            };
             for (key, kept, written) in signed.differing(declared) {
                 done.push_str(&format!(
-                    "Note: the provider keeps `{key}` as {kept:?} and the record says {written:?};                      Claude Code and Codex are given the record's, so write it as {kept:?}
-"
+                    "Note: the provider keeps `{key}` as {kept:?} and the record says {written:?}; Claude Code and Codex are given the record's, so write it as {kept:?}\n"
                 ));
             }
             Ok(done)
