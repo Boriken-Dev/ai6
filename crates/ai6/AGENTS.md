@@ -3814,6 +3814,7 @@ pub struct GateClient;   // the Station's check_approval tool over the Run's Cab
 impl GateClient {
     pub fn from_environment(environment: &BTreeMap<String, String>) -> Option<Self>;
     pub fn from_process_environment(url: Option<String>) -> Option<Self>;   // url, else AI6_CABLE_MCP_URL
+    pub fn for_endpoint(url: impl Into<String>, token: impl Into<String>, timeout: Duration) -> Self;   // timeout: `[green_ink] gate_timeout`
     pub fn check(&self, steps: &[ActionScope]) -> Result<Answers, String>;
 }
 pub fn gate(command: &str, cwd: Option<&Path>, client: Option<&GateClient>) -> GateVerdict;

@@ -355,9 +355,14 @@ the Station attached to the Run, and that Station answers from its own Cable end
 the Run: the endpoint's bearer never leaves the Station, and the Theater needs no
 `forward`. A Station that re-attaches, or adopts the Run, answers from then on; while none
 is attached the relay answers `503`, saying so. Before a re-attached Run goes on, the Station makes one
-`check_approval` round trip with no steps on the Run's endpoint (the gate that carries green ink and
-approvals): a `run` event `gate-checked` on the Mission's timeline says it answered, and one that does not
-(`gate-unavailable`) ends the Run's resume, gives the Run up and says why. `[recovery] gate_check_tries`
+`check_approval` round trip with no steps (the gate that carries green ink and approvals) by the way
+the harness reaches it: for a runner's Run the runner sends it through the Run's relay, which carries it
+to the Station attached to the Run (`_ai6/cable_probe`); for a wrapped harness the Station checks the
+endpoint and then posts to it through the forwarded port on the Theater; for a Run in this process, on
+its own endpoint. A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
+does not (`gate-unavailable`) ends the Run's resume before the Run is put in the book, gives the Run up
+and says why. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
+quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`
 (3, a wait of `first_reattach_delay` between tries) sets the tries; `0` skips the check, a weakening that
 each re-attach reports as `gate-check-skipped`. A wrapped harness whose forward cannot be opened again
 is logged as a warning, and its gate calls fail closed. The `[runner]` keys `cable_request_bytes`,

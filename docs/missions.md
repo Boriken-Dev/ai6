@@ -371,9 +371,11 @@ authority: it checks that the Mission is in its book under that Operation, that 
 holds the Run's lease with its fencing token and, when the request named a
 `run_id`, that the Run is still the Mission's current one, then applies the
 control and reports `applied` or `rejected` with the Mission's state and a reason. A cancel of a Run a
-[field runner](theaters.md#the-field-runner) supervises is `applied` only once the runner says it no
-longer has the Run; a runner that cannot be asked, or still has the Run after `[recovery] probe_timeout`, makes
-it `rejected` with a reason that says the process is not confirmed gone. A cancel of a
+[field runner](theaters.md#the-field-runner) supervises (live here or waiting to re-attach) is `applied` only
+once the runner reports the Run ended or gone; a runner that cannot be asked, or still runs it after
+`[recovery] probe_timeout`, makes it `rejected` with a reason that says the process is not confirmed gone,
+and a `run` event `cancel-unconfirmed` on the timeline. The Mission is abandoned either way, and asking
+for the cancel again stops the Run again and confirms it for real. A cancel of a
 Mission no book holds, whose brief has ended, is `applied` with the brief's state; with no Station to
 ask, Universal Exports answers that itself. Follow
 the control with `GET .../actions/{control_id}`: it reports `expires_at` (when it expires unacted,
