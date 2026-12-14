@@ -227,6 +227,9 @@ pub mod ai6_api::source
 pub struct ai6_api::source::SourceBatch
 pub ai6_api::source::SourceBatch::cursor: core::option::Option<alloc::string::String>
 pub ai6_api::source::SourceBatch::items: alloc::vec::Vec<ai6_api::source::SourceItem>
+pub ai6_api::source::SourceBatch::retry_after_secs: core::option::Option<u64>
+impl ai6_api::source::SourceBatch
+pub fn ai6_api::source::SourceBatch::rate_limited(u64) -> Self
 pub struct ai6_api::source::SourceFacts
 pub ai6_api::source::SourceFacts::credential_variables: alloc::vec::Vec<alloc::string::String>
 pub ai6_api::source::SourceFacts::hosts: alloc::vec::Vec<alloc::string::String>

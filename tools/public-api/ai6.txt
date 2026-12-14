@@ -147,6 +147,7 @@ pub fn ai6::bootstrap::oo::OoControls::default() -> Self
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoInputs
 pub ai6::bootstrap::oo::OoInputs::mission_prompt_chars: u64
 pub ai6::bootstrap::oo::OoInputs::mission_title_chars: u64
+pub ai6::bootstrap::oo::OoInputs::note_bytes: u64
 pub ai6::bootstrap::oo::OoInputs::reason_chars: u64
 impl core::default::Default for ai6::bootstrap::oo::OoInputs
 pub fn ai6::bootstrap::oo::OoInputs::default() -> Self
@@ -750,6 +751,15 @@ pub fn ai6::AssistantDeskLimits::validate(&self) -> core::result::Result<(), all
 pub fn ai6::AssistantDeskLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::AssistantDeskLimits
 pub fn ai6::AssistantDeskLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantExternalLimits
+pub ai6::directorates::m::assistant::AssistantExternalLimits::session_token_ttl: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantExternalLimits::session_tokens: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantExternalLimits::tool_calls_per_minute: ai6::bounds::Limit
+impl ai6::AssistantExternalLimits
+pub fn ai6::AssistantExternalLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AssistantExternalLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for ai6::AssistantExternalLimits
+pub fn ai6::AssistantExternalLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantGatewayLimits
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::answer_deadline: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::answer_timeout: ai6::bounds::Seconds
@@ -905,6 +915,7 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::changes_from(&self, &
 pub fn ai6::directorates::m::assistant::AssistantSettings::denied_networks(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::deployment_reach(&self) -> ai6::directorates::section_00::assistant::AssistantReach
 pub fn ai6::directorates::m::assistant::AssistantSettings::desk(&self) -> &ai6::AssistantDeskLimits
+pub fn ai6::directorates::m::assistant::AssistantSettings::external(&self) -> &ai6::AssistantExternalLimits
 pub fn ai6::directorates::m::assistant::AssistantSettings::gateway(&self) -> &ai6::AssistantGatewayLimits
 pub fn ai6::directorates::m::assistant::AssistantSettings::has_group_narrowing(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::interpreters(&self) -> &[alloc::string::String]
@@ -939,6 +950,7 @@ pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::allow_elevated
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::build(self) -> ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::denied_networks(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::desk(self, ai6::AssistantDeskLimits) -> Self
+pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::external(self, ai6::AssistantExternalLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::gateway(self, ai6::AssistantGatewayLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::group(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::AssistantNarrowing) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::interpreters(self, alloc::vec::Vec<alloc::string::String>) -> Self
@@ -2205,6 +2217,7 @@ pub ai6::directorates::m::placement::Placement::choices: alloc::vec::Vec<ai6::di
 pub ai6::directorates::m::placement::Placement::rejections: alloc::vec::Vec<ai6::directorates::m::placement::PlacementRejection>
 impl ai6::directorates::m::placement::Placement
 pub fn ai6::directorates::m::placement::Placement::best(&self) -> core::option::Option<&ai6::directorates::m::placement::PlacementChoice>
+pub fn ai6::directorates::m::placement::Placement::why_none(&self, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::m::placement::PlacementChoice
 pub ai6::directorates::m::placement::PlacementChoice::agent: alloc::string::String
 pub ai6::directorates::m::placement::PlacementChoice::handler: core::option::Option<alloc::string::String>
@@ -3327,12 +3340,13 @@ pub fn ai6::directorates::m::unex_limits::LoginTable::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::TextLimits
 pub ai6::directorates::m::unex_limits::TextLimits::access_name_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::agent_reason_chars: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::TextLimits::attention_cause_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::document_board_wait: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::TextLimits::document_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::document_references: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::green_ink_expired_window: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::TextLimits::green_ink_max_grant: ai6::bounds::TimeLimit
-pub ai6::directorates::m::unex_limits::TextLimits::green_ink_note_chars: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::TextLimits::green_ink_note_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::held_reason_chars: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::mission_prompt_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::TextLimits::mission_title_chars: ai6::bounds::Limit
@@ -3634,13 +3648,26 @@ pub mod ai6::directorates::medical::quarantine
 #[non_exhaustive] pub enum ai6::directorates::medical::quarantine::IncidentKind
 pub ai6::directorates::medical::quarantine::IncidentKind::Blown
 pub ai6::directorates::medical::quarantine::IncidentKind::Budget
+pub ai6::directorates::medical::quarantine::IncidentKind::Lifted
+pub ai6::directorates::medical::quarantine::IncidentKind::LiftedKept
+pub ai6::directorates::medical::quarantine::IncidentKind::LiftedReset
 pub ai6::directorates::medical::quarantine::IncidentKind::Loop
 pub ai6::directorates::medical::quarantine::IncidentKind::Stall
+impl ai6::directorates::medical::quarantine::IncidentKind
+pub fn ai6::directorates::medical::quarantine::IncidentKind::is_lift(self) -> bool
 pub struct ai6::directorates::medical::quarantine::Incident
 pub ai6::directorates::medical::quarantine::Incident::at: f64
 pub ai6::directorates::medical::quarantine::Incident::kind: ai6::directorates::medical::quarantine::IncidentKind
 pub ai6::directorates::medical::quarantine::Incident::mission: alloc::string::String
 pub ai6::directorates::medical::quarantine::Incident::operation: core::option::Option<alloc::string::String>
+impl ai6::directorates::medical::quarantine::Incident
+pub fn ai6::directorates::medical::quarantine::Incident::lift(core::option::Option<alloc::string::String>, core::option::Option<bool>, f64) -> Self
+pub struct ai6::directorates::medical::quarantine::IncidentCounts
+pub ai6::directorates::medical::quarantine::IncidentCounts::blown: u32
+pub ai6::directorates::medical::quarantine::IncidentCounts::budget_stops: u32
+pub ai6::directorates::medical::quarantine::IncidentCounts::stalls_and_loops: u32
+impl ai6::directorates::medical::quarantine::IncidentCounts
+pub fn ai6::directorates::medical::quarantine::IncidentCounts::of(&[ai6::directorates::medical::quarantine::Incident], core::option::Option<&str>) -> Self
 pub struct ai6::directorates::medical::quarantine::QuarantineDefinition
 impl ai6::directorates::medical::quarantine::QuarantineDefinition
 pub fn ai6::directorates::medical::quarantine::QuarantineDefinition::resolve(&self) -> core::result::Result<ai6::directorates::medical::quarantine::QuarantinePolicy, alloc::string::String>
@@ -3648,6 +3675,7 @@ pub struct ai6::directorates::medical::quarantine::QuarantinePolicy
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::blown: bool
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::budget_stops: u32
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::reroute: bool
+pub ai6::directorates::medical::quarantine::QuarantinePolicy::reset_on_lift: bool
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::stalls: u32
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::window_secs: u64
 impl ai6::directorates::medical::quarantine::QuarantinePolicy
@@ -7154,19 +7182,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 pub trait ai6::directorates::registry::backend::QuarantineStore
+pub fn ai6::directorates::registry::backend::QuarantineStore::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::backend::QuarantineStore::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::QuarantineStore::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::QuarantineStore::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::backend::QuarantineStore::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::backend::QuarantineStore::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::backend::QuarantineStore::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
@@ -7942,6 +7976,7 @@ pub ai6::directorates::registry::charges::ChargeRecord::logbook: alloc::vec::Vec
 pub ai6::directorates::registry::charges::ChargeRecord::next_wake: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeRecord::opened_at: f64
 pub ai6::directorates::registry::charges::ChargeRecord::provider_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeRecord::ran_on: core::option::Option<ai6::directorates::registry::runs::RanOn>
 pub ai6::directorates::registry::charges::ChargeRecord::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeRecord::scope: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeRecord::seen: alloc::vec::Vec<alloc::string::String>
@@ -7963,6 +7998,7 @@ pub ai6::directorates::registry::charges::ChargeUpdate::idle: bool
 pub ai6::directorates::registry::charges::ChargeUpdate::last_wake: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::log: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeLogEntry>
 pub ai6::directorates::registry::charges::ChargeUpdate::next_wake: core::option::Option<core::option::Option<f64>>
+pub ai6::directorates::registry::charges::ChargeUpdate::ran_on: core::option::Option<ai6::directorates::registry::runs::RanOn>
 pub ai6::directorates::registry::charges::ChargeUpdate::run: core::option::Option<core::option::Option<(alloc::string::String, alloc::string::String)>>
 pub ai6::directorates::registry::charges::ChargeUpdate::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::seen: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -7977,6 +8013,7 @@ pub fn ai6::directorates::registry::charges::ChargeUpdate::forget_run(self) -> S
 pub fn ai6::directorates::registry::charges::ChargeUpdate::idle(self) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::log(self, ai6::directorates::registry::charges::ChargeLogEntry) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::next_wake(self, core::option::Option<f64>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::ran_on(self, ai6::directorates::registry::runs::RanOn) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::run(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::running(self, f64) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::seen(self, alloc::vec::Vec<alloc::string::String>) -> Self
@@ -9215,23 +9252,30 @@ impl ai6::directorates::registry::quarantine::Quarantine
 pub fn ai6::directorates::registry::quarantine::Quarantine::covers(&self, &str, core::option::Option<&str>) -> bool
 pub fn ai6::directorates::registry::quarantine::Quarantine::new(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub trait ai6::directorates::registry::quarantine::QuarantineStore
+pub fn ai6::directorates::registry::quarantine::QuarantineStore::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::quarantine::QuarantineStore::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::quarantine::QuarantineStore::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::quarantine::QuarantineStore::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::quarantine::QuarantineStore::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::quarantine::QuarantineStore::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::quarantine::QuarantineStore::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::quarantine::lift_audit_target(&str, core::option::Option<bool>, &str) -> alloc::string::String
 pub mod ai6::directorates::registry::reports
 #[non_exhaustive] pub enum ai6::directorates::registry::reports::Reliability
 pub ai6::directorates::registry::reports::Reliability::A
@@ -9603,6 +9647,13 @@ pub ai6::directorates::registry::runs::RolloverCause::Missing
 pub ai6::directorates::registry::runs::RolloverCause::Refused
 impl ai6::directorates::registry::runs::RolloverCause
 pub fn ai6::directorates::registry::runs::RolloverCause::as_str(self) -> &'static str
+#[non_exhaustive] pub enum ai6::directorates::registry::runs::RunEndKind
+pub ai6::directorates::registry::runs::RunEndKind::ExitCode
+pub ai6::directorates::registry::runs::RunEndKind::Signal
+pub ai6::directorates::registry::runs::RunEndKind::StationGone
+pub ai6::directorates::registry::runs::RunEndKind::Stopped
+pub ai6::directorates::registry::runs::RunEndKind::StreamClosed
+pub ai6::directorates::registry::runs::RunEndKind::Unknown
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::RunError
 pub ai6::directorates::registry::runs::RunError::Ended
 pub ai6::directorates::registry::runs::RunError::Exists
@@ -9675,6 +9726,8 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::direc
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::ran_on(self, ai6::directorates::registry::runs::RanOn) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::restrictions(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::start(self, ai6::directorates::registry::runs::RunStart) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::theater(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::window(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -9684,6 +9737,24 @@ pub ai6::directorates::registry::runs::PromptRecord::excerpt: alloc::string::Str
 pub ai6::directorates::registry::runs::PromptRecord::sha256: alloc::string::String
 impl ai6::directorates::registry::runs::PromptRecord
 pub fn ai6::directorates::registry::runs::PromptRecord::new(&str, usize) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::runs::RanOn
+pub ai6::directorates::registry::runs::RanOn::revision: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::runs::RanOn::route: ai6::directorates::m::roster::RouteRef
+impl ai6::directorates::registry::runs::RanOn
+pub fn ai6::directorates::registry::runs::RanOn::new(core::option::Option<alloc::string::String>, ai6::directorates::m::roster::RouteRef) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RanOn
+pub fn ai6::directorates::registry::runs::RanOn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::registry::runs::RunEnd
+pub ai6::directorates::registry::runs::RunEnd::by: ai6::directorates::registry::runs::RunEndKind
+pub ai6::directorates::registry::runs::RunEnd::code: core::option::Option<i64>
+pub ai6::directorates::registry::runs::RunEnd::signal: core::option::Option<i64>
+impl ai6::directorates::registry::runs::RunEnd
+pub const fn ai6::directorates::registry::runs::RunEnd::exit_code(i64) -> Self
+pub fn ai6::directorates::registry::runs::RunEnd::from_reason(&str, ai6::directorates::registry::runs::RunEndKind) -> Self
+pub const fn ai6::directorates::registry::runs::RunEnd::new(ai6::directorates::registry::runs::RunEndKind) -> Self
+pub const fn ai6::directorates::registry::runs::RunEnd::signal(i64) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RunEnd
+pub fn ai6::directorates::registry::runs::RunEnd::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunLaunch
 pub ai6::directorates::registry::runs::RunLaunch::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunLaunch::clearance: core::option::Option<alloc::string::String>
@@ -9713,11 +9784,13 @@ pub ai6::directorates::registry::runs::RunRecord::closed_at: core::option::Optio
 pub ai6::directorates::registry::runs::RunRecord::comments_through: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::compacted_to: core::option::Option<u64>
 pub ai6::directorates::registry::runs::RunRecord::deliverables: alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>
+pub ai6::directorates::registry::runs::RunRecord::ended_by: core::option::Option<ai6::directorates::registry::runs::RunEnd>
 pub ai6::directorates::registry::runs::RunRecord::evidence: alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>
 pub ai6::directorates::registry::runs::RunRecord::exposure: alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>
 pub ai6::directorates::registry::runs::RunRecord::fence: u64
 pub ai6::directorates::registry::runs::RunRecord::handle: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::id: alloc::string::String
+pub ai6::directorates::registry::runs::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::directorates::registry::runs::RunRecord::lease_expires: f64
 pub ai6::directorates::registry::runs::RunRecord::lost: core::option::Option<alloc::string::String>
@@ -9729,8 +9802,10 @@ pub ai6::directorates::registry::runs::RunRecord::parked_until: core::option::Op
 pub ai6::directorates::registry::runs::RunRecord::predecessor: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::probe_requested: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::provider_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::runs::RunRecord::ran_on: core::option::Option<ai6::directorates::registry::runs::RanOn>
 pub ai6::directorates::registry::runs::RunRecord::recent: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::recommendation: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub ai6::directorates::registry::runs::RunRecord::restrictions: core::option::Option<alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>>
 pub ai6::directorates::registry::runs::RunRecord::result: core::option::Option<ai6::directorates::registry::runs::RunResult>
 pub ai6::directorates::registry::runs::RunRecord::starts: alloc::vec::Vec<ai6::directorates::registry::runs::RunStart>
 pub ai6::directorates::registry::runs::RunRecord::station: alloc::string::String
@@ -9770,6 +9845,7 @@ impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorates::registry::runs::RunEnd, core::option::Option<f64>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
@@ -10315,7 +10391,9 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
@@ -10739,7 +10817,9 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
@@ -11173,6 +11253,7 @@ pub fn ai6::directorates::registry::subtree::SubtreeGuard::refusal(&self, &[ai6:
 pub mod ai6::directorates::registry::timeline
 pub enum ai6::directorates::registry::timeline::TimelineDetailKey
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Account
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Added
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Agent
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Approval
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Author
@@ -11197,6 +11278,7 @@ pub ai6::directorates::registry::timeline::TimelineDetailKey::Issue
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Item
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Iteration
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Kind
+pub ai6::directorates::registry::timeline::TimelineDetailKey::LastActivityAt
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Manifest
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Missions
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Model
@@ -12027,6 +12109,7 @@ pub struct ai6::directorates::section_00::gate::GateClient
 impl ai6::directorates::section_00::gate::GateClient
 pub fn ai6::directorates::section_00::gate::GateClient::call_tool<A: serde_core::ser::Serialize>(&self, &str, &A) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::section_00::gate::GateClient::check(&self, &[ai6::directorates::m::approvals::ActionScope]) -> core::result::Result<ai6::directorates::section_00::gate::Answers, alloc::string::String>
+pub fn ai6::directorates::section_00::gate::GateClient::for_endpoint(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, core::time::Duration) -> Self
 pub fn ai6::directorates::section_00::gate::GateClient::from_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<Self>
 pub fn ai6::directorates::section_00::gate::GateClient::from_process_environment(core::option::Option<alloc::string::String>) -> core::option::Option<Self>
 impl core::fmt::Debug for ai6::directorates::section_00::gate::GateClient
@@ -12823,10 +12906,13 @@ impl core::default::Default for ai6::station::limits::PublisherLimits
 pub fn ai6::station::limits::PublisherLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::RecoveryLimits
 pub ai6::station::limits::RecoveryLimits::first_reattach_delay: ai6::bounds::Seconds
+pub ai6::station::limits::RecoveryLimits::gate_check_tries: u32
 pub ai6::station::limits::RecoveryLimits::give_up_tries: u32
 pub ai6::station::limits::RecoveryLimits::max_reattach_delay: ai6::bounds::Seconds
 pub ai6::station::limits::RecoveryLimits::notes_every: ai6::bounds::Seconds
 pub ai6::station::limits::RecoveryLimits::probe_timeout: ai6::bounds::Seconds
+impl ai6::station::limits::RecoveryLimits
+pub fn ai6::station::limits::RecoveryLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::station::limits::RecoveryLimits
 pub fn ai6::station::limits::RecoveryLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::ReviewLimits
@@ -12906,6 +12992,7 @@ pub ai6::station::limits::SourceLimits::missed_polls: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::outbox_batch: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::outbox_every: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::poll: ai6::bounds::Seconds
+pub ai6::station::limits::SourceLimits::poll_deadline: ai6::bounds::TimeLimit
 pub ai6::station::limits::SourceLimits::read_bytes: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::read_wait: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::reopen_watch: ai6::bounds::Limit
@@ -12913,10 +13000,13 @@ pub ai6::station::limits::SourceLimits::reopen_watch_every: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::replies_read: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::reply_every: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::report_every: ai6::bounds::Seconds
+pub ai6::station::limits::SourceLimits::retry_after_max: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::retry_backoff: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::retry_untold_every: ai6::bounds::TimeLimit
 pub ai6::station::limits::SourceLimits::send_attempts: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::sleeper_every: ai6::bounds::Seconds
+impl ai6::station::limits::SourceLimits
+pub fn ai6::station::limits::SourceLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::station::limits::SourceLimits
 pub fn ai6::station::limits::SourceLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::StationLimits
@@ -14076,15 +14166,28 @@ pub ai6::wire::login::SignInStep::expires_in: f64
 pub ai6::wire::login::SignInStep::methods: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::login::SignInStep::pending: alloc::string::String
 pub mod ai6::wire::mcp_tokens
+#[non_exhaustive] pub enum ai6::wire::mcp_tokens::McpTokenKind
+pub ai6::wire::mcp_tokens::McpTokenKind::Session
 pub struct ai6::wire::mcp_tokens::McpToken
 pub ai6::wire::mcp_tokens::McpToken::expires_at: f64
 pub ai6::wire::mcp_tokens::McpToken::id: alloc::string::String
 pub ai6::wire::mcp_tokens::McpToken::token: alloc::string::String
 pub ai6::wire::mcp_tokens::McpToken::url: alloc::string::String
 pub struct ai6::wire::mcp_tokens::McpTokenRequest
-pub ai6::wire::mcp_tokens::McpTokenRequest::conversation: alloc::string::String
+pub ai6::wire::mcp_tokens::McpTokenRequest::conversation: core::option::Option<alloc::string::String>
+pub ai6::wire::mcp_tokens::McpTokenRequest::kind: core::option::Option<ai6::wire::mcp_tokens::McpTokenKind>
 pub struct ai6::wire::mcp_tokens::McpTokenRevoked
 pub ai6::wire::mcp_tokens::McpTokenRevoked::id: alloc::string::String
+pub mod ai6::wire::mission_proposals
+pub struct ai6::wire::mission_proposals::MissionProposalApprove
+pub ai6::wire::mission_proposals::MissionProposalApprove::allow_unplaceable: bool
+pub struct ai6::wire::mission_proposals::MissionProposalDecision
+pub ai6::wire::mission_proposals::MissionProposalDecision::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::mission_proposals::MissionProposalDecision::mission_id: core::option::Option<alloc::string::String>
+pub ai6::wire::mission_proposals::MissionProposalDecision::operation_id: alloc::string::String
+pub ai6::wire::mission_proposals::MissionProposalDecision::proposal_id: alloc::string::String
+pub ai6::wire::mission_proposals::MissionProposalDecision::state: alloc::string::String
+pub ai6::wire::mission_proposals::MissionProposalDecision::unplaceable: core::option::Option<alloc::string::String>
 pub mod ai6::wire::missions
 pub struct ai6::wire::missions::CreateMission
 pub ai6::wire::missions::CreateMission::agent_id: core::option::Option<alloc::string::String>
@@ -14255,10 +14358,16 @@ impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::purge::RemovedCounts
 pub fn ai6::wire::purge::RemovedCounts::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub mod ai6::wire::quarantine
 pub struct ai6::wire::quarantine::HeldQuarantine
+pub ai6::wire::quarantine::HeldQuarantine::counts: ai6::directorates::medical::quarantine::IncidentCounts
 pub ai6::wire::quarantine::HeldQuarantine::missions: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::quarantine::HeldQuarantine::record: ai6::directorates::registry::quarantine::Quarantine
+pub struct ai6::wire::quarantine::Lift
+pub ai6::wire::quarantine::Lift::reason: alloc::string::String
+pub ai6::wire::quarantine::Lift::reset: core::option::Option<bool>
 pub struct ai6::wire::quarantine::Lifted
+pub ai6::wire::quarantine::Lifted::counts: ai6::directorates::medical::quarantine::IncidentCounts
 pub ai6::wire::quarantine::Lifted::missions: usize
+pub ai6::wire::quarantine::Lifted::reset: core::option::Option<bool>
 pub mod ai6::wire::quartermaster
 pub struct ai6::wire::quartermaster::McpDefinition
 pub ai6::wire::quartermaster::McpDefinition::command: alloc::vec::Vec<alloc::string::String>
@@ -14648,6 +14757,7 @@ pub ai6::wire::sleepers::SleeperView::name: alloc::string::String
 pub ai6::wire::sleepers::SleeperView::next_window: core::option::Option<i64>
 pub ai6::wire::sleepers::SleeperView::not_fired: core::option::Option<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::on: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::pin_problem: core::option::Option<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::resume: bool
 pub ai6::wire::sleepers::SleeperView::role: core::option::Option<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::run_now_waiting: bool
@@ -14853,15 +14963,19 @@ pub ai6::wire::MissionRun::account: core::option::Option<ai6::directorates::regi
 pub ai6::wire::MissionRun::changes: core::option::Option<u32>
 pub ai6::wire::MissionRun::checkpoint_branch: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::deliverables: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::MissionRun::ended_by: core::option::Option<ai6::directorates::registry::runs::RunEnd>
 pub ai6::wire::MissionRun::evidence: alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>
 pub ai6::wire::MissionRun::final_report: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::last_activity_at: core::option::Option<f64>
 pub ai6::wire::MissionRun::lost: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::number: u32
 pub ai6::wire::MissionRun::predecessor: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::probe_requested: core::option::Option<f64>
 pub ai6::wire::MissionRun::provider_id: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::recommendation: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub ai6::wire::MissionRun::restrictions: core::option::Option<alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>>
+pub ai6::wire::MissionRun::roster_revision: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::route: core::option::Option<ai6::directorates::m::roster::RouteRef>
 pub ai6::wire::MissionRun::run_id: alloc::string::String
 pub ai6::wire::MissionRun::starts: alloc::vec::Vec<ai6::directorates::registry::runs::RunStart>
@@ -14895,6 +15009,8 @@ pub fn ai6::wire::OpaqueJson::kind(guatiao::value::alloc::Alloc) -> guatiao::sch
 pub struct ai6::wire::PollFailure
 pub ai6::wire::PollFailure::error: alloc::string::String
 pub ai6::wire::PollFailure::step: ai6::wire::PollStep
+impl ai6::wire::PollFailure
+pub const ai6::wire::PollFailure::ERROR_BYTES: usize
 impl core::fmt::Display for ai6::wire::PollFailure
 pub fn ai6::wire::PollFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::wire::RunLiveness
@@ -14909,9 +15025,12 @@ pub ai6::wire::RunRegistration::station: core::option::Option<alloc::string::Str
 pub struct ai6::wire::SourcePollLiveness
 pub ai6::wire::SourcePollLiveness::cursor_age_secs: core::option::Option<f64>
 pub ai6::wire::SourcePollLiveness::cursor_updated: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::deferred_until: core::option::Option<f64>
 pub ai6::wire::SourcePollLiveness::every: f64
 pub ai6::wire::SourcePollLiveness::failed: core::option::Option<ai6::wire::PollFailure>
 pub ai6::wire::SourcePollLiveness::last_completed: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::last_ok: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::last_started: core::option::Option<f64>
 pub ai6::wire::SourcePollLiveness::source: alloc::string::String
 pub ai6::wire::SourcePollLiveness::state: ai6::wire::SourcePollState
 pub struct ai6::wire::StationBoard
@@ -15252,8 +15371,13 @@ pub ai6::HarnessStdio::Terminal
 #[non_exhaustive] pub enum ai6::IncidentKind
 pub ai6::IncidentKind::Blown
 pub ai6::IncidentKind::Budget
+pub ai6::IncidentKind::Lifted
+pub ai6::IncidentKind::LiftedKept
+pub ai6::IncidentKind::LiftedReset
 pub ai6::IncidentKind::Loop
 pub ai6::IncidentKind::Stall
+impl ai6::directorates::medical::quarantine::IncidentKind
+pub fn ai6::directorates::medical::quarantine::IncidentKind::is_lift(self) -> bool
 pub enum ai6::Ingest
 pub ai6::Ingest::Failed
 pub ai6::Ingest::Finished
@@ -15556,6 +15680,13 @@ pub ai6::RouteBalance::Priority
 pub ai6::RouteBalance::RoundRobin
 impl ai6::directorates::m::roster::RouteBalance
 pub fn ai6::directorates::m::roster::RouteBalance::strategy(self) -> ai6::PoolStrategy
+#[non_exhaustive] pub enum ai6::RunEndKind
+pub ai6::RunEndKind::ExitCode
+pub ai6::RunEndKind::Signal
+pub ai6::RunEndKind::StationGone
+pub ai6::RunEndKind::Stopped
+pub ai6::RunEndKind::StreamClosed
+pub ai6::RunEndKind::Unknown
 #[non_exhaustive] pub enum ai6::RunError
 pub ai6::RunError::Ended
 pub ai6::RunError::Exists
@@ -15689,6 +15820,7 @@ pub ai6::TierKind::Global
 pub ai6::TierKind::Operation(alloc::string::String)
 pub enum ai6::TimelineDetailKey
 pub ai6::TimelineDetailKey::Account
+pub ai6::TimelineDetailKey::Added
 pub ai6::TimelineDetailKey::Agent
 pub ai6::TimelineDetailKey::Approval
 pub ai6::TimelineDetailKey::Author
@@ -15713,6 +15845,7 @@ pub ai6::TimelineDetailKey::Issue
 pub ai6::TimelineDetailKey::Item
 pub ai6::TimelineDetailKey::Iteration
 pub ai6::TimelineDetailKey::Kind
+pub ai6::TimelineDetailKey::LastActivityAt
 pub ai6::TimelineDetailKey::Manifest
 pub ai6::TimelineDetailKey::Missions
 pub ai6::TimelineDetailKey::Model
@@ -16413,6 +16546,15 @@ pub ai6::AssistantEvent::text: core::option::Option<alloc::string::String>
 pub ai6::AssistantEvent::tools: alloc::vec::Vec<alloc::string::String>
 impl ai6::directorates::section_00::assistant::AssistantEvent
 pub fn ai6::directorates::section_00::assistant::AssistantEvent::new(&str, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::AssistantExternalLimits
+pub ai6::AssistantExternalLimits::session_token_ttl: ai6::bounds::Seconds
+pub ai6::AssistantExternalLimits::session_tokens: ai6::bounds::Limit
+pub ai6::AssistantExternalLimits::tool_calls_per_minute: ai6::bounds::Limit
+impl ai6::AssistantExternalLimits
+pub fn ai6::AssistantExternalLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AssistantExternalLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for ai6::AssistantExternalLimits
+pub fn ai6::AssistantExternalLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::AssistantGatewayLimits
 pub ai6::AssistantGatewayLimits::answer_deadline: ai6::bounds::Seconds
 pub ai6::AssistantGatewayLimits::answer_timeout: ai6::bounds::Seconds
@@ -16664,6 +16806,7 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::changes_from(&self, &
 pub fn ai6::directorates::m::assistant::AssistantSettings::denied_networks(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::deployment_reach(&self) -> ai6::directorates::section_00::assistant::AssistantReach
 pub fn ai6::directorates::m::assistant::AssistantSettings::desk(&self) -> &ai6::AssistantDeskLimits
+pub fn ai6::directorates::m::assistant::AssistantSettings::external(&self) -> &ai6::AssistantExternalLimits
 pub fn ai6::directorates::m::assistant::AssistantSettings::gateway(&self) -> &ai6::AssistantGatewayLimits
 pub fn ai6::directorates::m::assistant::AssistantSettings::has_group_narrowing(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::interpreters(&self) -> &[alloc::string::String]
@@ -16698,6 +16841,7 @@ pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::allow_elevated
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::build(self) -> ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::denied_networks(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::desk(self, ai6::AssistantDeskLimits) -> Self
+pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::external(self, ai6::AssistantExternalLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::gateway(self, ai6::AssistantGatewayLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::group(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::AssistantNarrowing) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::interpreters(self, alloc::vec::Vec<alloc::string::String>) -> Self
@@ -17775,7 +17919,9 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
@@ -18062,6 +18208,8 @@ pub ai6::Incident::at: f64
 pub ai6::Incident::kind: ai6::directorates::medical::quarantine::IncidentKind
 pub ai6::Incident::mission: alloc::string::String
 pub ai6::Incident::operation: core::option::Option<alloc::string::String>
+impl ai6::directorates::medical::quarantine::Incident
+pub fn ai6::directorates::medical::quarantine::Incident::lift(core::option::Option<alloc::string::String>, core::option::Option<bool>, f64) -> Self
 #[non_exhaustive] pub struct ai6::IntakeRoles<'a>
 pub ai6::IntakeRoles::assessed: core::option::Option<&'a str>
 pub ai6::IntakeRoles::default: core::option::Option<&'a str>
@@ -18480,6 +18628,8 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::direc
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::ran_on(self, ai6::directorates::registry::runs::RanOn) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::restrictions(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::start(self, ai6::directorates::registry::runs::RunStart) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::theater(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::window(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -18714,6 +18864,7 @@ pub ai6::Placement::choices: alloc::vec::Vec<ai6::directorates::m::placement::Pl
 pub ai6::Placement::rejections: alloc::vec::Vec<ai6::directorates::m::placement::PlacementRejection>
 impl ai6::directorates::m::placement::Placement
 pub fn ai6::directorates::m::placement::Placement::best(&self) -> core::option::Option<&ai6::directorates::m::placement::PlacementChoice>
+pub fn ai6::directorates::m::placement::Placement::why_none(&self, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> alloc::string::String
 #[non_exhaustive] pub struct ai6::PlacementChoice
 pub ai6::PlacementChoice::agent: alloc::string::String
 pub ai6::PlacementChoice::handler: core::option::Option<alloc::string::String>
@@ -18934,6 +19085,7 @@ pub struct ai6::QuarantinePolicy
 pub ai6::QuarantinePolicy::blown: bool
 pub ai6::QuarantinePolicy::budget_stops: u32
 pub ai6::QuarantinePolicy::reroute: bool
+pub ai6::QuarantinePolicy::reset_on_lift: bool
 pub ai6::QuarantinePolicy::stalls: u32
 pub ai6::QuarantinePolicy::window_secs: u64
 impl ai6::directorates::medical::quarantine::QuarantinePolicy
@@ -18954,6 +19106,13 @@ pub fn ai6::directorates::registry::accounts::QuotaWindow::resets_at(self, f64) 
 pub fn ai6::directorates::registry::accounts::QuotaWindow::status(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::accounts::QuotaWindow::use_at(&self, f64, u16) -> u16
 pub fn ai6::directorates::registry::accounts::QuotaWindow::used_permille(self, u16) -> Self
+#[non_exhaustive] pub struct ai6::RanOn
+pub ai6::RanOn::revision: core::option::Option<alloc::string::String>
+pub ai6::RanOn::route: ai6::directorates::m::roster::RouteRef
+impl ai6::directorates::registry::runs::RanOn
+pub fn ai6::directorates::registry::runs::RanOn::new(core::option::Option<alloc::string::String>, ai6::directorates::m::roster::RouteRef) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RanOn
+pub fn ai6::directorates::registry::runs::RanOn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::Rate(_)
 impl ai6::bounds::Rate
 pub const ai6::bounds::Rate::UNBOUNDED: Self
@@ -19322,6 +19481,17 @@ pub fn ai6::directorates::registry::contexts::RunContext::conversation(&self) ->
 pub fn ai6::directorates::registry::contexts::RunContext::cut_to(self, ai6::bounds::Limit) -> Self
 pub fn ai6::directorates::registry::contexts::RunContext::new(impl core::convert::Into<alloc::string::String>, ai6::directorates::registry::contexts::ContextOwner, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, ai6::directorates::registry::contexts::ContextSource, f64, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::contexts::RunContext::operation(&self) -> core::option::Option<&str>
+#[non_exhaustive] pub struct ai6::RunEnd
+pub ai6::RunEnd::by: ai6::directorates::registry::runs::RunEndKind
+pub ai6::RunEnd::code: core::option::Option<i64>
+pub ai6::RunEnd::signal: core::option::Option<i64>
+impl ai6::directorates::registry::runs::RunEnd
+pub const fn ai6::directorates::registry::runs::RunEnd::exit_code(i64) -> Self
+pub fn ai6::directorates::registry::runs::RunEnd::from_reason(&str, ai6::directorates::registry::runs::RunEndKind) -> Self
+pub const fn ai6::directorates::registry::runs::RunEnd::new(ai6::directorates::registry::runs::RunEndKind) -> Self
+pub const fn ai6::directorates::registry::runs::RunEnd::signal(i64) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RunEnd
+pub fn ai6::directorates::registry::runs::RunEnd::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::RunEnv(_)
 impl ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::RunEnv::values(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -19448,11 +19618,13 @@ pub ai6::RunRecord::closed_at: core::option::Option<f64>
 pub ai6::RunRecord::comments_through: core::option::Option<alloc::string::String>
 pub ai6::RunRecord::compacted_to: core::option::Option<u64>
 pub ai6::RunRecord::deliverables: alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>
+pub ai6::RunRecord::ended_by: core::option::Option<ai6::directorates::registry::runs::RunEnd>
 pub ai6::RunRecord::evidence: alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>
 pub ai6::RunRecord::exposure: alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>
 pub ai6::RunRecord::fence: u64
 pub ai6::RunRecord::handle: core::option::Option<alloc::string::String>
 pub ai6::RunRecord::id: alloc::string::String
+pub ai6::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::RunRecord::lease_expires: f64
 pub ai6::RunRecord::lost: core::option::Option<alloc::string::String>
@@ -19464,8 +19636,10 @@ pub ai6::RunRecord::parked_until: core::option::Option<f64>
 pub ai6::RunRecord::predecessor: core::option::Option<alloc::string::String>
 pub ai6::RunRecord::probe_requested: core::option::Option<f64>
 pub ai6::RunRecord::provider_id: core::option::Option<alloc::string::String>
+pub ai6::RunRecord::ran_on: core::option::Option<ai6::directorates::registry::runs::RanOn>
 pub ai6::RunRecord::recent: alloc::vec::Vec<alloc::string::String>
 pub ai6::RunRecord::recommendation: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub ai6::RunRecord::restrictions: core::option::Option<alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>>
 pub ai6::RunRecord::result: core::option::Option<ai6::directorates::registry::runs::RunResult>
 pub ai6::RunRecord::starts: alloc::vec::Vec<ai6::directorates::registry::runs::RunStart>
 pub ai6::RunRecord::station: alloc::string::String
@@ -19525,6 +19699,7 @@ impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorates::registry::runs::RunEnd, core::option::Option<f64>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
@@ -20077,7 +20252,9 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
@@ -20500,12 +20677,13 @@ pub ai6::TerminalOffer::tty: bool
 #[non_exhaustive] pub struct ai6::TextLimits
 pub ai6::TextLimits::access_name_bytes: ai6::bounds::Limit
 pub ai6::TextLimits::agent_reason_chars: ai6::bounds::Limit
+pub ai6::TextLimits::attention_cause_bytes: ai6::bounds::Limit
 pub ai6::TextLimits::document_board_wait: ai6::bounds::Seconds
 pub ai6::TextLimits::document_bytes: ai6::bounds::Limit
 pub ai6::TextLimits::document_references: ai6::bounds::Limit
 pub ai6::TextLimits::green_ink_expired_window: ai6::bounds::TimeLimit
 pub ai6::TextLimits::green_ink_max_grant: ai6::bounds::TimeLimit
-pub ai6::TextLimits::green_ink_note_chars: ai6::bounds::Limit
+pub ai6::TextLimits::green_ink_note_bytes: ai6::bounds::Limit
 pub ai6::TextLimits::held_reason_chars: ai6::bounds::Limit
 pub ai6::TextLimits::mission_prompt_bytes: ai6::bounds::Limit
 pub ai6::TextLimits::mission_title_chars: ai6::bounds::Limit
@@ -21775,19 +21953,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::note_principal(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
 pub trait ai6::QuarantineStore
+pub fn ai6::QuarantineStore::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::QuarantineStore::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::QuarantineStore::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::QuarantineStore::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::QuarantineStore::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::QuarantineStore::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::QuarantineStore::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::incidents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::lift_quarantine(&self, &str, core::option::Option<&str>, core::option::Option<bool>, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>

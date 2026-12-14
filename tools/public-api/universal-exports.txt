@@ -252,6 +252,7 @@ pub struct universal_exports::AssistantConfig
 impl universal_exports::AssistantConfig
 pub fn universal_exports::AssistantConfig::agent_id(&self) -> &str
 pub fn universal_exports::AssistantConfig::cable_limits(self, ai6::bounds::Limit, ai6::bounds::Seconds) -> Self
+pub fn universal_exports::AssistantConfig::external_limits(self, ai6::directorates::m::assistant::limits::AssistantExternalLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::gateway_limits(self, ai6::directorates::m::assistant::limits::AssistantGatewayLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::limits(self, ai6::directorates::m::assistant::limits::AssistantLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::new(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, universal_exports::GatewayError>
@@ -325,6 +326,7 @@ pub universal_exports::EffectiveCeiling::key: alloc::string::String
 pub universal_exports::EffectiveCeiling::shown: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::EffectiveOperation
 pub universal_exports::EffectiveOperation::definition: ai6::directorates::m::config::stored::StoredRecord
+pub universal_exports::EffectiveOperation::exposure_restrictions: alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>
 pub universal_exports::EffectiveOperation::inherit: bool
 pub universal_exports::EffectiveOperation::lineage: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::EffectiveOperation::locks_below: alloc::vec::Vec<universal_exports::EffectiveCeiling>
@@ -462,6 +464,13 @@ pub universal_exports::HeldBriefDecision::state: &'static str
 #[non_exhaustive] pub struct universal_exports::HeldBriefEntry
 pub universal_exports::HeldBriefEntry::held: ai6::directorates::registry::vetting::HeldBrief
 pub universal_exports::HeldBriefEntry::key: alloc::string::String
+#[non_exhaustive] pub struct universal_exports::HeldBriefSummary
+pub universal_exports::HeldBriefSummary::handle: core::option::Option<alloc::string::String>
+pub universal_exports::HeldBriefSummary::held_at: f64
+pub universal_exports::HeldBriefSummary::key: alloc::string::String
+pub universal_exports::HeldBriefSummary::kinds: alloc::vec::Vec<ai6::directorates::m::vetting::FindingKind>
+pub universal_exports::HeldBriefSummary::source: alloc::string::String
+pub universal_exports::HeldBriefSummary::title: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::IssueView
 pub universal_exports::IssueView::issue: alloc::string::String
 pub universal_exports::IssueView::issue_state: core::option::Option<alloc::string::String>
