@@ -872,3 +872,159 @@ async fn a_runner_runs_gate_is_checked_through_its_relay_and_a_detached_tunnel_i
     assert!(why.contains("unavailable after re-attach"), "{why}");
     assert!(events("gate-unavailable") >= 1);
 }
+
+/// A wrapped harness on the `shell` Theater, `mission-1` live on it: the gate path its harness
+/// takes (the endpoint and the forwarded port) and its Run.
+#[cfg(all(unix, feature = "cables-mcp"))]
+async fn live_wrapped(
+    root: &Path,
+) -> (
+    DaemonState,
+    super::recovery::GatePath,
+    Arc<Mutex<Object<dyn AgentSession>>>,
+    u16,
+) {
+    let forwards = Mutex::new(None);
+    let theater = box_theater(root).harness("mock-cables");
+    let state = remote_station(
+        root,
+        theater,
+        ShellTransportSetup {
+            runner_dir: None,
+            forward: true,
+            forwards: &forwards,
+        },
+    );
+    let waiting = serde_json::json!([{"tool": "read_cables", "until": "never"}]).to_string();
+    start(&state, "mission-1", &waiting).await;
+    let (url, token, forwarded, run) = {
+        let runs = state.runs.lock().unwrap();
+        let operation = &runs["mission-1"];
+        let endpoint = operation.cables_mcp.as_ref().unwrap();
+        let forwarded = operation.environment[crate::station::runner::CABLE_URL_KEY].clone();
+        (
+            endpoint.url().to_owned(),
+            endpoint.token().to_owned(),
+            forwarded,
+            operation.run.clone(),
+        )
+    };
+    // `http://127.0.0.1:PORT/mcp`: the port the Theater reaches the endpoint on.
+    let port: u16 = forwarded
+        .rsplit_once(':')
+        .and_then(|(_, rest)| rest.split('/').next())
+        .and_then(|port| port.parse().ok())
+        .expect("the harness is given the forwarded URL");
+    let path = super::recovery::GatePath::Wrapped {
+        url,
+        token,
+        theater: state.transports.client("box").unwrap(),
+        port,
+    };
+    (state, path, run, port)
+}
+
+/// A wrapped harness's gate is checked through the port forwarded on its Theater. Open, it
+/// answers; with the forward closed the gate is unavailable and the Run is given up, and the
+/// check counts the two round trips each attempt makes against its budget.
+#[cfg(all(unix, feature = "cables-mcp"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrapped_harnesss_gate_is_checked_through_its_forwarded_port() {
+    use super::recovery::{GateCheck, GatePath, check_gate_after_reattach};
+    let root = tempfile::tempdir().unwrap();
+    let (state, path, run, port) = live_wrapped(root.path()).await;
+    let events = |action: &str| {
+        state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.kind == "run"
+                    && event.action == action
+                    && event.mission.as_deref() == Some("mission-1")
+            })
+            .count()
+    };
+    let check = |state: &DaemonState, path: GatePath, wait: Duration| {
+        let mut check = GateCheck::new(state, Some(path));
+        check.tries = 3;
+        check.wait = wait;
+        check.timeout = Duration::from_secs(10);
+        check.budget = Duration::from_secs(15);
+        check
+    };
+
+    let (worker, open) = (
+        state.clone(),
+        check(&state, path.clone(), Duration::from_millis(50)),
+    );
+    let answered = tokio::task::spawn_blocking(move || {
+        check_gate_after_reattach(&worker, "mission-1", Some("run-1"), open)
+    })
+    .await
+    .unwrap();
+    assert_eq!(answered, Ok(()), "the forward is open");
+    assert_eq!(events("gate-checked"), 1);
+
+    // The forward is closed: nothing listens where the harness expects the endpoint.
+    let closed_port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    assert_ne!(closed_port, port);
+    let GatePath::Wrapped {
+        url,
+        token,
+        theater,
+        ..
+    } = path
+    else {
+        unreachable!()
+    };
+    let down = check(
+        &state,
+        GatePath::Wrapped {
+            url,
+            token,
+            theater,
+            port: closed_port,
+        },
+        Duration::from_millis(1500),
+    );
+    let (worker, started) = (state.clone(), Instant::now());
+    let refused = tokio::task::spawn_blocking(move || {
+        check_gate_after_reattach(&worker, "mission-1", Some("run-1"), down)
+    })
+    .await
+    .unwrap()
+    .expect_err("a closed forward is not a gate that answers");
+    assert!(refused.contains("unavailable after re-attach"), "{refused}");
+    assert_eq!(events("gate-unavailable"), 1);
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "a wrapped attempt is two round trips of ten seconds, and a third and a fourth do not fit \
+         the fifteen-second budget: {:?}",
+        started.elapsed()
+    );
+
+    // And the Run is given up.
+    let (worker, mission) = (state.clone(), "mission-1".to_owned());
+    let gave_up = tokio::task::spawn_blocking(move || {
+        super::recovery::give_up_after_gate_check(&worker, &mission, &run, &refused)
+    })
+    .await
+    .unwrap();
+    assert!(gave_up);
+    assert!(state.runs.lock().unwrap().is_empty());
+    assert_ne!(
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .get("mission-1")
+            .unwrap()
+            .state,
+        MissionState::Working
+    );
+}

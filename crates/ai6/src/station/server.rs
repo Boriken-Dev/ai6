@@ -1190,6 +1190,7 @@ where
         cables: Arc::new(cables),
         station_id,
         ledgers: Arc::default(),
+        fenced_noted: Arc::default(),
         hub: Arc::new(attach::LocalHub::new(
             config.station.limits().attach.clone(),
         )),
@@ -2001,6 +2002,9 @@ struct DaemonState {
     hub: Arc<attach::LocalHub>,
     /// The Run ledgers this Station is writing.
     ledgers: Arc<ledger::LedgerBook>,
+    /// The Run fences already written to a Mission's timeline as lost, so a check-in that meets
+    /// the same refusal again does not write it again.
+    fenced_noted: Arc<Mutex<BTreeSet<(String, u64)>>>,
 }
 
 impl DaemonState {
@@ -2873,8 +2877,7 @@ fn note_fenced(
     tracing::warn!("Mission {mission_id:?} fenced out: {cause}");
     // Each check-in meets the same refusal until the Mission is settled; the timeline hears of a
     // fence once.
-    static NOTED: Mutex<BTreeSet<(String, u64)>> = Mutex::new(BTreeSet::new());
-    if let Ok(mut noted) = NOTED.lock() {
+    if let Ok(mut noted) = state.fenced_noted.lock() {
         if noted.len() >= 1024 {
             noted.clear();
         }
@@ -8043,8 +8046,7 @@ async fn resume_mission(
     // from what the Run's operation takes with it; it is checked once the Run is being read, since
     // a runner's relay is answered by the Station only while the Station reads the Run.
     #[cfg(feature = "cables-mcp")]
-    let gate_path = reattach
-        .is_some()
+    let gate_path = (reattach.is_some() || cable.is_some())
         .then(|| {
             cables_mcp.as_ref().map(|endpoint| {
                 let (url, token) = (endpoint.url().to_owned(), endpoint.token().to_owned());
@@ -8199,12 +8201,14 @@ async fn resume_mission(
         })
         .await;
     }
+    #[cfg(feature = "cables-mcp")]
+    let pumped = resumed.clone();
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;
     // The Run goes on only when its gate answers. The Mission is Working and its pump runs, so a
     // check cut short leaves nothing half done, and a refusal gives the Run up as any loss does.
     #[cfg(feature = "cables-mcp")]
-    if reattach.is_some() {
+    if gate_path.is_some() {
         let check = recovery::GateCheck::new(&state, gate_path);
         // The timeline names the Run by its AI6 ID.
         let held = run_hold(&state, &mission_id)
@@ -8216,19 +8220,17 @@ async fn resume_mission(
         .await
         .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
         if let Err(cause) = checked {
-            // The harness keeps running on its runner for the next run to end.
+            // The harness keeps running on its runner for the next run to end. A Run that
+            // finished while it was checked is left as it ended.
             let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
-            let _ = tokio::task::spawn_blocking(move || {
-                recovery::give_up_with(
-                    &worker,
-                    &id,
-                    None,
-                    &reason,
-                    RunEnd::new(RunEndKind::Stopped),
-                )
+            let gave_up = tokio::task::spawn_blocking(move || {
+                recovery::give_up_after_gate_check(&worker, &id, &pumped, &reason)
             })
-            .await;
-            return Err(provider_error(cause));
+            .await
+            .unwrap_or(false);
+            if gave_up {
+                return Err(provider_error(cause));
+            }
         }
     }
     // A Station that took up a running harness has not read its Agent's clearance since it was
@@ -10124,6 +10126,15 @@ fn finish_operation(
     if let Ok(run) = operation.run.lock() {
         let _ = run.close();
     }
+    // The harness ended by itself: the runner has nothing of this Mission to stop, and a cancel
+    // asked for later must not wait on it.
+    if operation.runner.is_some()
+        && let Ok(mut missions) = state.missions.lock()
+        && let Some(mut manifest) = missions.operation(mission_id)
+    {
+        manifest.runner = None;
+        let _ = missions.set_operation(mission_id, manifest);
+    }
 
     let mut failure = None;
     let mut cover_blown = false;
@@ -11006,6 +11017,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         let Json(briefs) = list_intake_briefs(State(state)).await.unwrap();
@@ -11179,6 +11191,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         let response = send_cable(
@@ -12466,6 +12479,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         }
     }
 
@@ -12845,6 +12859,122 @@ queue = 1
             .filter(|event| event.kind == "run" && event.action == "fenced")
             .count();
         assert_eq!(written, 1, "the same fence is on the timeline once");
+    }
+
+    #[tokio::test]
+    async fn a_fence_is_noted_once_for_each_station_and_not_once_for_the_process() {
+        let (first_root, second_root) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let stations = [
+            capacity_test_state(first_root.path(), 2, 2),
+            capacity_test_state(second_root.path(), 2, 2),
+        ];
+        let hold = RunHold {
+            id: "run-noted-once".to_owned(),
+            number: 1,
+            fence: 7,
+        };
+        for state in &stations {
+            for _ in 0..2 {
+                note_fenced(state, "mission-1", &hold, "lease renewal", &RunError::Stale);
+            }
+        }
+        for state in &stations {
+            let written = state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "run" && event.action == "fenced")
+                .count();
+            assert_eq!(
+                written, 1,
+                "each Station's timeline hears of the fence once"
+            );
+        }
+    }
+
+    #[cfg(feature = "cables-mcp")]
+    #[tokio::test]
+    async fn a_gate_check_that_refuses_a_run_that_has_finished_leaves_its_mission_as_it_ended() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 2, 2);
+        start_first_mission(&state).await;
+        let run = state.runs.lock().unwrap()["mission-1"].run.clone();
+
+        // The Run's last event was read while its gate was checked: its Mission is over and its
+        // Run is out of the book when the refusal comes.
+        state.runs.lock().unwrap().remove("mission-1");
+        for next in [MissionState::Working, MissionState::Done] {
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .transition("mission-1", next)
+                .unwrap();
+        }
+        let gave_up = recovery::give_up_after_gate_check(
+            &state,
+            "mission-1",
+            &run,
+            "the gate channel is unavailable after re-attach",
+        );
+
+        assert!(!gave_up);
+        assert_eq!(
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .get("mission-1")
+                .unwrap()
+                .state,
+            MissionState::Done,
+            "the finished Mission is not rewritten"
+        );
+        let on_timeline = |action: &str| {
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "run" && event.action == action)
+                .count()
+        };
+        assert_eq!((on_timeline("lost"), on_timeline("fenced")), (0, 0));
+        let record = state
+            .intake
+            .run(&run_hold(&state, "mission-1").unwrap().id)
+            .unwrap()
+            .unwrap();
+        assert_ne!(record.status, RunStatus::Lost);
+    }
+
+    #[cfg(feature = "cables-mcp")]
+    #[tokio::test]
+    async fn a_gate_check_that_refuses_a_live_run_gives_it_up() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 2, 2);
+        start_first_mission(&state).await;
+        let run = state.runs.lock().unwrap()["mission-1"].run.clone();
+        assert!(recovery::give_up_after_gate_check(
+            &state,
+            "mission-1",
+            &run,
+            "the gate channel is unavailable after re-attach",
+        ));
+        assert!(state.runs.lock().unwrap().is_empty());
+        assert_ne!(
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .get("mission-1")
+                .unwrap()
+                .state,
+            MissionState::Blocked,
+            "the Mission is no longer waiting on a Run that is gone"
+        );
     }
 
     #[tokio::test]
@@ -13342,6 +13472,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         schedule_queued_once(&state).await;
@@ -13478,6 +13609,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -13716,6 +13848,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -13868,6 +14001,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -13933,6 +14067,7 @@ queue = 1
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         }
     }
 
@@ -14271,6 +14406,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         let result = create_mission(
             State(state.clone()),
@@ -14395,6 +14531,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         let mission_id = MissionId::try_new("mission-lifecycle").unwrap();
         let result = create_mission(
@@ -14627,6 +14764,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -14739,6 +14877,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         let monitor = Watchdog::with_limits(
             std::time::Duration::from_secs(5),
@@ -14948,6 +15087,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -15652,6 +15792,7 @@ handler = \"mock-agent\"
             charges: Default::default(),
             hub: Default::default(),
             ledgers: Default::default(),
+            fenced_noted: Default::default(),
         };
         let spec = SafeHouseSpec {
             operation_id: "G".to_owned(),

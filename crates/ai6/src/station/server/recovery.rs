@@ -395,6 +395,7 @@ pub(super) fn note_cause(
 
 /// How the harness of a re-attached Run reaches its gate.
 #[cfg(feature = "cables-mcp")]
+#[derive(Clone)]
 pub(super) enum GatePath {
     /// The Station's own endpoint, which a harness in this process reaches directly.
     Local { url: String, token: String },
@@ -446,19 +447,36 @@ impl GateCheck {
     }
 }
 
+/// Why a round trip over a gate path did not answer.
+#[cfg(feature = "cables-mcp")]
+enum Probe {
+    /// The gate, or the way to it, is down: the reason.
+    Down(String),
+    /// Nothing on the Theater can make the probe (no `curl` or `nc` to reach the forwarded
+    /// port): the gate was not tested, so it is not known to be down.
+    Unprobeable(String),
+}
+
+#[cfg(feature = "cables-mcp")]
+impl From<String> for Probe {
+    fn from(why: String) -> Self {
+        Self::Down(why)
+    }
+}
+
 /// One round trip over `path`: the gate answered, or why it did not.
 #[cfg(feature = "cables-mcp")]
-fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), String> {
+fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), Probe> {
     use crate::directorates::q::transport::{RunSpec, describe};
     use crate::directorates::section_00::gate::GateClient;
     use guatiao::Bytes;
 
     match path {
-        GatePath::Local { url, token } => GateClient::for_endpoint(url, token, timeout)
+        GatePath::Local { url, token } => Ok(GateClient::for_endpoint(url, token, timeout)
             .check(&[])
-            .map(drop),
-        GatePath::Runner { link, key } => link.probe_cable(key, timeout),
-        GatePath::Down(why) => Err(why.clone()),
+            .map(drop)?),
+        GatePath::Runner { link, key } => Ok(link.probe_cable(key, timeout)?),
+        GatePath::Down(why) => Err(Probe::Down(why.clone())),
         GatePath::Wrapped {
             url,
             token,
@@ -471,41 +489,72 @@ fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), String> {
                 .map(drop)?;
             let output = theater
                 .run(&RunSpec {
-                    argv: vec!["bash".to_owned(), "-s".to_owned()],
+                    argv: vec!["sh".to_owned(), "-s".to_owned()],
                     // On standard input, so the bearer is not in the Theater's process list.
-                    stdin: Some(Bytes(forward_probe(*port, token).into_bytes())),
+                    stdin: Some(Bytes(forward_probe(*port, token, timeout).into_bytes())),
                     timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
                     ..RunSpec::default()
                 })
-                .map_err(|error| describe(&error))?;
-            let first = String::from_utf8_lossy(&output.stdout.0);
-            if output.code == Some(0) && first.starts_with("HTTP/1.1 200") {
-                Ok(())
-            } else {
-                Err(format!(
-                    "the forwarded port {port} on the Theater did not reach the Cable endpoint \
-                     (exit {:?}, answer {:?})",
-                    output.code,
-                    first.lines().next().unwrap_or_default()
-                ))
-            }
+                .map_err(|error| Probe::Down(describe(&error)))?;
+            read_probe(
+                output.code,
+                &String::from_utf8_lossy(&output.stdout.0),
+                *port,
+            )
         }
     }
 }
 
-/// A shell script that posts an MCP `initialize` to the Cable endpoint through the forwarded
-/// `port` on a Theater and prints the first line of the answer.
+/// What a Theater's probe script said: the endpoint answered, the way to it is down, or the
+/// Theater could not make the request.
 #[cfg(feature = "cables-mcp")]
-fn forward_probe(port: u16, token: &str) -> String {
-    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ai6","version":"0"}}}"#;
-    format!(
-        "exec 3<>/dev/tcp/127.0.0.1/{port} || exit 3\n\
-         printf 'POST /mcp HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer {token}\\r\\n\
-         Content-Type: application/json\\r\\nAccept: application/json, text/event-stream\\r\\n\
-         Content-Length: {}\\r\\nConnection: close\\r\\n\\r\\n%s' '{body}' >&3\n\
-         head -n 1 <&3\n",
-        body.len()
-    )
+fn read_probe(code: Option<i64>, said: &str, port: u16) -> Result<(), Probe> {
+    let first = said.lines().next().unwrap_or_default();
+    if first.starts_with(NO_PROBE) {
+        Err(Probe::Unprobeable(
+            "neither `curl` nor `nc` is on the Theater".to_owned(),
+        ))
+    } else if code == Some(0)
+        && (first.starts_with("HTTP 200") || first.starts_with("HTTP/1.1 200"))
+    {
+        Ok(())
+    } else {
+        Err(Probe::Down(format!(
+            "the forwarded port {port} on the Theater did not reach the Cable endpoint \
+             (exit {code:?}, answer {first:?})"
+        )))
+    }
+}
+
+/// What a Theater's probe script prints when it has no way to make the request.
+#[cfg(feature = "cables-mcp")]
+const NO_PROBE: &str = "NOPROBE";
+
+/// A POSIX `sh` script that posts an MCP `initialize` to the Cable endpoint through the
+/// forwarded `port` on a Theater, with `curl` or else `nc`, and prints the first line of the
+/// answer; `NOPROBE` when it has neither. The bearer reaches `curl` through a private file, not
+/// its arguments.
+#[cfg(feature = "cables-mcp")]
+fn forward_probe(port: u16, token: &str, timeout: Duration) -> String {
+    const BODY: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ai6","version":"0"}}}"#;
+    r#"body='@BODY@'
+if command -v curl >/dev/null 2>&1; then
+  t=$(mktemp) || exit 5
+  chmod 600 "$t"
+  trap 'rm -f "$t"' EXIT
+  printf 'header = "Authorization: Bearer %s"\n' '@TOKEN@' > "$t"
+  code=$(curl -s -o /dev/null -m @SECS@ -w '%{http_code}' -K "$t" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data "$body" http://127.0.0.1:@PORT@/mcp)
+  echo "HTTP $code"
+elif command -v nc >/dev/null 2>&1; then
+  printf 'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' '@TOKEN@' "${#body}" "$body" | nc 127.0.0.1 @PORT@ | head -n 1
+else
+  echo NOPROBE
+fi
+"#
+    .replace("@BODY@", BODY)
+    .replace("@TOKEN@", token)
+    .replace("@PORT@", &port.to_string())
+    .replace("@SECS@", &timeout.as_secs().max(1).to_string())
 }
 
 /// Checks, before a re-attached Run goes on, that its gate (`check_approval`, which carries
@@ -515,7 +564,10 @@ fn forward_probe(port: u16, token: &str) -> String {
 /// Blocks.
 ///
 /// A Run with no Cable endpoint has no gate channel to check. `tries == 0` skips the check, a
-/// weakening the timeline reports. The tries stop once the budget would be passed.
+/// weakening the timeline reports. A Theater that cannot make the probe (`gate-unprobeable`)
+/// is refused like a gate that is down, since the gate was not seen to answer: the operator
+/// relaxes it with `gate_check_tries = 0`, which is reported. The tries stop once the budget
+/// would be passed; a wrapped Run's attempt makes two round trips and is counted as two.
 #[cfg(feature = "cables-mcp")]
 pub(super) fn check_gate_after_reattach(
     state: &DaemonState,
@@ -541,6 +593,11 @@ pub(super) fn check_gate_after_reattach(
         );
         return Ok(());
     }
+    let round_trips: u32 = if matches!(path, GatePath::Wrapped { .. }) {
+        2
+    } else {
+        1
+    };
     let started = Instant::now();
     let mut why = String::new();
     for attempt in 1..=check.tries {
@@ -558,12 +615,27 @@ pub(super) fn check_gate_after_reattach(
                 );
                 return Ok(());
             }
-            Err(error) => why = error,
+            Err(Probe::Unprobeable(reason)) => {
+                let cause = format!(
+                    "the gate channel cannot be probed from this Theater ({reason}); \
+                     `[recovery] gate_check_tries = 0` goes on without the check"
+                );
+                tracing::warn!("Mission {mission_id:?}: {cause}");
+                note_cause(
+                    state,
+                    mission_id,
+                    "gate-unprobeable",
+                    run,
+                    [(TimelineDetailKey::Reason, cause.clone())],
+                );
+                return Err(cause);
+            }
+            Err(Probe::Down(error)) => why = error,
         }
         let next = started
             .elapsed()
             .saturating_add(check.wait)
-            .saturating_add(check.timeout);
+            .saturating_add(check.timeout.saturating_mul(round_trips));
         if attempt == check.tries || next > check.budget {
             break;
         }
@@ -579,6 +651,44 @@ pub(super) fn check_gate_after_reattach(
         [(TimelineDetailKey::Reason, cause.clone())],
     );
     Err(cause)
+}
+
+/// Gives a Run up after its gate check refused it, unless it has finished meanwhile: the check
+/// runs while the pump reads the Run, so the Run's last event may have been read, its Mission
+/// ended and its harness closed by the time the refusal comes. An ended Mission is left as it
+/// ended. Whether the Run was given up.
+#[cfg(feature = "cables-mcp")]
+pub(super) fn give_up_after_gate_check(
+    state: &DaemonState,
+    mission_id: &str,
+    run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+    cause: &str,
+) -> bool {
+    let ended = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| {
+            missions
+                .get(mission_id)
+                .map(|mission| super::is_terminal_state(mission.state))
+        })
+        .unwrap_or(true);
+    let live = state.runs.lock().ok().is_some_and(|runs| {
+        runs.get(mission_id)
+            .is_some_and(|operation| Arc::ptr_eq(&operation.run, run))
+    });
+    if ended || !live {
+        return false;
+    }
+    give_up_with(
+        state,
+        mission_id,
+        Some(run),
+        cause,
+        RunEnd::new(RunEndKind::Stopped),
+    );
+    true
 }
 
 /// Lets the Run lease `hold` names lapse and marks the Run lost. Whether the Run was marked
@@ -1656,6 +1766,16 @@ mod tests {
         let record = b.intake.run(&first.id).unwrap().unwrap();
         assert_eq!(record.station, "station-b");
         assert_eq!(record.status, RunStatus::Ended);
+        // The Run ended by itself, so no later cancel has a runner Run to stop and confirm.
+        assert_eq!(
+            b.missions
+                .lock()
+                .unwrap()
+                .operation(&mission_id)
+                .and_then(|manifest| manifest.runner),
+            None,
+            "a Run that ended normally leaves no runner key on its Mission"
+        );
         // The adopting Station checked the Run's gate through the runner before it went on.
         #[cfg(feature = "cables-mcp")]
         assert!(
@@ -2152,6 +2272,88 @@ mod tests {
         assert_eq!(finish(&b, &mission_id).await.len(), DRIP_TICKS as usize);
         a.stopping.store(true, Ordering::Release);
         b.stopping.store(true, Ordering::Release);
+    }
+
+    #[cfg(feature = "cables-mcp")]
+    #[test]
+    fn the_probe_script_reaches_an_endpoint_with_curl_or_nc_and_says_when_it_has_neither() {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        let run = |path: Option<&str>| {
+            let script = forward_probe(port, "bearer-secret", Duration::from_secs(5));
+            let mut shell = Command::new("/bin/sh");
+            shell
+                .arg("-s")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            if let Some(path) = path {
+                shell.env("PATH", path);
+            }
+            let mut child = shell.spawn().unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(script.as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+
+        // With no `curl` or `nc` on the path the script says it cannot probe.
+        let bare = run(Some(""));
+        assert!(bare.starts_with(NO_PROBE), "{bare:?}");
+        assert!(matches!(
+            read_probe(Some(0), &bare, port),
+            Err(Probe::Unprobeable(_))
+        ));
+
+        // Otherwise it reaches the endpoint, the bearer on the request and not in a process list.
+        let said = run(None);
+        if said.starts_with(NO_PROBE) {
+            // A host with neither tool cannot show the rest.
+            drop(std::net::TcpStream::connect(("127.0.0.1", port)));
+            let _ = served.join();
+            return;
+        }
+        assert!(read_probe(Some(0), &said, port).is_ok(), "{said:?}");
+        let request = served.join().unwrap();
+        assert!(request.contains("Bearer bearer-secret"), "{request}");
+        assert!(request.contains("\"method\":\"initialize\""), "{request}");
+    }
+
+    #[cfg(feature = "cables-mcp")]
+    #[test]
+    fn a_probe_answer_is_told_from_a_down_gate_and_from_no_way_to_probe() {
+        assert!(read_probe(Some(0), "HTTP 200\n", 1).is_ok());
+        assert!(read_probe(Some(0), "HTTP/1.1 200 OK\n", 1).is_ok());
+        for down in ["HTTP 000", "HTTP 503", "", "HTTP/1.1 401 Unauthorized"] {
+            assert!(
+                matches!(read_probe(Some(0), down, 1), Err(Probe::Down(_))),
+                "{down}"
+            );
+        }
+        assert!(matches!(
+            read_probe(Some(1), "HTTP 200", 1),
+            Err(Probe::Down(_))
+        ));
+        assert!(matches!(
+            read_probe(Some(0), "NOPROBE\n", 1),
+            Err(Probe::Unprobeable(_))
+        ));
     }
 
     #[tokio::test]
