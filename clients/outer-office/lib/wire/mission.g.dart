@@ -531,6 +531,7 @@ class WireBoardMissionHistoryStarts {
     required this.station,
     required this.history,
     required this.prompt,
+    this.workspace,
   });
 
   /// When the harness was started, as Unix seconds.
@@ -548,12 +549,16 @@ class WireBoardMissionHistoryStarts {
   /// What it was told.
   final WireBoardMissionHistoryStartsPrompt prompt;
 
+  /// What was unusual about its working area, when anything was.
+  final WireBoardMissionHistoryStartsWorkspace? workspace;
+
   factory WireBoardMissionHistoryStarts.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStarts(
     at: (json['at'] as num).toDouble(),
     handler: json['handler'] as String,
     station: json['station'] as String,
     history: WireBoardMissionHistoryStartsHistory.fromJson(switch (json['history']) { final Map<String, dynamic> object => object, _ => const {} }),
     prompt: WireBoardMissionHistoryStartsPrompt.fromJson(json['prompt'] as Map<String, dynamic>),
+    workspace: json['workspace'] == null ? null : WireBoardMissionHistoryStartsWorkspace.fromJson(json['workspace'] as Map<String, dynamic>),
   );
 }
 
@@ -621,6 +626,64 @@ class WireBoardMissionHistoryStartsPrompt {
     excerpt: json['excerpt'] as String,
     chars: (json['chars'] as num).toInt(),
     sha256: json['sha256'] as String,
+  );
+}
+
+/// What was unusual about its working area, when anything was.
+class WireBoardMissionHistoryStartsWorkspace {
+  const WireBoardMissionHistoryStartsWorkspace({
+    this.detached,
+    this.rolledOver,
+  });
+
+  /// The source checkout was on a detached `HEAD`: the work has no branch to be compared with or published to.
+  final bool? detached;
+
+  /// The Mission's kept safe house could not be re-attached, so the Run started in a fresh one.
+  final WireBoardMissionHistoryStartsWorkspaceRolledOver? rolledOver;
+
+  factory WireBoardMissionHistoryStartsWorkspace.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsWorkspace(
+    detached: json['detached'] == null ? null : json['detached'] as bool,
+    rolledOver: json['rolled_over'] == null ? null : WireBoardMissionHistoryStartsWorkspaceRolledOver.fromJson(json['rolled_over'] as Map<String, dynamic>),
+  );
+}
+
+/// The Mission's kept safe house could not be re-attached, so the Run started in a fresh one.
+class WireBoardMissionHistoryStartsWorkspaceRolledOver {
+  const WireBoardMissionHistoryStartsWorkspaceRolledOver({
+    required this.cause,
+    required this.reason,
+    required this.abandoned,
+    required this.changes,
+    required this.kept,
+    required this.now,
+  });
+
+  /// Why the kept safe house could not be re-attached.
+  final String cause;
+
+  /// The provider's own words for it.
+  final String reason;
+
+  /// Where the safe house it left was.
+  final String abandoned;
+
+  /// How many changes the abandoned safe house reported when it was last kept.
+  final int changes;
+
+  /// Whether the abandoned directory is still on disk: a rollover deletes nothing.
+  final bool kept;
+
+  /// Where the Run works now.
+  final String now;
+
+  factory WireBoardMissionHistoryStartsWorkspaceRolledOver.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsWorkspaceRolledOver(
+    cause: json['cause'] as String,
+    reason: json['reason'] as String,
+    abandoned: json['abandoned'] as String,
+    changes: (json['changes'] as num).toInt(),
+    kept: json['kept'] as bool,
+    now: json['now'] as String,
   );
 }
 
