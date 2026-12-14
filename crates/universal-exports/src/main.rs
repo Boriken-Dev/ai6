@@ -609,20 +609,24 @@ async fn run(cli: Cli) -> Result<(), String> {
             snapshot.clone(),
             poll,
         ));
-        // Any replica finishes the retirements that writes of pools began.
+    }
+    // Any replica finishes the retirements that writes of pools began, at its own interval: the provider poll may be off.
+    {
         let sweeping = gateway.clone();
+        let every = record.moved_credentials.sweep_every.0;
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(poll).await;
+                tokio::time::sleep(every).await;
                 match sweeping.sweep_moved_credentials().await {
                     Ok(report) => {
                         if !report.retired.is_empty()
                             || !report.removed.is_empty()
                             || !report.orphans.is_empty()
+                            || !report.waiting.is_empty()
                         {
                             eprintln!(
-                                "universal-exports: moved credentials: retired {:?}, removed {:?}, left without a pool {:?}",
-                                report.retired, report.removed, report.orphans
+                                "universal-exports: moved credentials: retired {:?}, removed {:?}, left without a pool {:?}, waiting {:?}",
+                                report.retired, report.removed, report.orphans, report.waiting
                             );
                         }
                     }

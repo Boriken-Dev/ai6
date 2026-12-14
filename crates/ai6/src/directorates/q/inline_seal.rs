@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use guatiao::{Map, TryAsMut, TryAsRef, Value};
+use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 use zeroize::Zeroizing;
 
 use crate::directorates::m::config::StoredRecord;
@@ -107,10 +107,8 @@ pub fn inline_credentials(
         };
         let literals: Vec<(Vec<String>, Zeroizing<String>)> = match (&legacy, &schema) {
             (None, None) => {
-                // A kind no host reports: any text may be a credential.
-                if settings.iter().any(|entry| {
-                    TryAsRef::<str>::try_as_ref(entry.value()).is_some_and(|text| text != REDACTED)
-                }) {
+                // A kind no host reports: a credential may be any value, at any depth, that is not a reference.
+                if settings.iter().any(|entry| unjudged(entry.value())) {
                     return Err(if signs_in {
                         format!(
                             "account {name:?} takes its credentials from the provider's sign-in and holds a value written in its settings, and no Station reports kind {kind:?} of provider {:?} to say which is a credential: leave the settings that are not plain out",
@@ -155,6 +153,24 @@ pub fn inline_credentials(
     Ok(found)
 }
 
+/// Whether `value`, a setting of a kind no host reports, may be a credential: a text (but the placeholder a read shows), a
+/// number or a null, or a table or list that holds one, anywhere. Only a reference (`{ secret = ... }`) and a boolean are not.
+fn unjudged(value: &Value) -> bool {
+    if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+        return text != REDACTED;
+    }
+    if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+        if table.len() == 1 && text_of(table, "secret").is_some() {
+            return false;
+        }
+        return table.iter().any(|entry| unjudged(entry.value()));
+    }
+    if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
+        return list.iter().any(unjudged);
+    }
+    bool::try_from(value).is_err()
+}
+
 /// `pool.<pool>.<account>.<key>`, each part with a character a secret's name does not take as `_`, cut to leave room
 /// for the dot and the hex of [`sealed_name`].
 pub fn sealed_stem(pool: &str, account: &str, key: &str) -> String {
@@ -184,9 +200,53 @@ pub fn sealed_name(pool: &str, account: &str, key: &str) -> String {
     )
 }
 
-/// What marks a secret as the one made from `key` of `account` of `pool`: `pool:<pool>/<account>/<key>`.
-pub fn moved_from(pool: &str, account: &str, key: &str) -> String {
-    format!("pool:{pool}/{account}/{key}")
+/// What a `moved_from` mark says: the configuration scope (`global` or `station:<id>`), the pool, the account and the
+/// setting a secret was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// `global` or `station:<id>`.
+    pub scope: String,
+    /// The pool.
+    pub pool: String,
+    /// The account.
+    pub account: String,
+    /// The setting, the keys that lead to it joined with `.`.
+    pub key: String,
+}
+
+fn escaped(part: &str) -> String {
+    part.replace('%', "%25").replace('/', "%2F")
+}
+
+fn unescaped(part: &str) -> String {
+    part.replace("%2F", "/").replace("%25", "%")
+}
+
+/// What marks a secret as the one made in configuration scope `scope` (`global` or `station:<id>`) from `key` of
+/// `account` of `pool`: `pool:<scope>/<pool>/<account>/<key>`, each part with `%` and `/` written `%25` and `%2F`, so a
+/// mark reads one way whatever the names hold.
+pub fn moved_from(scope: &str, pool: &str, account: &str, key: &str) -> String {
+    format!(
+        "pool:{}/{}/{}/{}",
+        escaped(scope),
+        escaped(pool),
+        escaped(account),
+        escaped(key)
+    )
+}
+
+/// The parts of a mark made by [`moved_from`]; `None` for anything else.
+pub fn parse_mark(mark: &str) -> Option<Mark> {
+    let parts: Vec<&str> = mark.strip_prefix("pool:")?.split('/').collect();
+    let [scope, pool, account, key] = parts[..] else {
+        return None;
+    };
+    Some(Mark {
+        scope: unescaped(scope),
+        pool: unescaped(pool),
+        account: unescaped(account),
+        key: unescaped(key),
+    })
 }
 
 /// `definition` with the setting at `path` of `account`'s `settings` set to `{ secret = "<secret>" }`. Nothing when
@@ -505,7 +565,30 @@ mod tests {
         );
         assert!(!refused.contains(PLANTED), "never the value: {refused}");
         let empty = rec(json!({"handler": "claude", "account": {"x": {
-            "provider": "elsewhere_accounts", "kind": "mystery", "settings": {"count": 3}}}}));
+            "provider": "elsewhere_accounts", "kind": "mystery", "settings": {"flag": true}}}}));
+        // A credential may sit nested in a table, in a list, or as a number: none of it may be stored.
+        for settings in [
+            json!({"by_standard": {"anthropic-api": {"api_key": PLANTED}}}),
+            json!({"token": [PLANTED]}),
+            json!({"token": 123_456}),
+            json!({"token": null}),
+        ] {
+            for credentials in ["secret", "sign-in"] {
+                let record = rec(json!({"handler": "claude", "account": {"x": {
+                    "provider": "elsewhere_accounts", "kind": "mystery",
+                    "credentials": credentials, "settings": settings}}}));
+                let refused = inline_credentials(&record, &reports()).unwrap_err();
+                assert!(
+                    refused.contains("\"mystery\""),
+                    "{credentials} {settings}: {refused}"
+                );
+                assert!(!refused.contains(PLANTED), "never the value: {refused}");
+            }
+        }
+        let named = rec(json!({"handler": "claude", "account": {"x": {
+            "provider": "elsewhere_accounts", "kind": "mystery",
+            "settings": {"token": {"secret": "team"}, "nested": {"api_key": {"secret": "t"}}, "flag": false}}}}));
+        assert!(inline_credentials(&named, &reports()).unwrap().is_empty());
         assert!(inline_credentials(&empty, &reports()).unwrap().is_empty());
     }
 
@@ -564,7 +647,24 @@ mod tests {
             "a secret a person named is not a moved one"
         );
         assert!(moved_secrets(&record, "other").is_empty());
-        assert_eq!(moved_from("p", "gw", "api_key"), "pool:p/gw/api_key");
+        assert_eq!(
+            moved_from("global", "p", "gw", "api_key"),
+            "pool:global/p/gw/api_key"
+        );
+        // A name that holds `/` or `%` reads back as it was written, and no other way.
+        let odd = moved_from("station:s1", "p/q", "a%2Fb", "x/y");
+        assert_eq!(odd, "pool:station:s1/p%2Fq/a%252Fb/x%2Fy");
+        assert_eq!(
+            parse_mark(&odd),
+            Some(Mark {
+                scope: "station:s1".to_owned(),
+                pool: "p/q".to_owned(),
+                account: "a%2Fb".to_owned(),
+                key: "x/y".to_owned()
+            })
+        );
+        assert_eq!(parse_mark("pool:global/p/a"), None);
+        assert_eq!(parse_mark("elsewhere:global/p/a/k"), None);
     }
 
     #[test]
@@ -576,8 +676,8 @@ mod tests {
         // parts apart, does.
         assert!(is_sealed_name(&of_dotted_pool, "a", "b.c", "api_key"));
         assert_ne!(
-            moved_from("a.b", "c", "api_key"),
-            moved_from("a", "b.c", "api_key")
+            moved_from("global", "a.b", "c", "api_key"),
+            moved_from("global", "a", "b.c", "api_key")
         );
         assert!(!is_sealed_name(&of_dotted_pool, "a", "b.c", "other"));
         let mut record = pool(json!({"api_key": PLANTED}));

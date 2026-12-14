@@ -139,8 +139,8 @@ pub use directorates::m::theaters::{
 };
 pub use directorates::m::unex_limits::{
     ControlLimits, LoginTable, TextLimits, UnexAttachLimits, UnexGatewayLimits, UnexLimits,
-    UnexPairingLimits, UnexRelayLimits, UnexSearchLimits, UnexSecretPromptLimits,
-    UnexTimelineLimits,
+    UnexMovedCredentialLimits, UnexPairingLimits, UnexRelayLimits, UnexSearchLimits,
+    UnexSecretPromptLimits, UnexTimelineLimits,
 };
 pub use directorates::m::vetting::{
     CHIEF_OF_STAFF_ROLE, DEFAULT_MAX_BRIEF_BYTES, DEFAULT_MAX_PER_HOUR,

@@ -146,7 +146,7 @@ impl fmt::Debug for OpenedValue {
 }
 
 /// A value's record, not its plaintext.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ValueInfo {
     /// The value's name.
     pub name: String,
@@ -156,6 +156,8 @@ pub struct ValueInfo {
     pub key_id: String,
     /// Its revision.
     pub revision: u64,
+    /// When this revision was written, as Unix seconds.
+    pub written_at: f64,
 }
 
 /// Metadata and SHA-256 digest of a sealed value opened by a Station to verify it without exposing
@@ -1133,6 +1135,7 @@ impl Vault {
                     scope: stored.scope,
                     key_id: stored.key_id,
                     revision: stored.revision,
+                    written_at: record.written_at,
                 })
             })
             .transpose()
@@ -1259,6 +1262,7 @@ pub fn list_values(registry: &dyn RegistryBackend) -> Result<Vec<ValueInfo>, Vau
             scope: stored.scope,
             key_id: stored.key_id,
             revision: stored.revision,
+            written_at: record.written_at,
         });
     }
     Ok(infos)

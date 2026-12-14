@@ -353,6 +353,12 @@ pub(crate) struct SecretForm {
     /// The request that removes the value of a retired secret: the gateway sets it.
     #[schema(title = "Remove request", advanced)]
     remove_request: Option<String>,
+    /// Removals of the value that failed: the gateway sets it.
+    #[schema(title = "Removal attempts", advanced)]
+    remove_attempts: Option<u64>,
+    /// Unix seconds before which the removal is not asked again: the gateway sets it.
+    #[schema(title = "Removal waits until", advanced)]
+    remove_after: Option<u64>,
 }
 
 /// A configured secret provider: the keys of a `[secret_provider.<name>]` table, the provider and

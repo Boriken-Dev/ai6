@@ -1217,6 +1217,10 @@ struct RawSecret {
     retired: bool,
     /// The request that removes the value of a retired secret.
     remove_request: Option<String>,
+    /// Removals of the value that failed.
+    remove_attempts: Option<u64>,
+    /// Unix seconds before which the removal is not asked again.
+    remove_after: Option<u64>,
     #[serde(flatten)]
     #[map(skip)]
     fields: SecretFields,

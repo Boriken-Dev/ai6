@@ -38,6 +38,8 @@ pub struct UnexLimits {
     pub secret_prompts: UnexSecretPromptLimits,
     /// `[relay]`: how gateways sharing a Registry send each other mail and frames.
     pub relay: UnexRelayLimits,
+    /// `[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.
+    pub moved_credentials: UnexMovedCredentialLimits,
 }
 
 /// `[gateway]`.
@@ -761,6 +763,33 @@ impl Default for UnexRelayLimits {
     }
 }
 
+/// `[moved_credentials]`: the sweep that finishes the removal of the Registry secrets the gateway made from credentials
+/// written in pool records.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct UnexMovedCredentialLimits {
+    /// Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the
+    /// values of retired ones and deletes their records.
+    #[schema(title = "The sweep runs every")]
+    #[map(default = UnexMovedCredentialLimits::default().sweep_every)]
+    pub sweep_every: Seconds,
+    /// Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More
+    /// is looser: a value that cannot be removed is asked about for longer; `none` never stops.
+    #[schema(title = "Removals asked before giving up")]
+    #[map(default = UnexMovedCredentialLimits::default().remove_attempts)]
+    pub remove_attempts: Limit,
+}
+
+impl Default for UnexMovedCredentialLimits {
+    fn default() -> Self {
+        Self {
+            sweep_every: Seconds::new(30),
+            remove_attempts: Limit::at(5),
+        }
+    }
+}
+
 impl UnexRelayLimits {
     /// Checks what cannot work: a zero where nothing could pass or fit, a zero pace, a presence that
     /// lapses before it is renewed.
@@ -805,7 +834,6 @@ impl UnexRelayLimits {
         Ok(())
     }
 }
-
 /// The keys of each table that pace work, not bound it: they are not weakenings.
 const PACE: &[&str] = &[
     "poll_wait",
@@ -840,6 +868,7 @@ const PACE: &[&str] = &[
     "frames_bytes",
     "watch_ttl",
     "hold_ttl",
+    "sweep_every",
 ];
 
 /// One line per bound of `current` looser than its default, its pace keys left out.
@@ -992,6 +1021,13 @@ impl UnexLimits {
                 ("message_bytes", self.secret_prompts.message_bytes),
             ],
         )?;
+        at_least_one(
+            "moved_credentials",
+            &[("remove_attempts", self.moved_credentials.remove_attempts)],
+        )?;
+        if self.moved_credentials.sweep_every.0.is_zero() {
+            return Err("moved_credentials.sweep_every: more than 0".to_owned());
+        }
         for (key, value) in [
             (
                 "device_certificate_lifetime",
@@ -1027,6 +1063,7 @@ impl UnexLimits {
         found.extend(looser("unex.pairing", &self.pairing));
         found.extend(looser("unex.secret_prompts", &self.secret_prompts));
         found.extend(looser("unex.relay", &self.relay));
+        found.extend(looser("unex.moved_credentials", &self.moved_credentials));
         found
     }
 }
@@ -1035,6 +1072,41 @@ impl UnexLimits {
 mod tests {
     use super::*;
     use crate::directorates::m::config::UnexRecord;
+
+    #[test]
+    fn the_sweep_of_moved_credentials_is_strict_by_default_and_asking_longer_is_a_weakening() {
+        let strict = UnexLimits::default();
+        assert_eq!(strict.moved_credentials.sweep_every, Seconds::new(30));
+        assert_eq!(strict.moved_credentials.remove_attempts, Limit::at(5));
+        assert!(strict.weakenings().is_empty());
+        let mut more = UnexLimits::default();
+        more.moved_credentials.remove_attempts = Limit::at(50);
+        assert!(
+            more.weakenings()
+                .iter()
+                .any(|line| line.contains("unex.moved_credentials.remove_attempts 50")),
+            "{:?}",
+            more.weakenings()
+        );
+        let mut never = UnexLimits::default();
+        never.moved_credentials.remove_attempts = Limit::UNBOUNDED;
+        assert!(!never.weakenings().is_empty());
+        let mut slower = UnexLimits::default();
+        slower.moved_credentials.sweep_every = Seconds::new(600);
+        assert!(slower.weakenings().is_empty(), "the pace is no bound");
+        let mut none = UnexLimits::default();
+        none.moved_credentials.remove_attempts = Limit::at(0);
+        assert_eq!(
+            none.validate(),
+            Err("moved_credentials.remove_attempts: at least 1".to_owned())
+        );
+        let mut idle = UnexLimits::default();
+        idle.moved_credentials.sweep_every = Seconds::new(0);
+        assert_eq!(
+            idle.validate(),
+            Err("moved_credentials.sweep_every: more than 0".to_owned())
+        );
+    }
 
     #[test]
     fn defaults_have_no_weakening_and_a_looser_bound_is_one() {

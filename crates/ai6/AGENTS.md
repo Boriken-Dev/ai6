@@ -4975,10 +4975,14 @@ pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Resul
     // each setting its kind's schema marks `x-sensitive`, at any depth (`SecretBearing::literal_paths`, the walk `redact_pool`
     // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
     // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account
-    // with `credentials = "sign-in"` that holds a credential (of an unreported kind, any text): it is never moved or stored
+    // with `credentials = "sign-in"` that holds a credential: it is never moved or stored. Of a kind no host reports, any value that
+    // is not a reference or a boolean (a text, number, null, or a table or list holding one, at any depth) is refused, for a regular
+    // account as for one that signs in
 pub fn sealed_stem(pool: &str, account: &str, key: &str) -> String;   // `pool.<pool>.<account>.<key>`, unfit characters `_`, cut to 55 bytes
 pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // the stem, `.`, 8 hex: fresh each call, a valid secret name
-pub fn moved_from(pool: &str, account: &str, key: &str) -> String;   // the mark `pool:<pool>/<account>/<key>`, never cut
+pub fn moved_from(scope: &str, pool: &str, account: &str, key: &str) -> String;   // the mark `pool:<scope>/<pool>/<account>/<key>` (scope `global` or `station:<id>`), each part with `%` and `/` written `%25` and `%2F`, never cut
+pub struct Mark { pub scope: String, pub pool: String, pub account: String, pub key: String }
+pub fn parse_mark(mark: &str) -> Option<Mark>;   // what moved_from wrote, and nothing else
 pub fn is_sealed_name(name: &str, pool: &str, account: &str, key: &str) -> bool;   // exactly the stem, `.` and 8 lowercase hex
 pub fn rewrite(definition: &mut StoredRecord, account: &str, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
 pub fn secret_record(name: &str, scope: &str, operations: &[String], moved_from: &str, put_request: &str) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`, `moved_from`, `put_request`

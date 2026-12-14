@@ -7719,6 +7719,28 @@
           "title": "Remove request",
           "description": "The request that removes the value of a retired secret: the gateway sets it.",
           "x-advanced": true
+        },
+        "remove_attempts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "title": "Removal attempts",
+          "description": "Removals of the value that failed: the gateway sets it.",
+          "x-advanced": true
+        },
+        "remove_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "title": "Removal waits until",
+          "description": "Unix seconds before which the removal is not asked again: the gateway sets it.",
+          "x-advanced": true
         }
       },
       "additionalProperties": false

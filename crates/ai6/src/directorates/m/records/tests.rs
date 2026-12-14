@@ -629,10 +629,12 @@ fn family_example(record: ConfigRecord) -> Value {
             "targets": [],
             "provider": "file",
             "key": "/run/token",
-            "moved_from": "pool:p/a/api_key",
+            "moved_from": "pool:global/p/a/api_key",
             "put_request": "0123456789abcdef",
             "retired": false,
-            "remove_request": null
+            "remove_request": null,
+            "remove_attempts": null,
+            "remove_after": null
         }),
         ConfigRecord::SecretProvider => json!({"provider": "file"}),
         ConfigRecord::Pool => json!({

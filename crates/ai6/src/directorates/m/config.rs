@@ -1210,6 +1210,10 @@ pub struct UnexRecord {
     #[schema(title = "Relay between gateways")]
     #[map(default)]
     pub relay: super::unex_limits::UnexRelayLimits,
+    /// `[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.
+    #[schema(title = "Moved credentials")]
+    #[map(default)]
+    pub moved_credentials: super::unex_limits::UnexMovedCredentialLimits,
 }
 
 impl Default for UnexRecord {
@@ -1249,6 +1253,7 @@ impl Default for UnexRecord {
             pairing: Default::default(),
             secret_prompts: Default::default(),
             relay: Default::default(),
+            moved_credentials: Default::default(),
         }
     }
 }
@@ -1269,6 +1274,7 @@ impl UnexRecord {
         running.pairing = latest.pairing.clone();
         running.secret_prompts = latest.secret_prompts.clone();
         running.relay = latest.relay.clone();
+        running.moved_credentials = latest.moved_credentials.clone();
         running.assistant = latest.assistant;
         running.assistant_agent = latest.assistant_agent.clone();
         running.route_text_bytes = latest.route_text_bytes;
@@ -1400,6 +1406,7 @@ impl UnexRecord {
             pairing: self.pairing.clone(),
             secret_prompts: self.secret_prompts.clone(),
             relay: self.relay.clone(),
+            moved_credentials: self.moved_credentials.clone(),
         }
     }
 

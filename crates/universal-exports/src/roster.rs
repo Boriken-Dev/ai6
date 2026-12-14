@@ -560,7 +560,13 @@ pub(crate) fn store_moved(
     records.push((ConfigRecord::Pool, key.to_owned(), definition.clone()));
     let mut held: Vec<(ConfigRecord, String, Option<StoredRecord>)> = secrets
         .iter()
-        .map(|(name, _)| (ConfigRecord::Secret, name.clone(), None))
+        .map(|(name, secret)| {
+            (
+                ConfigRecord::Secret,
+                name.clone(),
+                Some(secret.clone().with("retired", true)),
+            )
+        })
         .collect();
     held.push((ConfigRecord::Pool, key.to_owned(), current.cloned()));
     match source.put_all_if(scope, &records, &held) {
@@ -744,6 +750,52 @@ pub(crate) async fn settle(
     }
 }
 
+/// Why a person's write of the `[secret]` record `definition` is refused: it changes a field only the gateway sets.
+async fn mark_refusal(
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    (scope, key): (&ai6::ConfigScope, &str),
+    definition: &StoredRecord,
+) -> Result<Option<String>, ApiError> {
+    let (source, scope, key) = (source.clone(), scope.clone(), key.to_owned());
+    let stored = tokio::task::spawn_blocking(move || {
+        stored_record(source.as_ref(), ConfigRecord::Secret, &scope, &key)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())?;
+    Ok(crate::inline_seal::mark_change(definition, stored.as_ref()))
+}
+
+/// What storing `records` would loosen, as `put_record` and `apply` tell it: the settings of the `assistant` record
+/// and the trust-root families against what is stored. Read before anything is asked of a Station, so a write held for
+/// `confirm` asks nothing.
+fn loosening(
+    source: &dyn ai6::ConfigProvider,
+    scope: &ai6::ConfigScope,
+    records: &[(ConfigRecord, String, StoredRecord)],
+) -> Result<Vec<String>, RosterError> {
+    let mut weakened = Vec::new();
+    for (record, _, definition) in records {
+        if *record == ConfigRecord::Assistant
+            && let Ok(settings) = definition.read::<AssistantSettings>()
+        {
+            let current = source.load("")?.roster.assistant().clone();
+            weakened.extend(settings.changes_from(&current));
+        }
+    }
+    for trusted in ai6::directorates::m::config::TRUST_ROOT {
+        let changes: Vec<(String, StoredRecord)> = records
+            .iter()
+            .filter(|(record, _, _)| *record == trusted)
+            .map(|(_, key, definition)| (key.clone(), definition.clone()))
+            .collect();
+        if !changes.is_empty() {
+            weakened.extend(loosened(source, trusted, scope, &changes)?);
+        }
+    }
+    Ok(weakened)
+}
+
 /// Why `definition` names settings that are not those of the provider it chose, against what the
 /// hosts report; `None` when it is fine, or when the family has no form to judge it by.
 async fn provider_refusal(
@@ -803,10 +855,48 @@ pub(crate) async fn put_record(
         .await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
     }
+    if record == ConfigRecord::Secret
+        && let Some(refused) = mark_refusal(&source, (&scope, &key), &definition).await?
+    {
+        audit(
+            &gateway,
+            &person,
+            &family.resource,
+            "roster.refused",
+            &format!("{target}: {refused}"),
+        )
+        .await?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
+    }
     // A credential a pool allows written in its record is moved into a Registry secret: the Stations are asked
     // before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
     if record == ConfigRecord::Pool && crate::inline_seal::allows(&definition) {
+        if !scoped.confirm {
+            let (held_source, held_scope, held_key, held_definition) = (
+                source.clone(),
+                scope.clone(),
+                key.clone(),
+                definition.clone(),
+            );
+            let held = tokio::task::spawn_blocking(move || {
+                loosening(
+                    held_source.as_ref(),
+                    &held_scope,
+                    &[(record, held_key, held_definition)],
+                )
+            })
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::unavailable())?;
+            if !held.is_empty() {
+                return Ok(Json(Held {
+                    applied: false,
+                    weakened: held,
+                })
+                .into_response());
+            }
+        }
         match crate::inline_seal::prepare(
             &gateway,
             &person,
@@ -845,8 +935,7 @@ pub(crate) async fn put_record(
         .as_ref()
         .map(|found| found.notes.clone())
         .unwrap_or_default();
-    let (reverting, reverting_scope, stored_definition) =
-        (source.clone(), scope.clone(), definition.clone());
+    let (reverting, reverting_scope) = (source.clone(), scope.clone());
     let expected = expected_revision(&headers);
     let confirm = scoped.confirm;
     let pool_key = key.clone();
@@ -989,13 +1078,7 @@ pub(crate) async fn put_record(
             }
         }
         if record == ConfigRecord::Pool {
-            crate::inline_seal::after_write(
-                &reverting,
-                &reverting_scope,
-                &pool_key,
-                Some(&stored_definition),
-            )
-            .await;
+            crate::inline_seal::after_write(&reverting, &reverting_scope, &pool_key).await;
         }
         let mut weakened = weakened;
         weakened.extend(notes);
@@ -1107,8 +1190,7 @@ pub(crate) async fn remove_record(
         }
         Ok(Removal::Removed(revision, names, loosening)) => {
             if record == ConfigRecord::Pool {
-                crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key, None)
-                    .await;
+                crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key).await;
             }
             let loosened_target = target.clone();
             let target = if names.is_empty() {
@@ -1314,7 +1396,46 @@ pub(crate) async fn apply(
                 .into_response());
         }
     }
+    for (family, key, definition) in &records {
+        if family.record == ConfigRecord::Secret
+            && let Some(refused) = mark_refusal(&source, (&scope, key), definition).await?
+        {
+            let target = format!("{} {key}", family.record.name());
+            audit(
+                &gateway,
+                &person,
+                &family.resource,
+                "roster.refused",
+                &format!("{target}: {refused}"),
+            )
+            .await?;
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(Refused {
+                    refused: format!("{target}: {refused}"),
+                }),
+            )
+                .into_response());
+        }
+    }
     let (dry_run, confirm) = (request.dry_run, request.confirm);
+    // What the records would loosen, read before anything is asked of a Station: records held for `confirm` ask nothing.
+    let held_back = if confirm || dry_run {
+        Vec::new()
+    } else {
+        let (source, scope, held): (_, _, Vec<(ConfigRecord, String, StoredRecord)>) = (
+            source.clone(),
+            scope.clone(),
+            records
+                .iter()
+                .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
+                .collect(),
+        );
+        tokio::task::spawn_blocking(move || loosening(source.as_ref(), &scope, &held))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::unavailable())?
+    };
     // The pools as they are stored, for the values a write replaces, and the credentials the pools given here move
     // into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry run, and the
     // asks are taken back when the records are held for `confirm` or refused).
@@ -1352,7 +1473,7 @@ pub(crate) async fn apply(
         if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
             continue;
         }
-        let ask = !dry_run;
+        let ask = !dry_run && held_back.is_empty();
         let found = match crate::inline_seal::prepare(
             &gateway,
             &person,
@@ -1404,7 +1525,12 @@ pub(crate) async fn apply(
                     .map(|(_, old)| old.clone()),
             ));
             for (name, record) in &found.secrets {
-                expected.push((ConfigRecord::Secret, name.clone(), None));
+                // The record was written retired, before the value was asked, and is stored live with the pool.
+                expected.push((
+                    ConfigRecord::Secret,
+                    name.clone(),
+                    Some(record.clone().with("retired", true)),
+                ));
                 moved_secrets.push((family_of("secrets")?, name.clone(), record.clone()));
             }
             moves.push(found);
@@ -1582,10 +1708,9 @@ pub(crate) async fn apply(
                     error.message
                 );
             }
-            for (family, key, new) in &records {
+            for (family, key, _) in &records {
                 if family.record == ConfigRecord::Pool {
-                    crate::inline_seal::after_write(&stored_source, &stored_scope, key, Some(new))
-                        .await;
+                    crate::inline_seal::after_write(&stored_source, &stored_scope, key).await;
                 }
             }
             let mut weakened = weakened;
