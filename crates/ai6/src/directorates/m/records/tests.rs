@@ -121,6 +121,7 @@ fn full_example(record: ConfigRecord) -> Value {
                     "approval_ttl_secs": 7200,
                     "coalesce": "step",
                     "pause_lane": false,
+                    "check_issue_links": false,
                     "deny": ["release refs/tags/v0.*"],
                     "park": ["merge PR 7"]
                 },

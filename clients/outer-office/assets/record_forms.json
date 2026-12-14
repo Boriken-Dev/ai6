@@ -716,6 +716,15 @@
               "description": "Pause further attempts on the Mission's route while a decision waits for a person.",
               "default": true
             },
+            "check_issue_links": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "title": "Refuse issues the Mission is not linked to",
+              "description": "Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the Mission is not linked to. Off, any well-formed issue is filed. A weakening.",
+              "default": true
+            },
             "deny": {
               "type": [
                 "array",

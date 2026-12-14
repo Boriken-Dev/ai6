@@ -218,6 +218,35 @@ impl ActionScope {
         Ok(())
     }
 
+    /// Checks that an issue step names one of the issues its Mission is linked to. `linked` holds
+    /// each active link as `TRACKER:ITEM`. Kinds other than `issue-close`, `issue-assign` and
+    /// `issue-comment` pass.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` naming the issue and the links it is not among.
+    pub fn check_issue_link(&self, linked: &[String]) -> io::Result<()> {
+        if !matches!(
+            self.kind.as_str(),
+            ISSUE_CLOSE | ISSUE_ASSIGN | ISSUE_COMMENT
+        ) {
+            return Ok(());
+        }
+        let target = self.target.trim();
+        if linked.iter().any(|link| link == target) {
+            return Ok(());
+        }
+        let links = if linked.is_empty() {
+            "the Mission is linked to no issue".to_owned()
+        } else {
+            format!("the Mission is linked to {}", linked.join(", "))
+        };
+        Err(invalid(&format!(
+            "a {} step names {target:?}, which is not among the Mission's issue links: {links}",
+            self.kind
+        )))
+    }
+
     /// The ref a `push` target names: the part after `REMOTE:`, with a bare branch name
     /// expanded to `refs/heads/NAME`.
     pub fn pushed_ref(&self) -> String {
@@ -369,6 +398,7 @@ pub struct GreenInkPolicy {
     approval_ttl: Duration,
     coalesce: GreenInkCoalesce,
     pause_lane: bool,
+    check_issue_links: bool,
     deny: Vec<String>,
     park: Vec<String>,
     rules: Vec<StepEntry>,
@@ -405,6 +435,7 @@ impl PartialEq for GreenInkPolicy {
             self.approval_ttl,
             self.coalesce,
             self.pause_lane,
+            self.check_issue_links,
             &self.deny,
             &self.park,
         ) == (
@@ -416,6 +447,7 @@ impl PartialEq for GreenInkPolicy {
             other.approval_ttl,
             other.coalesce,
             other.pause_lane,
+            other.check_issue_links,
             &other.deny,
             &other.park,
         )
@@ -449,6 +481,7 @@ impl GreenInkPolicy {
             approval_ttl: DEFAULT_APPROVAL_TTL,
             coalesce: GreenInkCoalesce::Incident,
             pause_lane: true,
+            check_issue_links: true,
             deny: Vec::new(),
             park: Vec::new(),
             rules: Vec::new(),
@@ -540,6 +573,11 @@ impl GreenInkPolicy {
         self.pause_lane
     }
 
+    /// Whether an `issue-*` step must name an issue the Mission is linked to.
+    pub fn check_issue_links(&self) -> bool {
+        self.check_issue_links
+    }
+
     /// The settings looser than the `strict` default, each in a sentence an operator can act
     /// on.
     pub fn weakenings(&self) -> Vec<String> {
@@ -551,6 +589,13 @@ impl GreenInkPolicy {
         if !self.pause_lane {
             weakened.push(
                 "pause_lane = false: a Mission may be run again while a decision is open"
+                    .to_owned(),
+            );
+        }
+        if !self.check_issue_links {
+            weakened.push(
+                "check_issue_links = false (default true): an issue-close, issue-assign or \
+                 issue-comment request may name an issue the Mission is not linked to"
                     .to_owned(),
             );
         }
@@ -613,6 +658,10 @@ pub struct GreenInkDefinition {
     /// Pause further attempts on the Mission's route while a decision waits for a person.
     #[schema(title = "Pause the Mission route", default = Some(true))]
     pause_lane: Option<bool>,
+    /// Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the
+    /// Mission is not linked to. Off, any well-formed issue is filed. A weakening.
+    #[schema(title = "Refuse issues the Mission is not linked to", default = Some(true))]
+    check_issue_links: Option<bool>,
     /// Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or
     /// released ref is matched by its full name), such as `release refs/tags/v0.*`. No request
     /// is filed for one.
@@ -640,6 +689,9 @@ impl GreenInkDefinition {
         }
         if let Some(pause_lane) = self.pause_lane {
             policy.pause_lane = pause_lane;
+        }
+        if let Some(check) = self.check_issue_links {
+            policy.check_issue_links = check;
         }
         if let Some(kinds) = &self.kinds {
             for kind in kinds {

@@ -342,10 +342,16 @@ impl Desk {
         let policy = &operation.green_ink;
         let (scope, req, mut parked) =
             check_step(policy, limits, &clearance, &asked.kind, &asked.target)?;
+        if mission.is_some() {
+            check_links(state, policy, &asked.mission, &scope)?;
+        }
         let mut needs_ink = req == Requirement::GreenInk;
         for option in &asked.options {
-            let (_, opt_req, opt_parked) =
+            let (option_scope, opt_req, opt_parked) =
                 check_step(policy, limits, &clearance, &asked.kind, &option.target)?;
+            if mission.is_some() {
+                check_links(state, policy, &asked.mission, &option_scope)?;
+            }
             parked |= opt_parked;
             needs_ink |= opt_req == Requirement::GreenInk;
         }
@@ -748,6 +754,7 @@ impl Desk {
             let scope = ActionScope::try_new(&kind, &target)
                 .and_then(|scope| checked_scope(scope, &state.station.limits().approvals))
                 .map_err(|e| e.to_string())?;
+            check_links(state, policy, &checked.mission, &scope)?;
             let rule = policy.rule(&scope);
             let (mut status, mut request_id, mut message) =
                 match policy.requirement(&clearance, &scope) {
@@ -1698,6 +1705,29 @@ fn checked_scope(
     Ok(scope)
 }
 
+/// Refuses an issue step on an issue `mission` is not linked to, unless the Operation turned
+/// that off. An unreadable Registry refuses too: the check is a default that fails closed.
+fn check_links(
+    state: &DaemonState,
+    policy: &crate::GreenInkPolicy,
+    mission: &str,
+    scope: &ActionScope,
+) -> Result<(), String> {
+    use crate::directorates::registry::mission_issues::LinkState;
+    if !policy.check_issue_links() {
+        return Ok(());
+    }
+    let linked: Vec<String> = state
+        .intake
+        .issue_links(mission)
+        .map_err(|error| format!("the Mission's issue links could not be read: {error}"))?
+        .iter()
+        .filter(|link| link.state == LinkState::Active)
+        .map(|link| link.name())
+        .collect();
+    scope.check_issue_link(&linked).map_err(|e| e.to_string())
+}
+
 /// Every green ink setting looser than its default: each Operation's policy, and each Agent
 /// whose roster environment names its own gate program for the Claude hook.
 pub(super) fn weakenings(roster: &Roster) -> Vec<String> {
@@ -1739,6 +1769,7 @@ mod tests {
     };
     use super::*;
     use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
+    use crate::directorates::registry::mission_issues::LinkState;
 
     /// 007 runs on the recording mock, which reports its Run blocked at once and then stays
     /// quiet; its Watchdog stalls a quiet Run after 5 seconds, long enough for a
@@ -3688,6 +3719,100 @@ mod tests {
             panic!("decided")
         };
         assert_eq!(approval.superseded_by, None);
+    }
+
+    fn link_issue(state: &DaemonState, mission_id: &str, item: &str, link_state: LinkState) {
+        use crate::directorates::registry::mission_issues::{IssueLink, LinkRelation};
+        state
+            .intake
+            .link_issue(&IssueLink {
+                operation: "G".to_owned(),
+                mission_id: mission_id.to_owned(),
+                tracker: "gh".to_owned(),
+                item: item.to_owned(),
+                url: None,
+                relation: LinkRelation::Related,
+                state: link_state,
+                linked_by: "m".to_owned(),
+                linked_at: 1.0,
+                status_comment: None,
+                phase: None,
+                snapshot: None,
+                branch: None,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_issue_step_names_only_an_issue_its_mission_is_linked_to() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "linked");
+        link_issue(&state, &mission_id, "o/r#12", LinkState::Active);
+        link_issue(&state, &mission_id, "o/r#13", LinkState::Unlinked);
+        let desk = Desk::new(state.clone());
+        for (kind, target) in [
+            ("issue-comment", "gh:o/r#99"),
+            ("issue-close", "gh:o/r#13"),
+            ("issue-assign", "jira:o/r#12"),
+        ] {
+            let refused = desk
+                .request(asked(&mission_id, "007", kind, target))
+                .unwrap_err();
+            assert!(
+                refused.contains("gh:o/r#12") && refused.contains("not among"),
+                "{refused}"
+            );
+            let gated = desk
+                .check(Checked {
+                    operation: "G".to_owned(),
+                    mission: mission_id.clone(),
+                    run: Some("provider-id-direct".to_owned()),
+                    exposed: false,
+                    agent: "007".to_owned(),
+                    steps: vec![(kind.to_owned(), target.to_owned())],
+                })
+                .unwrap_err();
+            assert!(gated.contains("gh:o/r#12"), "{gated}");
+        }
+        assert!(
+            state
+                .intake
+                .pending_approvals("G", now(&state))
+                .unwrap()
+                .is_empty(),
+            "nothing was filed for a person to sign"
+        );
+        // A Mission with no link at all says so.
+        let bare = desk
+            .request(asked("mission-2", "007", "issue-close", "gh:o/r#12"))
+            .unwrap_err();
+        assert!(bare.contains("linked to no issue"), "{bare}");
+
+        let linked = desk
+            .request(asked(&mission_id, "007", "issue-comment", "gh:o/r#12"))
+            .unwrap();
+        assert_eq!(linked.status, "pending");
+    }
+
+    #[test]
+    fn an_operation_may_relax_the_issue_link_check_and_it_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(
+            root.path(),
+            "[operation.G.green_ink]\ncheck_issue_links = false\n",
+            AGENTS,
+        );
+        let weakened = weakenings(&state.roster);
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.contains("check_issue_links = false")),
+            "{weakened:?}"
+        );
+        let loose = Desk::new(state.clone())
+            .request(asked("mission-1", "007", "issue-comment", "gh:o/r#99"))
+            .unwrap();
+        assert_eq!(loose.status, "pending");
     }
 
     #[test]
