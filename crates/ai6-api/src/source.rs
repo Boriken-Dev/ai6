@@ -55,6 +55,22 @@ pub struct SourceBatch {
     pub items: Vec<SourceItem>,
     /// The cursor to present on the next poll; `None` keeps the stored one.
     pub cursor: Option<String>,
+    /// Seconds the tracker asked the Station to wait before it polls again (a rate limit's
+    /// `Retry-After`); the batch holds no items then, and the Station does not poll this instance
+    /// sooner, within its own bound. `None` when the tracker asked for none.
+    pub retry_after_secs: Option<u64>,
+}
+
+impl SourceBatch {
+    /// The batch of a poll the tracker refused with a rate limit: no items, the cursor kept, and
+    /// the wait it asked for.
+    pub fn rate_limited(retry_after_secs: u64) -> Self {
+        Self {
+            items: Vec::new(),
+            cursor: None,
+            retry_after_secs: Some(retry_after_secs),
+        }
+    }
 }
 
 /// What one Source instance's own settings say, which the Station cannot read from a key it

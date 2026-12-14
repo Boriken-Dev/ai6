@@ -2006,6 +2006,9 @@ pub(crate) struct PollHealth {
     pub(crate) last_started: Option<f64>,
     /// When a poll last succeeded, as Unix seconds.
     pub(crate) last_ok: Option<f64>,
+    /// When the Source is polled next, as Unix seconds, while a rate limit holds it back past its
+    /// interval.
+    pub(crate) deferred_until: Option<f64>,
     /// When it was first seen, so a Source that never polls is judged from there.
     pub(crate) seen: f64,
     /// What the last poll failed with, when it did.
@@ -2022,6 +2025,7 @@ impl PollHealth {
             completed: None,
             last_started: None,
             last_ok: None,
+            deferred_until: None,
             seen: now,
             failed: None,
             abandoned: None,
@@ -2060,6 +2064,7 @@ impl PollBoard {
             health.every = every.as_secs_f64();
             health.started = Some(now);
             health.last_started = Some(now);
+            health.deferred_until = None;
         }
     }
 
@@ -2075,6 +2080,16 @@ impl PollBoard {
                 health.last_ok = Some(now);
             }
             health.failed = failed;
+        }
+    }
+
+    /// Notes that the Source is not polled again before `until` (Unix seconds): its tracker asked
+    /// for a wait longer than the interval.
+    pub(crate) fn defer(&self, source: &str, until: f64) {
+        if let Ok(mut polls) = self.polls.lock()
+            && let Some(health) = polls.get_mut(source)
+        {
+            health.deferred_until = Some(until);
         }
     }
 
@@ -2453,6 +2468,7 @@ impl SourceDesk {
                     .begin(&polled_as, setup.interval, unix_seconds() as f64);
                 let deadline = self.limits().poll_deadline.get();
                 let mut abandoned = false;
+                let mut retry_after = None;
                 let result = build(&setup.provider, &setup.settings)
                     .map_err(|error| PollFailure::at(PollStep::Build, error))
                     .and_then(|source| {
@@ -2463,6 +2479,13 @@ impl SourceDesk {
                                 abandoned = stopped.abandoned;
                                 stopped.failure
                             })?;
+                        if let Some(secs) = batch.retry_after_secs {
+                            retry_after = Some(secs);
+                            return Err(PollFailure::at(
+                                PollStep::Fetch,
+                                format!("the tracker is rate limiting: retry after {secs} seconds"),
+                            ));
+                        }
                         take_batch(
                             registry,
                             &self.station,
@@ -2473,6 +2496,19 @@ impl SourceDesk {
                             &intake,
                         )
                     });
+                if let Some(secs) = retry_after {
+                    let wait = Duration::from_secs(secs).min(self.limits().retry_after_max.0);
+                    if wait > setup.interval {
+                        if let Ok(mut due) = self.due.lock() {
+                            due.insert(
+                                (operation.id.clone(), setup.name.clone()),
+                                Instant::now() + wait,
+                            );
+                        }
+                        self.board
+                            .defer(&polled_as, unix_seconds() as f64 + wait.as_secs_f64());
+                    }
+                }
                 match &result {
                     Err(failure) if abandoned => {
                         self.board
@@ -2702,6 +2738,7 @@ mod tests {
                     })
                     .collect(),
                 cursor: Some(next.to_string()),
+                retry_after_secs: None,
             })
         }
     }
@@ -2933,6 +2970,7 @@ mod tests {
                         event: None,
                     }],
                     cursor: None,
+                    retry_after_secs: None,
                 })
             }
         }
@@ -2993,6 +3031,7 @@ mod tests {
                         event: None,
                     }],
                     cursor: Some("2026-01-01T00:00:00Z".to_owned()),
+                    retry_after_secs: None,
                 })
             }
         }
@@ -4954,6 +4993,7 @@ mod reopen_tests {
             Ok(SourceBatch {
                 items: vec![self.item()],
                 cursor: None,
+                retry_after_secs: None,
             })
         }
     }
@@ -5396,3 +5436,6 @@ mod event_tests;
 
 #[cfg(test)]
 mod poll_deadline_tests;
+
+#[cfg(test)]
+mod retry_after_tests;

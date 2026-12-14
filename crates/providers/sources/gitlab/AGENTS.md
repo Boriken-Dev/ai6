@@ -125,8 +125,9 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
 - **Errors**: 401 names the token's variable; 403 says the token may not do this (a paid feature
   answers it too); 404 that the project or issue is not shown; 400 and 422 that GitLab rejected
   the request.
-- **Rate limits**: a 429 is an error naming `retry-after`; the cursor does not move and the
-  Station polls again at its next interval. A page answered with `ratelimit-remaining: 0` is the
+- **Rate limits**: a poll answered 429 returns an empty `SourceBatch` with `retry_after_secs` (the
+  `retry-after` seconds, 60 when unreadable, at least 1) and no cursor, so the stored one stays;
+  the Station leaves the instance alone for that wait, within its own bound. A page answered with `ratelimit-remaining: 0` is the
   last one read.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.
 - Merge requests are not a Source.

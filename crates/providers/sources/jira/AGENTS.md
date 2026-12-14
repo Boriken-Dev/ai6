@@ -131,5 +131,7 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   so that error names `token_env` too. Errors never carry the credential or a response body.
 - **Wrong `deployment`**: Cloud has removed REST v2 search and answers 410; the error says
   to check `deployment`.
-- **Rate limits**: a 429 is an error naming `Retry-After`; the cursor does not move.
+- **Rate limits**: a poll answered 429 returns an empty `SourceBatch` with `retry_after_secs` (the
+  `Retry-After` seconds, 60 when unreadable, at least 1) and no cursor, so the stored one stays;
+  the Station leaves the instance alone for that wait, within its own bound.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.

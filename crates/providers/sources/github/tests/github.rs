@@ -6,7 +6,8 @@ use std::sync::Once;
 
 use ai6::guatiao::Status;
 use ai6::{
-    IssueSpec, ReplyPoll, Source, SourcePoll, Tracker, TrackerLink, TrackerPost, TrackerUpdate,
+    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, Tracker, TrackerLink, TrackerPost,
+    TrackerUpdate,
 };
 use ai6_source_github::Github;
 
@@ -221,6 +222,39 @@ fn a_rate_limit_is_an_error_that_does_not_move_the_cursor() {
         .to_string();
     assert!(error.contains("rate limit"), "{error}");
     assert!(!error.contains(TOKEN));
+}
+
+#[test]
+fn a_429_is_an_empty_batch_that_carries_its_retry_after_and_keeps_the_cursor() {
+    let fake = serve(|_| {
+        vec![Canned {
+            status: 429,
+            headers: vec![("retry-after", "42".to_owned())],
+            body: r#"{"message":"Slow down"}"#.to_owned(),
+        }]
+    });
+    let batch = provider(&fake.base, "")
+        .poll(SourcePoll {
+            cursor: Some("c".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(batch, SourceBatch::rate_limited(42));
+    assert_eq!(batch.cursor, None, "the stored cursor stays");
+}
+
+#[test]
+fn a_zero_retry_after_still_asks_for_a_wait() {
+    let fake = serve(|_| {
+        vec![Canned {
+            status: 429,
+            headers: vec![("retry-after", "0".to_owned())],
+            body: String::new(),
+        }]
+    });
+    let batch = provider(&fake.base, "")
+        .poll(SourcePoll { cursor: None })
+        .unwrap();
+    assert_eq!(batch.retry_after_secs, Some(1));
 }
 
 #[test]

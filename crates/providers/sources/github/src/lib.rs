@@ -16,6 +16,7 @@ ai6::guatiao::providers!(Github);
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
@@ -145,6 +146,8 @@ pub struct Github {
     capabilities: Mutex<Option<(Instant, TrackerCapabilities)>>,
     /// The token's own login, once asked for: `Some(None)` when GitHub gave none.
     login: Mutex<Option<Option<String>>>,
+    /// Seconds the last rate-limited answer asked to wait; 0 when it asked for none.
+    rate_limited: AtomicU64,
 }
 
 impl Github {
@@ -206,6 +209,7 @@ impl Github {
             agent,
             capabilities: Mutex::new(None),
             login: Mutex::new(None),
+            rate_limited: AtomicU64::new(0),
         })
     }
 
@@ -338,10 +342,16 @@ impl Github {
         };
         match status {
             200..=299 => Ok(()),
-            429 => Err(failure(&format!(
-                "GitHub rate limit reached; retry after {}s",
-                header("retry-after").unwrap_or("60")
-            ))),
+            429 => {
+                let wait = header("retry-after")
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .unwrap_or(60)
+                    .max(1);
+                self.rate_limited.store(wait, Ordering::Relaxed);
+                Err(failure(&format!(
+                    "GitHub rate limit reached; retry after {wait}s"
+                )))
+            }
             403 if header("x-ratelimit-remaining") == Some("0") => Err(failure(&format!(
                 "GitHub rate limit exhausted; the quota resets at epoch second {}",
                 header("x-ratelimit-reset").unwrap_or("unknown")
@@ -591,26 +601,13 @@ impl Source for Github {
     }
 
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        let since = request.cursor.as_deref().map(|cursor| {
-            settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())
-        });
-        let (mut items, more) = self.changed_issues(since.as_deref())?;
-        // Pages filled by what the margin repeats would keep every poll from what follows them.
-        if more
-            && since != request.cursor
-            && !items
-                .iter()
-                .any(|item| Some(item.updated.as_str()) > request.cursor.as_deref())
-        {
-            items = self.changed_issues(request.cursor.as_deref())?.0;
-        }
-        // What the margin repeats is older than the cursor, which never moves back for it.
-        let cursor = items
-            .iter()
-            .map(|item| item.updated.clone())
-            .chain(request.cursor)
-            .max();
-        Ok(SourceBatch { items, cursor })
+        self.rate_limited.store(0, Ordering::Relaxed);
+        self.changed_batch(request).or_else(|error| {
+            match self.rate_limited.swap(0, Ordering::Relaxed) {
+                0 => Err(error),
+                wait => Ok(SourceBatch::rate_limited(wait)),
+            }
+        })
     }
 
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
@@ -641,6 +638,36 @@ impl Source for Github {
             intake_labels: self.settings.labels.clone(),
             hosts,
             credential_variables,
+        })
+    }
+}
+
+impl Github {
+    /// The items that changed since the request's cursor; a rate limit is an error here.
+    fn changed_batch(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
+        let since = request.cursor.as_deref().map(|cursor| {
+            settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())
+        });
+        let (mut items, more) = self.changed_issues(since.as_deref())?;
+        // Pages filled by what the margin repeats would keep every poll from what follows them.
+        if more
+            && since != request.cursor
+            && !items
+                .iter()
+                .any(|item| Some(item.updated.as_str()) > request.cursor.as_deref())
+        {
+            items = self.changed_issues(request.cursor.as_deref())?.0;
+        }
+        // What the margin repeats is older than the cursor, which never moves back for it.
+        let cursor = items
+            .iter()
+            .map(|item| item.updated.clone())
+            .chain(request.cursor)
+            .max();
+        Ok(SourceBatch {
+            items,
+            cursor,
+            retry_after_secs: None,
         })
     }
 }

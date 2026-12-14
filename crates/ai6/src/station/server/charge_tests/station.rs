@@ -611,6 +611,7 @@ impl Source for Frozen {
         Ok(SourceBatch {
             items: Vec::new(),
             cursor: None,
+            retry_after_secs: None,
         })
     }
 }

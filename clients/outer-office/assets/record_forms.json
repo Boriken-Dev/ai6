@@ -11101,6 +11101,14 @@
               "title": "Longest poll of a Source",
               "description": "Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll is marked failed, the desk goes on to the other Sources, and what the abandoned poll returns later is dropped. `none` waits without end, so one wedged poll stalls every Source.",
               "default": 120.0
+            },
+            "retry_after_max": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait a tracker may ask for",
+              "description": "The longest, in seconds, a Source is left alone after its tracker asked for a wait (a rate limit's `Retry-After`): a longer ask is cut to this. 0 ignores what the tracker asks and polls at the normal interval.",
+              "default": 3600.0
             }
           },
           "additionalProperties": false,
@@ -11124,7 +11132,8 @@
             "missed_polls": 3,
             "canary_every": 900.0,
             "retry_untold_every": 60.0,
-            "poll_deadline": 120.0
+            "poll_deadline": 120.0,
+            "retry_after_max": 3600.0
           }
         },
         "transports": {

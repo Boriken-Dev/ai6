@@ -358,6 +358,11 @@ reported as a weakening at start-up). Past it the poll is abandoned: it counts a
 the other Sources, the charge is told the poll froze, and what the abandoned fetch returns later is dropped. A Source
 whose abandoned fetch is still running is not polled again until it returns.
 
+A tracker that answers a poll with a rate limit and a wait (`Retry-After`) is left alone for that wait: the poll fails at
+`fetch`, and the Source is not polled again before the wait is over, cut to `[sources] retry_after_max` (default 3600
+seconds; 0 ignores what the tracker asks and is reported as a weakening). A wait no longer than the Source's own
+interval changes nothing. The entry's `deferred_until` is when the Source is polled next while such a wait holds.
+
 Only the Headquarters Station polls, so any other Station reports no Sources: the board is cleared whenever a
 Station does not hold the lease, and a Station that takes it again starts from a fresh one. That clearing is the
 acknowledgement: there is no verb to dismiss a `source-poll` entry. A poll that finds nothing still finishes and

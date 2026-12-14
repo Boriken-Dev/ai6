@@ -16,7 +16,7 @@ the [API header](https://github.com/jose-pr/ai6/blob/main/crates/providers/sourc
   from a cursor so only changed items are fetched.
 - Reads its token from the environment variable the Operation names; the token is never
   configured or logged.
-- Reports a rate limit as an error and tries again on the next poll; pagination never
+- Reports a 429's `Retry-After` to the Station, which waits it out before the next poll; pagination never
   leaves the configured API origin.
 - As a Tracker, reads, comments on, labels, assigns, closes and creates issues, attaches
   sub-issues, and lists the replies that may answer a question.

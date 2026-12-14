@@ -435,6 +435,7 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<crate::wire::SourcePollLi
                 last_completed: health.completed,
                 last_started: health.last_started,
                 last_ok: health.last_ok,
+                deferred_until: health.deferred_until.filter(|until| *until > now),
                 state: phase,
                 failed: health.failed,
                 cursor_updated,
@@ -900,6 +901,26 @@ mod tests {
             .find(|fact| fact.source == "G/new")
             .unwrap();
         assert_eq!((running.last_started, running.last_ok), (Some(300.0), None));
+    }
+
+    #[test]
+    fn a_deferral_shows_in_the_check_in_only_while_it_holds() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        let polls = &state.charges.polls;
+        let now = unix_now();
+        polls.begin("G/held", Duration::from_secs(60), now);
+        polls.end("G/held", now, None);
+        polls.defer("G/held", now + 600.0);
+        polls.begin("G/over", Duration::from_secs(60), now);
+        polls.end("G/over", now, None);
+        polls.defer("G/over", now - 1.0);
+        let facts: std::collections::BTreeMap<_, _> = source_polls(&state)
+            .into_iter()
+            .map(|fact| (fact.source.clone(), fact))
+            .collect();
+        assert_eq!(facts["G/held"].deferred_until, Some(now + 600.0));
+        assert_eq!(facts["G/over"].deferred_until, None);
     }
 
     #[test]

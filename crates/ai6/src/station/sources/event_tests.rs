@@ -19,6 +19,7 @@ impl Source for Items {
         Ok(SourceBatch {
             items: self.0.lock().unwrap().clone(),
             cursor: None,
+            retry_after_secs: None,
         })
     }
 }

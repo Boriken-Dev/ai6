@@ -1507,6 +1507,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `canary_every` | 900 | **Check a tracker's write path every.** Seconds between checks that each tracker instance still takes writes; `none` never checks. |
 | `retry_untold_every` | 60 | **Tell a missed item again after.** Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes. |
 | `poll_deadline` | 120 | **Longest poll of a Source.** Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll is marked failed, the desk goes on to the other Sources, and what the abandoned poll returns later is dropped. `none` waits without end, so one wedged poll stalls every Source. |
+| `retry_after_max` | 3,600 | **Longest wait a tracker may ask for.** The longest, in seconds, a Source is left alone after its tracker asked for a wait (a rate limit's `Retry-After`): a longer ask is cut to this. 0 ignores what the tracker asks and polls at the normal interval. |
 <!-- schema:record.station.sources:end -->
 
 `[transports]`

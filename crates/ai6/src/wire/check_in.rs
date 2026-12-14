@@ -213,6 +213,10 @@ pub struct SourcePollLiveness {
     /// When a poll last succeeded, as Unix seconds; `None` when none has.
     #[serde(default)]
     pub last_ok: Option<f64>,
+    /// When the Source is next polled, as Unix seconds, while its tracker's rate limit holds it
+    /// back past its normal interval; `None` when nothing does.
+    #[serde(default)]
+    pub deferred_until: Option<f64>,
     /// The current polling state.
     pub state: SourcePollState,
     /// The latest poll failure, when there was one.

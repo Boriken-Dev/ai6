@@ -576,6 +576,12 @@ pub struct SourceLimits {
     #[schema(title = "Longest poll of a Source")]
     #[map(default = SourceLimits::default().poll_deadline)]
     pub poll_deadline: TimeLimit,
+    /// The longest, in seconds, a Source is left alone after its tracker asked for a wait (a rate
+    /// limit's `Retry-After`): a longer ask is cut to this. 0 ignores what the tracker asks and
+    /// polls at the normal interval.
+    #[schema(title = "Longest wait a tracker may ask for")]
+    #[map(default = SourceLimits::default().retry_after_max)]
+    pub retry_after_max: Seconds,
 }
 
 impl SourceLimits {
@@ -587,6 +593,14 @@ impl SourceLimits {
             lines.push(
                 "station.sources.poll_deadline = none: one poll that never returns holds the \
                  desk and stalls every Source until the Station restarts"
+                    .to_owned(),
+            );
+        }
+        if self.retry_after_max.0.is_zero() {
+            lines.push(
+                "station.sources.retry_after_max = 0: a Source is polled again at its normal \
+                 interval whatever wait its tracker asked for, so a rate-limited tracker is hit \
+                 again while it is still refusing"
                     .to_owned(),
             );
         }
@@ -615,6 +629,7 @@ impl Default for SourceLimits {
             canary_every: TimeLimit::secs(15 * 60),
             retry_untold_every: TimeLimit::secs(60),
             poll_deadline: TimeLimit::secs(120),
+            retry_after_max: Seconds::new(3_600),
         }
     }
 }

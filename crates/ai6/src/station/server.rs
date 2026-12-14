@@ -12064,6 +12064,7 @@ queue = 1
             Ok(crate::SourceBatch {
                 items: Vec::new(),
                 cursor: None,
+                retry_after_secs: None,
             })
         }
 

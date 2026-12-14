@@ -44,11 +44,13 @@ impl Source for Wedge {
             return Ok(SourceBatch {
                 items: vec![item("late-1")],
                 cursor: Some("late".to_owned()),
+                retry_after_secs: None,
             });
         }
         Ok(SourceBatch {
             items: vec![item("quick-1")],
             cursor: None,
+            retry_after_secs: None,
         })
     }
 }

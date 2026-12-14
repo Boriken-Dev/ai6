@@ -118,6 +118,8 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   error names the unset variable. Errors name the variable, never the value or a response body.
 - **API version**: every request asks for `2026-03-10`; under `2022-11-28` creating an issue
   answers `Deprecation`, with a sunset of 2028-03-10.
-- **Rate limits**: a 429, or a 403 with `x-ratelimit-remaining: 0`, is an error naming
-  the reset time; the cursor does not move and the Station polls again at its next interval.
+- **Rate limits**: a 403 with `x-ratelimit-remaining: 0` is an error naming the reset time; the
+  cursor does not move and the Station polls again at its next interval. A poll answered 429 returns
+  an empty `SourceBatch` with `retry_after_secs` (the `Retry-After` seconds, 60 when unreadable, at
+  least 1), and the Station leaves the instance alone for that wait, within its own bound.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.

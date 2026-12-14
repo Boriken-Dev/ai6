@@ -32,6 +32,7 @@ impl Source for Items {
         Ok(SourceBatch {
             items: self.0.lock().unwrap().clone(),
             cursor: None,
+            retry_after_secs: None,
         })
     }
 }
@@ -498,6 +499,7 @@ fn a_poll_that_cannot_deliver_an_item_fails_at_deliver_and_keeps_its_cursor() {
             Ok(SourceBatch {
                 items: vec![item("o/r#1", "Fine.")],
                 cursor: Some("2026-02-02T00:00:00Z".to_owned()),
+                retry_after_secs: None,
             })
         }
     }

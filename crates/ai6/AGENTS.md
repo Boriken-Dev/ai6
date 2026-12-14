@@ -3895,7 +3895,7 @@ pub struct SourceItem {    // also serde Serialize/Deserialize: a Report keeps t
     pub event: Option<String>,     // the event the item reports in the provider's words ("check_failed"); an authorized Sleeper with `on = "source:PROVIDER:EVENT"` takes the item instead of a Report. Set by the provider, never from text
 }
 pub struct SourcePoll { pub cursor: Option<String> }
-pub struct SourceBatch { pub items: Vec<SourceItem>, pub cursor: Option<String> }
+pub struct SourceBatch { pub items: Vec<SourceItem>, pub cursor: Option<String>, pub retry_after_secs: Option<u64> }
 #[guatiao::kind(name = "ai6_source")]
 pub trait Source: Send + Sync {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
@@ -7363,7 +7363,7 @@ for `[scheduler] claim_backoff` seconds, doubled for each failure in a row up to
 `[scheduler] control_timeout`, which was rejected back to the operator and journaled, or did not come
 round for that long; cleared by the next control that finishes) and `orphaned-claim` (a working or
 blocked Mission held here with no live Run, nothing queued and no re-attach waiting). The check-in also carries `sessions`
-(`{running, progressing}`), `source_polls` (each Source's `last_started` (when its last poll began), `last_ok` (when one last succeeded) and `last_completed` (when one last returned, failed or not), its `state` `never_ran`, `running`, `ok` or `failed`, and for a failed poll the `step` (`build`, `cursor`, `fetch`, `deliver`, `cursor-store`) and `error`; a `source-poll` degradation names that step; a poll that cannot deliver an item leaves the cursor where it was; `cursor_updated` and `cursor_age_secs` say when its cursor was last stored, `null` when none is) and `charges` (each charge this Station runs: `scope`, `last_turn_ended`, `age_secs`; read-only, no threshold), `controls`
+(`{running, progressing}`), `source_polls` (each Source's `last_started` (when its last poll began), `last_ok` (when one last succeeded) and `last_completed` (when one last returned, failed or not), `deferred_until` (while a tracker's rate limit holds the Source back past its interval), its `state` `never_ran`, `running`, `ok` or `failed`, and for a failed poll the `step` (`build`, `cursor`, `fetch`, `deliver`, `cursor-store`) and `error`; a `source-poll` degradation names that step; a poll that cannot deliver an item leaves the cursor where it was; `cursor_updated` and `cursor_age_secs` say when its cursor was last stored, `null` when none is) and `charges` (each charge this Station runs: `scope`, `last_turn_ended`, `age_secs`; read-only, no threshold), `controls`
 (`{processed, failed_back, heartbeat}` of the control loop), `orphaned` (the Missions of `orphaned-claim`;
 Universal Exports settles such a claim although the Station answers, and the Station renews neither its
 claim nor its Run lease and hands it back once the claim lapses) and `declined` (briefs this

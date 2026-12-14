@@ -6,7 +6,8 @@ use std::sync::Once;
 
 use ai6::guatiao::Status;
 use ai6::{
-    IssueSpec, ReplyPoll, Source, SourcePoll, Tracker, TrackerLink, TrackerPost, TrackerUpdate,
+    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, Tracker, TrackerLink, TrackerPost,
+    TrackerUpdate,
 };
 use ai6_source_jira::Jira;
 
@@ -865,14 +866,8 @@ fn a_rate_limit_and_a_refused_credential_are_errors_without_secrets() {
         ]
     });
     let jira = cloud(&fake.base, "");
-    let limited = jira
-        .poll(SourcePoll { cursor: None })
-        .unwrap_err()
-        .to_string();
-    assert!(
-        limited.contains("rate limit") && limited.contains("30"),
-        "{limited}"
-    );
+    let limited = jira.poll(SourcePoll { cursor: None }).unwrap();
+    assert_eq!(limited, SourceBatch::rate_limited(30));
     let refused = jira
         .poll(SourcePoll { cursor: None })
         .unwrap_err()

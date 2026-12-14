@@ -101,6 +101,7 @@ impl Source for Three {
                 })
                 .collect(),
             cursor: Some("advanced".to_owned()),
+            retry_after_secs: None,
         })
     }
 }
