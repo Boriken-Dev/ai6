@@ -87,8 +87,46 @@ pub(super) fn is_open_status(status: &str) -> bool {
     matches!(status, "queued" | "delivered")
 }
 
-/// Controls: the operator's requests of Stations, kept across a gateway restart.
+/// What a change made to a control comes to.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ControlChange {
+    /// Leave the control as it is.
+    Keep,
+    /// Write this record in its place.
+    Put(Box<ControlRecord>),
+}
+
+/// A change to one control: sees the record held under the id, if any, and says what to do.
+pub type ControlEdit<'a> = dyn FnMut(Option<&ControlRecord>) -> io::Result<ControlChange> + 'a;
+
+/// Controls: the operator's requests of Stations, kept across a gateway restart and shared by the
+/// gateways on one Registry.
 pub trait ControlStore {
+    /// Runs `edit` on the control `id` as the only writer, and writes what it answers: a status
+    /// change made from what was read is never made from a record already replaced, whichever
+    /// gateway replaced it. Returns the record now held and the revision of the write that made
+    /// it (`None` when there is none).
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an id that is not a Registry key or a record that is not storable;
+    /// what `edit` answers; I/O errors otherwise.
+    fn update_control(
+        &self,
+        id: &str,
+        edit: &mut ControlEdit<'_>,
+    ) -> io::Result<Option<(ControlRecord, u64)>>;
+
+    /// The controls, of any status, written after the revision `since` (0 for every one), as the
+    /// record and the revision of the write that made it, oldest write first, at most `limit` of
+    /// them. A reader that keeps a copy asks again with the greatest revision it was given.
+    ///
+    /// # Errors
+    ///
+    /// I/O errors.
+    fn controls_since(&self, since: u64, limit: usize) -> io::Result<Vec<(ControlRecord, u64)>>;
+
     /// Stores a control, replacing the one with the same `control_id`.
     ///
     /// # Errors
@@ -128,10 +166,6 @@ pub trait ControlStore {
     fn forget_controls(&self, finished_before: f64) -> io::Result<usize>;
 }
 
-pub(super) fn control_bytes(control: &ControlRecord) -> io::Result<Vec<u8>> {
-    serde_json::to_vec(control).map_err(io::Error::other)
-}
-
 pub(super) fn parse_control(bytes: &[u8]) -> io::Result<ControlRecord> {
     let control: ControlRecord = serde_json::from_slice(bytes)
         .map_err(|error| invalid_data(format!("invalid control: {error}")))?;
@@ -149,12 +183,37 @@ pub(super) fn oldest_first(controls: &mut [ControlRecord]) {
     });
 }
 
+/// A control as the file Registry writes it, with the revision of the write that made it.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    revision: u64,
+    record: ControlRecord,
+}
+
+/// A control file read as a record and its revision; one written without a revision has 0.
+fn parse_stored(bytes: &[u8]) -> io::Result<(ControlRecord, u64)> {
+    match serde_json::from_slice::<Stored>(bytes) {
+        Ok(stored) => {
+            stored
+                .record
+                .validate()
+                .map_err(|error| invalid_data(error.to_string()))?;
+            Ok((stored.record, stored.revision))
+        }
+        Err(_) => parse_control(bytes).map(|record| (record, 0)),
+    }
+}
+
 impl FileRegistry {
     fn controls_root(&self) -> PathBuf {
         self.root.join("controls")
     }
 
-    fn read_controls(&self) -> io::Result<Vec<ControlRecord>> {
+    fn control_path(&self, id: &str) -> PathBuf {
+        self.controls_root().join(format!("{id}.json"))
+    }
+
+    fn read_stored_controls(&self) -> io::Result<Vec<(ControlRecord, u64)>> {
         let entries = match fs::read_dir(self.controls_root()) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -164,29 +223,85 @@ impl FileRegistry {
         for entry in entries {
             let path = entry?.path();
             if let Ok(bytes) = fs::read(&path)
-                && let Ok(control) = parse_control(&bytes)
+                && let Ok((control, revision)) = parse_stored(&bytes)
                 && path.file_stem().and_then(|stem| stem.to_str())
                     == Some(control.control_id.as_str())
             {
-                controls.push(control);
+                controls.push((control, revision));
             }
         }
+        Ok(controls)
+    }
+
+    fn read_controls(&self) -> io::Result<Vec<ControlRecord>> {
+        let mut controls: Vec<ControlRecord> = self
+            .read_stored_controls()?
+            .into_iter()
+            .map(|(control, _)| control)
+            .collect();
         oldest_first(&mut controls);
         Ok(controls)
+    }
+
+    /// Writes `control` under the next revision; the caller holds the directory lock.
+    fn write_control(&self, control: &ControlRecord) -> io::Result<u64> {
+        control.validate()?;
+        let revision = self.next_revision()?;
+        let bytes = serde_json::to_vec(&Stored {
+            revision,
+            record: control.clone(),
+        })
+        .map_err(io::Error::other)?;
+        self.write_atomic(&self.control_path(&control.control_id), &bytes)?;
+        Ok(revision)
     }
 }
 
 impl ControlStore for FileRegistry {
+    fn update_control(
+        &self,
+        id: &str,
+        edit: &mut ControlEdit<'_>,
+    ) -> io::Result<Option<(ControlRecord, u64)>> {
+        validate_registry_key(id)?;
+        let _lock = self.lock()?;
+        let held = match fs::read(self.control_path(id)) {
+            Ok(bytes) => parse_stored(&bytes).ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        match edit(held.as_ref().map(|(record, _)| record))? {
+            ControlChange::Keep => Ok(held),
+            ControlChange::Put(record) => {
+                if record.control_id != id {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "a control is written under its own id",
+                    ));
+                }
+                let revision = self.write_control(&record)?;
+                Ok(Some((*record, revision)))
+            }
+        }
+    }
+
+    fn controls_since(&self, since: u64, limit: usize) -> io::Result<Vec<(ControlRecord, u64)>> {
+        // Records are replaced whole, so the scan needs no lock; it reads the directory, which
+        // serves gateways on one host.
+        let mut moved = self.read_stored_controls()?;
+        moved.retain(|(_, revision)| *revision > since || since == 0);
+        moved.sort_by(|(left, a), (right, b)| {
+            a.cmp(b)
+                .then_with(|| left.control_id.cmp(&right.control_id))
+        });
+        moved.truncate(limit);
+        Ok(moved)
+    }
+
     fn put_control(&self, control: &ControlRecord) -> io::Result<()> {
         control.validate()?;
-        let bytes = control_bytes(control)?;
         let _lock = self.lock()?;
-        self.write_atomic(
-            &self
-                .controls_root()
-                .join(format!("{}.json", control.control_id)),
-            &bytes,
-        )
+        self.write_control(control).map(|_| ())
     }
 
     fn open_controls(&self, station: &str) -> io::Result<Vec<ControlRecord>> {
@@ -204,7 +319,7 @@ impl ControlStore for FileRegistry {
     fn control(&self, id: &str) -> io::Result<Option<ControlRecord>> {
         validate_registry_key(id)?;
         match fs::read(self.controls_root().join(format!("{id}.json"))) {
-            Ok(bytes) => parse_control(&bytes).map(Some),
+            Ok(bytes) => parse_stored(&bytes).map(|(record, _)| Some(record)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -229,10 +344,12 @@ impl ControlStore for FileRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::registry::suite::{Store, backend_tests};
+    use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
 
     backend_tests!(
         a_control_is_kept_until_finished_and_then_forgotten,
+        controls_are_read_by_revision_and_a_status_changes_by_compare,
+        of_many_claimants_of_one_control_exactly_one_wins,
         an_unreadable_control_is_refused_by_the_parser
     );
 
@@ -301,6 +418,127 @@ mod tests {
                 .put_control(&control("../x", "w", "queued", 1.0))
                 .is_err()
         );
+    }
+
+    fn controls_are_read_by_revision_and_a_status_changes_by_compare(store: &dyn Store) {
+        let registry = store.handle();
+        assert!(registry.controls_since(0, 10).unwrap().is_empty());
+        registry
+            .put_control(&control("c1", "worker", "queued", 10.0))
+            .unwrap();
+        registry
+            .put_control(&control("c2", "worker", "queued", 20.0))
+            .unwrap();
+        let all = registry.controls_since(0, 10).unwrap();
+        let ids: Vec<_> = all.iter().map(|(c, _)| c.control_id.as_str()).collect();
+        assert_eq!(ids, ["c1", "c2"], "in the order they were written");
+        assert!(all[0].1 < all[1].1);
+        let seen = all[1].1;
+        assert!(registry.controls_since(seen, 10).unwrap().is_empty());
+        assert_eq!(registry.controls_since(0, 1).unwrap().len(), 1, "a page");
+
+        // A finished control is read as well: a reader learns an outcome by the same read.
+        let claim = |handle: &dyn TestRegistry| {
+            let mut won = false;
+            let held = handle
+                .update_control("c1", &mut |held| {
+                    let Some(held) = held else {
+                        return Ok(ControlChange::Keep);
+                    };
+                    if held.status != "queued" {
+                        return Ok(ControlChange::Keep);
+                    }
+                    won = true;
+                    let mut next = held.clone();
+                    next.status = "delivered".to_owned();
+                    Ok(ControlChange::Put(Box::new(next)))
+                })
+                .unwrap();
+            (won, held)
+        };
+        let (won, held) = claim(registry.as_ref());
+        assert!(won);
+        let (record, revision) = held.unwrap();
+        assert_eq!(record.status, "delivered");
+        assert!(revision > seen, "a change is a newer write");
+        let moved = registry.controls_since(seen, 10).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].0.control_id, "c1");
+        assert_eq!(moved[0].1, revision);
+        let (again, held) = claim(registry.as_ref());
+        assert!(!again, "what was taken is not taken twice");
+        assert_eq!(
+            held.unwrap().1,
+            revision,
+            "and a kept record keeps its revision"
+        );
+        assert_eq!(registry.controls_since(seen, 10).unwrap().len(), 1);
+        assert!(
+            registry
+                .update_control("nope", &mut |held| {
+                    assert!(held.is_none());
+                    Ok(ControlChange::Keep)
+                })
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            registry
+                .update_control("c1", &mut |_| {
+                    Ok(ControlChange::Put(Box::new(control(
+                        "c2", "worker", "applied", 1.0,
+                    ))))
+                })
+                .is_err(),
+            "a record goes under its own id"
+        );
+    }
+
+    fn of_many_claimants_of_one_control_exactly_one_wins(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .put_control(&control("c1", "worker", "queued", 10.0))
+            .unwrap();
+        let wins: usize = std::thread::scope(|scope| {
+            let claimants: Vec<_> = (0..8)
+                .map(|_| {
+                    let handle = store.handle();
+                    scope.spawn(move || {
+                        let mut won = false;
+                        handle
+                            .update_control("c1", &mut |held| {
+                                let held = held.unwrap();
+                                if held.status != "queued" {
+                                    return Ok(ControlChange::Keep);
+                                }
+                                won = true;
+                                let mut next = held.clone();
+                                next.status = "delivered".to_owned();
+                                Ok(ControlChange::Put(Box::new(next)))
+                            })
+                            .unwrap();
+                        usize::from(won)
+                    })
+                })
+                .collect();
+            claimants.into_iter().map(|c| c.join().unwrap()).sum()
+        });
+        assert_eq!(wins, 1);
+        assert_eq!(registry.control("c1").unwrap().unwrap().status, "delivered");
+    }
+
+    #[test]
+    fn a_control_file_written_without_a_revision_reads_as_revision_zero() {
+        let record = control("c1", "worker", "queued", 10.0);
+        let bare = serde_json::to_vec(&record).unwrap();
+        assert_eq!(parse_stored(&bare).unwrap(), (record.clone(), 0));
+        let stored = serde_json::to_vec(&Stored {
+            revision: 7,
+            record: record.clone(),
+        })
+        .unwrap();
+        assert_eq!(parse_stored(&stored).unwrap(), (record, 7));
+        assert!(parse_stored(b"{").is_err());
     }
 
     fn an_unreadable_control_is_refused_by_the_parser(_store: &dyn Store) {

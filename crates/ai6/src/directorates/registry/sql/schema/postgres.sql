@@ -775,3 +775,4 @@ CREATE TABLE IF NOT EXISTS ai6_controls (
     record TEXT NOT NULL,
     revision BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ai6_controls_revision ON ai6_controls (revision);

@@ -4,7 +4,8 @@ use std::io;
 
 use super::SqlRegistry;
 use crate::directorates::registry::controls::{
-    ControlRecord, ControlStore, control_bytes, is_open_status, oldest_first, parse_control,
+    ControlChange, ControlEdit, ControlRecord, ControlStore, is_open_status, oldest_first,
+    parse_control,
 };
 use crate::directorates::registry::store::validate_registry_key;
 
@@ -29,25 +30,65 @@ impl SqlRegistry {
 }
 
 impl ControlStore for SqlRegistry {
+    fn update_control(
+        &self,
+        id: &str,
+        edit: &mut ControlEdit<'_>,
+    ) -> io::Result<Option<(ControlRecord, u64)>> {
+        validate_registry_key(id)?;
+        self.write(|tx, revision| {
+            let held = tx
+                .query_opt(
+                    "SELECT record, revision FROM ai6_controls WHERE control_id = $1",
+                    &[id.into()],
+                )?
+                .map(|row| {
+                    Ok::<_, io::Error>((
+                        parse_control(row.text(0)?.as_bytes()).ok(),
+                        u64::try_from(row.int(1)?).unwrap_or(0),
+                    ))
+                })
+                .transpose()?
+                .and_then(|(record, revision)| record.map(|record| (record, revision)));
+            match edit(held.as_ref().map(|(record, _)| record))? {
+                ControlChange::Keep => Ok(held),
+                ControlChange::Put(record) => {
+                    if record.control_id != id {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "a control is written under its own id",
+                        ));
+                    }
+                    record.validate()?;
+                    let text = serde_json::to_string(&record).map_err(io::Error::other)?;
+                    put(tx, &record, text, revision)?;
+                    Ok(Some((*record, u64::try_from(revision).unwrap_or(0))))
+                }
+            }
+        })
+    }
+
+    fn controls_since(&self, since: u64, limit: usize) -> io::Result<Vec<(ControlRecord, u64)>> {
+        let from = i64::try_from(since)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a revision out of range"))?;
+        let rows = self.read_one(
+            "SELECT record, revision FROM ai6_controls WHERE revision > $1 \
+             ORDER BY revision LIMIT $2",
+            &[from.into(), limit.into()],
+        )?;
+        let mut moved = Vec::with_capacity(rows.len());
+        for row in rows {
+            if let Ok(control) = parse_control(row.text(0)?.as_bytes()) {
+                moved.push((control, u64::try_from(row.int(1)?).unwrap_or(0)));
+            }
+        }
+        Ok(moved)
+    }
+
     fn put_control(&self, control: &ControlRecord) -> io::Result<()> {
         control.validate()?;
-        let text = String::from_utf8(control_bytes(control)?).map_err(io::Error::other)?;
-        self.write(|tx, revision| {
-            tx.execute(
-                "INSERT INTO ai6_controls (control_id, station, status, record, revision) \
-                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (control_id) \
-                 DO UPDATE SET station = excluded.station, status = excluded.status, \
-                 record = excluded.record, revision = excluded.revision",
-                &[
-                    control.control_id.as_str().into(),
-                    control.station.as_str().into(),
-                    control.status.as_str().into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )?;
-            Ok(())
-        })
+        let text = serde_json::to_string(control).map_err(io::Error::other)?;
+        self.write(|tx, revision| put(tx, control, text, revision))
     }
 
     fn open_controls(&self, station: &str) -> io::Result<Vec<ControlRecord>> {
@@ -94,4 +135,27 @@ impl ControlStore for SqlRegistry {
             Ok(forgotten)
         })
     }
+}
+
+/// Writes `control` as `text` at `revision`, replacing the row of the same id.
+fn put(
+    tx: &mut super::db::Tx<'_>,
+    control: &ControlRecord,
+    text: String,
+    revision: i64,
+) -> io::Result<()> {
+    tx.execute(
+        "INSERT INTO ai6_controls (control_id, station, status, record, revision) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (control_id) \
+         DO UPDATE SET station = excluded.station, status = excluded.status, \
+         record = excluded.record, revision = excluded.revision",
+        &[
+            control.control_id.as_str().into(),
+            control.station.as_str().into(),
+            control.status.as_str().into(),
+            text.into(),
+            revision.into(),
+        ],
+    )?;
+    Ok(())
 }

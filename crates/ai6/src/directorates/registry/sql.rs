@@ -865,6 +865,44 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_before_controls_were_read_by_revision_gains_the_index() {
+        use crate::directorates::registry::controls::{ControlRecord, ControlStore};
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            let record = ControlRecord {
+                control_id: "c1".to_owned(),
+                operation: "G".to_owned(),
+                mission: "m-1".to_owned(),
+                run: None,
+                asked_run: None,
+                action: "cancel".to_owned(),
+                agent: None,
+                message: None,
+                station: "worker".to_owned(),
+                status: "queued".to_owned(),
+                state: None,
+                reason: None,
+                requested_by: "ada".to_owned(),
+                requested_at: 1.0,
+                finished_at: None,
+                idempotency_key: "k".to_owned(),
+                actor: "person:ada".to_owned(),
+            };
+            old.put_control(&record).unwrap();
+            alter(&old, "DROP INDEX ai6_controls_revision");
+            let revision = clock_revision(&old);
+
+            let again = SqlRegistry::open(location).unwrap();
+            let objects = again.db.read(db::schema_objects).unwrap();
+            assert!(objects.contains("ai6_controls_revision"), "{objects:?}");
+            assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
+            let read = again.controls_since(0, 10).unwrap();
+            assert_eq!(read.len(), 1, "what was kept is kept");
+            assert_eq!(read[0].0, record);
+        });
+    }
+
+    #[test]
     fn an_empty_mail_post_and_a_poll_of_new_mail_write_nothing() {
         use crate::directorates::registry::gateway_relay::GatewayRelayStore;
         on_each_database(|location| {

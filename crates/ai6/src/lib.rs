@@ -247,7 +247,9 @@ pub use directorates::registry::clearance::{ClearanceGrant, GrantReads};
 pub use directorates::registry::contexts::{
     ContextOwner, ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT, RunContext,
 };
-pub use directorates::registry::controls::{ControlRecord, ControlStore};
+pub use directorates::registry::controls::{
+    ControlChange, ControlEdit, ControlRecord, ControlStore,
+};
 pub use directorates::registry::gateway_relay::{
     FrameRow, GatewayMail, GatewayRelayStore, MailHead,
 };
