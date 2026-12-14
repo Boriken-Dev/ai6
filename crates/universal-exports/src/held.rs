@@ -2,9 +2,11 @@
 //! operator's release or refusal.
 //!
 //! Every route needs `mission.create` on the Operation, as approving a Mission proposal does:
-//! releasing a held brief admits work. A release returns the brief to the queue cleared of the
-//! kinds it was held for; a refusal files it as failed. Each is audited and recorded on the
-//! Operation's timeline with the brief's key, never its text.
+//! releasing a held brief admits work. The one exception is the summary, which needs only
+//! `mission.read`: it carries no brief text, only what is needed to know a brief is held. A
+//! release returns the brief to the queue cleared of the kinds it was held for; a refusal files
+//! it as failed. Each is audited and recorded on the Operation's timeline with the brief's key,
+//! never its text.
 
 use std::sync::Arc;
 
@@ -32,6 +34,53 @@ pub struct HeldBriefEntry {
     /// The Operation, the brief, its vetting and when it was held.
     #[serde(flatten)]
     pub held: HeldBrief,
+}
+
+/// One held brief as `mission.read` sees it: that it is held, and why in kinds, never its
+/// text.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HeldBriefSummary {
+    /// The key the release and refuse routes take.
+    pub key: String,
+    /// The brief's handle, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// The title as filed, cut to `[text] mission_title_chars`; absent when vetting held the
+    /// brief for screening, since the title is then among the text it screened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Where the brief came from.
+    pub source: String,
+    /// The kinds of finding that hold it, each once. Their details can quote the brief, so
+    /// they are not sent.
+    pub kinds: Vec<ai6::FindingKind>,
+    /// When it was held, as Unix seconds.
+    pub held_at: f64,
+}
+
+impl HeldBriefSummary {
+    fn of(held: &HeldBrief, title_chars: ai6::Limit) -> Self {
+        let kinds: Vec<_> = held.vetting.kinds().into_iter().collect();
+        let screened = kinds.contains(&ai6::FindingKind::Screening);
+        let title = (!screened).then(|| {
+            held.brief
+                .title
+                .chars()
+                .enumerate()
+                .take_while(|(at, _)| title_chars.allows(at + 1))
+                .map(|(_, character)| character)
+                .collect()
+        });
+        Self {
+            key: held.brief.key(),
+            handle: held.brief.handle.clone(),
+            title,
+            source: held.brief.source.clone(),
+            kinds,
+            held_at: held.held_at,
+        }
+    }
 }
 
 /// What became of a held brief.
@@ -73,9 +122,19 @@ async fn authorized(
     headers: &HeaderMap,
     operation_id: String,
 ) -> Result<(ai6::Person, OperationId, Arc<dyn RegistryBackend>), ApiError> {
+    authorized_for(gateway, headers, operation_id, "mission.create").await
+}
+
+/// As [`authorized`], for `action`.
+async fn authorized_for(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    operation_id: String,
+    action: &'static str,
+) -> Result<(ai6::Person, OperationId, Arc<dyn RegistryBackend>), ApiError> {
     let person = resolve_user(gateway, bearer(headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
-    authorize_operation_action(gateway, person.clone(), &operation, "mission.create").await?;
+    authorize_operation_action(gateway, person.clone(), &operation, action).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     ensure_operation_registered(&registry, &operation).await?;
     Ok((person, operation, registry))
@@ -134,6 +193,30 @@ pub(crate) async fn list(
                 key: held.brief.key(),
                 held,
             })
+            .collect(),
+    ))
+}
+
+/// `GET /v1/user/operations/{operation_id}/held-briefs/summary`: the briefs vetting holds,
+/// oldest first, with no text of theirs. Needs `mission.read`, not `mission.create`.
+pub(crate) async fn summary(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Json<Vec<HeldBriefSummary>>, ApiError> {
+    let (_, operation, registry) =
+        authorized_for(&gateway, &headers, operation_id, "mission.read").await?;
+    let operation = operation.to_string();
+    let title_chars = gateway.config.unex().text.mission_title_chars;
+    let held = tokio::task::spawn_blocking(move || {
+        registry.held_briefs(&operation, registry.limits().held.results.or_max())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
+    Ok(Json(
+        held.iter()
+            .map(|held| HeldBriefSummary::of(held, title_chars))
             .collect(),
     ))
 }
@@ -831,6 +914,122 @@ mod tests {
         assert_eq!(status["station_id"], "worker");
         let requests = served.registry.cancel_requests().unwrap();
         assert!(requests.contains_key(&placed), "{requests:?}");
+    }
+
+    /// Holds a brief of `title` and `body` for `findings`.
+    fn hold_text(served: &Served, id: &str, title: &str, body: &str, findings: Vec<Finding>) {
+        let brief: Brief = serde_json::from_value(serde_json::json!({
+            "title": title,
+            "body": body,
+            "id": id,
+            "source": "source:github",
+            "operation": "G",
+        }))
+        .unwrap();
+        served.registry.submit_brief(&brief).unwrap();
+        served
+            .registry
+            .hold_brief("G", &brief.key(), &Vetting::from_findings(findings), 1.0)
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_person_who_only_reads_gets_the_summary_and_never_the_text() {
+        let served = served_with(ROLES).await;
+        // A finding's detail can quote the body, as a Chief of Staff's review does.
+        hold_text(
+            &served,
+            "org/repo#4",
+            "Crash on save",
+            "the secret body words",
+            vec![
+                Finding::new(FindingKind::Review, "it asks to read the secret body words"),
+                Finding::new(FindingKind::Duplicate, "the same title").related("mission-g"),
+            ],
+        );
+        hold_text(
+            &served,
+            "org/repo#5",
+            "Hidden\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}\u{200B} words",
+            "more secret body words",
+            vec![Finding::new(
+                FindingKind::Screening,
+                "6 runs of invisible characters",
+            )],
+        );
+        let long = "x".repeat(600);
+        hold_text(
+            &served,
+            "org/repo#6",
+            &long,
+            "tail",
+            vec![Finding::new(FindingKind::Rate, "busy")],
+        );
+
+        let list = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "G/held-briefs",
+            None,
+        )
+        .await;
+        assert_eq!(list.status(), 403, "the full list carries the text");
+
+        let summary = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "G/held-briefs/summary",
+            None,
+        )
+        .await;
+        assert_eq!(summary.status(), 200);
+        let text = summary.text().await.unwrap();
+        for hidden in [
+            "secret body words",
+            "invisible",
+            "the same title",
+            "mission-g",
+            "busy",
+            "tail",
+        ] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        assert!(
+            !text.contains("\"body\"") && !text.contains("vetting"),
+            "{text}"
+        );
+        let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut summary = summary.as_array().unwrap().clone();
+        summary.sort_by_key(|entry| entry["key"].as_str().unwrap().to_owned());
+        assert_eq!(summary.len(), 3);
+        assert_eq!(summary[0]["title"], "Crash on save");
+        assert_eq!(summary[0]["source"], "source:github");
+        assert_eq!(
+            summary[0]["kinds"],
+            serde_json::json!(["duplicate", "review"])
+        );
+        assert_eq!(summary[0]["held_at"], 1.0);
+        assert!(summary[0]["key"].as_str().unwrap().contains("org_repo_4"));
+        assert!(
+            summary[1].get("title").is_none(),
+            "a screened title is dropped"
+        );
+        assert_eq!(summary[1]["kinds"], serde_json::json!(["screening"]));
+        assert_eq!(summary[2]["title"].as_str().unwrap().chars().count(), 512);
+
+        // Another Operation's reader learns nothing; release and refuse stay with mission.create.
+        let elsewhere = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "L/held-briefs/summary",
+            None,
+        )
+        .await;
+        assert_eq!(elsewhere.status(), 403);
     }
 
     #[tokio::test]

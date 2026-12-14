@@ -430,8 +430,8 @@ enum Command {
         #[command(subcommand)]
         command: MissionProposalsCommand,
     },
-    /// Briefs vetting held back; the verbs need mission.create on the Operation (mission.read is
-    /// not enough: the list carries each brief's text on the wire).
+    /// Briefs vetting held back; the verbs need mission.create on the Operation, except
+    /// `summary`, which needs mission.read (the list carries each brief's text on the wire).
     HeldBriefs {
         #[command(subcommand)]
         command: HeldCommand,
@@ -790,8 +790,16 @@ enum ClassCommand {
 enum HeldCommand {
     /// List the held briefs, oldest first, with what vetting found; never their text. Needs
     /// mission.create on the Operation (the list carries each brief's text on the wire;
-    /// mission.read is not enough).
+    /// mission.read is not enough: `summary` needs only that).
     List {
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+    },
+    /// List the held briefs, oldest first, with no text of theirs: key, source, title (left
+    /// out when vetting held the brief for screening), when held, the kinds of finding and the
+    /// handle. Needs mission.read on the Operation.
+    Summary {
         /// AI6 Operation ID.
         #[arg(long)]
         operation: String,
@@ -841,6 +849,17 @@ struct HeldFinding {
     kind: String,
     detail: String,
     related: Option<String>,
+}
+
+/// One entry of `GET .../held-briefs/summary`: no text of the brief.
+#[derive(Debug, Deserialize)]
+struct HeldSummary {
+    key: String,
+    handle: Option<String>,
+    title: Option<String>,
+    source: String,
+    kinds: Vec<String>,
+    held_at: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3908,6 +3927,19 @@ async fn held_briefs(
             print_held(&held);
             return Ok(());
         }
+        HeldCommand::Summary { operation } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::GET,
+                &[&operation, "held-briefs", "summary"],
+            )?;
+            let held: Vec<HeldSummary> =
+                send(request, "mission.read", "held brief summary").await?;
+            print_held_summary(&held);
+            return Ok(());
+        }
         HeldCommand::Release { key, operation } => (operation, key, "release", None),
         HeldCommand::Refuse {
             key,
@@ -4443,6 +4475,21 @@ fn print_held(held: &[HeldBrief]) {
             .collect::<Vec<_>>()
             .join("; ");
         println!("{}", held_line(entry, &findings));
+    }
+}
+
+fn print_held_summary(held: &[HeldSummary]) {
+    println!("KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE");
+    for entry in held {
+        println!(
+            "{}\t{}\t{}\t{:.0}\t{}\t{}",
+            plain(&entry.key),
+            plain(&reveal(&entry.source)),
+            plain(&reveal(entry.title.as_deref().unwrap_or("-"))),
+            entry.held_at,
+            plain(&entry.kinds.join(",")),
+            plain(entry.handle.as_deref().unwrap_or("-")),
+        );
     }
 }
 
@@ -7144,6 +7191,21 @@ mod tests {
             }
         ));
         assert!(Cli::try_parse_from(["ai6ctl", "held-briefs", "list"]).is_err());
+        let summary =
+            Cli::try_parse_from(["ai6ctl", "held-briefs", "summary", "--operation", "G"]).unwrap();
+        assert!(matches!(
+            summary.command,
+            Command::HeldBriefs {
+                command: HeldCommand::Summary { .. }
+            }
+        ));
+        let rows: Vec<HeldSummary> = serde_json::from_value(serde_json::json!([
+            {"key": "k-1", "source": "source:github", "title": "Crash", "kinds": ["duplicate", "review"], "held_at": 10.0, "handle": "ops-1"},
+            {"key": "k-2", "source": "source:github", "kinds": ["screening"], "held_at": 11.0}
+        ]))
+        .unwrap();
+        assert_eq!(rows[0].kinds, ["duplicate", "review"]);
+        assert!(rows[1].title.is_none() && rows[1].handle.is_none());
         let request = operation_request(
             &Client::new(),
             &server_url("https://exports.example").unwrap(),

@@ -395,7 +395,7 @@ pub(crate) async fn read(
                 headers.clone(),
                 Path(operation.clone())
             ),
-            held::list(
+            held::summary(
                 State(gateway.clone()),
                 headers.clone(),
                 Path(operation.clone())
@@ -512,11 +512,17 @@ pub(crate) async fn read(
                         format!("held_brief:{operation}:{}", entry.key),
                         "held_brief",
                         Condition::Current,
-                        format!(
-                            "Brief \"{}\" is held for review in Operation {}",
-                            plain(&entry.held.brief.title),
-                            called(&names, operation)
-                        ),
+                        match &entry.title {
+                            Some(title) => format!(
+                                "Brief \"{}\" is held for review in Operation {}",
+                                plain(title),
+                                called(&names, operation)
+                            ),
+                            None => format!(
+                                "A brief is held for review in Operation {}",
+                                called(&names, operation)
+                            ),
+                        },
                         None,
                         entity,
                         target(
@@ -530,7 +536,7 @@ pub(crate) async fn read(
                         &scope,
                         now,
                         None,
-                        Some(entry.held.held_at),
+                        Some(entry.held_at),
                     ));
                 }
             }

@@ -593,6 +593,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/operations/{operation_id}/held-briefs/summary",
+        Cover::Exempt(
+            "the attention tool lists each held brief from it, for anyone who reads the Operation",
+        ),
+    ),
+    (
+        "GET",
         "/v1/user/operations/{operation_id}/held-briefs/{key}/document",
         Cover::Tool("document"),
     ),

@@ -213,6 +213,53 @@ fn coverage<'a>(summary: &'a Value, source: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no coverage for {source}: {summary}"))
 }
 
+/// A held brief a person who only reads the Operation still sees counted, by its title and
+/// age, and never by its text.
+#[tokio::test]
+async fn a_person_who_only_reads_an_operation_is_told_of_its_held_briefs() {
+    let fixture = fixture().await;
+    let brief: ai6::Brief = serde_json::from_value(json!({
+        "title": "Crash on save",
+        "body": "the secret body words",
+        "id": "org/repo#1",
+        "source": "source:github",
+        "operation": "G",
+    }))
+    .unwrap();
+    fixture.served.registry.submit_brief(&brief).unwrap();
+    let vetting = ai6::Vetting::from_findings(vec![ai6::Finding::new(
+        ai6::FindingKind::Duplicate,
+        "quotes the secret body words",
+    )]);
+    fixture
+        .served
+        .registry
+        .hold_brief("G", &brief.key(), &vetting, 1.0)
+        .unwrap()
+        .unwrap();
+
+    let summary = fixture.summary(&fixture.served.viewer).await;
+    let read = coverage(&summary, "held_briefs");
+    assert_eq!(read["status"], "checked", "{summary}");
+    let held = items(&summary, "held_brief");
+    assert_eq!(held.len(), 1, "{summary}");
+    assert_eq!(held[0]["entity"]["id"], brief.key().as_str());
+    assert!(held[0]["title"].as_str().unwrap().contains("Crash on save"));
+    assert!(
+        !summary.to_string().contains("secret body words"),
+        "{summary}"
+    );
+    // The Operation the person cannot read is still not checked for them.
+    assert!(
+        !read["checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| scope == "operation:L"),
+        "{summary}"
+    );
+}
+
 #[tokio::test]
 async fn an_online_station_refusing_a_configuration_now_is_a_current_item() {
     let fixture = fixture().await;
@@ -335,7 +382,7 @@ async fn what_the_person_may_not_read_is_named_and_the_rest_is_still_answered() 
     // The viewer reads G but neither decides nor audits.
     let summary = fixture.summary(&fixture.served.viewer).await;
 
-    for source in ["green_ink", "held_briefs", "mission_proposals", "audit"] {
+    for source in ["green_ink", "mission_proposals", "audit"] {
         let read = coverage(&summary, source);
         assert_eq!(read["status"], "not_permitted", "{source}: {summary}");
         assert!(read["checked"].as_array().unwrap().is_empty());

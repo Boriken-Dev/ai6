@@ -178,7 +178,7 @@ pub use agents::{AgentRoute, AgentView, RetirementNotice};
 use controls::ControlBook;
 pub use controls::ControlStatus;
 pub use factor_seal::{FactorSealer, SealError};
-pub use held::{HeldBriefDecision, HeldBriefEntry};
+pub use held::{HeldBriefDecision, HeldBriefEntry, HeldBriefSummary};
 pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, ReplyCounts};
 pub use key_files::KeyFiles;
 pub use keys::KeyProvider;
@@ -2540,6 +2540,10 @@ impl Gateway {
             .route(
                 "/v1/user/operations/{operation_id}/held-briefs",
                 get(held::list),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/held-briefs/summary",
+                get(held::summary),
             )
             .route(
                 "/v1/user/operations/{operation_id}/held-briefs/{key}/release",
