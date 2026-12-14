@@ -1543,6 +1543,26 @@ pub(crate) async fn apply(
         .collect();
     let read_scope = scope.clone();
     let (stored_source, stored_scope) = (source.clone(), scope.clone());
+    // What was found to loosen, before anything was asked, decides: the store step does not decide again on what it
+    // finds then, which another writer may have changed in between.
+    let hold = !held_back.is_empty();
+    // Backstop: a pool that allows credentials in its record is never stored with one still in it.
+    let reports = if dry_run {
+        Vec::new()
+    } else {
+        crate::providers::every_host(&gateway).await?
+    };
+    #[cfg(test)]
+    {
+        let keys: Vec<String> = held.iter().map(|(_, key, _)| key.clone()).collect();
+        let between = tests_between()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(between) = between {
+            between(source.as_ref(), &keys);
+        }
+    }
     let outcome = tokio::task::spawn_blocking(move || -> Result<Applying, RosterError> {
         let mut changes = Vec::new();
         let mut stored = Vec::new();
@@ -1590,6 +1610,27 @@ pub(crate) async fn apply(
         if dry_run {
             source.check_all(&read_scope, &stored)?;
             return Ok(Applying::Held(changes, weakened));
+        }
+        if hold {
+            source.check_all(&read_scope, &stored)?;
+            let mut lines = weakened;
+            for line in held_back {
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            return Ok(Applying::Held(changes, lines));
+        }
+        for (record, key, definition) in &stored {
+            if *record == ConfigRecord::Pool
+                && crate::inline_seal::allows(definition)
+                && !matches!(
+                    ai6::directorates::q::inline_seal::inline_credentials(definition, &reports),
+                    Ok(left) if left.is_empty()
+                )
+            {
+                return Ok(Applying::Unmoved(key.clone()));
+            }
         }
         if !weakened.is_empty() && !confirm {
             source.check_all(&read_scope, &stored)?;
@@ -1660,6 +1701,28 @@ pub(crate) async fn apply(
             .collect::<Vec<_>>()
     };
     match outcome {
+        Ok(Applying::Unmoved(key)) => {
+            crate::inline_seal::revert_all(
+                &gateway,
+                &person,
+                &moves,
+                &stored_source,
+                &stored_scope,
+            )
+            .await?;
+            let refused = format!(
+                "pool {key}: a credential written in the record was not moved into a Registry secret, and nothing is stored with one in it"
+            );
+            audit(
+                &gateway,
+                &person,
+                "config:pool",
+                "roster.refused",
+                &format!("pool {key}: {refused}"),
+            )
+            .await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
+        }
         Ok(Applying::Held(changes, mut weakened)) => {
             crate::inline_seal::revert_all(
                 &gateway,
@@ -1762,6 +1825,16 @@ pub(crate) async fn apply(
     }
 }
 
+/// What a test does between an apply reading what its records loosen and storing them.
+#[cfg(test)]
+type Between = std::sync::Arc<dyn Fn(&dyn ai6::ConfigProvider, &[String]) + Send + Sync>;
+
+#[cfg(test)]
+pub(crate) fn tests_between() -> &'static std::sync::Mutex<Option<Between>> {
+    static BETWEEN: std::sync::Mutex<Option<Between>> = std::sync::Mutex::new(None);
+    &BETWEEN
+}
+
 /// What an apply did before it answered.
 enum Applying {
     /// Checked, and not stored: a dry run, or records that loosen something.
@@ -1769,6 +1842,8 @@ enum Applying {
         Vec<(ConfigRecord, String, &'static str, String)>,
         Vec<String>,
     ),
+    /// Refused: the pool still holds a credential written in its record that was not moved.
+    Unmoved(String),
     /// Stored at a revision (none when nothing differed).
     Done(
         Vec<(ConfigRecord, String, &'static str, String)>,

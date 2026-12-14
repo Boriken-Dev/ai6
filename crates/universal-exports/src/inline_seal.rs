@@ -527,8 +527,66 @@ pub(crate) fn mark_change(
         })
 }
 
-/// Whether anything still names the secret `name` of `scope`: a pool of any scope, or any other record that can name
-/// a secret.
+/// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool, loadout and
+/// overlay, and the `key` of every `[secret]` record that reads a Registry value under another name (an alias). A pass
+/// over many secrets asks this set, not the source, for each.
+struct Named(BTreeSet<String>);
+
+impl Named {
+    fn read(source: &dyn ai6::ConfigProvider) -> Result<Self, ai6::RosterError> {
+        fn texts(value: &ai6::guatiao::Value, into: &mut BTreeSet<String>) {
+            use ai6::guatiao::{List, Map, TryAsRef};
+            if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+                into.insert(text.to_owned());
+            } else if let Some(map) = TryAsRef::<Map>::try_as_ref(value) {
+                map.iter().for_each(|entry| texts(entry.value(), into));
+            } else if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
+                list.iter().for_each(|item| texts(item, into));
+            }
+        }
+        let mut names = BTreeSet::new();
+        for scope in source.scopes()? {
+            for family in [
+                ConfigRecord::Pool,
+                ConfigRecord::Loadout,
+                ConfigRecord::Overlay,
+            ] {
+                match source.definitions(family, &scope) {
+                    Ok(held) => held
+                        .records
+                        .iter()
+                        .for_each(|(_, record)| texts(record.value(), &mut names)),
+                    Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            match source.definitions(ConfigRecord::Secret, &scope) {
+                Ok(held) => {
+                    for (name, record) in &held.records {
+                        names.extend(registry_key(record).filter(|key| key != name));
+                    }
+                }
+                Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self(names))
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.0.contains(name)
+    }
+}
+
+/// The Registry value a `[secret]` record reads: its `key`, when its provider is `registry`.
+fn registry_key(record: &StoredRecord) -> Option<String> {
+    (record.get_str("provider") == Some(ai6::directorates::q::secret_kind::REGISTRY_PROVIDER))
+        .then(|| record.get_str("key").map(str::to_owned))
+        .flatten()
+}
+
+/// Whether anything still names the secret `name` of `scope`, read now: a pool of any scope, another `[secret]` record
+/// that reads the same Registry value, or any other record that can name a secret.
 fn still_named(
     source: &dyn ai6::ConfigProvider,
     scope: &ConfigScope,
@@ -544,6 +602,17 @@ fn still_named(
             .iter()
             .any(|(_, pool)| pieces::references_secret(pool, name))
         {
+            return Ok(true);
+        }
+        let secrets = match source.definitions(ConfigRecord::Secret, &held) {
+            Ok(secrets) => secrets.records,
+            Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => continue,
+            Err(error) => return Err(error),
+        };
+        // Another record that reads the same value keeps it, whatever its own name.
+        if secrets.iter().any(|(other, record)| {
+            registry_key(record).as_deref() == Some(name) && !(held == *scope && other == name)
+        }) {
             return Ok(true);
         }
     }
@@ -594,6 +663,7 @@ pub(crate) fn retire_unreferenced(
 ) -> Result<Vec<String>, ai6::RosterError> {
     let current = crate::roster::stored_record(source, ConfigRecord::Pool, scope, pool)?;
     let secrets = source.definitions(ConfigRecord::Secret, scope)?.records;
+    let named = Named::read(source)?;
     let mut retired = Vec::new();
     for (name, record) in &secrets {
         let Some(mark) = mark_in(record, scope) else {
@@ -602,7 +672,7 @@ pub(crate) fn retire_unreferenced(
         if mark.pool != pool
             || is_retired(record)
             || !made_for(record, name, scope, (pool, &mark.account, &mark.key))
-            || still_named(source, scope, name)?
+            || named.contains(name)
         {
             continue;
         }
@@ -679,6 +749,7 @@ fn sweep(
     let mut report = SweepReport::default();
     let mut asked = Vec::new();
     let mut recorded: BTreeSet<String> = BTreeSet::new();
+    let named = Named::read(source).map_err(|error| error.to_string())?;
     let scopes = source.scopes().map_err(|error| error.to_string())?;
     for scope in scopes {
         let secrets = match source.definitions(ConfigRecord::Secret, &scope) {
@@ -715,7 +786,7 @@ fn sweep(
                 let current =
                     crate::roster::stored_record(source, ConfigRecord::Pool, &scope, &mark.pool)
                         .map_err(|error| error.to_string())?;
-                if still_named(source, &scope, name).map_err(|error| error.to_string())? {
+                if named.contains(name) {
                     continue;
                 }
                 if !retire(
@@ -745,7 +816,7 @@ fn sweep(
             )?;
         }
     }
-    orphan_values(sealer, source, &recorded, now, (&mut report, &mut asked))?;
+    orphan_values(sealer, &named, &recorded, now, (&mut report, &mut asked))?;
     Ok((report, asked))
 }
 
@@ -938,7 +1009,7 @@ fn finish_retirement(
 /// per request lifetime by this process.
 fn orphan_values(
     sealer: &Sealer,
-    source: &dyn ai6::ConfigProvider,
+    named: &Named,
     recorded: &BTreeSet<String>,
     now: f64,
     (report, asked): (&mut SweepReport, &mut Vec<Asked>),
@@ -953,9 +1024,7 @@ fn orphan_values(
         if !shaped || recorded.contains(&info.name) || info.written_at + lifetime > now {
             continue;
         }
-        if still_named(source, &ConfigScope::Global, &info.name)
-            .map_err(|error| error.to_string())?
-        {
+        if named.contains(&info.name) {
             continue;
         }
         let mut recent = ASKED
@@ -2618,5 +2687,98 @@ mod tests {
             "nothing was asked removed"
         );
         assert!(values(&rig).contains(&other.to_owned()));
+    }
+
+    /// Another writer applies the same loosening between this apply reading what it loosens and storing it: the store
+    /// step is not asked again, so the pool is not stored with its credential in it.
+    #[tokio::test]
+    async fn a_loosening_applied_by_another_writer_in_between_still_stores_no_plaintext() {
+        let rig = rig(true).await;
+        let unex = json!({"secret_fields": ["bind_password"],
+            "directory_config": {"url": "ldaps://dc", "bind_password": LATER}});
+        let rival = crate::rec(unex.clone());
+        *crate::roster::tests_between().lock().unwrap() = Some(Arc::new(
+            move |source: &dyn ConfigProvider, keys: &[String]| {
+                if keys.iter().any(|key| key == "racy") {
+                    source
+                        .put(ConfigRecord::Unex, &ConfigScope::Global, "settings", &rival)
+                        .unwrap();
+                }
+            },
+        ));
+        let sent = reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", rig.served.base))
+            .bearer_auth(&rig.served.operator)
+            .json(&json!({"confirm": false, "records": [
+                {"kind": "pool", "key": "racy", "definition": pool(PLANTED)},
+                {"kind": "unex", "key": "settings", "definition": unex}]}))
+            .send()
+            .await
+            .unwrap();
+        *crate::roster::tests_between().lock().unwrap() = None;
+        let status = sent.status();
+        let body = sent.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            answer["applied"], false,
+            "held, as it was when it was read: {answer}"
+        );
+        assert!(
+            held(&rig, ConfigRecord::Pool).is_empty(),
+            "the pool is not stored: {:?}",
+            held(&rig, ConfigRecord::Pool)
+        );
+        assert!(!visible(&rig).contains(PLANTED) && requests(&rig).is_empty());
+    }
+
+    /// A second `[secret]` record that reads the same Registry value keeps it, whatever its name.
+    #[tokio::test]
+    async fn an_alias_record_that_reads_the_same_value_keeps_it_alive() {
+        let rig = signed_rig().await;
+        put(&rig, &rig.served.operator, pool(PLANTED), None, true).await;
+        let name = stored_key(&rig);
+        rig.serve();
+        let alias = crate::rec(json!({"provider": "registry", "key": name, "scope": "global"}));
+        rig.source
+            .put(ConfigRecord::Secret, &ConfigScope::Global, "alias", &alias)
+            .unwrap();
+        // The pool drops it: the alias still reads it, so it is neither retired nor removed.
+        put(&rig, &rig.served.operator, plain_pool("team"), None, true).await;
+        assert!(!retired(&secret(&rig, &name)));
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert!(
+            report.retired.is_empty() && report.removed.is_empty(),
+            "{report:?}"
+        );
+        // A value of the moved shape with no record of its own, that the alias reads, is not an orphan either.
+        let orphan = "pool.gw.a.api_key.0badc0f1";
+        rig.station
+            .write_value(
+                orphan,
+                &Scope::global(),
+                "v",
+                ai6::directorates::registry::sealed::SealedExpect::Any,
+                real() - 100_000.0,
+            )
+            .unwrap();
+        let reads_it =
+            crate::rec(json!({"provider": "registry", "key": orphan, "scope": "global"}));
+        rig.source
+            .put(
+                ConfigRecord::Secret,
+                &ConfigScope::Global,
+                "other-alias",
+                &reads_it,
+            )
+            .unwrap();
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert!(report.orphans.is_empty(), "{report:?}");
+        // Without the alias the secret goes the way of an unnamed one.
+        rig.source
+            .remove(ConfigRecord::Secret, &ConfigScope::Global, "alias")
+            .unwrap();
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert_eq!(report.retired, std::slice::from_ref(&name), "{report:?}");
     }
 }
