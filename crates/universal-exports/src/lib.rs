@@ -5888,6 +5888,7 @@ async fn user_profile(
                 ("access.manage", ai6::CONFIG_ACCESS),
                 ("account.manage", ai6::CONFIG_ACCOUNTS),
                 ("assistant.memory.admin", "config:assistant"),
+                ("assistant.external", "config:assistant"),
                 ("assistant.own_agent", "config:assistant"),
                 ("compartment.manage", "compartment:*"),
                 ("memory.write", "config:memory"),

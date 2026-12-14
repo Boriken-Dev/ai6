@@ -322,7 +322,7 @@ pub fn seeded_policy() -> AccessPolicy {
     ];
     const CHARGE: [&str; 3] = ["audit.read", "access.read", "run.context"];
     const VERIFY: [&str; 1] = ["mission.verify"];
-    const ASSISTANT: [&str; 1] = ["assistant.own_agent"];
+    const ASSISTANT: [&str; 2] = ["assistant.own_agent", "assistant.external"];
     const SECRETS: [&str; 2] = ["secret.provide", "secret.reveal"];
     const WORK: [&str; 9] = [
         "mission.create",

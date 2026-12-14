@@ -94,12 +94,18 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
         "mission.create",
         "run.input",
     ];
-    let mut operator: Vec<&str> = [&read[..], &work[..], &["assistant.own_agent"][..]].concat();
+    let mut operator: Vec<&str> = [
+        &read[..],
+        &work[..],
+        &["assistant.external", "assistant.own_agent"][..],
+    ]
+    .concat();
     operator.sort_unstable();
     let mut auditor: Vec<&str> = [
         &read[..],
         &[
             "access.read",
+            "assistant.external",
             "assistant.own_agent",
             "audit.read",
             "mission.verify",
@@ -157,6 +163,37 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
         seeded,
         "the record round-trips through its JSON form"
     );
+}
+
+#[test]
+fn every_seeded_role_holds_assistant_external_as_it_holds_assistant_own_agent() {
+    let seeded = seeded_policy();
+    assert!(ACTIONS.contains(&"assistant.external"));
+    for (name, role) in &seeded.roles {
+        for action in ["assistant.external", "assistant.own_agent"] {
+            assert!(
+                role.actions.iter().any(|held| held == action),
+                "{name} {action}"
+            );
+        }
+    }
+    let access = compile(
+        &seeded_with(&[("person:person-olga", "*", "operator")], &[]),
+        &[],
+    )
+    .unwrap();
+    assert!(allowed(
+        &access,
+        &person("olga", &[]),
+        "assistant.external",
+        "config:assistant"
+    ));
+    assert!(!allowed(
+        &access,
+        &person("nobody", &[]),
+        "assistant.external",
+        "config:assistant"
+    ));
 }
 
 #[test]

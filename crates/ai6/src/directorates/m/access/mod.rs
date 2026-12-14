@@ -69,6 +69,9 @@ pub const CONFIG_ACCOUNTS: &str = "config:accounts";
 /// `operation:<id>` bound what Moneypenny may do with Cables on the person's behalf.
 /// `assistant.own_agent` on `config:assistant` lets a person connect their own agent; every seeded
 /// role holds it, and a deployment may remove it.
+/// `assistant.external` on `config:assistant` lets an assistant outside AI6 act for the person at
+/// `/v1/mcp`, through a personal key that carries it or a session token the person mints; every
+/// seeded role holds it, and a deployment may remove it.
 /// `assistant.memory.admin` on `config:assistant` reads another person's memory, audited; a
 /// person's own memory needs no action, and nobody changes another's. `access.read` and
 /// `access.manage` read and change a policy, at `config:access` (the global one) or
@@ -98,6 +101,7 @@ pub const ACTIONS: &[&str] = &[
     "agent.read",
     "approval.class",
     "approval.decide",
+    "assistant.external",
     "assistant.memory.admin",
     "assistant.own_agent",
     "audit.read",

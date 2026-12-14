@@ -85,7 +85,10 @@ const _areas = <(String, Map<String, String>)>[
   ('Products', {'product.read': 'read the products of'}),
   (
     'Moneypenny',
-    {'assistant.own_agent': 'connect their own agent to Moneypenny'},
+    {
+      'assistant.own_agent': 'connect their own agent to Moneypenny',
+      'assistant.external': 'let an assistant outside AI6 act for them',
+    },
   ),
   (
     'Stations',
