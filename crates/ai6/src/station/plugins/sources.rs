@@ -573,8 +573,11 @@ pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
     bundle_hashes(files).map(|(bundle, _)| bundle)
 }
 
+/// A bundle's SHA-256, and each file's path and own SHA-256.
+pub(super) type Hashed = ([u8; 32], Vec<(PathBuf, [u8; 32])>);
+
 /// [`bundle_sha256`], and with it each file's path and the SHA-256 of its own content, in one read.
-pub(super) fn bundle_hashes(files: &Files) -> std::io::Result<([u8; 32], Vec<[u8; 32]>)> {
+pub(super) fn bundle_hashes(files: &Files) -> std::io::Result<Hashed> {
     let mut hash = sha2::Sha256::new();
     let mut each = Vec::with_capacity(files.len());
     let mut buffer = vec![0u8; 64 * 1024];
@@ -605,7 +608,7 @@ pub(super) fn bundle_hashes(files: &Files) -> std::io::Result<([u8; 32], Vec<[u8
                 member.path.display()
             )));
         }
-        each.push(own.finalize().into());
+        each.push((member.path.clone(), own.finalize().into()));
     }
     Ok((hash.finalize().into(), each))
 }

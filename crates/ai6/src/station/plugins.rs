@@ -464,7 +464,10 @@ impl Plugins {
         };
         if let Some((_, file)) = &kinds {
             // The descriptions are AI6's own, and what a source reads for each library.
-            judge.admit_files([sha2::Sha256::digest(crate::kinds::json().as_bytes()).into()]);
+            judge.admit_files([(
+                file.clone(),
+                sha2::Sha256::digest(crate::kinds::json().as_bytes()).into(),
+            )]);
             sources::serve(
                 &mut registry,
                 &judge,
@@ -1482,10 +1485,23 @@ struct Judged {
     summary: PluginScanSummary,
     /// The SHA-256 of each file of a script library a pin accepted, and of AI6's own kind
     /// descriptions: what a source may read.
-    files: BTreeSet<[u8; 32]>,
+    files: BTreeSet<(PathBuf, [u8; 32])>,
     /// A copy of a source file made for libraries of another reach, with the file it was made
     /// from, which names it to the pin set.
     copies: BTreeMap<PathBuf, PathBuf>,
+}
+
+/// A path as a check compares it: absolute, without a Windows verbatim prefix, and lowercase
+/// there.
+fn label(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    if cfg!(windows) {
+        PathBuf::from(text.to_lowercase())
+    } else {
+        PathBuf::from(text.to_owned())
+    }
 }
 
 impl Judge {
@@ -1502,8 +1518,12 @@ impl Judge {
     }
 
     /// Lets a source read the files whose SHA-256 are `digests`.
-    fn admit_files(&self, digests: impl IntoIterator<Item = [u8; 32]>) {
-        self.lock().files.extend(digests);
+    fn admit_files(&self, files: impl IntoIterator<Item = (PathBuf, [u8; 32])>) {
+        self.lock().files.extend(
+            files
+                .into_iter()
+                .map(|(path, digest)| (label(&path), digest)),
+        );
     }
 
     /// Says that `copy` is the file `from`, made for another reach, so the pin set judges it as
@@ -1552,7 +1572,11 @@ impl Judge {
         }
         let mut judged = self.lock();
         if checked.role == Role::File {
-            if self.profile != PluginProfile::Strict || judged.files.contains(checked.sha256) {
+            if self.profile != PluginProfile::Strict
+                || judged
+                    .files
+                    .contains(&(label(checked.path), *checked.sha256))
+            {
                 return Ok(());
             }
             return Err(format!(

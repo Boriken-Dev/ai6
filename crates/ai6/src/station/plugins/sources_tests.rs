@@ -189,11 +189,12 @@ fn a_source_reads_a_file_only_when_a_pin_accepted_a_library_that_holds_it() {
     let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
     let files = bundle_files(&script).unwrap();
     let (_, each) = sources::bundle_hashes(&files).unwrap();
+    let code_path = manifest.with_file_name("echo.js");
     let code = std::fs::read(manifest.with_file_name("echo.js")).unwrap();
     let sha256: [u8; 32] = sha2::Sha256::digest(&code).into();
     let read = |judge: &Judge, bytes: &[u8], sha256: &[u8; 32]| {
         judge.check(&Checked {
-            path: Path::new("echo.js"),
+            path: &code_path,
             bytes,
             sha256,
             role: Role::File,
@@ -2001,5 +2002,29 @@ fn a_directory_holding_a_library_no_pin_accepts_is_not_loaded_under_strict() {
             .failed
             .iter()
             .all(|line| !line.contains("helper."))
+    );
+}
+
+#[test]
+fn an_empty_module_beside_an_admitted_empty_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = dir.path().join("__init__.py");
+    let planted = dir.path().join("json.py");
+    let empty: [u8; 32] = sha2::Sha256::digest(b"").into();
+    let judge = Judge::new(PluginProfile::Strict, PinSet::new());
+    judge.admit_files([(init.clone(), empty)]);
+    let read = |path: &Path| {
+        judge.check(&Checked {
+            path,
+            bytes: b"",
+            sha256: &empty,
+            role: Role::File,
+        })
+    };
+    read(&init).expect("the admitted file");
+    let refused = read(&planted).unwrap_err();
+    assert!(
+        refused.contains("no file of a library a pin accepted"),
+        "{refused}"
     );
 }
