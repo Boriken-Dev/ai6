@@ -11079,6 +11079,28 @@
               "title": "Tell a missed item again after",
               "description": "Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes.",
               "default": 60.0
+            },
+            "poll_deadline": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Longest poll of a Source",
+              "description": "Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll is marked failed, the desk goes on to the other Sources, and what the abandoned poll returns later is dropped. `none` waits without end, so one wedged poll stalls every Source.",
+              "default": 120.0
             }
           },
           "additionalProperties": false,
@@ -11101,7 +11123,8 @@
             "read_bytes": 16384,
             "missed_polls": 3,
             "canary_every": 900.0,
-            "retry_untold_every": 60.0
+            "retry_untold_every": 60.0,
+            "poll_deadline": 120.0
           }
         },
         "transports": {

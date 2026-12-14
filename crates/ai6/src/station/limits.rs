@@ -208,6 +208,7 @@ impl StationLimits {
             .chain(self.secret_prompts.weakenings())
             .chain(self.peers.weakenings())
             .chain(self.recovery.weakenings())
+            .chain(self.sources.weakenings())
             .collect()
     }
 }
@@ -569,6 +570,28 @@ pub struct SourceLimits {
     #[schema(title = "Tell a missed item again after")]
     #[map(default = SourceLimits::default().retry_untold_every)]
     pub retry_untold_every: TimeLimit,
+    /// Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll
+    /// is marked failed, the desk goes on to the other Sources, and what the abandoned poll
+    /// returns later is dropped. `none` waits without end, so one wedged poll stalls every Source.
+    #[schema(title = "Longest poll of a Source")]
+    #[map(default = SourceLimits::default().poll_deadline)]
+    pub poll_deadline: TimeLimit,
+}
+
+impl SourceLimits {
+    /// One line per setting looser than its default.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.poll_deadline.get().is_none() {
+            lines.push(
+                "station.sources.poll_deadline = none: one poll that never returns holds the \
+                 desk and stalls every Source until the Station restarts"
+                    .to_owned(),
+            );
+        }
+        lines
+    }
 }
 
 impl Default for SourceLimits {
@@ -591,6 +614,7 @@ impl Default for SourceLimits {
             missed_polls: Limit::at(3),
             canary_every: TimeLimit::secs(15 * 60),
             retry_untold_every: TimeLimit::secs(60),
+            poll_deadline: TimeLimit::secs(120),
         }
     }
 }

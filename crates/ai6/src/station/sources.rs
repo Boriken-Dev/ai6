@@ -32,7 +32,8 @@ use crate::directorates::registry::sleepers::{
 };
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
-    FinishedSourceBrief, Ingest, IntakeRoles, Source, SourceFacts, SourcePoll, reportable,
+    FinishedSourceBrief, Ingest, IntakeRoles, Source, SourceBatch, SourceFacts, SourcePoll,
+    reportable,
 };
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::Tracker;
@@ -655,6 +656,7 @@ pub(crate) fn retell_untold(
 /// With `intake.mode` charge, each item is a Report and the charge is told of a new or changed
 /// one; only an item the charge or a person decided `mission` is queued. With `direct`, each item
 /// is queued as a brief.
+#[cfg(test)]
 pub(crate) fn poll_source(
     registry: &dyn RegistryBackend,
     station: &str,
@@ -670,6 +672,28 @@ pub(crate) fn poll_source(
     let batch = source
         .poll(SourcePoll { cursor })
         .map_err(|error| PollFailure::at(PollStep::Fetch, error))?;
+    take_batch(
+        registry,
+        station,
+        (operation, provider),
+        shared,
+        batch,
+        reopening,
+        intake,
+    )
+}
+
+/// Takes what one poll found, as [`poll_source`] says: this is its half that writes, so a poll
+/// whose fetch was abandoned never reaches it.
+fn take_batch(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    (operation, provider): (&str, &str),
+    shared: bool,
+    batch: SourceBatch,
+    reopening: &Reopening,
+    intake: &Intake<'_>,
+) -> Result<PollSummary, PollFailure> {
     let mut summary = PollSummary::default();
     let ids = (operation, provider);
     for mut item in batch.items {
@@ -1961,8 +1985,9 @@ fn unix_seconds() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-/// How each Source's polls are going, for M's charge: when each began and last finished. One poll
-/// that never returns holds up the desk, so the others stop finishing too.
+/// How each Source's polls are going, for M's charge: when each began and last finished. A poll
+/// that runs past `poll_deadline` is abandoned and marked failed; without one, a poll that never
+/// returns holds up the desk, so the others stop finishing too.
 #[derive(Default)]
 pub(crate) struct PollBoard {
     polls: Mutex<BTreeMap<String, PollHealth>>,
@@ -1981,6 +2006,21 @@ pub(crate) struct PollHealth {
     pub(crate) seen: f64,
     /// What the last poll failed with, when it did.
     pub(crate) failed: Option<PollFailure>,
+    /// When the poll that ran past its deadline began, as Unix seconds, until a poll succeeds.
+    pub(crate) abandoned: Option<f64>,
+}
+
+impl PollHealth {
+    fn new(every: Duration, now: f64) -> Self {
+        Self {
+            every: every.as_secs_f64(),
+            started: None,
+            completed: None,
+            seen: now,
+            failed: None,
+            abandoned: None,
+        }
+    }
 }
 
 /// A Source whose polls are not finishing.
@@ -1998,13 +2038,9 @@ impl PollBoard {
     /// Makes the board follow `source` before its first poll, so health says it has not run yet.
     pub(crate) fn expect(&self, source: &str, every: Duration, now: f64) {
         if let Ok(mut polls) = self.polls.lock() {
-            let health = polls.entry(source.to_owned()).or_insert(PollHealth {
-                every: every.as_secs_f64(),
-                started: None,
-                completed: None,
-                seen: now,
-                failed: None,
-            });
+            let health = polls
+                .entry(source.to_owned())
+                .or_insert(PollHealth::new(every, now));
             health.every = every.as_secs_f64();
         }
     }
@@ -2012,13 +2048,9 @@ impl PollBoard {
     /// Notes that the poll of `source` began at `now` (Unix seconds).
     pub(crate) fn begin(&self, source: &str, every: Duration, now: f64) {
         if let Ok(mut polls) = self.polls.lock() {
-            let health = polls.entry(source.to_owned()).or_insert(PollHealth {
-                every: every.as_secs_f64(),
-                started: None,
-                completed: None,
-                seen: now,
-                failed: None,
-            });
+            let health = polls
+                .entry(source.to_owned())
+                .or_insert(PollHealth::new(every, now));
             health.every = every.as_secs_f64();
             health.started = Some(now);
         }
@@ -2031,7 +2063,23 @@ impl PollBoard {
         {
             health.started = None;
             health.completed = Some(now);
+            if failed.is_none() {
+                health.abandoned = None;
+            }
             health.failed = failed;
+        }
+    }
+
+    /// Notes that the poll of `source` ran past its deadline and was given up at `now`: it counts
+    /// as failed with `failure`, and the charge is told it froze.
+    pub(crate) fn abandon(&self, source: &str, now: f64, failure: PollFailure) {
+        if let Ok(mut polls) = self.polls.lock()
+            && let Some(health) = polls.get_mut(source)
+        {
+            health.abandoned = health.started.or(Some(now));
+            health.started = None;
+            health.completed = Some(now);
+            health.failed = Some(failure);
         }
     }
 
@@ -2073,6 +2121,13 @@ impl PollBoard {
         polls
             .iter()
             .filter_map(|(source, health)| {
+                if let Some(began) = health.abandoned {
+                    return Some(FrozenPoll {
+                        source: source.clone(),
+                        since: began,
+                        why: "a poll ran past its deadline and was abandoned".to_owned(),
+                    });
+                }
                 if let Some(started) = health.started
                     && now - started >= after
                 {
@@ -2099,11 +2154,29 @@ impl PollBoard {
     }
 }
 
+/// Why a fetch gave nothing: it failed, or ran past its deadline and was given up.
+struct FetchStopped {
+    failure: PollFailure,
+    abandoned: bool,
+}
+
+impl FetchStopped {
+    fn failed(failure: PollFailure) -> Self {
+        Self {
+            failure,
+            abandoned: false,
+        }
+    }
+}
+
 /// Runs polls, reports and sleepers on a schedule; one pass at a time.
 pub(crate) struct SourceDesk {
     board: Arc<PollBoard>,
     busy: AtomicBool,
     due: Mutex<BTreeMap<(String, String), Instant>>,
+    /// Each Source's last abandoned fetch, `true` once it has returned: a Source whose fetch is
+    /// still running is not polled again, so a wedged provider costs one thread, not one a poll.
+    abandoned: Mutex<BTreeMap<(String, String), Arc<AtomicBool>>>,
     next_report: Mutex<Instant>,
     next_drain: Mutex<Instant>,
     next_replies: Mutex<Instant>,
@@ -2148,6 +2221,7 @@ impl SourceDesk {
             board: Arc::default(),
             busy: AtomicBool::new(false),
             due: Mutex::new(BTreeMap::new()),
+            abandoned: Mutex::new(BTreeMap::new()),
             next_report: Mutex::new(Instant::now()),
             next_drain: Mutex::new(Instant::now()),
             next_replies: Mutex::new(Instant::now()),
@@ -2237,6 +2311,72 @@ impl SourceDesk {
         self.run_with(roster, registry, &build, &build_tracker);
     }
 
+    /// The poll of one Source: reads its cursor and asks it for what changed. Past `deadline` the
+    /// fetch is given up, and its answer is dropped when it comes: only the caller writes what a
+    /// poll found, so an abandoned fetch changes nothing.
+    fn fetch(
+        &self,
+        registry: &dyn RegistryBackend,
+        (operation, name): (&str, &str),
+        source: Arc<dyn Source>,
+        deadline: Option<Duration>,
+    ) -> Result<SourceBatch, FetchStopped> {
+        let key = (operation.to_owned(), name.to_owned());
+        if let Ok(abandoned) = self.abandoned.lock()
+            && let Some(returned) = abandoned.get(&key)
+            && !returned.load(Ordering::Acquire)
+        {
+            return Err(FetchStopped {
+                failure: PollFailure::at(
+                    PollStep::Fetch,
+                    "an earlier fetch that ran past its deadline is still running",
+                ),
+                abandoned: false,
+            });
+        }
+        let cursor = registry
+            .source_cursor(operation, name)
+            .map_err(|error| FetchStopped::failed(PollFailure::at(PollStep::Cursor, error)))?;
+        let request = SourcePoll { cursor };
+        let Some(deadline) = deadline else {
+            return source
+                .poll(request)
+                .map_err(|error| FetchStopped::failed(PollFailure::at(PollStep::Fetch, error)));
+        };
+        let returned = Arc::new(AtomicBool::new(false));
+        let (answer, answered) = std::sync::mpsc::channel();
+        let worker = returned.clone();
+        std::thread::Builder::new()
+            .name("source-poll".to_owned())
+            .spawn(move || {
+                let batch = source.poll(request);
+                worker.store(true, Ordering::Release);
+                // The desk stopped waiting when this fails.
+                let _ = answer.send(batch);
+            })
+            .map_err(|error| FetchStopped::failed(PollFailure::at(PollStep::Fetch, error)))?;
+        match answered.recv_timeout(deadline) {
+            Ok(batch) => {
+                batch.map_err(|error| FetchStopped::failed(PollFailure::at(PollStep::Fetch, error)))
+            }
+            Err(_) => {
+                if let Ok(mut abandoned) = self.abandoned.lock() {
+                    abandoned.insert(key, returned);
+                }
+                Err(FetchStopped {
+                    failure: PollFailure::at(
+                        PollStep::Fetch,
+                        format!(
+                            "no answer in {} seconds; the poll was given up",
+                            deadline.as_secs()
+                        ),
+                    ),
+                    abandoned: true,
+                })
+            }
+        }
+    }
+
     pub(crate) fn run_with(
         &self,
         roster: &Roster,
@@ -2303,24 +2443,39 @@ impl SourceDesk {
                 let polled_as = format!("{}/{}", operation.id, setup.name);
                 self.board
                     .begin(&polled_as, setup.interval, unix_seconds() as f64);
+                let deadline = self.limits().poll_deadline.get();
+                let mut abandoned = false;
                 let result = build(&setup.provider, &setup.settings)
                     .map_err(|error| PollFailure::at(PollStep::Build, error))
                     .and_then(|source| {
-                        poll_source(
+                        let ids = (operation.id.as_str(), setup.name.as_str());
+                        let batch = self
+                            .fetch(registry, ids, Arc::from(source), deadline)
+                            .map_err(|stopped| {
+                                abandoned = stopped.abandoned;
+                                stopped.failure
+                            })?;
+                        take_batch(
                             registry,
                             &self.station,
-                            (&operation.id, &setup.name),
+                            ids,
                             providers.iter().filter(|p| **p == setup.provider).count() > 1,
-                            source.as_ref(),
+                            batch,
                             &setup.reopening(),
                             &intake,
                         )
                     });
-                self.board.end(
-                    &polled_as,
-                    unix_seconds() as f64,
-                    result.as_ref().err().cloned(),
-                );
+                match &result {
+                    Err(failure) if abandoned => {
+                        self.board
+                            .abandon(&polled_as, unix_seconds() as f64, failure.clone());
+                    }
+                    _ => self.board.end(
+                        &polled_as,
+                        unix_seconds() as f64,
+                        result.as_ref().err().cloned(),
+                    ),
+                }
                 match result {
                     Ok(summary)
                         if summary.reported
@@ -5230,3 +5385,6 @@ mod intake_tests;
 
 #[cfg(test)]
 mod event_tests;
+
+#[cfg(test)]
+mod poll_deadline_tests;

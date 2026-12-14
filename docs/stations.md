@@ -352,6 +352,11 @@ carries `cursor_updated` and `cursor_age_secs`, when its cursor was last stored 
 is), and the check-in lists `charges`, each charge the Station runs with `last_turn_ended` and `age_secs`, so a
 frozen cursor or a charge that stopped taking turns shows as an age. Neither is compared with a limit.
 
+A poll runs under `[sources] poll_deadline` (default 120 seconds, read live; `none` waits without end and is
+reported as a weakening at start-up). Past it the poll is abandoned: it counts as failed at `fetch`, the desk goes on to
+the other Sources, the charge is told the poll froze, and what the abandoned fetch returns later is dropped. A Source
+whose abandoned fetch is still running is not polled again until it returns.
+
 Only the Headquarters Station polls, so any other Station reports no Sources: the board is cleared whenever a
 Station does not hold the lease, and a Station that takes it again starts from a fresh one. That clearing is the
 acknowledgement: there is no verb to dismiss a `source-poll` entry. A poll that finds nothing still finishes and
