@@ -15,6 +15,7 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use guatiao::library::{Registry, SourceError};
+use guatiao::schema::read::SchemaRef;
 use guatiao::{Map, ToValue as _, Value};
 use sha2::Digest as _;
 
@@ -1010,15 +1011,16 @@ pub(super) fn serve(
         settings,
         kinds,
         summary,
+        Registry::source_file_settings,
         Registry::add_source_file,
         Registry::scope_source,
     )
 }
 
-/// [`serve`] with the two calls into the registry given, so a test can make either fail.
+/// [`serve`] with the three calls into the registry given, so a test can make any fail.
 #[expect(
     clippy::too_many_arguments,
-    reason = "serve's own, and the two registry calls"
+    reason = "serve's own, and the three registry calls"
 )]
 pub(super) fn serve_with(
     registry: &mut Registry,
@@ -1028,6 +1030,7 @@ pub(super) fn serve_with(
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
     summary: &mut PluginScanSummary,
+    settings_of: impl Fn(&Registry, &Path) -> Result<Value, SourceError>,
     add: impl Fn(&mut Registry, &Path, &Map) -> Result<String, SourceError>,
     scope: impl Fn(&mut Registry, &str, &[&str]) -> Result<(), SourceError>,
 ) {
@@ -1068,27 +1071,82 @@ pub(super) fn serve_with(
                 ));
             }
         }
-        // Where an interpreter looks for code the pins do not cover: refused under strict, a
-        // weakening under a profile that does not hold every library to its pin.
-        for key in ["paths", "home"] {
-            if config.get(key).is_none() {
+        // What the file says it accepts, read without running it. A file that declares nothing is
+        // refused by the registry, and so is not served.
+        let schema = match settings_of(registry, &source.path) {
+            Ok(schema) => schema,
+            Err(error) => {
+                summary.failed.push(format!("{}: {error}", source.shown));
                 continue;
             }
-            if judge.is_strict() {
-                config.remove(key);
+        };
+        let Some(typed) = guatiao::schema::inline_refs(&schema).ok() else {
+            summary.failed.push(format!(
+                "{}: its declared settings nest too deeply to read",
+                source.shown
+            ));
+            continue;
+        };
+        summary.source_settings.push(super::SourceSettingsEntry {
+            serves: source.serves.clone(),
+            file: source.shown.clone(),
+            schema: guatiao_serde::SerdeValue::from(schema.clone()),
+            form: guatiao_intake::provider_form(Some(&schema), None, guatiao::Alloc::rust())
+                .ok()
+                .flatten()
+                .map(guatiao_serde::SerdeValue::from),
+        });
+        let Some(declared) = SchemaRef::new(&typed) else {
+            summary.failed.push(format!(
+                "{}: its declared settings are not a schema",
+                source.shown
+            ));
+            continue;
+        };
+        let given = Value::from(config.clone());
+        // Before the file is mapped: a key it does not declare, or a value of the wrong kind.
+        if let Err(error) = guatiao::schema::validate_map(declared, &given) {
+            summary.failed.push(format!(
+                "source settings for `{}` do not fit what {} declares: {error}",
+                source.serves, source.shown
+            ));
+            continue;
+        }
+        // A setting the schema marks as giving something up (a place an interpreter looks for code the
+        // pins do not cover, a limit lifted): refused under strict, a weakening under a profile that does
+        // not hold every library to its pin.
+        let weakened = match guatiao::schema::weakened(declared, &given) {
+            Ok(weakened) => weakened,
+            Err(error) => {
                 summary.failed.push(format!(
-                    "source settings for `{}` name `{key}`, which would let it read code no pin covers: ignored under strict",
+                    "source settings for `{}` nest too deeply to judge: {error}",
                     source.serves
                 ));
-            } else {
-                let line = format!(
-                    "source settings for `{}` name `{key}`, so it may read code no pin covers",
-                    source.serves
-                );
+                continue;
+            }
+        };
+        let mut refused = false;
+        for setting in weakened {
+            let key = setting.key();
+            let line = format!(
+                "source settings for `{}` name `{key}`, which {}",
+                source.serves, setting.text
+            );
+            if !judge.is_strict() {
                 if !summary.weakened.contains(&line) {
                     summary.weakened.push(line);
                 }
+            } else if let [top] = setting.path.as_slice() {
+                config.remove(top);
+                summary.failed.push(format!("{line}: ignored under strict"));
+            } else {
+                // A nested setting is not one this takes out of a table: the source is not served.
+                summary.failed.push(format!("{line}: refused under strict"));
+                refused = true;
             }
+        }
+        if refused {
+            continue;
         }
         // The libraries a source serves that take an account's credential run under limits on their time and work, each
         // one the operator's settings for the source do not give.

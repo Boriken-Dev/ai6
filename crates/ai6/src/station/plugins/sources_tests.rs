@@ -3,8 +3,10 @@
 //! The tests that load a script need a guatiao source file for its language, which this
 //! repository does not build: `AI6_TEST_SOURCE_JS`, `AI6_TEST_SOURCE_LUA` and `AI6_TEST_SOURCE_PY`
 //! name guatiao's `guatiao_source_js`, `guatiao_source_lua` and `guatiao_source_py` libraries, and
-//! `AI6_TEST_GUATIAO_PYTHON` the Python binding's `src` directory. Unset, those tests pass without
-//! running and say so.
+//! `AI6_TEST_GUATIAO_PYTHON` the Python binding's `src` directory (with `GUATIAO_LIBRARY` naming a
+//! `libguatiao` built with its `load` feature, which the Python source's own interpreter loads the binding
+//! against). Each source file must declare its settings, as guatiao's own do. Unset, those tests pass
+//! without running and say so.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -1102,6 +1104,31 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
 }
 
 /// A source file `name` of type `serves` in a directory under `dir`, holding `bytes`.
+/// A settings schema read from JSON text.
+fn schema_of(text: &str) -> guatiao::Value {
+    guatiao_serde::text::json::from_str(
+        text,
+        guatiao::Alloc::rust(),
+        guatiao_serde::Presentation::new(),
+    )
+    .expect("a schema")
+}
+
+/// What a source file with no particular setting declares: any key.
+fn open_settings(_: &Registry, _: &Path) -> Result<guatiao::Value, guatiao::library::SourceError> {
+    Ok(schema_of(r#"{"type":"object"}"#))
+}
+
+/// What a source declares when `key` gives something up and `limits.cap` does above 10.
+fn schema_weakening(key: &str) -> guatiao::Value {
+    schema_of(&format!(
+        r#"{{"type":"object","additionalProperties":false,"properties":{{
+            "{key}":{{"type":"string","x-weakens":{{"text":"reads code no pin covers"}}}},
+            "limits":{{"type":"object","additionalProperties":false,"properties":{{
+                "cap":{{"type":"integer","x-weakens":{{"text":"lifts a cap","when":{{"type":"number","exclusiveMinimum":10}}}}}}}}}}}}}}"#
+    ))
+}
+
 fn fake_source(dir: &Path, directory: &str, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(directory).join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1182,6 +1209,7 @@ fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscop
         &BTreeMap::new(),
         &kinds,
         &mut summary,
+        open_settings,
         |_, path, _| {
             added.set(added.get() + 1);
             Ok(path.display().to_string())
@@ -1713,7 +1741,13 @@ fn an_empty_module_beside_an_admitted_empty_one_is_refused() {
     );
 }
 
-fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
+/// What serving a `js` source with the operator's `settings` does under `profile`, given what the file declares: the
+/// summary, and the configuration each add was handed.
+fn serve_settings(
+    profile: PluginProfile,
+    settings: guatiao::Map,
+    declared: impl Fn(&Registry, &Path) -> Result<guatiao::Value, guatiao::library::SourceError>,
+) -> (PluginScanSummary, Vec<guatiao::Map>) {
     let scratch = tempfile::tempdir().unwrap();
     let path = fake_source(scratch.path(), "src", "source.so", b"a source");
     let kinds = scratch.path().join("kinds").join("ai6.kinds.json");
@@ -1727,11 +1761,7 @@ fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
     let mut summary = PluginScanSummary::default();
     let judge = Judge::new(profile, PinSet::new());
     let policy = PluginPolicy::builder(None)
-        .source_settings("js", {
-            let mut settings = guatiao::Map::new();
-            settings.set(key, "/elsewhere");
-            settings
-        })
+        .source_settings("js", settings)
         .build();
     let seen = std::cell::RefCell::new(Vec::new());
     super::sources::serve_with(
@@ -1742,14 +1772,24 @@ fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
         &policy.source_settings,
         &kinds,
         &mut summary,
+        declared,
         |_, _, config| {
-            seen.borrow_mut().push(config.get(key).is_some());
+            seen.borrow_mut().push(config.clone());
             Ok("added".to_owned())
         },
         |_, _, _| Ok(()),
     );
-    assert_eq!(seen.borrow().len(), 1, "{summary:?}");
-    summary.notes.push(format!("kept={}", seen.borrow()[0]));
+    (summary, seen.into_inner())
+}
+
+fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
+    let mut settings = guatiao::Map::new();
+    settings.set(key, "/elsewhere");
+    let (mut summary, seen) = serve_settings(profile, settings, |_, _| Ok(schema_weakening(key)));
+    assert_eq!(seen.len(), 1, "{summary:?}");
+    summary
+        .notes
+        .push(format!("kept={}", seen[0].get(key).is_some()));
     summary
 }
 
@@ -1780,6 +1820,118 @@ fn paths_and_home_are_refused_under_strict_and_a_weakening_otherwise() {
             assert!(loose.notes.contains(&"kept=true".to_owned()), "{loose:?}");
         }
     }
+}
+
+#[test]
+fn a_setting_the_source_does_not_declare_or_of_the_wrong_kind_is_refused_before_the_source_is_added()
+ {
+    for profile in [
+        PluginProfile::Strict,
+        PluginProfile::Report,
+        PluginProfile::Off,
+    ] {
+        let mut unknown = guatiao::Map::new();
+        unknown.set("nonsense", "x");
+        let (summary, seen) =
+            serve_settings(profile, unknown, |_, _| Ok(schema_weakening("paths")));
+        assert!(seen.is_empty(), "{profile:?}: {summary:?}");
+        assert!(
+            summary
+                .failed
+                .iter()
+                .any(|line| line.contains("do not fit what source.so declares")),
+            "{summary:?}"
+        );
+        let mut wrong = guatiao::Map::new();
+        wrong.set("paths", 7u64);
+        let (summary, seen) = serve_settings(profile, wrong, |_, _| Ok(schema_weakening("paths")));
+        assert!(seen.is_empty(), "{profile:?}: {summary:?}");
+        assert!(
+            summary.failed.iter().any(|line| line.contains("paths")),
+            "{summary:?}"
+        );
+    }
+}
+
+#[test]
+fn a_source_that_declares_no_settings_is_not_served() {
+    let (summary, seen) = serve_settings(PluginProfile::Off, guatiao::Map::new(), |_, path| {
+        Err(guatiao::library::SourceError::Settings {
+            path: path.to_path_buf(),
+            why: "declares no settings".to_owned(),
+        })
+    });
+    assert!(seen.is_empty(), "{summary:?}");
+    assert!(
+        summary
+            .failed
+            .iter()
+            .any(|line| line.contains("declares no settings")),
+        "{summary:?}"
+    );
+    assert!(summary.source_settings.is_empty(), "{summary:?}");
+}
+
+#[test]
+fn a_nested_weakening_refuses_the_source_under_strict_and_is_a_weakening_otherwise() {
+    let limits = |cap: u64| {
+        let mut limits = guatiao::Map::new();
+        limits.set("cap", cap);
+        let mut settings = guatiao::Map::new();
+        settings.set("limits", limits);
+        settings
+    };
+    let (strict, seen) = serve_settings(PluginProfile::Strict, limits(50), |_, _| {
+        Ok(schema_weakening("paths"))
+    });
+    assert!(seen.is_empty(), "{strict:?}");
+    assert!(
+        strict
+            .failed
+            .iter()
+            .any(|line| line.contains("`limits.cap`") && line.contains("lifts a cap")),
+        "{strict:?}"
+    );
+    let (loose, seen) = serve_settings(PluginProfile::Report, limits(50), |_, _| {
+        Ok(schema_weakening("paths"))
+    });
+    assert_eq!(seen.len(), 1, "{loose:?}");
+    assert!(
+        loose
+            .weakened
+            .iter()
+            .any(|line| line.contains("`limits.cap`")),
+        "{loose:?}"
+    );
+    // At or under the mark's bound nothing is given up.
+    let (within, seen) = serve_settings(PluginProfile::Strict, limits(5), |_, _| {
+        Ok(schema_weakening("paths"))
+    });
+    assert_eq!(seen.len(), 1, "{within:?}");
+    assert!(
+        within.weakened.is_empty() && within.failed.is_empty(),
+        "{within:?}"
+    );
+}
+
+#[test]
+fn each_source_s_declared_settings_and_their_form_are_reported() {
+    let (summary, _) = serve_settings(PluginProfile::Off, guatiao::Map::new(), |_, _| {
+        Ok(schema_weakening("paths"))
+    });
+    let [entry] = summary.source_settings.as_slice() else {
+        panic!("{summary:?}");
+    };
+    assert_eq!(entry.serves, "js");
+    assert_eq!(entry.file, "source.so");
+    let schema = guatiao::Value::from(entry.schema.clone());
+    assert!(
+        SchemaRef::new(&schema)
+            .and_then(|schema| schema.find("paths"))
+            .is_some(),
+        "the schema declares paths"
+    );
+    assert!(entry.form.is_some(), "a form over the schema is given");
 }
 
 #[test]
@@ -1973,6 +2125,7 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
             operator,
             &kinds,
             &mut summary,
+            open_settings,
             |_, path, config| {
                 *seen.borrow_mut() = Some(config.clone());
                 Ok(path.display().to_string())

@@ -97,6 +97,25 @@ pub struct PluginScanSummary {
     /// `FILE: subject: words`: for example that the environment reaches an interpreter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The settings each script source file declares, read from the file without running it: what
+    /// a person may set for a source, and the form to ask for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_settings: Vec<SourceSettingsEntry>,
+}
+
+/// The settings a script source file declares (`guatiao_source_settings`), as a Station reports
+/// them beside its providers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceSettingsEntry {
+    /// The type of library the source serves (`python`, `js`, `lua`, ...).
+    pub serves: String,
+    /// The source file, as the scan shows it.
+    pub file: String,
+    /// The JSON Schema of its settings, with the registry's `import_dirs`.
+    pub schema: guatiao_serde::SerdeValue,
+    /// Guatiao's form over that schema; absent when the schema implies none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<guatiao_serde::SerdeValue>,
 }
 
 /// One AI6 provider library a scan found.
@@ -261,12 +280,15 @@ impl PluginPolicyBuilder {
         self
     }
 
-    /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
-    /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
-    /// scan sets `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and
-    /// reported, since they would name libraries no pin covers. Under `strict` `paths` and `home`
-    /// are dropped and reported too, for the same reason; under another profile they are allowed
-    /// and reported as a weakening.
+    /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, the keys
+    /// each file declares as its settings (`isolation`, `paths`, `home`, `limits`, ...; the scan
+    /// reports them in [`PluginScanSummary::source_settings`]). A source whose settings the file's
+    /// schema refuses (an unknown key, a wrong kind of value) is not served. The scan sets
+    /// `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and reported,
+    /// since they would name libraries no pin covers. Every other setting the file's schema marks as
+    /// giving something up (`x-weakens`, such as Python's `paths`, `home` and `isolation = "inherit"`)
+    /// is dropped and reported under `strict`, and allowed and reported as a weakening under another
+    /// profile.
     pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
         self.0.source_settings.insert(serves.into(), settings);
         self
