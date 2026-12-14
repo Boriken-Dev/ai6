@@ -296,7 +296,9 @@ pub struct MissionRun {
     pub ended_by: Option<ai6::RunEnd>,       // how its harness was seen to end, when lost; omitted otherwise
     pub last_activity_at: Option<f64>,       // when it was last seen active (Unix seconds), when lost; omitted otherwise
     pub checkpoint_branch: Option<String>,   // where its work was last checkpointed
-    pub route: Option<ai6::RouteRef>,        // the handler, model and pool it ran on, once launched
+    pub route: Option<ai6::RouteRef>,        // the handler, model and pool it ran on: as started, else as launched
+    pub roster_revision: Option<String>,     // the roster revision it started on; omitted when not recorded
+    pub restrictions: Option<Vec<ai6::Restriction>>,   // what its Operation's exposure held an exposed Run to at the start; omitted when not recorded
     pub account: Option<ai6::AccountRef>,    // the account it drew from, a route's own included
     pub starts: Vec<ai6::RunStart>,          // every start: handler, Station, history and a bounded prompt excerpt (data); omitted when empty
 }
@@ -328,6 +330,7 @@ pub struct EffectiveOperation {
     pub definition: ai6::StoredRecord,                          // layered, before presets and defaults
     pub origins: BTreeMap<String, String>,                      // dotted key -> Operation that wrote it
     pub revision: String,
+    pub exposure_restrictions: Vec<ai6::Restriction>,           // what an exposed Run is held to once the preset and `restrict` apply, in a stable order
 }
 
 #[non_exhaustive]

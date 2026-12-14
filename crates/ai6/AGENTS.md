@@ -2807,7 +2807,10 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub probe_requested: Option<f64>,        // when a person asked for a probe, until the Station ran it
     pub recommendation: Option<MissionVerdict>,   // what a `desk` charge advises for a verifying run; settles nothing
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
+    pub ran_on: Option<RanOn>,               // the roster revision and route (handler, model, pool) the Run started on; absent before it was kept
+    pub restrictions: Option<Vec<Restriction>>,   // what its Operation's exposure policy held an exposed Run to at the start (empty: none); absent before it was kept
 }
+#[non_exhaustive] pub struct RanOn { pub revision: Option<String>, pub route: RouteRef }   // RanOn::new(revision, route); Display `revision N, route R`; on a Run record and a charge record
 #[non_exhaustive] pub struct RunStart { pub at: f64, pub handler: String, pub station: String,
     pub history: RunHistory, pub prompt: PromptRecord, pub workspace: Option<WorkspaceNotes> }
     // new(at, handler, station, history, prompt); workspace(notes) keeps the notes unless they are empty. Added at a Run's first
@@ -2854,7 +2857,7 @@ pub struct NewRun   // NewRun::new(run_id, mission_id, station); NewRun::builder
                         //   .provider_id(id) .theater(id) .number(n, predecessor)
                         //   .operation(id)
                         //   .exposure(Vec<Exposure>) .launch(RunLaunch) .account(AccountRef)
-                        //   .window(label) .start(RunStart)
+                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>)
 pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_until(f64)
                           //   .exposed(Vec<Exposure>) (adds sources not yet recorded)
                           //   .launch(RunLaunch) .recent(Vec<String>) .checkpoint(SafeHouseCheckpoint, at)
@@ -4370,13 +4373,15 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
     pub turns: Vec<f64>, pub logbook: Vec<ChargeLogEntry>, pub seen: Vec<String>, pub controls: Vec<ChargeControl>,
     pub failed_turns: u32,   // turns in a row that failed or took no harness; a good turn or an acknowledgement makes it 0
     pub triage: ChargeTriage,   // the triage Agent's Run (agent, provider_id, handler, context_tokens) and turns, kept apart from the charge's
+    pub ran_on: Option<RanOn>,   // the roster revision and route of the Run that took its last turn
     pub running_since: Option<f64> }   // when the turn under way began; its Station writes it at the start and a turn's end clears it; trusted only under a live lease
 impl ChargeRecord { pub fn turns_since(&self, since: f64) -> usize; }
 #[non_exhaustive] #[derive(Default)] pub struct ChargeUpdate { pub run: Option<Option<(String, String)>>,
     pub last_wake, pub next_wake: Option<Option<f64>>, pub turn_at, pub log: Vec<ChargeLogEntry>, pub seen: Option<Vec<String>>, pub taken_controls: Vec<String>,
     pub turn_failed: Option<bool>, pub running_since: Option<f64>, pub idle: bool,
-    pub triage_run: Option<(String, String, String)>, pub triage_turn_at: Option<f64>, pub triage_context_tokens: Option<u64> }
-impl ChargeUpdate { run(handler, id), forget_run(), woke(at, turn: bool), log(entry), seen(keys), took_controls(ids), turn_ended(failed: bool), running(at), idle(), triage_run(agent, handler, id), triage_turn(at) }
+    pub triage_run: Option<(String, String, String)>, pub triage_turn_at: Option<f64>, pub triage_context_tokens: Option<u64>,
+    pub ran_on: Option<RanOn> }
+impl ChargeUpdate { run(handler, id), ran_on(RanOn), forget_run(), woke(at, turn: bool), log(entry), seen(keys), took_controls(ids), turn_ended(failed: bool), running(at), idle(), triage_run(agent, handler, id), triage_turn(at) }
 #[non_exhaustive] pub enum ChargeWake { Requested(ChargeControl), Pending(ChargeControl), Running { since: f64 } }
 #[non_exhaustive] pub enum ChargeError { NotFound, HeldBy(String), Stale, Io(io::Error) }
 pub trait ChargeStore {

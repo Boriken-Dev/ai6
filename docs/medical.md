@@ -110,6 +110,14 @@ Run waits for a person even when a class authorisation would cover it) itself;
 `secrets` is carried by `ExposureGate::restricts` for the part of AI6 that issues leases to
 ask.
 
+The Operation's policy is read again when each Run starts, so a change reaches a standing Mission at
+its next Run. Each Run's record keeps the restrictions it started under (`restrictions` in the
+Mission's history, shown by `ai6ctl` on a `RAN` line), and a Run that starts under another set than
+the Mission's previous Run writes an `exposure-changed` event on the Operation's timeline, naming the
+restrictions `added` and `removed`. `GET /v1/user/roster/operation/ID/effective` returns the
+resolved set as `exposure_restrictions`, so a preset's meaning is there before it is applied, and
+`ai6ctl operations show ID --effective` prints it.
+
 ## Quarantine
 
 A quarantine stops an Agent in an Operation (or in every Operation). It is a record in the

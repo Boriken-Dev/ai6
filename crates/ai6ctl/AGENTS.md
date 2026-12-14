@@ -182,7 +182,9 @@ origin leaves the public roots alone.
 - `ai6ctl operations show <ID> [--effective]` prints `operation`, `parent` (`-` for none) and
   `actions`; `--effective` also reads `GET /v1/user/roster/operation/{id}/effective` (needs
   `roster.read`) and prints `lineage` (`A > B`), `inherit` and each written key as
-  `key = <JSON value>\town` or `\tfrom <Operation>`. An Operation not in the profile is an
+  `key = <JSON value>\town` or `\tfrom <Operation>`, then `exposure restrictions` with what an exposed
+  Run is held to once the preset applies (`proposals,approvals,...`, or `none`; absent from an older
+  gateway). An Operation not in the profile is an
   error.
 - `ai6ctl access show [--operation X]` prints the policy (`GET /v1/user/access` or the
   Operation's): `revision`, `role`, `rule N`, `delegable`, `chief stored`, `chief host` (and
@@ -216,7 +218,9 @@ origin leaves the public roots alone.
 - `ai6ctl run <RUN_ID>` prints one Run and, from the Mission's detail, its starts.
 - `ai6ctl mission <ID>` prints a `START` line per start of each run, under it: `AT HANDLER STATION HISTORY
   PROMPT_CHARS PROMPT_SHA256 PROMPT` (`HISTORY` is `fresh`, `resumed PROVIDER_ID` or `hand-off RUN`; `PROMPT` is
-  the excerpt, as data).
+  the excerpt, as data). A run whose record kept them also prints `RAN`, the roster revision it started on (`-` when
+  unversioned) and the restrictions it ran under (`none`, or `-` when not recorded), tab separated; the `ROUTE`
+  column is the route as it started.
 
 Run listings end with an `EXPOSURE` column: the untrusted input the Run read,
 comma separated, or `-`. A Run state is free text from the board and includes
@@ -309,6 +313,7 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   whose Run is in flight without `--supersede`).
 - `ai6ctl mission resume <MISSION_ID> [--message <TEXT>]` resumes a parked, blocked or
   stalled Mission now, sending `--message` to the Agent.
+- `ai6ctl charge show <SCOPE>` reads `GET /v1/user/charges/{scope}` and prints `SCOPE AGENT REVISION ROUTE`: the Agent and the roster revision and route (handler, model, pool) of the Run that took its last turn, `-` for what is not recorded.
 - `ai6ctl charge acknowledge <SCOPE>` posts to `/v1/user/charges/{scope}/acknowledge` and prints `CHARGE	ACKNOWLEDGED` and the scope; exit 1 on a refusal.
 - `ai6ctl charge wake <SCOPE>` (also `charges wake`) posts to `/v1/user/charges/{scope}/wake` and prints `CHARGE	WAKE` and `SCOPE<TAB>STATE`, `STATE` being `requested`, `pending` or `running`; exit 1 on a refusal.
 - `ai6ctl charge attach <SCOPE> [OPTIONS]` and `ai6ctl mission attach <MISSION_ID> [--operation <ID>] [OPTIONS]`

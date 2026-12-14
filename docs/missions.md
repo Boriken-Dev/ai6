@@ -394,6 +394,11 @@ Station, where its conversation came from (`fresh`, `resumed` from the provider'
 `[registry.limits.runs] prompt_excerpt_chars` characters with the prompt's whole length and SHA-256.
 `ai6ctl mission MISSION` and `ai6ctl run RUN` print them as `START` lines.
 
+A Run's record also keeps the roster revision it started on and the route it took (handler, model and
+pool), which the Mission's history returns as `roster_revision` and `route` (a record from before it
+was kept shows the route its launch recorded); `ai6ctl` prints the revision on a `RAN` line. The
+restrictions it ran under are [Exposure](medical.md#exposure)'s.
+
 A retry that names no Agent chooses one again from the roster as it is now, as placement would:
 the best posted Agent qualified for the Mission's role and its brief's tags, not quarantined, held
 or retired, whose handler the Station can run. The Agent the Mission had keeps it while it still

@@ -117,6 +117,12 @@ with the logbook on the next route listed that has room (a `fresh` entry says wh
 has room the turn is not taken: the `turn-refused` entry names each route and why it does not count,
 and the wake is tried again after `[scheduler] retry_backoff`.
 
+The charge's record keeps what its last turn ran on: the roster revision the Station held when it
+started the Run, and the route (handler, model, pool). The charges routes return it as `ran_on`, and
+`ai6ctl charge show SCOPE` prints it. The Station's log says `spawns Agent` with the same words when
+it starts a Run, and `reusing Agent` when a turn goes to the Run it kept. A record from before the field
+has none.
+
 ### Compaction
 
 A conversation that only grows ends at its route's `token_cap`, where the gateway refuses every
