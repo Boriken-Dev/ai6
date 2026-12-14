@@ -836,6 +836,9 @@ pub enum GatewayError {
     InvalidCredential,
     /// No Station is known to hold the Run, so nothing could take what is typed into it.
     NoStation,
+    /// The Station that holds the Run is away: not linked to any gateway that is up, and not
+    /// checked in lately.
+    StationAway,
 }
 
 impl fmt::Display for GatewayError {
@@ -851,6 +854,7 @@ impl fmt::Display for GatewayError {
             Self::Backpressure => "the bounded input queue is full",
             Self::InvalidCredential => "the attachment credential is invalid or expired",
             Self::NoStation => "no Station holds this Run",
+            Self::StationAway => "Station away",
         };
         f.write_str(message)
     }
@@ -922,6 +926,10 @@ pub struct Gateway {
     pending_begun: Arc<std::sync::atomic::AtomicU64>,
     /// What the gateways sharing the Registry send each other through it; none without a Registry.
     relay: Option<Arc<relay::Relay>>,
+    /// Where each Station's link is up, as the other gateways noted it.
+    station_notes: Option<relay::Mirror<station_link::LinkUp>>,
+    /// What this gateway last read of the Stations' check-ins.
+    check_ins: Arc<std::sync::Mutex<station_link::CheckIns>>,
 }
 
 /// A bearer the gateway makes for itself to read, in this process, as a person who proved who
@@ -1113,6 +1121,8 @@ impl Gateway {
             sightings: Arc::default(),
             pending_begun: Arc::default(),
             relay: None,
+            station_notes: None,
+            check_ins: Arc::default(),
         }
     }
 
@@ -1187,6 +1197,10 @@ impl Gateway {
             Arc::clone(&gateway.controls),
             Arc::clone(&gateway.control_ready),
         )));
+        gateway.station_notes = Some(relay.mirror::<station_link::LinkUp>(
+            station_link::LINK_UP_FAMILY,
+            Some(gateway.config.unex().relay.presence_every.0),
+        ));
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         gateway
@@ -2185,6 +2199,9 @@ impl Gateway {
         };
         let post = format!("{INPUT_POST}{station}");
         drop(inner);
+        if !self.station_reachable(&station).await {
+            return Err(GatewayError::StationAway);
+        }
         let relay = self.relay.as_ref().ok_or_else(|| {
             tracing::warn!("terminal input needs a Registry to be mailed through");
             GatewayError::InvalidConfiguration
@@ -7038,7 +7055,7 @@ async fn serve_socket(
                     if let Err(error) = gateway.submit_input(&run_id, &connection_id, frame.to_vec()).await {
                         // The viewer shows why the input did not go, when it is no fault of its own.
                         let close = match error {
-                            GatewayError::NoStation => {
+                            GatewayError::NoStation | GatewayError::StationAway => {
                                 Message::Close(Some(CloseFrame {
                                     code: 1013,
                                     reason: error.to_string().into(),
@@ -7299,6 +7316,7 @@ impl From<GatewayError> for ApiError {
             GatewayError::Conflict | GatewayError::Backpressure | GatewayError::NoStation => {
                 StatusCode::CONFLICT
             }
+            GatewayError::StationAway => StatusCode::SERVICE_UNAVAILABLE,
             GatewayError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             GatewayError::InvalidFrame | GatewayError::InvalidConfiguration => {
                 StatusCode::BAD_REQUEST
@@ -7598,6 +7616,13 @@ mod tests {
     /// through the Registry.
     fn relayed(limits: GatewayLimits) -> (Gateway, tempfile::TempDir) {
         let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        registry
+            .check_in(
+                "worker-a",
+                serde_json::from_value(serde_json::json!({"operations": []})).unwrap(),
+            )
+            .unwrap();
         let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
@@ -7607,7 +7632,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap(),
-            Arc::new(FileRegistry::open(directory.path())),
+            Arc::new(registry),
         )
         .relay_key(
             crate::relay::RelayKey::parse(&base64::Engine::encode(
@@ -7635,7 +7660,8 @@ mod tests {
         (station, mission, run)
     }
 
-    /// As [`register`], for a Run held by Station `worker-a`.
+    /// As [`register`], for a Run held by Station `worker-a`, which the Registry of
+    /// [`relayed`] knows has checked in.
     async fn register_held(gateway: &Gateway) -> (OperationId, MissionId, RunId) {
         let operation = OperationId::new("station-a").unwrap();
         let mission = MissionId::new("mission-a").unwrap();
@@ -10021,7 +10047,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap(),
-            Arc::new(FileRegistry::open(directory.path())),
+            Arc::new(registry),
         )
         .access_providers(
             AccessProviders::new(
@@ -11303,7 +11329,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap(),
-            Arc::new(FileRegistry::open(directory.path())),
+            Arc::new(registry),
         );
         let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

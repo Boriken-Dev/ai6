@@ -37,8 +37,11 @@ impl GatewayRelayStore for SqlRegistry {
             }
             let held = tx
                 .query_opt(
-                    "SELECT count(*) FROM ai6_gateway_mail WHERE addressee = $1",
-                    &[mail.addressee.as_str().into()],
+                    "SELECT count(*) FROM ai6_gateway_mail WHERE addressee = $1 AND expires > $2",
+                    &[
+                        mail.addressee.as_str().into(),
+                        crate::directorates::registry::gateway_relay::now().into(),
+                    ],
                 )?
                 .map_or(Ok(0), |row| row.int(0))?;
             if u64::try_from(held).unwrap_or(0) >= per_addressee {

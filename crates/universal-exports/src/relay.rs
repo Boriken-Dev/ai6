@@ -432,6 +432,7 @@ pub struct RelayStats {
     writes: AtomicU64,
     refused: AtomicU64,
     frames_reads: AtomicU64,
+    expired: AtomicU64,
 }
 
 impl RelayStats {
@@ -455,6 +456,12 @@ impl RelayStats {
     /// of its own for a guard new to a stream.
     pub fn frames_reads(&self) -> u64 {
         self.frames_reads.load(Ordering::Relaxed)
+    }
+
+    /// The pieces of mail taken after they had expired, and dropped: input nobody was there to take
+    /// in time.
+    pub fn expired(&self) -> u64 {
+        self.expired.load(Ordering::Relaxed)
     }
 
     fn frames_read(&self) {
@@ -1103,6 +1110,8 @@ impl Relay {
                 return Ok(None);
             };
             if mail.expires < unix_now() {
+                // Taken for good, and never delivered: the mail waited past its expiry.
+                self.stats.expired.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             let aad = mail_aad(&mail.mail_id, &mail.addressee, &mail.kind, mail.expires);
@@ -1553,8 +1562,13 @@ impl Relay {
             }
         }
         self.stats.read();
-        if let Err(error) = self.registry.mail_sweep(unix_now()) {
-            self.say("sweeping expired mail", &error);
+        match self.registry.mail_sweep(unix_now()) {
+            Ok(swept) => {
+                self.stats
+                    .expired
+                    .fetch_add(swept as u64, Ordering::Relaxed);
+            }
+            Err(error) => self.say("sweeping expired mail", &error),
         }
         // What was delivered stays on record until it could no longer open: past its expiry a put-back
         // piece is dropped for that alone.

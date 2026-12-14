@@ -231,7 +231,7 @@ pub(super) fn trim_below(rows: &[(u64, u64)], keep_rows: u64, keep_bytes: u64) -
 }
 
 /// Wall-clock Unix seconds.
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
@@ -444,7 +444,13 @@ impl GatewayRelayStore for FileRegistry {
         if !self.mail_matching(None, Some(&mail.mail_id))?.is_empty() {
             return Err(exists_error());
         }
-        let held = self.mail_matching(Some(&mail.addressee), None)?.len() as u64;
+        // Mail past its expiry waits for a sweep and is no part of what the post holds.
+        let at = now();
+        let held = self
+            .mail_matching(Some(&mail.addressee), None)?
+            .iter()
+            .filter(|(_, _, held)| held.expires > at)
+            .count() as u64;
         if held >= per_addressee {
             return Err(quota_error());
         }
@@ -667,6 +673,7 @@ mod tests {
         two_handles_take_two_hundred_mails_between_them_with_none_twice,
         mail_is_taken_oldest_first_and_only_by_its_addressee,
         mail_is_bounded_per_addressee_and_ids_are_unique,
+        mail_past_its_expiry_is_no_part_of_what_a_post_holds,
         mail_since_answers_only_what_is_newer_and_a_sweep_removes_what_expired,
         frames_past_the_bounds_drop_the_oldest,
         frames_since_answers_whole_writes_in_order,
@@ -748,6 +755,26 @@ mod tests {
             "m2"
         );
         assert!(registry.mail_take_next("", &["note"]).is_err());
+    }
+
+    fn mail_past_its_expiry_is_no_part_of_what_a_post_holds(store: &dyn Store) {
+        let registry = store.handle();
+        // Two pieces that expired long ago and are still in the post, awaiting a sweep.
+        for id in ["e1", "e2"] {
+            registry
+                .mail_put(&GatewayMail::new(id, "c", "note", "x", 1.0), 2)
+                .unwrap();
+        }
+        registry.mail_put(&mail("fresh1", "c"), 2).unwrap();
+        registry.mail_put(&mail("fresh2", "c"), 2).unwrap();
+        // The live pieces fill the post, and the expired ones are not counted with them.
+        assert_eq!(
+            registry
+                .mail_put(&mail("fresh3", "c"), 2)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::QuotaExceeded
+        );
     }
 
     fn mail_is_bounded_per_addressee_and_ids_are_unique(store: &dyn Store) {

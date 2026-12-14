@@ -1654,6 +1654,133 @@ async fn ha_input_for_a_run_no_station_holds_is_refused_and_leaves_nothing_in_th
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_input_for_a_station_that_is_away_is_refused_until_it_is_there() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        assert_eq!(
+            register_run(&pair.a, "run-w", Some("away")).await.status(),
+            201
+        );
+        let writer = writer_at(&pair.a, "run-w").await;
+        let run = ai6_diptel::RunId::new("run-w").unwrap();
+        let away = pair
+            .a
+            .gateway
+            .submit_input(&run, &writer.connection_id, keystroke("run-w", 1))
+            .await
+            .unwrap_err();
+        assert_eq!(away, crate::GatewayError::StationAway, "{name}");
+        assert_eq!(crate::ApiError::from(away).status, 503, "{name}");
+        assert_eq!(away.to_string(), "Station away");
+        assert!(
+            pair.registry.mail_since(0, 10).unwrap().is_empty(),
+            "{name}"
+        );
+        // A link up at a gateway that is not up does not make it there.
+        let note = |gateway: &str| {
+            serde_json::json!({"gateway": gateway, "link": "l-1", "since": 1.0}).to_string()
+        };
+        pair.registry
+            .factor_update("station-link-up", "away", &mut |_| {
+                Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                    note("a-gateway-that-is-gone"),
+                ))
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        let still = pair
+            .a
+            .gateway
+            .submit_input(&run, &writer.connection_id, keystroke("run-w", 2))
+            .await
+            .unwrap_err();
+        assert_eq!(still, crate::GatewayError::StationAway, "{name}");
+        // One up at a gateway that is up does, as seen from the other gateway.
+        let live = pair.b.relay().instance().to_owned();
+        pair.registry
+            .factor_update("station-link-up", "away", &mut |_| {
+                Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                    note(&live),
+                ))
+            })
+            .unwrap();
+        let started = Instant::now();
+        let mut next = 3;
+        loop {
+            next += 1;
+            let sent = pair
+                .a
+                .gateway
+                .submit_input(&run, &writer.connection_id, keystroke("run-w", next))
+                .await;
+            if sent.is_ok() {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair) + Duration::from_secs(6),
+                "{name}: {sent:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // And so does a check-in, for a Station that has none of the first.
+        assert_eq!(
+            register_run(&pair.a, "run-c", Some("checked"))
+                .await
+                .status(),
+            201
+        );
+        let writer = writer_at(&pair.a, "run-c").await;
+        let run = ai6_diptel::RunId::new("run-c").unwrap();
+        assert_eq!(
+            pair.a
+                .gateway
+                .submit_input(&run, &writer.connection_id, keystroke("run-c", 1))
+                .await
+                .unwrap_err(),
+            crate::GatewayError::StationAway,
+            "{name}"
+        );
+        known_station(&pair, "checked");
+        let started = Instant::now();
+        let mut next = 1;
+        loop {
+            next += 1;
+            let sent = pair
+                .a
+                .gateway
+                .submit_input(&run, &writer.connection_id, keystroke("run-c", next))
+                .await;
+            if sent.is_ok() {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{name}: {sent:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mail_that_waited_past_its_expiry_is_counted_when_it_is_dropped() {
+    let mut limits = test_limits();
+    limits.relay.mail_ttl = ai6::Seconds(Duration::from_millis(300));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (pair.a.relay().clone(), pair.b.relay().clone());
+        a.send("z", &note("late")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let before = b.stats().expired();
+        let taken = b
+            .take("z", Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert!(taken.is_none(), "{name}: expired mail is not delivered");
+        assert_eq!(b.stats().expired(), before + 1, "{name}");
+    }
+}
 /// Asks the gateway at `node` to drop Station `x`'s queue, which names `x` without a Mission.
 async fn ask_drop(pair: &Pair, node: &Node, key: &str) -> serde_json::Value {
     let response = reqwest::Client::new()

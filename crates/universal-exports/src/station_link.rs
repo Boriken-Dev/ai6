@@ -750,7 +750,55 @@ pub(crate) struct LinkUp {
     pub(crate) since: f64,
 }
 
+/// What the gateway last read of the Stations' check-ins, so input to many Stations asks the
+/// Registry once in a while and not once a keystroke.
+#[derive(Default)]
+pub(crate) struct CheckIns {
+    read_at: Option<Instant>,
+    stations: std::collections::HashSet<String>,
+}
+
 impl Gateway {
+    /// Whether anything could take input typed for `station` now: its link is up at a gateway that
+    /// is up, or it has checked in within `[stations] gone_dark_after`.
+    pub(crate) async fn station_reachable(&self, station: &str) -> bool {
+        let (Some(registry), Some(relay)) = (self.registry.clone(), self.relay.clone()) else {
+            return true;
+        };
+        let up = self
+            .station_notes
+            .as_ref()
+            .and_then(|notes| notes.get(station));
+        if let Some(up) = up
+            && relay
+                .gateways()
+                .iter()
+                .any(|gateway| gateway.instance == up.gateway)
+        {
+            return true;
+        }
+        let stale = self.check_ins.lock().is_ok_and(|held| {
+            held.read_at
+                .is_none_or(|at| at.elapsed() >= self.config.unex().relay.presence_every.0)
+        });
+        if stale {
+            let window = registry.limits().stations.gone_dark_after.0;
+            let read = tokio::task::spawn_blocking(move || registry.stations(window)).await;
+            if let Ok(Ok(records)) = read
+                && let Ok(mut held) = self.check_ins.lock()
+            {
+                held.stations = records
+                    .iter()
+                    .map(|record| record.station().to_owned())
+                    .collect();
+                held.read_at = Some(Instant::now());
+            }
+        }
+        self.check_ins
+            .lock()
+            .is_ok_and(|held| held.stations.contains(station))
+    }
+
     /// Says the link of `station` is up at this gateway, so another gateway can tell where the
     /// Station is, and returns the id of this link. A gateway that dies leaves its document behind;
     /// its presence says whether it is still up.
