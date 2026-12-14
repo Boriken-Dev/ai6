@@ -317,6 +317,8 @@ class WireBoardMissionHistory {
     this.lastActivityAt,
     this.checkpointBranch,
     this.route,
+    this.rosterRevision,
+    this.restrictions = const [],
     this.account,
     this.state,
     this.changes,
@@ -365,8 +367,14 @@ class WireBoardMissionHistory {
   /// The branch its work was last checkpointed to, when it was.
   final String? checkpointBranch;
 
-  /// The handler, model and pool it ran on, once it was launched.
+  /// The handler, model and pool it ran on: as it was started, else as it was launched.
   final WireBoardMissionHistoryRoute? route;
+
+  /// The roster revision it was started on, when recorded.
+  final String? rosterRevision;
+
+  /// The restrictions its Operation's exposure policy held an exposed Run to when it started; absent for a Run recorded before this was kept.
+  final List<String> restrictions;
 
   /// The account it drew from, when it drew from a pool.
   final WireBoardMissionHistoryAccount? account;
@@ -412,6 +420,8 @@ class WireBoardMissionHistory {
     lastActivityAt: json['last_activity_at'] == null ? null : (json['last_activity_at'] as num).toDouble(),
     checkpointBranch: json['checkpoint_branch'] == null ? null : json['checkpoint_branch'] as String,
     route: json['route'] == null ? null : WireBoardMissionHistoryRoute.fromJson(json['route'] as Map<String, dynamic>),
+    rosterRevision: json['roster_revision'] == null ? null : json['roster_revision'] as String,
+    restrictions: json['restrictions'] == null ? const [] : [for (final item0 in json['restrictions'] as List<dynamic>) item0 as String],
     account: json['account'] == null ? null : WireBoardMissionHistoryAccount.fromJson(json['account'] as Map<String, dynamic>),
     state: json['state'] == null ? null : json['state'] as String,
     changes: json['changes'] == null ? null : (json['changes'] as num).toInt(),
@@ -449,7 +459,7 @@ class WireBoardMissionHistoryEndedBy {
   );
 }
 
-/// The handler, model and pool it ran on, once it was launched.
+/// The handler, model and pool it ran on: as it was started, else as it was launched.
 class WireBoardMissionHistoryRoute {
   const WireBoardMissionHistoryRoute({
     required this.handler,
