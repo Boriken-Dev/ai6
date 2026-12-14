@@ -128,7 +128,7 @@ use crate::directorates::m::roster::AgentRole;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::theaters::{LOCAL_THEATER, Theater, TheaterAccess, Theaters};
 use crate::directorates::m::vetting::content_digest;
-use crate::directorates::medical::exposure::ExposureGate;
+use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::medical::quarantine::IncidentKind;
 use crate::directorates::medical::usage::UsageTracker;
 use crate::directorates::medical::watchdog::{Watchdog, WatchdogConfig};
@@ -6308,6 +6308,7 @@ async fn start_mission(
         ));
     }
     let exposure = medical::open_gate(&state, &mission);
+    let restrictions: Vec<Restriction> = exposure.policy().restrictions().collect();
     #[cfg(feature = "cables-mcp")]
     let cables_reason = optional_cables_reason(&state, &theater_id, wrapped);
     #[cfg(feature = "cables-mcp")]
@@ -6995,6 +6996,7 @@ async fn start_mission(
         .start(start)
         .number(attempt, predecessor)
         .exposure(exposure.exposures())
+        .restrictions(restrictions.clone())
         .ran_on(RanOn::new(
             state.config.status().revision,
             roster::RouteRef::new(
@@ -7028,12 +7030,29 @@ async fn start_mission(
     {
         new_run = new_run.launch(recovery::launch_of(&manifest, mission.agent_id.as_deref()));
     }
+    let previous_restrictions = state
+        .intake
+        .latest_run(&mission_id)
+        .ok()
+        .flatten()
+        .and_then(|record| record.restrictions);
     let hold = match open_run(&state, new_run.build()) {
-        Ok(record) => RunHold {
-            id: record.id,
-            number: record.number,
-            fence: record.fence,
-        },
+        Ok(record) => {
+            if let Some(previous) = &previous_restrictions {
+                medical::record_exposure_change(
+                    &state,
+                    (mission.operation_id.as_deref(), &mission_id),
+                    &record.id,
+                    previous,
+                    &restrictions,
+                );
+            }
+            RunHold {
+                id: record.id,
+                number: record.number,
+                fence: record.fence,
+            }
+        }
         Err(error) => {
             // Another Station may hold the claim or the Run by now: the cause is kept.
             recovery::note_cause(

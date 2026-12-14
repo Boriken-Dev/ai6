@@ -64,8 +64,8 @@ use serde::{Deserialize, Serialize};
 use crate::station::settings_status::SettingsNotice;
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
-    MissionVerdict, ProbeReport, Provenance, Requirements, Resources, RouteRef, RunEnd, RunStart,
-    StationReport,
+    MissionVerdict, ProbeReport, Provenance, Requirements, Resources, Restriction, RouteRef,
+    RunEnd, RunStart, StationReport,
 };
 
 /// One Run entry returned by the public board API.
@@ -172,6 +172,10 @@ pub struct MissionRun {
     /// The roster revision it was started on, when recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roster_revision: Option<String>,
+    /// The restrictions its Operation's exposure policy held an exposed Run to when it started;
+    /// absent for a Run recorded before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restrictions: Option<Vec<Restriction>>,
     /// The account it drew from, when it drew from a pool.
     pub account: Option<AccountRef>,
     /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.

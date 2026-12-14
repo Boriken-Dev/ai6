@@ -47,6 +47,7 @@ macro_rules! detail_keys {
 
 detail_keys! {
     Account = "account",
+    Added = "added",
     Agent = "agent",
     Approval = "approval",
     Author = "author",

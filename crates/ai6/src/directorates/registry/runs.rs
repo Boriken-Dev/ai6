@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::placement::ExecutionMode;
 use crate::directorates::m::roster::RouteRef;
-use crate::directorates::medical::exposure::Exposure;
+use crate::directorates::medical::exposure::{Exposure, Restriction};
 use crate::directorates::q::safehouse::SafeHouseCheckpoint;
 
 use super::accounts::AccountRef;
@@ -623,6 +623,11 @@ pub struct RunRecord {
     /// The roster revision and route the Run was started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_on: Option<RanOn>,
+    /// The restrictions its Operation's exposure policy held an exposed Run to when the Run
+    /// started, in a stable order; empty for a policy that restricts nothing. Absent on a record
+    /// that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restrictions: Option<Vec<Restriction>>,
 }
 
 /// What a probe found of one deliverable.
@@ -950,6 +955,7 @@ pub struct NewRun {
     compacted_to: Option<u64>,
     start: Option<RunStart>,
     ran_on: Option<RanOn>,
+    restrictions: Option<Vec<Restriction>>,
 }
 
 impl NewRun {
@@ -977,6 +983,7 @@ impl NewRun {
             compacted_to: None,
             start: None,
             ran_on: None,
+            restrictions: None,
         }
     }
 
@@ -1037,6 +1044,12 @@ impl NewRunBuilder {
     /// Records the roster revision and route the Run starts on.
     pub fn ran_on(mut self, ran_on: RanOn) -> Self {
         self.0.ran_on = Some(ran_on);
+        self
+    }
+
+    /// Records the restrictions the Run's exposure policy holds an exposed Run to.
+    pub fn restrictions(mut self, restrictions: Vec<Restriction>) -> Self {
+        self.0.restrictions = Some(restrictions);
         self
     }
 
@@ -1448,6 +1461,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         recommendation: None,
         starts: new.start.into_iter().collect(),
         ran_on: new.ran_on,
+        restrictions: new.restrictions,
     }
 }
 
@@ -3172,7 +3186,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_keeps_what_it_ran_on_and_an_older_record_reads() {
+    fn a_run_keeps_what_it_ran_on_and_under_and_an_older_record_reads() {
         use crate::directorates::m::roster::RouteRef;
 
         let root = tempfile::tempdir().unwrap();
@@ -3183,21 +3197,35 @@ mod tests {
         );
         let new = NewRun::builder("s-1", "mission-1", "station-a")
             .ran_on(ran_on.clone())
+            .restrictions(vec![Restriction::Proposals, Restriction::Issues])
             .build();
         let opened = registry.open_run_at(new, TTL, NOW).unwrap();
         assert_eq!(opened.ran_on.as_ref(), Some(&ran_on));
         let read = registry.run("s-1").unwrap().unwrap();
         assert_eq!(read.ran_on, Some(ran_on));
+        assert_eq!(
+            read.restrictions,
+            Some(vec![Restriction::Proposals, Restriction::Issues])
+        );
 
-        // A record written before it was kept has none.
+        // A record written before they were kept has neither, and a policy that restricts
+        // nothing is told apart from one never recorded.
         let path = registry.run_path("s-1");
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let object = value.as_object_mut().unwrap();
         object.remove("ran_on");
+        object.insert("restrictions".to_owned(), serde_json::json!([]));
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let record = registry.run("s-1").unwrap().unwrap();
-        assert_eq!(record.ran_on, None);
+        assert_eq!(
+            (record.ran_on, record.restrictions),
+            (None, Some(Vec::new()))
+        );
+        let object = value.as_object_mut().unwrap();
+        object.remove("restrictions");
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(registry.run("s-1").unwrap().unwrap().restrictions, None);
     }
 
     #[test]

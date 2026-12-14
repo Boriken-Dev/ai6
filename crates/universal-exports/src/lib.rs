@@ -6649,6 +6649,7 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .ran_on
             .as_ref()
             .and_then(|ran_on| ran_on.revision.clone()),
+        restrictions: record.restrictions.clone(),
         account: record.account.clone(),
         state: record.result.as_ref().map(|result| result.state.clone()),
         changes: record.result.as_ref().and_then(|result| result.changes),
@@ -11071,6 +11072,7 @@ mod tests {
                             Some("gateway".to_owned()),
                         ),
                     ))
+                    .restrictions(vec![ai6::Restriction::Proposals])
                     .build(),
                 Duration::from_secs(60),
             )
@@ -11100,7 +11102,7 @@ mod tests {
                     "predecessor": "attempt-1", "station": "worker", "theater": "local",
                     "status": "active", "lost": null, "checkpoint_branch": null,
                     "route": {"handler": "claude", "model": "gemini-pro", "pool": "gateway"},
-                    "roster_revision": "41",
+                    "roster_revision": "41", "restrictions": ["proposals"],
                     "account": {"pool": "gateway", "account": "key"}
                 }
             ])

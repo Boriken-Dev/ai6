@@ -1598,11 +1598,30 @@ fn route_column(run: &MissionRun) -> String {
     plain(&column)
 }
 
-/// The roster revision a run started on, when recorded.
+/// The restrictions an exposed Run is held to, or `none` for a policy that restricts nothing.
+fn restrictions_column(restrictions: &[ai6::Restriction]) -> String {
+    if restrictions.is_empty() {
+        return "none".to_owned();
+    }
+    restrictions
+        .iter()
+        .map(|restriction| restriction.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The roster revision a run started on and the restrictions it ran under, when recorded.
 fn ran_line(run: &MissionRun) -> Option<String> {
-    run.roster_revision
-        .as_deref()
-        .map(|revision| format!("RAN	{}", plain(revision)))
+    if run.roster_revision.is_none() && run.restrictions.is_none() {
+        return None;
+    }
+    Some(format!(
+        "RAN	{}	{}",
+        plain(run.roster_revision.as_deref().unwrap_or("-")),
+        run.restrictions
+            .as_deref()
+            .map_or("-".to_owned(), restrictions_column)
+    ))
 }
 
 fn print_ran(run: &MissionRun) {
@@ -6108,15 +6127,15 @@ mod tests {
     }
 
     #[test]
-    fn a_run_and_a_charge_show_what_they_ran_on() {
+    fn a_run_and_a_charge_show_what_they_ran_on_and_under() {
         let run: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
             "number": 1, "run_id": "r", "handle": null, "provider_id": null, "predecessor": null,
             "station": "s", "theater": null, "status": "ended", "lost": null,
             "checkpoint_branch": null, "route": null, "account": null,
-            "roster_revision": "41"
+            "roster_revision": "41", "restrictions": ["proposals", "secrets"]
         }))
         .unwrap();
-        assert_eq!(ran_line(&run).unwrap(), "RAN	41");
+        assert_eq!(ran_line(&run).unwrap(), "RAN	41	proposals,secrets");
         let older: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
             "number": 1, "run_id": "r", "handle": null, "provider_id": null, "predecessor": null,
             "station": "s", "theater": null, "status": "ended", "lost": null,
@@ -6124,6 +6143,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(ran_line(&older), None, "a record from before shows nothing");
+        assert_eq!(restrictions_column(&[]), "none");
 
         let charge: ShownCharge = serde_json::from_value(serde_json::json!({
             "scope": "operation:G", "agent": "007",

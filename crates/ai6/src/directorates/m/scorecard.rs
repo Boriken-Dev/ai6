@@ -684,6 +684,7 @@ mod tests {
             recommendation: None,
             starts: Vec::new(),
             ran_on: None,
+            restrictions: None,
         }
     }
 

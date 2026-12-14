@@ -1678,15 +1678,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_records_the_route_it_ran_on() {
+    async fn a_run_records_the_route_and_exposure_it_ran_on_and_a_changed_policy_reaches_the_timeline()
+     {
+        use crate::directorates::medical::exposure::Restriction;
+        use crate::directorates::registry::timeline::TimelineDetailKey;
+
         let root = tempfile::tempdir().unwrap();
-        let state = standing_state(root.path(), false);
+        let mut state = standing_state(root.path(), false);
         let mut warned = BTreeSet::new();
         let mission = run_window(&state, FIRST, &mut warned).await;
         let first = runs(&state, &mission);
+        assert_eq!(
+            first[0].restrictions.as_deref(),
+            Some(&Restriction::ALL[..]),
+            "the default policy restricts everything"
+        );
         let ran_on = first[0].ran_on.as_ref().expect("the route is recorded");
         assert_eq!(ran_on.route.handler, "mock-standing");
         assert_eq!(ran_on.revision, None, "an unversioned roster");
+        let events = |state: &DaemonState| {
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.action == "exposure-changed")
+                .collect::<Vec<_>>()
+        };
+        assert!(events(&state).is_empty(), "the first run changes nothing");
+
+        // The Operation now only observes: the next Run starts under no restriction.
+        let operations = root.path().join("operations.toml");
+        let mut text = std::fs::read_to_string(&operations).unwrap();
+        text.push_str(
+            "
+[operation.G.exposure]
+preset = \"observe\"
+",
+        );
+        std::fs::write(&operations, text).unwrap();
+        state.roster = std::sync::Arc::new(
+            crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap(),
+        );
+        run_window(&state, FIRST + DAY, &mut warned).await;
+        let both = runs(&state, &mission);
+        assert_eq!(both[1].restrictions.as_deref(), Some(&[][..]));
+        let changed = events(&state);
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(changed[0].run.as_deref(), Some(both[1].id.as_str()));
+        assert_eq!(
+            changed[0]
+                .detail
+                .get(TimelineDetailKey::Removed)
+                .map(String::as_str),
+            Some("proposals, approvals, cables, secrets, issues")
+        );
+        assert!(changed[0].detail.get(TimelineDetailKey::Added).is_none());
         stop(&state);
     }
 

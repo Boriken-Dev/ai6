@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use super::{DaemonState, queue_event, run_hold, sync_run_record};
 use crate::directorates::m::mission::{Mission, MissionState};
-use crate::directorates::medical::exposure::{BRIEF_SOURCE, Exposure, ExposureGate, tool_source};
+use crate::directorates::medical::exposure::{
+    BRIEF_SOURCE, Exposure, ExposureGate, Restriction, tool_source,
+};
 use crate::directorates::medical::quarantine::{Incident, IncidentKind};
 use crate::directorates::medical::usage::{
     Budget, BudgetBreach, BudgetLevel, BudgetScope, CacheAsk, MissionUsage, UsageTotals,
@@ -286,6 +288,65 @@ pub(super) fn exposure_drift(mission: &Mission, launch: &[String]) -> Option<Str
             mission.minted_exposure
         )
     })
+}
+
+/// What the exposure policy added to and removed from the restrictions the Mission's previous Run
+/// ran under: `None` when it holds the same set.
+pub(super) fn exposure_change(
+    previous: &[Restriction],
+    now: &[Restriction],
+) -> Option<(Vec<Restriction>, Vec<Restriction>)> {
+    let added: Vec<Restriction> = now
+        .iter()
+        .filter(|restriction| !previous.contains(restriction))
+        .copied()
+        .collect();
+    let removed: Vec<Restriction> = previous
+        .iter()
+        .filter(|restriction| !now.contains(restriction))
+        .copied()
+        .collect();
+    (!added.is_empty() || !removed.is_empty()).then_some((added, removed))
+}
+
+/// Writes the timeline event for a Run that started under other restrictions than the Mission's
+/// previous Run: what was added and what was removed.
+pub(super) fn record_exposure_change(
+    state: &DaemonState,
+    (operation, mission_id): (Option<&str>, &str),
+    run_id: &str,
+    previous: &[Restriction],
+    now: &[Restriction],
+) {
+    let (Some(operation), Some((added, removed))) = (operation, exposure_change(previous, now))
+    else {
+        return;
+    };
+    let list = |restrictions: &[Restriction]| {
+        restrictions
+            .iter()
+            .map(|restriction| restriction.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut event = TimelineEvent::new(
+        "mission",
+        "exposure-changed",
+        operation,
+        state.clock.now() as f64,
+    )
+    .station(state.station_id.clone())
+    .mission(mission_id)
+    .run(run_id);
+    if !added.is_empty() {
+        event = event.detail(TimelineDetailKey::Added, list(&added));
+    }
+    if !removed.is_empty() {
+        event = event.detail(TimelineDetailKey::Removed, list(&removed));
+    }
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "exposure change of Mission {mission_id} not recorded");
+    }
 }
 
 /// The exposure of the brief `mission` was made from, as it reads now; the Mission's own mint-time
@@ -720,5 +781,31 @@ fn release_mission(state: &DaemonState, mission: &Mission) {
     });
     if requeued {
         sync_run_record(state, mission.mission_id.as_str());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_restriction_set_says_what_was_added_and_removed() {
+        use Restriction::{Approvals, Proposals, Secrets};
+        assert_eq!(
+            exposure_change(&[Proposals, Secrets], &[Proposals, Secrets]),
+            None
+        );
+        assert_eq!(
+            exposure_change(&[Proposals, Secrets], &[Proposals, Approvals]),
+            Some((vec![Approvals], vec![Secrets]))
+        );
+        assert_eq!(
+            exposure_change(&[], &Restriction::ALL),
+            Some((Restriction::ALL.to_vec(), Vec::new()))
+        );
+        assert_eq!(
+            exposure_change(&Restriction::ALL, &[]),
+            Some((Vec::new(), Restriction::ALL.to_vec()))
+        );
     }
 }
