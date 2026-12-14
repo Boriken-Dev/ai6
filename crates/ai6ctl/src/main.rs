@@ -424,6 +424,12 @@ enum Command {
         #[command(subcommand)]
         command: IssueProposalsCommand,
     },
+    /// The child Missions Agents proposed: read them, then approve one (it is filed as a
+    /// Mission) or reject it. Every verb needs `mission.create` on the Operation.
+    MissionProposals {
+        #[command(subcommand)]
+        command: MissionProposalsCommand,
+    },
     /// Briefs vetting held back; the verbs need mission.create on the Operation (mission.read is
     /// not enough: the list carries each brief's text on the wire).
     HeldBriefs {
@@ -1042,6 +1048,35 @@ enum IssueProposalsCommand {
         operation: String,
         #[arg(long)]
         reason: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum MissionProposalsCommand {
+    /// The pending proposals of an Operation, oldest first: who proposed what, for which Agent
+    /// or role, and what vetting found.
+    List {
+        #[arg(long)]
+        operation: String,
+    },
+    /// Show one pending proposal: its brief's title, placement selectors and vetting findings,
+    /// to read before approving.
+    Show {
+        id: String,
+        #[arg(long)]
+        operation: String,
+    },
+    /// Approve a proposal: it is filed as a queued Mission.
+    Approve {
+        id: String,
+        #[arg(long)]
+        operation: String,
+    },
+    /// Reject a proposal.
+    Reject {
+        id: String,
+        #[arg(long)]
+        operation: String,
     },
 }
 
@@ -3199,6 +3234,10 @@ async fn run() -> Result<(), String> {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             issue_proposals_command(&client, &server, &token, command).await?;
         }
+        Command::MissionProposals { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            mission_proposals_command(&client, &server, &token, command).await?;
+        }
         Command::HeldBriefs { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             held_briefs(&client, &server, &token, command).await?;
@@ -4090,6 +4129,133 @@ async fn issues_command(
         plain(&written.state)
     );
     Ok(())
+}
+
+/// Each of `ai6ctl mission-proposals`.
+async fn mission_proposals_command(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    command: MissionProposalsCommand,
+) -> Result<(), String> {
+    const PERMISSION: &str = "this needs mission.create on the Operation";
+    let (operation, id, action) = match command {
+        MissionProposalsCommand::List { operation } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::GET,
+                &[&operation, "mission-proposals"],
+            )?;
+            let listed: Vec<ai6::MissionProposal> =
+                send(request, PERMISSION, "Mission proposals").await?;
+            println!("ID\tPROPOSER\tPARENT\tTITLE\tAGENT\tROLE\tVETTING");
+            for proposal in &listed {
+                print_mission_proposal_row(proposal);
+            }
+            return Ok(());
+        }
+        MissionProposalsCommand::Show { id, operation } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::GET,
+                &[&operation, "mission-proposals"],
+            )?;
+            let listed: Vec<ai6::MissionProposal> =
+                send(request, PERMISSION, "Mission proposals").await?;
+            let proposal = listed
+                .iter()
+                .find(|proposal| proposal.id == id)
+                .ok_or_else(|| {
+                    format!(
+                        "no pending Mission proposal {:?} in {operation}",
+                        plain(&id)
+                    )
+                })?;
+            print_mission_proposal(proposal);
+            return Ok(());
+        }
+        MissionProposalsCommand::Approve { id, operation } => (operation, id, "approve"),
+        MissionProposalsCommand::Reject { id, operation } => (operation, id, "reject"),
+    };
+    let request = operation_request(
+        client,
+        server,
+        token,
+        Method::POST,
+        &[&operation, "mission-proposals", &id, action],
+    )?;
+    let decided: ai6::wire::mission_proposals::MissionProposalDecision =
+        send(request, PERMISSION, "Mission proposal decision").await?;
+    println!(
+        "{}\t{}\t{}",
+        plain(&decided.proposal_id),
+        plain(&decided.state),
+        plain(decided.handle.as_deref().unwrap_or("-"))
+    );
+    Ok(())
+}
+
+fn vetting_verdict(proposal: &ai6::MissionProposal) -> String {
+    proposal
+        .vetting
+        .as_ref()
+        .map_or("pending".to_owned(), |vetting| {
+            plain(&format!("{:?}", vetting.verdict).to_lowercase())
+        })
+}
+
+fn print_mission_proposal_row(proposal: &ai6::MissionProposal) {
+    println!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        plain(&proposal.id),
+        plain(&proposal.proposer_agent_id),
+        plain(proposal.parent_mission_id.as_str()),
+        plain(&proposal.brief.title),
+        plain(proposal.brief.agent.as_deref().unwrap_or("-")),
+        plain(proposal.brief.role.as_deref().unwrap_or("-")),
+        vetting_verdict(proposal)
+    );
+}
+
+fn print_mission_proposal(proposal: &ai6::MissionProposal) {
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            "-".to_owned()
+        } else {
+            plain(&items.join(","))
+        }
+    };
+    println!("id\t{}", plain(&proposal.id));
+    println!("proposer\t{}", plain(&proposal.proposer_agent_id));
+    println!(
+        "parent mission\t{}",
+        plain(proposal.parent_mission_id.as_str())
+    );
+    println!("title\t{}", plain(&proposal.brief.title));
+    println!(
+        "agent\t{}",
+        plain(proposal.brief.agent.as_deref().unwrap_or("-"))
+    );
+    println!(
+        "role\t{}",
+        plain(proposal.brief.role.as_deref().unwrap_or("-"))
+    );
+    println!("stations\t{}", list(&proposal.brief.stations));
+    println!("tags\t{}", list(&proposal.brief.tags));
+    println!("vetting\t{}", vetting_verdict(proposal));
+    if let Some(vetting) = &proposal.vetting {
+        for finding in &vetting.findings {
+            println!(
+                "finding\t{}: {}",
+                plain(&format!("{:?}", finding.kind).to_lowercase()),
+                plain(&finding.detail)
+            );
+        }
+    }
 }
 
 /// Each of `ai6ctl issue-proposals`.

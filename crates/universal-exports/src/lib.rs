@@ -4089,7 +4089,7 @@ async fn approve_user_mission_proposal(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, proposal_id)): Path<(String, String)>,
-) -> Result<(StatusCode, Json<MissionProposalDecisionResponse>), ApiError> {
+) -> Result<(StatusCode, Json<ai6::wire::mission_proposals::MissionProposalDecision>), ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     validate_proposal_path_id(&proposal_id)?;
@@ -4130,12 +4130,12 @@ async fn approve_user_mission_proposal(
     .await?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(MissionProposalDecisionResponse {
+        Json(ai6::wire::mission_proposals::MissionProposalDecision {
             operation_id: operation_id.to_string(),
             proposal_id,
             mission_id: Some(mission_id.to_string()),
             handle: Some(brief.shown_handle()),
-            state: "queued",
+            state: "queued".to_owned(),
         }),
     ))
 }
@@ -4144,7 +4144,7 @@ async fn reject_user_mission_proposal(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, proposal_id)): Path<(String, String)>,
-) -> Result<Json<MissionProposalDecisionResponse>, ApiError> {
+) -> Result<Json<ai6::wire::mission_proposals::MissionProposalDecision>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     validate_proposal_path_id(&proposal_id)?;
@@ -4167,12 +4167,12 @@ async fn reject_user_mission_proposal(
         "mission.proposal.rejected",
     )
     .await?;
-    Ok(Json(MissionProposalDecisionResponse {
+    Ok(Json(ai6::wire::mission_proposals::MissionProposalDecision {
         operation_id: operation_id.to_string(),
         proposal_id,
         mission_id: None,
         handle: None,
-        state: "rejected",
+        state: "rejected".to_owned(),
     }))
 }
 
@@ -6608,15 +6608,6 @@ fn utc_timestamp() -> Result<String, ApiError> {
     .map_err(|_| ApiError::internal())?;
     at.format(&time::format_description::well_known::Rfc3339)
         .map_err(|_| ApiError::internal())
-}
-
-#[derive(Serialize)]
-struct MissionProposalDecisionResponse {
-    operation_id: String,
-    proposal_id: String,
-    mission_id: Option<String>,
-    handle: Option<String>,
-    state: &'static str,
 }
 
 #[derive(Deserialize)]

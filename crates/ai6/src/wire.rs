@@ -30,6 +30,7 @@ pub mod link;
 pub mod login;
 pub mod mcp_tokens;
 mod members;
+pub mod mission_proposals;
 pub mod missions;
 pub mod notes;
 mod opaque_json;
