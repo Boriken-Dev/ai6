@@ -1499,10 +1499,20 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   unless the pool says `allow_inline_credentials = true`, which is off by default; a reference of any other form (an
   inline `{ provider, key }`) is never read for an account, whatever the pool says. Where no host describes the kind,
   only `{ secret = "<name>" }` is stored while the setting is off. Each account that holds a value written in its record
-  is a reported weakening (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too:
-  **such a value is stored unsealed in the configuration store, backups included.** It is shown as `<redacted>`
-  wherever the record is shown, a write that sends `<redacted>` back (a `PUT`, or `resources/apply`) keeps the stored
-  value, and the placeholder is never stored in a credential's place.
+  is a reported weakening (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too.
+  **The gateway never stores such a value in the clear.** When it takes the write of a pool that allows them, it asks the
+  Stations that hold the pool's `credential_scope` key (`global` unless the pool sets `operation:<id>` or
+  `compartment:<id>`; the weakening line names it) to put each value as a Registry secret, then stores the pool with
+  `{ secret = "pool.<pool>.<account>.<key>.<8 hex>" }` in its place and a `[secret.<name>]` record naming the `registry`
+  provider and that scope. The person needs `config.manage` on `config:secrets` besides the pool's own rights. With no
+  Station to ask (the scope has no key yet, no Station is certified) the write is refused and nothing is stored; an
+  account of a kind no Station reports that holds a text is refused too, since its credentials cannot be told from its
+  other settings. The answer lists what moved, with the request to read the answer of at
+  `GET /v1/user/secrets/requests/<id>`, and `dry_run` lists what would. A later write that replaces a value asks the old one
+  removed. A value that reaches the store another way (a record written in a configuration directory, or stored before
+  this) is read as before and reported, and the next write of the pool through the gateway moves it. A moved credential is
+  shown as its reference, a value still in a record as `<redacted>`, a write that sends `<redacted>` back keeps the
+  stored value, and the placeholder is never stored in a credential's place.
 - **Credentials from the provider's sign-in.** `credentials = "sign-in"` (the default is `secret`) takes them from the
   sign-in the provider itself offers instead of from loadout secrets: LiteLLM's SSO (`litellm-sso`, a page opened in a
   browser on the host that runs the command, with a loopback redirect) or its key form (`litellm-key`), and Open WebUI's
