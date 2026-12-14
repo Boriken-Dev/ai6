@@ -17,6 +17,7 @@ import '../shell/oo_link.dart';
 import '../shell/oo_markdown.dart';
 import '../theme/oo_icon.dart';
 import 'green_ink_reason.dart';
+import 'note_limit.dart';
 
 export 'green_ink_reason.dart' show GreenInkLink, SourcePageSummary;
 
@@ -353,8 +354,12 @@ class _GreenInkPageState extends State<GreenInkPage> {
   }) async {
     final decision = await showDialog<_Decision>(
       context: context,
-      builder: (context) =>
-          _DecisionDialog(request: request, approve: approve, option: option),
+      builder: (context) => _DecisionDialog(
+        request: request,
+        approve: approve,
+        option: option,
+        noteBytes: widget.board.limits.inputs.noteBytes,
+      ),
     );
     if (decision == null || !mounted) return;
     await _runAction(
@@ -402,6 +407,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
             '${request.kind} ${request.target}.',
         label: 'Note for the Agent (required)',
         confirmLabel: 'Send back',
+        noteBytes: widget.board.limits.inputs.noteBytes,
       ),
     );
     if (note == null || !mounted) return;
@@ -425,6 +431,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
             'without approving or rejecting it.',
         label: 'Message (required)',
         confirmLabel: 'Send',
+        noteBytes: widget.board.limits.inputs.noteBytes,
       ),
     );
     if (text == null || !mounted) return;
@@ -685,7 +692,10 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
     if (ask) {
       final given = await showDialog<String>(
         context: context,
-        builder: (context) => _RearmDialog(request: request),
+        builder: (context) => _RearmDialog(
+          request: request,
+          noteBytes: widget.board.limits.inputs.noteBytes,
+        ),
       );
       if (given == null || !mounted) return;
       note = given;
@@ -903,9 +913,12 @@ class _ExpiredCard extends StatelessWidget {
 }
 
 class _RearmDialog extends StatefulWidget {
-  const _RearmDialog({required this.request});
+  const _RearmDialog({required this.request, required this.noteBytes});
 
   final GreenInkRequestSummary request;
+
+  /// `[oo.limits] note_bytes`; `0` for no bound.
+  final int noteBytes;
 
   @override
   State<_RearmDialog> createState() => _RearmDialogState();
@@ -913,6 +926,7 @@ class _RearmDialog extends StatefulWidget {
 
 class _RearmDialogState extends State<_RearmDialog> {
   final _note = TextEditingController();
+  String? _error;
 
   @override
   void dispose() {
@@ -935,7 +949,10 @@ class _RearmDialogState extends State<_RearmDialog> {
           ),
           TextField(
             controller: _note,
-            decoration: const InputDecoration(labelText: 'Why (recorded)'),
+            decoration: InputDecoration(
+              labelText: 'Why (recorded)',
+              errorText: _error,
+            ),
           ),
         ],
       ),
@@ -945,7 +962,14 @@ class _RearmDialogState extends State<_RearmDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_note.text),
+          onPressed: () {
+            final reason = noteLimitReason(_note.text, widget.noteBytes);
+            if (reason != null) {
+              setState(() => _error = reason);
+              return;
+            }
+            Navigator.of(context).pop(_note.text);
+          },
           child: const Text('Re-arm'),
         ),
       ],
@@ -1379,12 +1403,16 @@ class _PromptDialog extends StatefulWidget {
     required this.body,
     required this.label,
     required this.confirmLabel,
+    required this.noteBytes,
   });
 
   final String title;
   final String body;
   final String label;
   final String confirmLabel;
+
+  /// `[oo.limits] note_bytes`; `0` for no bound.
+  final int noteBytes;
 
   @override
   State<_PromptDialog> createState() => _PromptDialogState();
@@ -1433,6 +1461,11 @@ class _PromptDialogState extends State<_PromptDialog> {
               setState(() => _error = 'Enter a message first.');
               return;
             }
+            final reason = noteLimitReason(text, widget.noteBytes);
+            if (reason != null) {
+              setState(() => _error = reason);
+              return;
+            }
             Navigator.of(context).pop(text);
           },
           child: Text(widget.confirmLabel),
@@ -1448,12 +1481,16 @@ class _DecisionDialog extends StatefulWidget {
   const _DecisionDialog({
     required this.request,
     required this.approve,
+    required this.noteBytes,
     this.option,
   });
 
   final GreenInkRequestSummary request;
   final bool approve;
   final String? option;
+
+  /// `[oo.limits] note_bytes`; `0` for no bound.
+  final int noteBytes;
 
   @override
   State<_DecisionDialog> createState() => _DecisionDialogState();
@@ -1462,6 +1499,7 @@ class _DecisionDialog extends StatefulWidget {
 class _DecisionDialogState extends State<_DecisionDialog> {
   final _note = TextEditingController();
   int _lifetime = approvalLifetimes[1].$2;
+  String? _error;
 
   @override
   void dispose() {
@@ -1507,6 +1545,7 @@ class _DecisionDialogState extends State<_DecisionDialog> {
               labelText: approve
                   ? 'Note for the Agent (optional)'
                   : 'Reason for the Agent (optional)',
+              errorText: _error,
             ),
           ),
         ],
@@ -1518,6 +1557,11 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         ),
         FilledButton(
           onPressed: () {
+            final reason = noteLimitReason(_note.text, widget.noteBytes);
+            if (reason != null) {
+              setState(() => _error = reason);
+              return;
+            }
             final note = _note.text.trim();
             Navigator.of(context).pop<_Decision>((
               lifetime: _lifetime,

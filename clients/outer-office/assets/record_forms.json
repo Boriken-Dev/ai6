@@ -9629,7 +9629,7 @@
               "description": "The longest a green ink grant or a clearance may last, in seconds.",
               "default": 31536000.0
             },
-            "green_ink_note_chars": {
+            "green_ink_note_bytes": {
               "anyOf": [
                 {
                   "type": "integer",
@@ -9646,7 +9646,7 @@
                 }
               ],
               "title": "Longest green ink note",
-              "description": "Characters of a green ink note.",
+              "description": "Bytes of a green ink note, counted as the Registry counts it.",
               "default": 1024
             },
             "green_ink_expired_window": {
@@ -9851,7 +9851,7 @@
           "default": {
             "agent_reason_chars": 512,
             "green_ink_max_grant": 31536000.0,
-            "green_ink_note_chars": 1024,
+            "green_ink_note_bytes": 1024,
             "green_ink_expired_window": 2592000.0,
             "held_reason_chars": 1024,
             "roster_target_bytes": 512,

@@ -22,6 +22,7 @@ void main() {
     expect(limits.inputs.missionTitleChars, 512);
     expect(limits.inputs.missionPromptChars, 65536);
     expect(limits.inputs.reasonChars, 512);
+    expect(limits.inputs.noteBytes, 1024);
   });
 
   test(
@@ -34,7 +35,7 @@ void main() {
         '[oo.terminal]\nscrollback_lines = 200\nconnect_timeout = 3\n'
         'retry_delay = 0.5\nretry_max_delay = 4\n'
         '[oo.limits]\nmission_title_chars = 80\nmission_prompt_chars = 0\n'
-        'reason_chars = 120\n',
+        'reason_chars = 120\nnote_bytes = 2048\n',
       ).limits;
       expect(limits.refresh.runs, const Duration(seconds: 7));
       expect(limits.refresh.overview, isNull);
@@ -50,6 +51,7 @@ void main() {
       expect(limits.inputs.missionTitleChars, 80);
       expect(InputSettings.field(limits.inputs.missionPromptChars), isNull);
       expect(InputSettings.field(limits.inputs.reasonChars), 120);
+      expect(limits.inputs.noteBytes, 2048);
       final json = OoConfig.parse('#!json\n{"oo": {"refresh": {"pools": 9}}}')
           .limits;
       expect(json.refresh.pools, const Duration(seconds: 9));

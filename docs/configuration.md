@@ -759,10 +759,11 @@ connect_timeout = 10                  # seconds the socket may take to open
 retry_delay = 1                       # seconds before the first reconnect; each next one doubles
 retry_max_delay = 16                  # seconds, the longest wait between reconnects
 
-[oo.limits]                           # characters a text field takes; 0 takes the bound away
+[oo.limits]                           # characters a text field takes (a green ink note: bytes); 0 takes the bound away
 mission_title_chars = 512
 mission_prompt_chars = 65536
 reason_chars = 512                    # the reason for lowering an Agent's clearance
+note_bytes = 1024                     # bytes of a green ink note, checked before it is sent
 
 [oo.assets]
 cdn = "none"                          # web only: none, fonts or all (read by the page's bootstrap)
@@ -871,6 +872,7 @@ build; the values above are their defaults, which a test holds them to.
 | `mission_title_chars` | 512 | A new Mission's title. |
 | `mission_prompt_chars` | 65,536 | A new Mission's instructions. |
 | `reason_chars` | 512 | **The reason for lowering a clearance.** The reason for lowering an Agent's clearance. |
+| `note_bytes` | 1,024 | **A green ink note, in bytes.** A green ink note, in bytes: the gateway's `[unex.text] green_ink_note_bytes`, so a note is checked before it is sent. |
 <!-- schema:oo.limits:end -->
 
 `[oo.assets]`: read by the web page's bootstrap, before the app runs.
@@ -1316,7 +1318,7 @@ pending_per_station = 8
 | --- | --- | --- |
 | `agent_reason_chars` | 512 | **Longest reason for lowering a clearance.** Characters of the reason that lowers an Agent's clearance. |
 | `green_ink_max_grant` | 31,536,000 (365 days) | **Longest green ink grant or clearance.** The longest a green ink grant or a clearance may last, in seconds. |
-| `green_ink_note_chars` | 1,024 | **Longest green ink note.** Characters of a green ink note. |
+| `green_ink_note_bytes` | 1,024 | **Longest green ink note.** Bytes of a green ink note, counted as the Registry counts it. |
 | `green_ink_expired_window` | 2,592,000 (30 days) | **Expired green ink listed by default.** How far back the list of expired green ink requests reaches when it is not told. |
 | `held_reason_chars` | 1,024 | **Longest reason for a held brief's decision.** Characters of the reason for a held brief's decision. |
 | `roster_target_bytes` | 512 | **Longest roster target line.** Bytes of a roster record's target line; longer text is cut. |

@@ -41,6 +41,7 @@ abstract final class OoDefaults {
   static const limitsMissionTitleChars = 512;
   static const limitsMissionPromptChars = 65536;
   static const limitsReasonChars = 512;
+  static const limitsNoteBytes = 1024;
   static const assetsCdn = 'none';
 }
 
@@ -473,15 +474,24 @@ const ooSettingsJson = r'''
             "title": "The reason for lowering a clearance",
             "description": "The reason for lowering an Agent's clearance.",
             "default": 512
+          },
+          "note_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615,
+            "title": "A green ink note, in bytes",
+            "description": "A green ink note, in bytes: the gateway's `[unex.text] green_ink_note_bytes`, so a note is checked before it is sent.",
+            "default": 1024
           }
         },
         "additionalProperties": false,
         "title": "How much a text field takes",
-        "description": "`[oo.limits]`: how much a text field takes, in characters; `0` takes the bound away.",
+        "description": "`[oo.limits]`: how much a text field takes, in characters (a green ink note in bytes); `0` takes the bound away.",
         "default": {
           "mission_title_chars": 512,
           "mission_prompt_chars": 65536,
-          "reason_chars": 512
+          "reason_chars": 512,
+          "note_bytes": 1024
         }
       },
       "assets": {

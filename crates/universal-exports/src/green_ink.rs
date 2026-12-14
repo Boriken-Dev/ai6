@@ -82,18 +82,20 @@ pub(crate) fn grant(seconds: u64, most: ai6::TimeLimit) -> Result<f64, ApiError>
     Ok(seconds as f64)
 }
 
-fn note(text: Option<String>, chars: ai6::Limit) -> Result<Option<String>, ApiError> {
+/// A note counts in bytes, as the Registry counts it, so one the gateway lets through the
+/// store does not refuse.
+fn note(text: Option<String>, bytes: ai6::Limit) -> Result<Option<String>, ApiError> {
     let Some(text) = text.map(|text| text.trim().to_owned()) else {
         return Ok(None);
     };
     if text.is_empty()
-        || !chars.allows(text.chars().count())
+        || !bytes.allows(text.len())
         || text
             .chars()
             .any(|character| character.is_control() && character != '\n')
     {
         return Err(ApiError::invalid(format!(
-            "the note must be 1 to {chars} characters, with no control characters other than newlines"
+            "the note must be 1 to {bytes} bytes, with no control characters other than newlines"
         )));
     }
     Ok(Some(text))
@@ -345,7 +347,7 @@ pub(crate) async fn rearm(
         .transpose()?;
     let note = note(
         request.note,
-        gateway.config.unex().text.green_ink_note_chars,
+        gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
@@ -439,7 +441,7 @@ pub(crate) async fn approve(
         .transpose()?;
     let note = note(
         request.note,
-        gateway.config.unex().text.green_ink_note_chars,
+        gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
@@ -512,7 +514,7 @@ pub(crate) async fn answer(
         .transpose()?;
     let note = note(
         request.note,
-        gateway.config.unex().text.green_ink_note_chars,
+        gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "mission.read").await?;
@@ -608,7 +610,7 @@ pub(crate) async fn reject(
     valid_id(&request_id)?;
     let reason = note(
         request.reason,
-        gateway.config.unex().text.green_ink_note_chars,
+        gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
@@ -674,7 +676,7 @@ async fn speak(
     kind: ThreadKind,
 ) -> Result<Json<ApprovalRequest>, ApiError> {
     valid_id(&request_id)?;
-    let text = note(Some(text), gateway.config.unex().text.green_ink_note_chars)?
+    let text = note(Some(text), gateway.config.unex().text.green_ink_note_bytes)?
         .ok_or_else(ApiError::bad_request)?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
@@ -768,7 +770,7 @@ pub(crate) async fn revoke(
     valid_id(&request_id)?;
     let reason = note(
         request.and_then(|Json(request)| request.reason),
-        gateway.config.unex().text.green_ink_note_chars,
+        gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
@@ -1007,13 +1009,26 @@ mod tests {
         let refused = super::note(Some("x".repeat(11)), ai6::Limit::at(10)).unwrap_err();
         assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
         assert!(
-            refused.message.contains("1 to 10 characters"),
+            refused.message.contains("1 to 10 bytes"),
             "{}",
             refused.message
         );
         assert!(super::note(Some("x".repeat(10)), ai6::Limit::at(10)).is_ok());
         let control = super::note(Some("a\u{7}b".to_owned()), ai6::Limit::at(10)).unwrap_err();
         assert!(control.message.contains("control characters"));
+    }
+
+    #[test]
+    fn a_note_counts_in_bytes_as_the_store_does() {
+        // 4 characters of 3 bytes each: 12 bytes, so a bound of 10 refuses it.
+        let long = "\u{20ac}".repeat(4);
+        let refused = super::note(Some(long.clone()), ai6::Limit::at(10)).unwrap_err();
+        assert!(
+            refused.message.contains("1 to 10 bytes"),
+            "{}",
+            refused.message
+        );
+        assert!(super::note(Some(long), ai6::Limit::at(12)).is_ok());
     }
 
     #[test]

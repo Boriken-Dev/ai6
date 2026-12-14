@@ -72,7 +72,7 @@
     "access_name_bytes": 128,
     "agent_reason_chars": 512,
     "green_ink_max_grant": 31536000.0,
-    "green_ink_note_chars": 1024,
+    "green_ink_note_bytes": 1024,
     "held_reason_chars": 1024,
     "roster_key_bytes": 128,
     "roster_target_bytes": 512

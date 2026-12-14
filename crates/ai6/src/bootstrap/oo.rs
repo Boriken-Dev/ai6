@@ -375,7 +375,8 @@ impl Default for OoTerminal {
     }
 }
 
-/// `[oo.limits]`: how much a text field takes, in characters; `0` takes the bound away.
+/// `[oo.limits]`: how much a text field takes, in characters (a green ink note in bytes); `0` takes
+/// the bound away.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -392,6 +393,11 @@ pub struct OoInputs {
     #[schema(title = "The reason for lowering a clearance")]
     #[map(default = OoInputs::default().reason_chars)]
     pub reason_chars: u64,
+    /// A green ink note, in bytes: the gateway's `[unex.text] green_ink_note_bytes`, so a note is
+    /// checked before it is sent.
+    #[schema(title = "A green ink note, in bytes")]
+    #[map(default = OoInputs::default().note_bytes)]
+    pub note_bytes: u64,
 }
 
 impl Default for OoInputs {
@@ -400,6 +406,7 @@ impl Default for OoInputs {
             mission_title_chars: 512,
             mission_prompt_chars: 65_536,
             reason_chars: 512,
+            note_bytes: 1_024,
         }
     }
 }
@@ -504,7 +511,8 @@ pub struct OoSettings {
     #[map(default)]
     #[form(form = OoTerminal)]
     pub terminal: OoTerminal,
-    /// `[oo.limits]`: how much a text field takes, in characters; `0` takes the bound away.
+    /// `[oo.limits]`: how much a text field takes, in characters (a green ink note in bytes); `0` takes
+    /// the bound away.
     #[schema(title = "How much a text field takes")]
     #[map(default)]
     #[form(form = OoInputs)]

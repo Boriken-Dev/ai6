@@ -1246,7 +1246,7 @@ async fn a_green_ink_note_over_the_bound_prints_the_gateways_reason() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("the note must be 1 to 1024 characters"),
+        stderr.contains("the note must be 1 to 1024 bytes"),
         "the bound is named: {stderr}"
     );
     assert!(!stderr.contains("out of bounds"), "{stderr}");

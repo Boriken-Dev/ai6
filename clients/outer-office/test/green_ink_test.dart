@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:outer_office/forms/form_host.dart'
     show flutterMaterialLocalizations;
 import 'package:outer_office/green_ink/green_ink_page.dart';
+import 'package:outer_office/green_ink/note_limit.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
@@ -306,6 +307,94 @@ void main() {
     expect(
       find.textContaining('No steps are waiting for green ink.'),
       findsOneWidget,
+    );
+  });
+
+  // 400 characters of 3 bytes each: 1,200 bytes, over the default 1,024 though short in
+  // characters, which is how a character count let it through.
+  final wide = '€' * 400;
+
+  test('a note is measured in bytes, trimmed, and 0 takes the bound away', () {
+    expect(noteLimitReason(wide, 1024), contains('1200 bytes'));
+    expect(noteLimitReason(wide, 1024), contains('at most 1024'));
+    expect(noteLimitReason(wide, 1200), isNull);
+    expect(noteLimitReason('  ${'x' * 1024}  ', 1024), isNull);
+    expect(noteLimitReason(wide, 0), isNull);
+  });
+
+  testWidgets('a note over the byte limit is refused with the reason before '
+      'anything is sent', (tester) async {
+    final gateway = FakeGreenInk();
+    final board = await signedIn(gateway);
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(find.text('Reject…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), wide);
+    await tester.tap(find.text('Reject'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('1200 bytes'), findsOneWidget);
+    expect(
+      find.text('Reject this step?'),
+      findsOneWidget,
+      reason: 'the dialog stays open',
+    );
+    expect(
+      gateway.requests.where((request) => request.url.path.endsWith('/reject')),
+      isEmpty,
+    );
+    await tester.enterText(find.byType(TextField), '€' * 300);
+    await tester.tap(find.text('Reject'));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.requests.where((request) => request.url.path.endsWith('/reject')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('a rework note over the byte limit shows the reason', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk();
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(find.text('Rework…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), wide);
+    await tester.tap(find.text('Send back'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('1200 bytes'), findsOneWidget);
+    expect(
+      gateway.requests.where((request) => request.url.path.endsWith('/rework')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('a re-arm note over the byte limit shows the reason', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk();
+    final board = await signedIn(gateway);
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Re-arm…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), wide);
+    await tester.tap(find.text('Re-arm'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('1200 bytes'), findsOneWidget);
+    expect(
+      gateway.requests.where((request) => request.url.path.endsWith('/rearm')),
+      isEmpty,
     );
   });
 

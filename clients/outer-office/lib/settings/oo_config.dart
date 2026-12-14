@@ -339,13 +339,14 @@ class TerminalSettings {
   final Duration retryMaxDelay;
 }
 
-/// How much a text field takes, `ai6.cfg`'s `[oo.limits]` table, in characters; `0` takes the
-/// bound away.
+/// How much a text field takes, `ai6.cfg`'s `[oo.limits]` table, in characters (a green ink note
+/// in bytes); `0` takes the bound away.
 class InputSettings {
   const InputSettings({
     this.missionTitleChars = OoDefaults.limitsMissionTitleChars,
     this.missionPromptChars = OoDefaults.limitsMissionPromptChars,
     this.reasonChars = OoDefaults.limitsReasonChars,
+    this.noteBytes = OoDefaults.limitsNoteBytes,
   });
 
   /// `mission_title_chars`: a new Mission's title.
@@ -356,6 +357,9 @@ class InputSettings {
 
   /// `reason_chars`: the reason for lowering an Agent's clearance.
   final int reasonChars;
+
+  /// `note_bytes`: a green ink note, in bytes, as the gateway and the Registry count it.
+  final int noteBytes;
 
   /// A text field's `maxLength` for a bound: none when it is `0`.
   static int? field(int chars) => chars == 0 ? null : chars;
@@ -472,6 +476,7 @@ class OoLimits {
             inputDefaults.missionPromptChars,
         reasonChars:
             whole(inputsTable, 'reason_chars') ?? inputDefaults.reasonChars,
+        noteBytes: whole(inputsTable, 'note_bytes') ?? inputDefaults.noteBytes,
       ),
       agents: AgentSettings.read(agentsTable),
     );

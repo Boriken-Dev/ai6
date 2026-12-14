@@ -387,10 +387,11 @@ request; a `release`, `push` or `delete` target is a ref or tag name with no whi
 of the shape only: whether the pull request exists is not asked of the tracker. An issue step must also name an issue the Mission is actively linked to (`check_issue_links`); a push, delete or release target is not compared with the Mission's branch or remote, since the Mission records no remote. `[approvals]
 validate_targets = false` on the Station lifts it, and a Station then logs the weakening.
 
-A signer's `--note` (and a rejection's `--reason`) is bounded twice. The gateway allows up to
-`[unex.text] green_ink_note_chars` characters (1,024 by default; raise or lift it there), and the
-Registry stores at most `[registry.limits.approvals] note_bytes` bytes (1 KiB by default), so a note of many
-multi-byte characters can pass the first and fail the second. Control characters other than
+A signer's `--note` (and a rejection's `--reason`) is counted in bytes at both layers. The gateway allows up to
+`[unex.text] green_ink_note_bytes` bytes (1,024 by default; raise or lift it there) and the
+Registry stores at most `[registry.limits.approvals] note_bytes` bytes (1 KiB by default), so keep the two equal: a
+gateway limit above the store's lets a note through that the store then refuses. Outer Office checks a note
+against `[oo.limits] note_bytes` (the same 1,024) before it sends and shows the reason. Control characters other than
 newlines are refused. A refused note answers 400 with the bound that failed, and `ai6ctl` prints it.
 
 An invalid value fails the load with an error naming the key. A Station prints each setting
