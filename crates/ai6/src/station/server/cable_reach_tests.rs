@@ -626,3 +626,156 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
         "{cables:?}"
     );
 }
+
+/// A Station whose Theater `near` has a runner, and `mission-1` live on it: its harness polls
+/// the Cable endpoint for as long as the tests need. Answers the Station, the sender that keeps
+/// the runner serving, and the runner's key for the Run.
+#[cfg(feature = "cables-mcp")]
+async fn live_on_a_runner(root: &Path) -> (DaemonState, tokio::sync::oneshot::Sender<()>, String) {
+    let runner_dir = root.join("runner");
+    let runner = start_test_runner(&runner_dir).await;
+    let mut state = cable_station(root, "near");
+    let mut theaters = Theaters::default();
+    theaters
+        .insert(
+            Theater::new("near", TheaterAccess::Local).runner(
+                crate::RunnerSettings::default()
+                    .state_dir(runner_dir.to_string_lossy().into_owned())
+                    .command(root.join("no-runner-command").to_string_lossy()),
+            ),
+        )
+        .unwrap();
+    state.transports = Arc::new(Transports::build(&theaters, &plugins::Plugins::scan(&[])));
+    let waiting = serde_json::json!([{"tool": "read_cables", "until": "never"}]).to_string();
+    start(&state, "mission-1", &waiting).await;
+    let key = state
+        .missions
+        .lock()
+        .unwrap()
+        .operation("mission-1")
+        .unwrap()
+        .runner
+        .expect("mission-1 runs on the runner");
+    (state, runner, key)
+}
+
+/// A cancel of `mission`, as an operator's control carries it.
+#[cfg(feature = "cables-mcp")]
+fn cancel_of(mission: &str) -> ai6_diptel::MissionControl {
+    ai6_diptel::MissionControl::new(
+        ai6_diptel::ControlId::new(format!("cancel-{mission}")).unwrap(),
+        ai6_diptel::OperationId::new("G").unwrap(),
+        ai6_diptel::MissionId::new(mission).unwrap(),
+        ai6_diptel::ControlAction::Cancel,
+    )
+}
+
+/// What this Station does to let go of a runner's Run without stopping it: the Run leaves the
+/// book, and closing this side leaves the harness running, as when a Station gives a Run up or
+/// goes away. The runner then has no Station attached to it.
+#[cfg(feature = "cables-mcp")]
+fn detach_from_runner(state: &DaemonState, mission: &str) {
+    let operation = state.runs.lock().unwrap().remove(mission).unwrap();
+    operation
+        .runner
+        .as_ref()
+        .unwrap()
+        .detached
+        .store(true, Ordering::Release);
+    operation.run.lock().unwrap().close().unwrap();
+}
+
+/// Cancelling a Run a runner supervises is applied once the runner says the Run is over. The
+/// runner keeps an ended Run in its map, so "no Run" is not what it answers: an ended report is
+/// what a stopped harness looks like.
+#[cfg(feature = "cables-mcp")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_of_a_live_runner_run_is_applied_once_the_runner_has_ended_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, _runner, key) = live_on_a_runner(root.path()).await;
+
+    let outcome = controls::apply(&state, &cancel_of("mission-1")).await;
+    assert_eq!(
+        outcome,
+        crate::station::publisher::ControlOutcome::applied("abandoned"),
+        "{outcome:?}"
+    );
+    let link = runner_link(&state, "near").unwrap().unwrap();
+    assert!(
+        link.status(&key)
+            .unwrap()
+            .is_some_and(|report| report.ended),
+        "the runner's Run is over"
+    );
+}
+
+/// A Mission with no live Run here (one that waits to re-attach) still has its harness on the
+/// runner, and a cancel stops it and confirms that before it says `applied`. A cancel the runner
+/// cannot confirm is `rejected` with the reason on the timeline, and asking again asks the
+/// runner again instead of answering for a Mission that is already over.
+#[cfg(feature = "cables-mcp")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_stops_and_confirms_a_runner_run_this_station_is_not_attached_to() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, runner, key) = live_on_a_runner(root.path()).await;
+    detach_from_runner(&state, "mission-1");
+    let link = runner_link(&state, "near").unwrap().unwrap();
+    assert!(
+        link.status(&key)
+            .unwrap()
+            .is_some_and(|report| !report.ended),
+        "the harness runs on, whatever this Station does"
+    );
+
+    let outcome = controls::apply(&state, &cancel_of("mission-1")).await;
+    assert_eq!(
+        outcome,
+        crate::station::publisher::ControlOutcome::applied("abandoned"),
+        "{outcome:?}"
+    );
+    assert!(
+        link.status(&key)
+            .unwrap()
+            .is_some_and(|report| report.ended),
+        "the cancel stopped the harness on the runner"
+    );
+    drop(runner);
+}
+
+#[cfg(feature = "cables-mcp")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_the_runner_cannot_confirm_is_rejected_each_time_it_is_asked() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, runner, key) = live_on_a_runner(root.path()).await;
+    detach_from_runner(&state, "mission-1");
+    // The runner goes away: nothing can say the harness stopped.
+    drop(runner);
+    let link = runner_link(&state, "near").unwrap().unwrap();
+    for _ in 0..200 {
+        if link.status(&key).is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(link.status(&key).is_err(), "the runner stopped serving");
+
+    for ask in 0..2 {
+        let outcome = controls::apply(&state, &cancel_of("mission-1")).await;
+        assert_eq!(outcome.outcome, "rejected", "ask {ask}: {outcome:?}");
+        assert!(
+            outcome
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("not confirmed gone")),
+            "ask {ask}: {outcome:?}"
+        );
+    }
+    let unconfirmed = state
+        .intake
+        .timeline_events("G")
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "run" && event.action == "cancel-unconfirmed")
+        .count();
+    assert_eq!(unconfirmed, 2, "each unconfirmed cancel is on the timeline");
+}

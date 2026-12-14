@@ -225,22 +225,29 @@ fn check_lease(state: &DaemonState, mission_id: &str, action: ControlAction) -> 
 }
 
 async fn cancel(state: &DaemonState, mission: &Mission) -> Result<Applied, String> {
+    let mission_id = mission.mission_id.as_str();
     // A Mission still being re-attached is not re-attached once it is cancelled.
     if let Ok(mut pending) = state.startup_recovery.lock() {
-        pending.remove(mission.mission_id.as_str());
+        pending.remove(mission_id);
     }
-    clear_waits(state, mission.mission_id.as_str());
+    clear_waits(state, mission_id);
+    // Where a runner holds the harness, which only the runner can say has stopped. A Mission
+    // that waits to re-attach has no live Run here and still has one there.
+    let supervised = runner_of(state, mission_id);
     if is_terminal_state(mission.state) {
+        // A cancel asked again after one that could not confirm stops the Run again and
+        // confirms for real, instead of answering for a Mission that is already over.
+        if mission.state == MissionState::Abandoned
+            && let Some((theater, key)) = supervised
+        {
+            stop_runner_run(state, mission_id, &theater, &key, true).await?;
+        }
         return Ok(Applied {
             state: mission.state,
             announced: true,
         });
     }
     let live = has_live_run(state, mission);
-    // Where a runner holds the harness, which only the runner can say has stopped.
-    let supervised = live
-        .then(|| runner_of(state, mission.mission_id.as_str()))
-        .flatten();
     let cancelled = transition_mission(
         State(state.clone()),
         Path(mission.mission_id.to_string()),
@@ -250,9 +257,10 @@ async fn cancel(state: &DaemonState, mission: &Mission) -> Result<Applied, Strin
     )
     .await
     .map_err(reason)?;
-    // `applied` says the process is gone, not that the stop was asked for.
+    // `applied` says the process is gone, not that the stop was asked for. A live Run was
+    // closed with its Mission; any other is still running on its runner.
     if let Some((theater, key)) = supervised {
-        confirm_runner_stopped(state, &theater, &key).await?;
+        stop_runner_run(state, mission_id, &theater, &key, !live).await?;
     }
     Ok(Applied {
         state: cancelled.0.state,
@@ -266,33 +274,56 @@ fn runner_of(state: &DaemonState, mission_id: &str) -> Option<(String, String)> 
     Some((manifest.theater_id?, manifest.runner?))
 }
 
-/// Waits, as long as `[recovery] probe_timeout` allows, for the runner on `theater` to say it
-/// no longer has Run `key`.
-async fn confirm_runner_stopped(
+/// Ends Run `key` on the runner of `theater` when `close` says it is not already closed, then
+/// waits, as long as `[recovery] probe_timeout` allows, for the runner to say it no longer has
+/// the Run. A stop that is not confirmed is on the Mission's timeline.
+async fn stop_runner_run(
     state: &DaemonState,
+    mission_id: &str,
     theater: &str,
     key: &str,
+    close: bool,
 ) -> Result<(), String> {
-    let link = match super::runner_link(state, theater) {
-        Ok(Some(link)) => link,
-        Ok(None) => {
-            return Err(unconfirmed(format!(
-                "Theater {theater:?} has no runner now"
-            )));
-        }
-        Err(why) => return Err(unconfirmed(why)),
-    };
-    let wait = state.station.limits().recovery.probe_timeout.0;
-    let key = key.to_owned();
-    tokio::task::spawn_blocking(move || {
-        confirm_gone(
-            || link.status(&key).map(|held| held.is_some()),
-            wait,
-            STOP_CHECK,
-        )
-    })
-    .await
-    .map_err(|error| unconfirmed(error.to_string()))?
+    let stopped = async {
+        let link = match super::runner_link(state, theater) {
+            Ok(Some(link)) => link,
+            Ok(None) => {
+                return Err(unconfirmed(format!(
+                    "Theater {theater:?} has no runner now"
+                )));
+            }
+            Err(why) => return Err(unconfirmed(why)),
+        };
+        let wait = state.station.limits().recovery.probe_timeout.0;
+        let key = key.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if close {
+                link.close_run(&key).map_err(unconfirmed)?;
+            }
+            // An ended Run stays in the runner's map for a while; it is not a live process.
+            confirm_gone(
+                || {
+                    link.status(&key)
+                        .map(|held| held.is_some_and(|report| !report.ended))
+                },
+                wait,
+                STOP_CHECK,
+            )
+        })
+        .await
+        .map_err(|error| unconfirmed(error.to_string()))?
+    }
+    .await;
+    if let Err(why) = &stopped {
+        super::recovery::note_cause(
+            state,
+            mission_id,
+            "cancel-unconfirmed",
+            None,
+            [(crate::TimelineDetailKey::Reason, why.clone())],
+        );
+    }
+    stopped
 }
 
 /// Asks `held` whether the process is still there until it says it is not, `wait` runs out, or
