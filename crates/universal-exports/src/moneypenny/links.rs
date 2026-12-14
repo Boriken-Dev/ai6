@@ -1218,7 +1218,20 @@ pub(super) async fn signed_in(
     gateway: &Gateway,
     headers: &HeaderMap,
 ) -> Result<ai6::Person, ApiError> {
-    resolve_signed_in(gateway, bearer(headers)?).await
+    let token = bearer(headers)?;
+    // Only a person's own sign-in: a key of any kind, a service account's included, is no
+    // sign-in and may not link an agent or make a token.
+    match crate::resolve_sign_in_token(gateway, token).await {
+        Err(error) if error.status == StatusCode::UNAUTHORIZED => {
+            // Say why when the token is a key, as the other routes that refuse keys do.
+            resolve_signed_in(gateway, token).await?;
+            Err(ApiError::refused(
+                StatusCode::FORBIDDEN,
+                "an API key cannot do this; sign in with a password or a sign-in token".to_owned(),
+            ))
+        }
+        other => other,
+    }
 }
 
 /// The person asking, signed in and holding [`ACTION`]: linking needs it, cutting off does not.

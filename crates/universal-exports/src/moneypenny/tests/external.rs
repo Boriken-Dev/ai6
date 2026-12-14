@@ -684,3 +684,68 @@ async fn the_memory_reads_run_for_the_key_and_the_memory_writes_are_not_offered(
     // Only the two calls to tools that exist are audited.
     assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
 }
+
+/// The secret of a service account named `robot`, which the policy lets hold both assistant
+/// actions.
+fn robot_key(served: &Served) -> String {
+    served
+        .setup
+        .keys
+        .clone()
+        .unwrap()
+        .put(AccountPut {
+            name: "robot".to_owned(),
+            ..AccountPut::default()
+        })
+        .unwrap()
+        .secret
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_service_accounts_key_cannot_make_a_session_token_or_use_one_made_for_it() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let robot = robot_key(&served);
+    assert_eq!(
+        mint_session(&served, &robot).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(audits(&served, "assistant.external.token_minted").is_empty());
+    // A token whose sign-in is a key is refused at the endpoint, whoever made it.
+    let minted = served
+        .assistant
+        .mint_session_token(&served.gateway, "key-1", &robot);
+    assert_eq!(
+        status_of(&served, &minted.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // And one made with a personal key as its sign-in.
+    let (_, key) = operator_key(&served).await;
+    let other = served
+        .assistant
+        .mint_session_token(&served.gateway, "operator-007", &key);
+    assert_eq!(
+        status_of(&served, &other.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_service_accounts_key_cannot_make_a_page_token_either() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let robot = robot_key(&served);
+    let (_socket, conversation) = {
+        let (socket, ready) = open(&served, &served.operator).await;
+        (socket, ready["conversation"].as_str().unwrap().to_owned())
+    };
+    let refused = reqwest::Client::new()
+        .post(format!("{}/v1/user/assistant/mcp-tokens", served.base))
+        .bearer_auth(&robot)
+        .json(&McpTokenRequest {
+            conversation: Some(conversation),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}

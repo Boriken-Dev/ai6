@@ -5574,7 +5574,6 @@ async fn resolve_user_unnoted(gateway: &Gateway, token: &str) -> Result<Person, 
 
 /// The person a sign-in token belongs to, for what only that person's own sign-in may do: an API key
 /// of any kind, a personal one or a service account's, is refused whatever it is narrowed to.
-#[cfg(feature = "cli")]
 async fn resolve_sign_in_token(gateway: &Gateway, token: &str) -> Result<Person, ApiError> {
     let person = resolve_digest(gateway, access_token_digest(token)).await?;
     principals::note(gateway, &person);

@@ -209,7 +209,8 @@ pub(crate) async fn admit(
     let external = match assistant.held_session(token) {
         Found::Expired => return Err(ApiError::unauthorized()),
         Found::Live(session) => {
-            let person = resolve_signed_in(gateway, &session.bearer)
+            // The sign-in the token was made with, and nothing else: a key is no sign-in.
+            let person = crate::resolve_sign_in_token(gateway, &session.bearer)
                 .await
                 .map_err(|_| ApiError::unauthorized())?;
             if person.id != session.person_id {
