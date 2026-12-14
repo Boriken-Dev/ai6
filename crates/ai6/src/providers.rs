@@ -377,6 +377,7 @@ fn walk(
                                 &settings,
                                 reports,
                                 inline,
+                                text_of(map, "credentials") == Some("sign-in"),
                             )?;
                         }
                         continue;
@@ -548,6 +549,7 @@ fn check_kind_settings(
     settings: &ChosenSettings,
     reports: &Reports,
     inline: bool,
+    signs_in: bool,
 ) -> Result<(), String> {
     if crate::directorates::q::AccountKind::parse(kind).is_some() {
         return match settings.iter().next() {
@@ -574,7 +576,33 @@ fn check_kind_settings(
     let Some(schema_value) = held.settings.as_deref() else {
         return check_unjudged(path, kind, settings, inline);
     };
+    if signs_in {
+        refuse_credentials_of_a_sign_in(path, provider, kind, schema_value, settings)?;
+    }
     check_kind_schema(path, provider, kind, schema_value, settings, inline)
+}
+
+/// An account that takes its credentials from its provider's sign-in holds none in its settings: a credential written
+/// there, or named there as a secret, is a second source, and an inline one would be sent wherever the record's address
+/// says. This holds whatever the record allows inline.
+fn refuse_credentials_of_a_sign_in(
+    path: &str,
+    provider: &str,
+    kind: &str,
+    schema_value: &Value,
+    settings: &ChosenSettings,
+) -> Result<(), String> {
+    let Some(schema) = SchemaRef::new(schema_value) else {
+        return Ok(());
+    };
+    for (key, _) in settings.iter() {
+        if schema.find(key).is_some_and(|field| field.is_sensitive()) {
+            return Err(format!(
+                "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential, and the account takes its credentials from the provider's sign-in (credentials = \"sign-in\"): leave it out of the settings"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Settings of a kind no host describes: each is `{ secret = "<name>" }`, unless the record allows a value in it.
@@ -1166,6 +1194,45 @@ mod tests {
         assert_eq!(account(false, json!({"secret": "team"})), Ok(()));
         let refused = account(false, json!({"secret": ""})).unwrap_err();
         assert!(refused.contains("name a secret"), "{refused}");
+    }
+
+    #[test]
+    fn an_account_that_signs_in_holds_no_credential_in_its_settings_whatever_the_record_allows() {
+        let schema = pool_schema();
+        let reports = account_reports();
+        let judge = |allow: bool, settings: serde_json::Value| {
+            check_provider_settings(
+                &schema,
+                &json!({"allow_inline_credentials": allow, "account": {"a": {
+                    "provider": "gateway_accounts", "kind": "test-gateway",
+                    "credentials": "sign-in", "settings": settings}}}),
+                &reports,
+            )
+        };
+        for allow in [false, true] {
+            for written in [json!("sk-planted-credential"), json!({"secret": "team"})] {
+                let refused = judge(allow, json!({"api_key": written})).unwrap_err();
+                assert!(
+                    refused.contains("sign-in")
+                        && refused.contains("\"api_key\"")
+                        && !refused.contains("sk-planted-credential"),
+                    "{allow}: {refused}"
+                );
+            }
+        }
+        assert_eq!(
+            judge(true, json!({"base_url": "https://g.example"})),
+            Ok(())
+        );
+        // Any other account still takes a written credential where the record allows it.
+        let other = check_provider_settings(
+            &schema,
+            &json!({"allow_inline_credentials": true, "account": {"a": {
+                "provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"api_key": "sk-planted-credential"}}}}),
+            &reports,
+        );
+        assert_eq!(other, Ok(()));
     }
 
     #[test]
