@@ -41,6 +41,7 @@ pub(crate) mod mcp_tokens;
 mod own_agent;
 pub(crate) mod page_tools;
 pub(crate) mod pages;
+pub(crate) mod proposals;
 pub(crate) mod routes;
 pub(crate) mod store;
 pub(crate) mod surfaces;
@@ -314,6 +315,9 @@ struct Desk {
     calls: HashMap<String, (Instant, u32)>,
     /// The session tokens of assistants outside AI6, by their SHA-256.
     sessions: HashMap<String, mcp::external::Session>,
+    /// IDs of session tokens that made proposals and have ended since, whose waiting proposals
+    /// the next [`proposals::withdraw_ended`] withdraws.
+    ended_sessions: Vec<String>,
     /// Jobs that close or interrupt a harness, by the Station that runs it.
     controls: Vec<(String, AssistantJob)>,
     /// The control jobs a Station has not answered yet, by ID, with the Station given each.
@@ -595,6 +599,55 @@ fn confirmed_target(conversation_id: &str, proposal: &actions::Proposal) -> Stri
         proposal.draft.call.path,
         names.join(",")
     )
+}
+
+/// Plans the write tool `tool` for `call`: checks the input and, for an edit of her own settings,
+/// shows it against the settings in force. What it would do is read afterwards, by
+/// [`show_proposal_to`].
+pub(crate) async fn plan_proposal(
+    gateway: &Gateway,
+    tool: &actions::WriteTool,
+    call: &coqui_acp_api::mcp::ToolCall,
+    id: &str,
+) -> Result<(actions::Preview, actions::Draft), tools::Outcome> {
+    let mut planned = tool.plan(call, id)?;
+    let current = if planned.edits_assistant() {
+        assistant_settings(gateway).await.ok()
+    } else {
+        None
+    };
+    planned.compare_settings(current.as_ref())?;
+    let actions::Planned { draft, preview, .. } = planned;
+    Ok((preview, draft))
+}
+
+/// Reads what `draft` comes to as `person`, who acts with `bearer`: where it needs the person's
+/// rights, whether they hold them, and what confirming would do, which the card then shows. The
+/// guard is what must still hold when the person confirms.
+pub(crate) async fn show_proposal_to(
+    gateway: &Gateway,
+    person: ai6::Person,
+    bearer: &str,
+    preview: &actions::Preview,
+    draft: &mut actions::Draft,
+) -> Result<Option<actions::Guard>, tools::Outcome> {
+    // Where a change needs the person's rights may depend on a record, read as the person.
+    actions::resolve(gateway, bearer, preview, draft).await?;
+    // A change the route lets the person make of their own, such as revoking their own
+    // key, has no action to check here: the route decides when it is confirmed.
+    if draft.action != actions::ROUTE_DECIDES
+        && authorize_resource_action(gateway, person, draft.scope.resource(), draft.action)
+            .await
+            .is_err()
+    {
+        return Err(tools::Outcome::error(format!(
+            "Refused: the person may not {} on {}, so nothing was proposed. Tell them so;              do not try another way.",
+            draft.action,
+            draft.scope.resource()
+        )));
+    }
+    // What confirming would do is read now, as the person, and shown with the proposal.
+    actions::prepare(gateway, bearer, preview, draft).await
 }
 
 fn now() -> f64 {
@@ -1726,49 +1779,18 @@ impl Assistant {
         call: &coqui_acp_api::mcp::ToolCall,
     ) -> tools::Outcome {
         let id = format!("proposal-{}", Uuid::new_v4().simple());
-        let mut planned = match tool.plan(call, &id) {
+        let (preview, mut draft) = match plan_proposal(gateway, tool, call, &id).await {
             Ok(planned) => planned,
             Err(outcome) => return outcome,
         };
-        // An edit of her own settings is shown against the settings in force.
-        let current = if planned.edits_assistant() {
-            assistant_settings(gateway).await.ok()
-        } else {
-            None
-        };
-        if let Err(outcome) = planned.compare_settings(current.as_ref()) {
-            return outcome;
-        }
-        let actions::Planned {
-            mut draft, preview, ..
-        } = planned;
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return tools::Outcome::error("The person's sign-in has ended; nothing was proposed.");
         };
-        // Where a change needs the person's rights may depend on a record, read as the person.
-        if let Err(outcome) = actions::resolve(gateway, &granted.bearer, &preview, &mut draft).await
-        {
-            return outcome;
-        }
-        // A change the route lets the person make of their own, such as revoking their own
-        // key, has no action to check here: the route decides when it is confirmed.
-        if draft.action != actions::ROUTE_DECIDES
-            && authorize_resource_action(gateway, person, draft.scope.resource(), draft.action)
-                .await
-                .is_err()
-        {
-            return tools::Outcome::error(format!(
-                "Refused: the person may not {} on {}, so nothing was proposed. Tell them so; \
-                 do not try another way.",
-                draft.action,
-                draft.scope.resource()
-            ));
-        }
-        // What confirming would do is read now, as the person, and shown with the proposal.
-        let guard = match actions::prepare(gateway, &granted.bearer, &preview, &mut draft).await {
-            Ok(guard) => guard,
-            Err(outcome) => return outcome,
-        };
+        let guard =
+            match show_proposal_to(gateway, person, &granted.bearer, &preview, &mut draft).await {
+                Ok(guard) => guard,
+                Err(outcome) => return outcome,
+            };
         let summary = draft.summary.clone();
         let proposal = actions::Proposal {
             id: id.clone(),
@@ -2204,6 +2226,17 @@ impl Assistant {
             &target,
         )
         .await?;
+        self.run_confirmed(gateway, token, proposal).await
+    }
+
+    /// Sends a confirmed proposal's request as the person, after it was audited: what AI6
+    /// answered, wrapped as data, or why it did not run.
+    async fn run_confirmed(
+        &self,
+        gateway: &Gateway,
+        token: &str,
+        proposal: &actions::Proposal,
+    ) -> Result<Executed, String> {
         match tools::route(gateway, token, &proposal.draft.call).await {
             Ok((status, value)) if status.is_success() => {
                 let mut answer = value.clone().decode::<tools::Fields>().ok();

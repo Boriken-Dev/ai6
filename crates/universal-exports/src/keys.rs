@@ -420,6 +420,13 @@ pub(crate) async fn revoke(
             .map_err(|_| AdminError::Api(ApiError::internal()))?
             .map_err(|_| AdminError::Api(ApiError::internal()))?;
     }
+    // What the key proposed goes with it.
+    crate::moneypenny::proposals::withdraw(
+        &gateway,
+        ai6::wire::assistant_proposals::ProposalOriginKind::Key,
+        &id,
+    )
+    .await;
     audit(
         &gateway,
         &person,

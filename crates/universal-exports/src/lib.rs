@@ -2923,6 +2923,18 @@ impl Gateway {
                 axum::routing::delete(moneypenny::mcp_tokens::revoke),
             )
             .route(
+                "/v1/user/assistant/proposals",
+                get(moneypenny::proposals::list),
+            )
+            .route(
+                "/v1/user/assistant/proposals/{id}",
+                axum::routing::delete(moneypenny::proposals::cancel),
+            )
+            .route(
+                "/v1/user/assistant/proposals/{id}/confirm",
+                post(moneypenny::proposals::confirm),
+            )
+            .route(
                 "/v1/user/moneypenny/images/{sha256}",
                 get(moneypenny::user_image),
             )

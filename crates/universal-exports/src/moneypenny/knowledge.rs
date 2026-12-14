@@ -2,7 +2,8 @@
 //!
 //! Her tools `reports`, `read_report`, `file_report` and `forget_report` reach every scope the
 //! person may: her memory of them (`person:<id>`) at once, shown in the conversation; an
-//! Operation's or the global one as a proposal that waits for someone who may write there.
+//! Operation's or the global one as a proposal that waits for someone who may write there. An
+//! assistant outside AI6 and a person's own agent file and forget as proposals in every scope.
 //! What an exposed Run wrote marks the conversation, and whatever she writes from it after that
 //! carries the mark. The people and the app reach the same Reports through `/v1/reports`.
 //!
@@ -147,7 +148,8 @@ pub(super) fn listings() -> [ToolInfo; 3] {
 pub(super) enum Caller<'a> {
     /// A conversation's token, with the conversation's marks and notices.
     Conversation(&'a Granted),
-    /// An assistant outside AI6 at `/v1/mcp`: it reads, and what it files waits for the person.
+    /// An assistant outside AI6 at `/v1/mcp`: it reads, and what it files or forgets is a
+    /// proposal in every scope, marked exposed.
     External(&'a External),
 }
 
@@ -159,10 +161,6 @@ impl<'a> Caller<'a> {
         }
     }
 }
-
-/// What an outside assistant is told when it names a tool that changes memory.
-const NOT_FOR_AN_OUTSIDE_ASSISTANT: &str = "An assistant outside AI6 does not change memory \
-     itself: nothing was done.";
 
 pub(super) enum KnowledgeArgs {
     Search(ReportsArgs),
@@ -252,11 +250,12 @@ impl Assistant {
                     .proposing(super::serves_own_agent(&granted.station));
                 (person, her)
             }
-            // An outside assistant has no conversation to carry marks, and everything it files
-            // waits for the person.
+            // An outside assistant has no conversation to carry marks, so what it reads is not
+            // marked: everything it files carries its own as an exposure, as an own agent's
+            // writes carry the conversation's, and waits for someone who may change the scope.
             Caller::External(external) => (
                 external.person.clone(),
-                Her::new(external.name(), Vec::new()).proposing(true),
+                Her::new(external.name(), vec![external.name()]).proposing(true),
             ),
         };
         let chars = super::gateway_limits(gateway).result_chars;
@@ -326,9 +325,6 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::File(input) => {
-                let Some(granted) = granted else {
-                    return Outcome::error(NOT_FOR_AN_OUTSIDE_ASSISTANT);
-                };
                 let target = match (input.id, input.revision) {
                     (Some(id), Some(ToolInteger(revision))) => {
                         KnowledgeTarget::Existing { id, revision }
@@ -360,7 +356,9 @@ impl Assistant {
                 .await
                 {
                     Ok((_, KnowledgeOutcome::Kept(written))) => {
-                        self.show_change(granted, &written);
+                        if let Some(granted) = granted {
+                            self.show_change(granted, &written);
+                        }
                         Outcome {
                             text: format!(
                                 "Kept as {} at revision {}; the person sees the change.",
@@ -370,15 +368,17 @@ impl Assistant {
                         }
                     }
                     Ok((_, KnowledgeOutcome::Proposed(proposal))) => {
-                        self.notice(
-                            granted,
-                            format!(
-                                "Moneypenny proposes keeping in {}: {}. It waits for someone who \
-                                 may change it, on the Reports page.",
-                                proposal.scope, proposal.title
-                            ),
-                            None,
-                        );
+                        if let Some(granted) = granted {
+                            self.notice(
+                                granted,
+                                format!(
+                                    "Moneypenny proposes keeping in {}: {}. It waits for someone \
+                                     who may change it, on the Reports page.",
+                                    proposal.scope, proposal.title
+                                ),
+                                None,
+                            );
+                        }
                         Outcome {
                             text: format!(
                                 "Proposed as {}: nothing has changed. A person who may change {} \
@@ -392,9 +392,6 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::Forget(ForgetReportArgs { id, revision }) => {
-                let Some(granted) = granted else {
-                    return Outcome::error(NOT_FOR_AN_OUTSIDE_ASSISTANT);
-                };
                 let revision = revision.map(|revision| revision.0);
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::forget_report(registry, reader, &reader.rules(), &id, revision)
@@ -402,11 +399,13 @@ impl Assistant {
                 .await
                 {
                     Ok((_, KnowledgeForgotten::Forgotten(forgotten))) => {
-                        self.notice(
-                            granted,
-                            format!("Moneypenny forgot from her memory: {}", forgotten.title),
-                            None,
-                        );
+                        if let Some(granted) = granted {
+                            self.notice(
+                                granted,
+                                format!("Moneypenny forgot from her memory: {}", forgotten.title),
+                                None,
+                            );
+                        }
                         Outcome {
                             text: format!("Forgot {}.", forgotten.id),
                             is_error: false,

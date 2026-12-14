@@ -7005,6 +7005,7 @@ mod live;
 mod mcp_wire;
 mod mission_loop;
 mod opening;
+mod outside_proposals;
 mod own_agent;
 #[cfg(feature = "cli")]
 mod own_cables;

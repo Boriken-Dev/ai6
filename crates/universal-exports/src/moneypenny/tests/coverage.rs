@@ -173,6 +173,27 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Exempt("withdraws the page's own token with the session it was made for"),
     ),
     (
+        "GET",
+        "/v1/user/assistant/proposals",
+        Cover::Exempt(
+            "what an assistant outside AI6 proposed waits for the person's own sign-in; it is read and decided in the app, never through a conversation",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/assistant/proposals/{id}",
+        Cover::Exempt(
+            "the person's Cancel of an outside assistant's proposal, made in the app with their own sign-in",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/assistant/proposals/{id}/confirm",
+        Cover::Exempt(
+            "the person's Confirm of an outside assistant's proposal: the act itself, made in the app with their own sign-in, so no conversation or key may stand in for it",
+        ),
+    ),
+    (
         "DELETE",
         "/v1/user/assistant/agent-links/{id}",
         Cover::Propose("propose_agent_link_revoke"),
@@ -1355,11 +1376,9 @@ fn the_extractor_reads_chained_methods_constants_and_nested_calls() {
 }
 
 /// The inventory, printed with `--nocapture`.
-/// The tools of a route's `Cover::Tool` that change something at once or belong to a
-/// conversation or a page, so an assistant outside AI6 is not given them.
+/// The tools of a route's `Cover::Tool` that belong to a conversation or a page, so an assistant
+/// outside AI6 is not given them.
 const NOT_FOR_AN_OUTSIDE_ASSISTANT: &[(&str, &str)] = &[
-    ("file_report", "changes memory at once, in a conversation"),
-    ("forget_report", "changes memory at once, in a conversation"),
     ("pages", "the pages of a conversation's person"),
     ("unpublish_page", "a page tool"),
 ];
@@ -1372,8 +1391,6 @@ const HERS_ALONE: &[&str] = &[
     "publish_page",
     "unpublish_page",
     "pages",
-    "file_report",
-    "forget_report",
     "propose_shared_change",
     "cable_send",
     "cable_read",

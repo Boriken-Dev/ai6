@@ -15,6 +15,7 @@
 pub mod access;
 pub mod agents;
 pub mod assistant_events;
+pub mod assistant_proposals;
 pub mod attach;
 pub mod charges;
 mod check_in;

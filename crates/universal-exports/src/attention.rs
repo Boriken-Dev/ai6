@@ -54,8 +54,8 @@ enum Condition {
 /// The thing an item is about, with the route that opens it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entity {
-    /// `run`, `mission`, `station`, `approval`, `brief`, `proposal`, `report`, `charge` or
-    /// `account`.
+    /// `run`, `mission`, `station`, `approval`, `brief`, `proposal`, `report`, `charge`,
+    /// `account` or `assistant_proposal`.
     kind: Cow<'static, str>,
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,7 +70,9 @@ struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
-    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed` or `login_needs_person`.
+    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `login_needs_person` or
+    /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
+    /// Confirm (`GET /v1/user/assistant/proposals`).
     kind: Cow<'static, str>,
     condition: Condition,
     /// One line, with identifiers; untrusted text in it is stripped of control characters.
@@ -295,7 +297,7 @@ pub(crate) async fn read(
     headers: HeaderMap,
     Query(query): Query<AttentionQuery>,
 ) -> Result<Json<Summary>, ApiError> {
-    resolve_user(&gateway, bearer(&headers)?).await?;
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let wanted = query
         .operation_id
         .map(|operation| {
@@ -913,6 +915,49 @@ pub(crate) async fn read(
             Read::NotPermitted => charges_read.not_permitted.push("all".to_owned()),
             Read::Unavailable(cause) => charges_read.gap("all".to_owned(), &cause, cause_bytes),
         }
+    }
+
+    // What an assistant outside AI6 proposed waits for the person's own sign-in: a key is told
+    // nothing of it, and it belongs to no Operation.
+    if ai6::key_id(&person).is_none()
+        && wanted.is_none()
+        && let Some(assistant) = gateway.assistant()
+    {
+        let mut proposed_read =
+            Coverage::new("assistant_proposals", "Proposals from your assistant", now);
+        match crate::moneypenny::proposals::waiting_for(&gateway, &assistant, &person.id).await {
+            Ok(waiting) => {
+                proposed_read.checked.push("all".to_owned());
+                for proposal in waiting.into_iter().filter(|proposal| {
+                    proposal.status
+                        == ai6::wire::assistant_proposals::AssistantProposalStatus::Pending
+                }) {
+                    found.push(item(
+                        format!("assistant_proposal:{}", proposal.id),
+                        "assistant_proposal",
+                        Condition::Current,
+                        format!(
+                            "An assistant outside AI6 proposes: {}",
+                            plain(&proposal.card.summary)
+                        ),
+                        None,
+                        Entity {
+                            kind: "assistant_proposal".into(),
+                            id: proposal.id.clone(),
+                            operation_id: None,
+                            station_id: None,
+                        },
+                        target(Page::Overview, &[]),
+                        "person",
+                        now,
+                        None,
+                        Some(proposal.created_at),
+                    ));
+                }
+            }
+            Err(_) => proposed_read.unavailable.push("all".to_owned()),
+        }
+        coverage.push(proposed_read.settle());
     }
 
     for read in [

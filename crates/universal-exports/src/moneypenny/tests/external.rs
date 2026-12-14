@@ -110,7 +110,7 @@ impl Accounts for Keys {
 }
 
 /// A gateway whose people may hold keys.
-async fn served_with_keys(config: AssistantConfig) -> Served {
+pub(super) async fn served_with_keys(config: AssistantConfig) -> Served {
     served_setup(Setup {
         config,
         roster: None,
@@ -122,13 +122,13 @@ async fn served_with_keys(config: AssistantConfig) -> Served {
     .await
 }
 
-fn external_config(table: Value) -> AssistantConfig {
+pub(super) fn external_config(table: Value) -> AssistantConfig {
     let limits: ai6::AssistantExternalLimits = ai6::read_definition(&table).unwrap();
     AssistantConfig::default().external_limits(limits).unwrap()
 }
 
 /// Makes a personal key of `bearer`'s person with `scopes`; its ID and its value.
-async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> (String, String) {
+pub(super) async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> (String, String) {
     let response = reqwest::Client::new()
         .post(format!("{}/v1/user/keys", served.base))
         .bearer_auth(bearer)
@@ -144,7 +144,7 @@ async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> (String, St
     )
 }
 
-const EXTERNAL: &str = "assistant.external@config:assistant";
+pub(super) const EXTERNAL: &str = "assistant.external@config:assistant";
 
 /// A key of the operator that holds `assistant.external` and reads Operation G's Missions.
 async fn operator_key(served: &Served) -> (String, String) {
@@ -156,7 +156,12 @@ async fn operator_key(served: &Served) -> (String, String) {
     .await
 }
 
-async fn external(served: &Served, token: &str, method: &str, params: Value) -> reqwest::Response {
+pub(super) async fn external(
+    served: &Served,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{}/v1/mcp", served.base))
         .bearer_auth(token)
@@ -167,7 +172,12 @@ async fn external(served: &Served, token: &str, method: &str, params: Value) -> 
         .unwrap()
 }
 
-async fn external_tool(served: &Served, token: &str, name: &str, arguments: Value) -> Value {
+pub(super) async fn external_tool(
+    served: &Served,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> Value {
     let response = external(
         served,
         token,
@@ -179,13 +189,13 @@ async fn external_tool(served: &Served, token: &str, name: &str, arguments: Valu
     response.json::<Value>().await.unwrap()["result"].clone()
 }
 
-async fn status_of(served: &Served, token: &str) -> StatusCode {
+pub(super) async fn status_of(served: &Served, token: &str) -> StatusCode {
     external(served, token, "tools/list", json!({}))
         .await
         .status()
 }
 
-async fn mint_session(served: &Served, bearer: &str) -> reqwest::Response {
+pub(super) async fn mint_session(served: &Served, bearer: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{}/v1/user/assistant/mcp-tokens", served.base))
         .bearer_auth(bearer)
@@ -198,7 +208,7 @@ async fn mint_session(served: &Served, bearer: &str) -> reqwest::Response {
         .unwrap()
 }
 
-fn text_of(result: &Value) -> &str {
+pub(super) fn text_of(result: &Value) -> &str {
     result["content"][0]["text"].as_str().unwrap()
 }
 
@@ -566,29 +576,6 @@ async fn a_key_is_rate_limited_alone() {
 }
 
 #[tokio::test]
-async fn the_proposal_tools_are_listed_and_change_nothing_while_proposals_are_not_recorded() {
-    let served = served_with_keys(AssistantConfig::default()).await;
-    let (_, key) = operator_key(&served).await;
-    let listed: Value = external(&served, &key, "tools/list", json!({}))
-        .await
-        .json()
-        .await
-        .unwrap();
-    let names: Vec<&str> = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    assert!(names.contains(&"propose_mission"));
-    let refused = external_tool(&served, &key, "propose_mission", json!({})).await;
-    assert_eq!(refused["isError"], true, "{refused}");
-    assert!(text_of(&refused).contains("nothing was proposed"));
-    // The call was audited as any other.
-    assert_eq!(audits(&served, "assistant.external.mcp").len(), 1);
-}
-
-#[tokio::test]
 async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
     let served = served_with_keys(AssistantConfig::default()).await;
     let (_, key) = operator_key(&served).await;
@@ -642,7 +629,16 @@ async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
-    for kept in ["missions", "read_report", "reports", "board", "attention"] {
+    for kept in [
+        "missions",
+        "read_report",
+        "reports",
+        "board",
+        "attention",
+        "propose_mission",
+        "file_report",
+        "forget_report",
+    ] {
         assert!(names.contains(&kept), "{kept}");
     }
     for off in [
@@ -652,8 +648,6 @@ async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
         "publish_page",
         "unpublish_page",
         "pages",
-        "file_report",
-        "forget_report",
         "propose_shared_change",
         "cable_send",
     ] {
@@ -662,7 +656,7 @@ async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
 }
 
 #[tokio::test]
-async fn the_memory_reads_run_for_the_key_and_the_memory_writes_are_not_offered() {
+async fn the_memory_reads_run_for_the_key_and_the_memory_writes_wait_for_the_person() {
     let served = served_with_keys(AssistantConfig::default()).await;
     let (_, key) = operator_key(&served).await;
     let search = external_tool(&served, &key, "reports", json!({"words": "preferences"})).await;
@@ -674,7 +668,7 @@ async fn the_memory_reads_run_for_the_key_and_the_memory_writes_are_not_offered(
     let missing = external_tool(&served, &key, "read_report", json!({"id": "nope"})).await;
     assert_eq!(missing["isError"], true, "{missing}");
     assert!(text_of(&missing).starts_with("Not found"), "{missing}");
-    // A tool that changes memory at once is not one of its tools, listed or not.
+    // A memory write is a proposal, never a change.
     let filed = external_tool(
         &served,
         &key,
@@ -682,15 +676,15 @@ async fn the_memory_reads_run_for_the_key_and_the_memory_writes_are_not_offered(
         json!({"title": "t", "text": "x"}),
     )
     .await;
-    assert_eq!(filed["isError"], true, "{filed}");
-    assert!(text_of(&filed).starts_with("There is no tool named"));
-    // Only the two calls to tools that exist are audited.
-    assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
+    assert_eq!(filed["isError"], false, "{filed}");
+    assert!(text_of(&filed).starts_with("Proposed as"), "{filed}");
+    // All three calls are audited.
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 3);
 }
 
 /// The secret of a service account named `robot`, which the policy lets hold both assistant
 /// actions.
-fn robot_key(served: &Served) -> String {
+pub(super) fn robot_key(served: &Served) -> String {
     served
         .setup
         .keys

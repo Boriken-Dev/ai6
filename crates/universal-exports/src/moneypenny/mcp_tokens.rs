@@ -142,6 +142,7 @@ async fn mint_session(
     .await?;
     let assistant = gateway.assistant().ok_or_else(ApiError::unavailable)?;
     let minted = assistant.mint_session_token(gateway, &person.id, bearer(headers)?);
+    super::proposals::withdraw_ended(gateway, &assistant).await;
     if filed(
         gateway,
         &person,
@@ -169,6 +170,7 @@ pub(crate) async fn revoke(
     let action = if assistant.revoke_page_token(&person.id, &id) {
         "moneypenny.own_agent.token_revoked"
     } else if assistant.revoke_session_token(&person.id, &id) {
+        super::proposals::withdraw_ended(&gateway, &assistant).await;
         "assistant.external.token_revoked"
     } else {
         return Err(ApiError::not_found());
