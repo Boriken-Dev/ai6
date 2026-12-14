@@ -890,11 +890,13 @@ mod tests {
             };
             old.put_control(&record).unwrap();
             alter(&old, "DROP INDEX ai6_controls_revision");
+            alter(&old, "DROP INDEX ai6_controls_station");
             let revision = clock_revision(&old);
 
             let again = SqlRegistry::open(location).unwrap();
             let objects = again.db.read(db::schema_objects).unwrap();
             assert!(objects.contains("ai6_controls_revision"), "{objects:?}");
+            assert!(objects.contains("ai6_controls_station"), "{objects:?}");
             assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
             let read = again.controls_since(0, 10).unwrap();
             assert_eq!(read.len(), 1, "what was kept is kept");

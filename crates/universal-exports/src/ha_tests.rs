@@ -2215,3 +2215,62 @@ async fn ha_relay_a_taker_of_one_kind_leaves_the_mail_of_another_where_it_is() {
         assert_eq!(said(&probe), "a probe", "{name}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_restarted_station_is_handed_again_what_the_registry_says_it_was_handed() {
+    let mut limits = test_limits();
+    // A gateway that reads the Registry's controls only once a minute does not yet know what the
+    // other one handed over a moment ago.
+    limits.relay.poll = ai6::Seconds(Duration::from_secs(60));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        // The first ask loads this gateway's copy.
+        assert!(
+            crate::controls::tests::take_at(&pair.a.base, "x")
+                .await
+                .is_none()
+        );
+        let handed = ai6::ControlRecord {
+            control_id: "handed-elsewhere".to_owned(),
+            operation: "G".to_owned(),
+            mission: "mission-g".to_owned(),
+            run: None,
+            asked_run: None,
+            action: "drop".to_owned(),
+            agent: None,
+            message: None,
+            station: "x".to_owned(),
+            status: "delivered".to_owned(),
+            state: None,
+            reason: None,
+            requested_by: "operator-007".to_owned(),
+            requested_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64(),
+            finished_at: None,
+            idempotency_key: "k".to_owned(),
+            actor: "person:operator-007".to_owned(),
+        };
+        pair.registry.put_control(&handed).unwrap();
+        // The Station starts again and asks for what it was handed and never reported on.
+        let response = reqwest::Client::new()
+            .get(format!(
+                "{}/v1/station/controls/next?station=x&wait_ms=2000&fresh=true",
+                pair.a.base
+            ))
+            .bearer_auth(crate::controls::tests::STATION_TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{name}: handed to it again");
+        // Once: it is delivered now, and a second ask has nothing.
+        assert!(
+            crate::controls::tests::take_at(&pair.a.base, "x")
+                .await
+                .is_none(),
+            "{name}"
+        );
+    }
+}

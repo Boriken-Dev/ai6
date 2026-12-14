@@ -204,19 +204,6 @@ impl ControlBook {
         None
     }
 
-    /// The controls handed to `station` that it has not reported on.
-    fn delivered_ids(&self, station: &str) -> Vec<String> {
-        self.order
-            .iter()
-            .filter(|id| {
-                self.entries.get(*id).is_some_and(|entry| {
-                    entry.status.station_id == station && entry.status.status == "delivered"
-                })
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Takes a control back out, as when it could not be stored.
     fn remove(&mut self, id: &str) {
         if let Some(entry) = self.entries.remove(id) {
@@ -657,7 +644,22 @@ impl Gateway {
             }
             return Ok(());
         }
-        for id in self.with_controls(|book| book.delivered_ids(station))? {
+        // What the Station was handed and never reported on is what the Registry says, which this
+        // gateway's copy may not yet (it was handed at another gateway a moment ago): one read of the
+        // Station's open controls.
+        let registry = self.registry.clone().ok_or_else(store_unavailable)?;
+        let named = station.to_owned();
+        let open = registry.open_controls(&named).map_err(|error| {
+            tracing::error!("the open controls of {station} could not be read: {error}");
+            store_unavailable()
+        })?;
+        // Each goes to the head of the queue, so the oldest is put there last.
+        let handed: Vec<String> = open
+            .into_iter()
+            .filter(|record| record.status == "delivered")
+            .map(|record| record.control_id)
+            .collect();
+        for id in handed.into_iter().rev() {
             self.change_control(&id, &mut |held| {
                 Ok(match held {
                     Some(held) if held.status == "delivered" && held.station == station => {
@@ -2709,7 +2711,6 @@ pub(crate) mod tests {
             book.apply(record("c3", "worker", "delivered"), 9, 4.0)
                 .unwrap()
         );
-        assert_eq!(book.delivered_ids("worker"), ["c3"]);
         assert!(
             book.apply(record("c3", "worker", "queued"), 10, 4.0)
                 .unwrap()

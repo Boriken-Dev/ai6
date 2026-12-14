@@ -776,3 +776,4 @@ CREATE TABLE IF NOT EXISTS ai6_controls (
     revision BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ai6_controls_revision ON ai6_controls (revision);
+CREATE INDEX IF NOT EXISTS ai6_controls_station ON ai6_controls (station, status);
