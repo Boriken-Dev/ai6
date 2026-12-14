@@ -650,13 +650,16 @@ async fn keys_are_a_persons_own_and_an_administrator_sees_every_one() {
     assert_eq!(mine[0]["last_used_at"], Value::Null);
     let (_, theirs) = call(&h, &bob, Method::GET, "/v1/user/keys", None).await;
     assert_eq!(theirs, json!([]));
-    assert_eq!(
-        call(&h, &bob, Method::GET, "/v1/user/keys?all=true", None)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
+    let (status, refusal) = call(&h, &bob, Method::GET, "/v1/user/keys?all=true", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refusal["error"]
+            .as_str()
+            .unwrap()
+            .contains("account.manage at config:accounts"),
+        "{refusal}"
     );
-    let (status, _) = call(
+    let (status, other) = call(
         &h,
         &bob,
         Method::DELETE,
@@ -669,6 +672,17 @@ async fn keys_are_a_persons_own_and_an_administrator_sees_every_one() {
         StatusCode::NOT_FOUND,
         "another person's key is not found"
     );
+    assert!(
+        other["error"]
+            .as_str()
+            .unwrap()
+            .contains("account.manage at config:accounts"),
+        "{other}"
+    );
+    // A key that does not exist answers exactly as another person's does.
+    let (status, absent) = call(&h, &bob, Method::DELETE, "/v1/user/keys/no-such-key", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(absent, other, "existence is not revealed");
     assert_eq!(apply_charge(&h, &key).await, StatusCode::OK, "still works");
 
     // The key's use is written down, not its value.

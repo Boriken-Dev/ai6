@@ -162,6 +162,9 @@ fn registry(
         .ok_or_else(|| AdminError::Api(ApiError::unavailable()))
 }
 
+/// The grant that lets a person see and revoke other people's keys, as a refusal names it.
+const MANAGE_GRANT: &str = "account.manage at config:accounts";
+
 async fn is_administrator(gateway: &Gateway, person: &Person) -> Result<bool, AdminError> {
     Ok(resource_action_allowed(
         gateway,
@@ -209,7 +212,11 @@ pub(crate) async fn list(
 ) -> Result<Json<Vec<KeyView>>, AdminError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     if query.all && !is_administrator(&gateway, &person).await? {
-        return Err(ApiError::forbidden().into());
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("listing every person's keys needs {MANAGE_GRANT}"),
+        )
+        .into());
     }
     let registry = registry(&gateway)?;
     let owner = (!query.all).then(|| person.id.clone());
@@ -364,7 +371,9 @@ pub(crate) struct Revoked {
 }
 
 /// `DELETE /v1/user/keys/{id}`: ends a key now. A person revokes their own; an administrator
-/// (`account.manage` at `config:accounts`) anyone's. Another person's key is not found.
+/// (`account.manage` at `config:accounts`) anyone's. For anyone else, another person's key and
+/// a key that does not exist answer the same 404, naming the grant, so the answer never says
+/// whether the key exists.
 pub(crate) async fn revoke(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -380,12 +389,18 @@ pub(crate) async fn revoke(
             .map_err(|_| AdminError::Api(ApiError::internal()))?
             .map_err(|_| AdminError::Api(ApiError::not_found()))?
     };
-    let Some(record) = found else {
-        return Err(ApiError::not_found().into());
+    let administrator = is_administrator(&gateway, &person).await?;
+    let record = match found {
+        Some(record) if record.owner == person.id || administrator => record,
+        _ if administrator => return Err(ApiError::not_found().into()),
+        _ => {
+            return Err(ApiError::refused(
+                StatusCode::NOT_FOUND,
+                format!("no such key of yours; revoking another person's key needs {MANAGE_GRANT}"),
+            )
+            .into());
+        }
     };
-    if record.owner != person.id && !is_administrator(&gateway, &person).await? {
-        return Err(ApiError::not_found().into());
-    }
     // The account goes first: from that moment the provider refuses the key.
     let (accounts, account) = (keys.accounts.clone(), record.account.clone());
     tokio::task::spawn_blocking(move || accounts.remove(account))
