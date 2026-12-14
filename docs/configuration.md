@@ -1322,6 +1322,7 @@ pending_per_station = 8
 | `green_ink_expired_window` | 2,592,000 (30 days) | **Expired green ink listed by default.** How far back the list of expired green ink requests reaches when it is not told. |
 | `held_reason_chars` | 1,024 | **Longest reason for a held brief's decision.** Characters of the reason for a held brief's decision. |
 | `roster_target_bytes` | 512 | **Longest roster target line.** Bytes of a roster record's target line; longer text is cut. |
+| `attention_cause_bytes` | 160 | **Longest cause of an unread attention source.** Bytes of the cause the attention summary names for a source it could not read; longer text is cut. |
 | `roster_key_bytes` | 128 | **Longest roster key.** Bytes of a roster record's key. |
 | `access_name_bytes` | 128 | **Longest role, Operation or account name.** Bytes of a role name, an Operation ID or an account name in the access and account routes. |
 | `mission_title_chars` | 512 | **Longest Mission title.** Characters of the title of a Mission a person starts. |

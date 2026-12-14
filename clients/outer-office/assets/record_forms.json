@@ -9712,6 +9712,27 @@
               "description": "Bytes of a roster record's target line; longer text is cut.",
               "default": 512
             },
+            "attention_cause_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest cause of an unread attention source",
+              "description": "Bytes of the cause the attention summary names for a source it could not read; longer text is cut.",
+              "default": 160
+            },
             "roster_key_bytes": {
               "anyOf": [
                 {
@@ -9855,6 +9876,7 @@
             "green_ink_expired_window": 2592000.0,
             "held_reason_chars": 1024,
             "roster_target_bytes": 512,
+            "attention_cause_bytes": 160,
             "roster_key_bytes": 128,
             "access_name_bytes": 128,
             "mission_title_chars": 512,

@@ -551,6 +551,14 @@ pub struct TextLimits {
     #[schema(title = "Longest roster target line", format = "bytes")]
     #[map(default = TextLimits::default().roster_target_bytes)]
     pub roster_target_bytes: Limit,
+    /// Bytes of the cause the attention summary names for a source it could not read; longer text
+    /// is cut.
+    #[schema(
+        title = "Longest cause of an unread attention source",
+        format = "bytes"
+    )]
+    #[map(default = TextLimits::default().attention_cause_bytes)]
+    pub attention_cause_bytes: Limit,
     /// Bytes of a roster record's key.
     #[schema(title = "Longest roster key", format = "bytes")]
     #[map(default = TextLimits::default().roster_key_bytes)]
@@ -592,6 +600,7 @@ impl Default for TextLimits {
             green_ink_expired_window: TimeLimit::secs(30 * DAY),
             held_reason_chars: Limit::at(1_024),
             roster_target_bytes: Limit::at(512),
+            attention_cause_bytes: Limit::at(160),
             roster_key_bytes: Limit::at(128),
             access_name_bytes: Limit::at(128),
             mission_title_chars: Limit::at(512),

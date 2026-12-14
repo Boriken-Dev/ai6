@@ -138,6 +138,9 @@ struct Coverage {
     not_permitted: Vec<String>,
     /// Scopes that could not be read now: a gap.
     unavailable: Vec<String>,
+    /// Why the first scope in `unavailable` could not be read, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cause: Option<String>,
     checked_at: f64,
 }
 
@@ -149,6 +152,20 @@ impl Coverage {
             checked_at: now,
             ..Self::default()
         }
+    }
+
+    /// Notes that `scope` could not be read because of `cause`: kept short, and logged whole.
+    fn gap(&mut self, scope: String, cause: &str, bytes: ai6::Limit) {
+        tracing::warn!(
+            source = %self.source,
+            %scope,
+            %cause,
+            "an attention source could not be read"
+        );
+        if self.cause.is_none() {
+            self.cause = Some(crate::roster::bounded(cause, bytes));
+        }
+        self.unavailable.push(scope);
     }
 
     fn settle(mut self) -> Self {
@@ -166,11 +183,24 @@ impl Coverage {
     }
 }
 
+/// A source with a gap, as the headline names it: its scopes, when not the whole, and why.
+fn gap_label(read: &Coverage) -> String {
+    let mut label = read.label.to_string();
+    if !read.unavailable.iter().all(|scope| scope == "all") {
+        label = format!("{label} ({})", read.unavailable.join(", "));
+    }
+    match &read.cause {
+        Some(cause) => format!("{label}: {cause}"),
+        None => label,
+    }
+}
+
 /// How a read ended.
 enum Read<T> {
     Done(T),
     NotPermitted,
-    Unavailable,
+    /// The read failed; the text is the error's message.
+    Unavailable(String),
 }
 
 impl<T> Read<T> {
@@ -178,7 +208,7 @@ impl<T> Read<T> {
         match result {
             Ok(value) => Self::Done(value),
             Err(error) if error.status == StatusCode::FORBIDDEN => Self::NotPermitted,
-            Err(_) => Self::Unavailable,
+            Err(error) => Self::Unavailable(error.message.into_owned()),
         }
     }
 }
@@ -276,6 +306,7 @@ pub(crate) async fn read(
         .transpose()?;
     let now = unix_timestamp()?;
     let limits = gateway.config.unex().timeline.clone();
+    let cause_bytes = gateway.config.unex().text.attention_cause_bytes;
 
     let mut coverage = Vec::new();
     let mut found: Vec<Item> = Vec::new();
@@ -295,8 +326,8 @@ pub(crate) async fn read(
             stations_read.not_permitted.push("all".to_owned());
             empty_board()
         }
-        Read::Unavailable => {
-            stations_read.unavailable.push("all".to_owned());
+        Read::Unavailable(cause) => {
+            stations_read.gap("all".to_owned(), &cause, cause_bytes);
             empty_board()
         }
     };
@@ -333,8 +364,8 @@ pub(crate) async fn read(
             runs_read.not_permitted.push(scope_of(wanted.as_deref()));
             Vec::new()
         }
-        Read::Unavailable => {
-            runs_read.unavailable.push(scope_of(wanted.as_deref()));
+        Read::Unavailable(cause) => {
+            runs_read.gap(scope_of(wanted.as_deref()), &cause, cause_bytes);
             Vec::new()
         }
     };
@@ -441,7 +472,7 @@ pub(crate) async fn read(
                 }
             }
             Some(Read::NotPermitted) => pools_read.not_permitted.push(scope.clone()),
-            Some(Read::Unavailable) => pools_read.unavailable.push(scope.clone()),
+            Some(Read::Unavailable(cause)) => pools_read.gap(scope.clone(), &cause, cause_bytes),
         }
         match Read::of(requests) {
             Read::Done(Json(requests)) => {
@@ -465,7 +496,7 @@ pub(crate) async fn read(
                     );
                 }
             }
-            Read::Unavailable => green_read.unavailable.push(scope.clone()),
+            Read::Unavailable(cause) => green_read.gap(scope.clone(), &cause, cause_bytes),
         }
         match Read::of(briefs) {
             Read::Done(Json(briefs)) => {
@@ -504,7 +535,7 @@ pub(crate) async fn read(
                 }
             }
             Read::NotPermitted => held_read.not_permitted.push(scope.clone()),
-            Read::Unavailable => held_read.unavailable.push(scope.clone()),
+            Read::Unavailable(cause) => held_read.gap(scope.clone(), &cause, cause_bytes),
         }
         match Read::of(proposals) {
             Read::Done(Json(proposals)) => {
@@ -543,7 +574,7 @@ pub(crate) async fn read(
                 }
             }
             Read::NotPermitted => proposals_read.not_permitted.push(scope.clone()),
-            Read::Unavailable => proposals_read.unavailable.push(scope.clone()),
+            Read::Unavailable(cause) => proposals_read.gap(scope.clone(), &cause, cause_bytes),
         }
     }
 
@@ -633,8 +664,8 @@ pub(crate) async fn read(
                 audit_read.not_permitted.push(scope.clone());
                 Vec::new()
             }
-            Read::Unavailable => {
-                audit_read.unavailable.push(scope.clone());
+            Read::Unavailable(cause) => {
+                audit_read.gap(scope.clone(), &cause, cause_bytes);
                 Vec::new()
             }
         };
@@ -874,7 +905,7 @@ pub(crate) async fn read(
                 }
             }
             Read::NotPermitted => charges_read.not_permitted.push("all".to_owned()),
-            Read::Unavailable => charges_read.unavailable.push("all".to_owned()),
+            Read::Unavailable(cause) => charges_read.gap("all".to_owned(), &cause, cause_bytes),
         }
     }
 
@@ -936,13 +967,7 @@ pub(crate) async fn read(
     let gaps: Vec<String> = coverage
         .iter()
         .filter(|read| !read.unavailable.is_empty())
-        .map(|read| {
-            if read.unavailable.iter().all(|scope| scope == "all") {
-                read.label.to_string()
-            } else {
-                format!("{} ({})", read.label, read.unavailable.join(", "))
-            }
-        })
+        .map(gap_label)
         .collect();
     let complete = gaps.is_empty();
     let clear = complete && current == 0 && unverified == 0;
@@ -1319,6 +1344,47 @@ mod tests {
         assert!(said.contains("Could not be checked: Stations."), "{said}");
         let clear = headline("All", 0, 0, 0, 0, &[], &[]);
         assert_eq!(clear, "Nothing needs attention now in All.");
+    }
+
+    #[test]
+    fn a_failed_read_keeps_its_cause_short_and_the_headline_names_it() {
+        let Read::Unavailable(cause) = Read::<()>::of(Err(ApiError::unavailable())) else {
+            panic!("an unavailable read");
+        };
+        assert_eq!(cause, "user access providers are unavailable");
+        assert!(matches!(
+            Read::<()>::of(Err(ApiError::forbidden())),
+            Read::NotPermitted
+        ));
+        let mut read = Coverage::new("audit", "Audit", 0.0);
+        read.gap("station:a".to_owned(), &cause, ai6::Limit::at(160));
+        read.gap("station:b".to_owned(), "later", ai6::Limit::at(160));
+        let read = read.settle();
+        assert_eq!(read.status, "unavailable");
+        assert_eq!(
+            read.cause.as_deref(),
+            Some(cause.as_str()),
+            "the first cause"
+        );
+        assert_eq!(
+            gap_label(&read),
+            "Audit (station:a, station:b): user access providers are unavailable"
+        );
+        let said = headline("All", 0, 0, 0, 0, &[gap_label(&read)], &[read]);
+        assert!(said.contains("unavailable."), "{said}");
+    }
+
+    #[test]
+    fn a_cause_is_cut_to_the_bound_and_kept_on_one_line() {
+        let mut read = Coverage::new("audit", "Audit", 0.0);
+        read.gap(
+            "all".to_owned(),
+            &format!("a\n{}", "x".repeat(400)),
+            ai6::Limit::at(40),
+        );
+        let cause = read.cause.unwrap();
+        assert!(cause.len() <= 40, "{cause}");
+        assert!(!cause.contains('\n'), "{cause}");
     }
 
     #[test]
