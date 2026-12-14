@@ -1958,6 +1958,26 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
   for a Run of an Operation with `private = true` and for a Run that carries an overlay that is
   private, whether its loadout or its Operation issues it; an Agent with only marked routes waits
   with those reasons. Unmark the route, the Operation or the overlay to lift it.
+- **A route's model check**: a gateway or a host may list models it has not loaded (a GPU that
+  keeps one at a time), and a Run sent there fails at its first turn. A route may name how the
+  Station learns the model is there, `model_check = "models"`, `"readiness"` or `"completion"`:
+  `models` asks the gateway's `/v1/models` and wants the route's model in it (any 2xx answer when
+  the route names none), `readiness` asks `/health/readiness` for a 2xx, and `completion` has the
+  route's handler ask the model one short line, for a host whose list names models it holds no
+  more than it has loaded (it spends one short model turn per check, through the handler like any
+  model turn, and a handler that cannot ask counts as the model being missing; the `claude` handler
+  can). The gateway is the route's `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`, and the key is the
+  route's own secret (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`), leased for
+  the check alone and sent only as the bearer token to that gateway; a CA file in the route's
+  `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS` is trusted for it. A route whose check fails, does not
+  answer within `[accounts] model_probe_timeout`, or cannot run counts as having no room, with the
+  reason (`its model is not available: the gateway lists no model "x"`), so the next route, or
+  the next qualified Agent, takes the work; it counts again once a check passes. A route that
+  names no check is taken as available, as before. No reason or log line carries the key or what
+  the other end said. An answer stands for `[roster.model_check] every` seconds, whether the model
+  was there or not (60 by default, edited like the rest of the `roster` record; 0 asks at every
+  weighing of the route, and there is no least value). A longer `every` is reported as a weakening,
+  since a model that left is trusted for that long.
 - **A route with no pool** has one account of its own that hands over nothing, kept in the Registry
   under a `route-…` ID and labelled with the Agent, handler and model. So every Station sees its
   limit, its Runs count and the board shows it as `harness-login`.

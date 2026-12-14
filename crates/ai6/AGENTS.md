@@ -688,6 +688,7 @@ pub struct Agent {
     pub priority: i64,
     pub token_cap: Option<u64>,
     pub trains_on_input: bool,                    // false; true: never placed for a private Operation or overlay
+    pub model_check: Option<ModelCheck>,          // none; `models` (gateway /v1/models lists `model`), `readiness` (/health/readiness) or `completion` (the handler asks one line): a route whose check fails has no room, with the reason
 }
 impl AgentRoute { pub fn new(handler: impl Into<String>) -> Self; pub fn reference(&self) -> RouteRef; }
 /// Which route ran; serde; Display `handler model (pool name)`.
@@ -878,6 +879,7 @@ pub struct RosterSettings {
     pub max_compartment_rules: Limit, // read-in and cover pairs per compartment; default 10 000
     pub reports: ReportSettings,      // [roster.reports]: the Report lists (Reports, below)
     pub usage: UsageSettings,         // [roster.usage]: `keep` (60 s), how long a reading of an account's usage stands; 0 reads at every ask
+    pub model_check: ModelCheckSettings, // [roster.model_check]: `every` (60 s), how long an answer to a route's model check stands; 0 asks at every weighing, a longer one is a weakening
 }
 impl RosterSettings {   // Default: the defaults above
     pub fn new() -> Self;
@@ -5556,6 +5558,11 @@ each way this handler's settings are looser than its default, one line each (def
 Station prefixes each with `Agent "ID" is weakened: `, logs them at start and on a roster change
 and publishes them at check-in as `agents_weakened`, leaving out an Agent whose handler it cannot
 build; a field runner logs them at each launch.
+`AgentHandler::check_model(&self, environment: BTreeMap<String, String>, model: Option<String>) -> Result<Option<String>,
+ProviderError>`, a further appended slot: asks the model one short line with the account behind `environment` and
+answers `None` when it answered, else why not in a sentence that carries no credential and nothing the other end
+said. The default answers that the handler cannot, which a Station counts as the model being missing; Claude's runs
+one `--max-turns 1` turn. A Station calls it for a route whose `model_check` is `completion`. The slot moved the handler kind's floor hash to 3530023424 (pinned in a test).
 `AgentStart`, `AgentResume`, `AgentMessage`,
 `AgentEvent` is also serde `Serialize` and `Deserialize`
 (field names as declared): a runner's API carries them as JSON.
