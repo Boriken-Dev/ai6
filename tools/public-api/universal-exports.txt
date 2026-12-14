@@ -77,6 +77,80 @@ pub fn universal_exports::liaison::LinkListener::fmt(&self, &mut core::fmt::Form
 impl core::ops::drop::Drop for universal_exports::liaison::LinkListener
 pub fn universal_exports::liaison::LinkListener::drop(&mut self)
 pub const universal_exports::liaison::ADDRESSEE_MEMBER: &str
+pub mod universal_exports::relay
+#[non_exhaustive] pub enum universal_exports::relay::MailBody
+impl universal_exports::relay::MailBody
+pub const universal_exports::relay::MailBody::KINDS: &'static [&'static str]
+pub fn universal_exports::relay::MailBody::kind(&self) -> &'static str
+#[non_exhaustive] pub enum universal_exports::relay::RelayError
+pub universal_exports::relay::RelayError::Entropy
+pub universal_exports::relay::RelayError::Full
+pub universal_exports::relay::RelayError::KeyMismatch(alloc::string::String)
+pub universal_exports::relay::RelayError::NoKey
+pub universal_exports::relay::RelayError::Registry(core::io::error::Error)
+pub universal_exports::relay::RelayError::Timeout
+pub universal_exports::relay::RelayError::Unavailable(alloc::string::String)
+impl core::convert::From<core::io::error::Error> for universal_exports::relay::RelayError
+pub fn universal_exports::relay::RelayError::from(core::io::error::Error) -> Self
+impl core::error::Error for universal_exports::relay::RelayError
+impl core::fmt::Display for universal_exports::relay::RelayError
+pub fn universal_exports::relay::RelayError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct universal_exports::relay::Delivered
+pub universal_exports::relay::Delivered::body: universal_exports::relay::MailBody
+pub universal_exports::relay::Delivered::id: alloc::string::String
+impl universal_exports::relay::Delivered
+pub fn universal_exports::relay::Delivered::reply_to(&self) -> alloc::string::String
+pub struct universal_exports::relay::Mirror<T>
+impl<T: core::clone::Clone> universal_exports::relay::Mirror<T>
+pub fn universal_exports::relay::Mirror<T>::entries(&self) -> alloc::vec::Vec<(alloc::string::String, T)>
+pub fn universal_exports::relay::Mirror<T>::get(&self, &str) -> core::option::Option<T>
+pub fn universal_exports::relay::Mirror<T>::ready(&self) -> bool
+impl<T> core::clone::Clone for universal_exports::relay::Mirror<T>
+pub fn universal_exports::relay::Mirror<T>::clone(&self) -> Self
+impl<T> core::fmt::Debug for universal_exports::relay::Mirror<T>
+pub fn universal_exports::relay::Mirror<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct universal_exports::relay::Presence
+pub universal_exports::relay::Presence::instance: alloc::string::String
+pub universal_exports::relay::Presence::key_fingerprint: core::option::Option<alloc::string::String>
+pub universal_exports::relay::Presence::public_origin: alloc::string::String
+pub universal_exports::relay::Presence::seen: f64
+pub universal_exports::relay::Presence::started_at: f64
+pub struct universal_exports::relay::Relay
+impl universal_exports::relay::Relay
+pub async fn universal_exports::relay::Relay::ask(&alloc::sync::Arc<Self>, &str, &universal_exports::relay::MailBody, core::time::Duration) -> core::result::Result<universal_exports::relay::MailBody, universal_exports::relay::RelayError>
+pub fn universal_exports::relay::Relay::check_key(&self) -> core::result::Result<(), universal_exports::relay::RelayError>
+pub fn universal_exports::relay::Relay::gateways(&self) -> alloc::vec::Vec<universal_exports::relay::Presence>
+pub fn universal_exports::relay::Relay::instance(&self) -> &str
+pub fn universal_exports::relay::Relay::key_fault(&self) -> core::option::Option<alloc::string::String>
+pub fn universal_exports::relay::Relay::mirror<T>(&self, &str, core::option::Option<core::time::Duration>) -> universal_exports::relay::Mirror<T> where T: serde_core::de::DeserializeOwned + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+pub fn universal_exports::relay::Relay::publish(&self, &str, u64, alloc::vec::Vec<u8>)
+pub async fn universal_exports::relay::Relay::send(&alloc::sync::Arc<Self>, &str, &universal_exports::relay::MailBody) -> core::result::Result<alloc::string::String, universal_exports::relay::RelayError>
+pub fn universal_exports::relay::Relay::stats(&self) -> &universal_exports::relay::RelayStats
+pub async fn universal_exports::relay::Relay::take(&alloc::sync::Arc<Self>, &str, core::time::Duration) -> core::result::Result<core::option::Option<universal_exports::relay::Delivered>, universal_exports::relay::RelayError>
+pub fn universal_exports::relay::Relay::unpublish(&self, &str)
+pub fn universal_exports::relay::Relay::watch(&alloc::sync::Arc<Self>, &str) -> universal_exports::relay::WatchGuard
+impl core::fmt::Debug for universal_exports::relay::Relay
+pub fn universal_exports::relay::Relay::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct universal_exports::relay::RelayKey
+impl universal_exports::relay::RelayKey
+pub fn universal_exports::relay::RelayKey::fingerprint(&self) -> alloc::string::String
+pub fn universal_exports::relay::RelayKey::open_or_create(&std::path::Path) -> core::result::Result<Self, alloc::string::String>
+pub fn universal_exports::relay::RelayKey::parse(&str) -> core::result::Result<Self, alloc::string::String>
+impl core::fmt::Debug for universal_exports::relay::RelayKey
+pub fn universal_exports::relay::RelayKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct universal_exports::relay::RelayStats
+impl universal_exports::relay::RelayStats
+pub fn universal_exports::relay::RelayStats::frames_reads(&self) -> u64
+pub fn universal_exports::relay::RelayStats::reads(&self) -> u64
+pub fn universal_exports::relay::RelayStats::refused(&self) -> u64
+pub fn universal_exports::relay::RelayStats::writes(&self) -> u64
+pub struct universal_exports::relay::WatchGuard
+impl universal_exports::relay::WatchGuard
+pub async fn universal_exports::relay::WatchGuard::next(&mut self) -> core::option::Option<ai6::directorates::registry::gateway_relay::FrameRow>
+impl core::fmt::Debug for universal_exports::relay::WatchGuard
+pub fn universal_exports::relay::WatchGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for universal_exports::relay::WatchGuard
+pub fn universal_exports::relay::WatchGuard::drop(&mut self)
 #[non_exhaustive] pub enum universal_exports::AttachMode
 pub universal_exports::AttachMode::Read
 pub universal_exports::AttachMode::Write
@@ -293,6 +367,8 @@ pub async fn universal_exports::Gateway::receive_agent_input_for(&self, &str, co
 pub async fn universal_exports::Gateway::receive_agent_input_within(&self, core::time::Duration) -> core::option::Option<universal_exports::AgentInput>
 pub async fn universal_exports::Gateway::register_run(&self, &str, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::RunId) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::register_run_for(&self, &str, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::RunId, core::option::Option<&str>) -> core::result::Result<(), universal_exports::GatewayError>
+pub fn universal_exports::Gateway::relay(&self) -> core::option::Option<&alloc::sync::Arc<universal_exports::relay::Relay>>
+pub fn universal_exports::Gateway::relay_key(self, universal_exports::relay::RelayKey) -> Self
 pub fn universal_exports::Gateway::roster(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
 pub fn universal_exports::Gateway::router(self) -> axum::routing::Router
 pub fn universal_exports::Gateway::secret_prompt_warnings(&self) -> alloc::vec::Vec<alloc::string::String>
@@ -383,10 +459,12 @@ pub universal_exports::KeyFiles::agent_link: std::path::PathBuf
 pub universal_exports::KeyFiles::browser_link: std::path::PathBuf
 pub universal_exports::KeyFiles::liaison: std::path::PathBuf
 pub universal_exports::KeyFiles::pages_dir: std::path::PathBuf
+pub universal_exports::KeyFiles::relay_key: core::option::Option<std::path::PathBuf>
 impl universal_exports::KeyFiles
 pub fn universal_exports::KeyFiles::keep_private(&self) -> ai6::private_file::Kept
 pub fn universal_exports::KeyFiles::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn universal_exports::KeyFiles::paths(&self) -> alloc::vec::Vec<std::path::PathBuf>
+pub fn universal_exports::KeyFiles::relay_key(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub struct universal_exports::KeyProvider
 impl universal_exports::KeyProvider
 pub fn universal_exports::KeyProvider::lifetime(self, core::option::Option<f64>) -> Self
