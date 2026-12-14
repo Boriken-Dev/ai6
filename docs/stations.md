@@ -1003,6 +1003,16 @@ messages and the same approval from Outer Office:
   anonymous copy of the bytes that were checked), whatever the profile: nothing is copied, and no
   process mixes verified and unverified loads. A Python source refuses extension modules and zips
   while a check is set, so a Python library holds source files only.
+- **Libraries beside a plugin.** A library resolves its own imports beside itself, which Guatiao
+  does not check. Under `strict` a plugin directory that holds a shared library (`.so`, `.dylib`,
+  `.dll`) no pin accepts is not loaded, and `failed` names the file. A source file's `paths` and
+  `home` setting are refused under `strict` and a weakening under another profile. What a scan
+  writes for its sources (the kind descriptions, copies of a source file for another reach) goes
+  under `plugins/` in the state directory, which only the Station's account may change.
+- **An upgrade needs a stop.** On Windows a loaded plugin stays held open and unwritable until
+  the process ends, so replacing one means stopping the Station first. On Linux the loaded bytes
+  are a sealed copy, and the file on disk may be replaced while the Station runs (the running
+  process keeps the old build until it restarts).
 - **A manifest with no source file** of its type on the paths is reported in `failed`; a source
   file with no manifest to serve is not run.
 
