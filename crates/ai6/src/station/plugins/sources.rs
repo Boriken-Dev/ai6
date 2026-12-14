@@ -1315,7 +1315,7 @@ pub(super) fn reach_groups(
 }
 
 /// How many operations a call of a script that serves `ai6_account_provider` may run, and for how many milliseconds,
-/// when the source's settings give no `limits` of their own: an account provider's call reads a plan's usage, not a
+/// for each of the two the source's settings do not give: an account provider's call reads a plan's usage, not a
 /// computation.
 const ACCOUNT_SCRIPT_OPERATIONS: u64 = 5_000_000;
 const ACCOUNT_SCRIPT_TIME_MS: u64 = 120_000;
@@ -1401,17 +1401,27 @@ pub(super) fn serve_with(
                 ));
             }
         }
-        // The libraries a source serves that take an account's credential run under limits on their time and work unless
-        // the operator's settings for the source say others.
+        // The libraries a source serves that take an account's credential run under limits on their time and work, each
+        // one the operator's settings for the source do not give.
         if scripts
             .iter()
             .any(|script| script.accounts && script.serves == source.serves)
-            && config.get("limits").is_none()
         {
-            let mut limits = Map::new();
-            limits.set("operations", ACCOUNT_SCRIPT_OPERATIONS);
-            limits.set("time_ms", ACCOUNT_SCRIPT_TIME_MS);
-            config.set("limits", limits);
+            let given = config
+                .get("limits")
+                .map(|limits| guatiao::TryAsRef::<Map>::try_as_ref(limits).cloned());
+            // A `limits` that is no table is the source's to refuse.
+            if let Some(mut limits) = given.unwrap_or_else(|| Some(Map::new())) {
+                for (key, default) in [
+                    ("operations", ACCOUNT_SCRIPT_OPERATIONS),
+                    ("time_ms", ACCOUNT_SCRIPT_TIME_MS),
+                ] {
+                    if limits.get(key).is_none() {
+                        limits.set(key, default);
+                    }
+                }
+                config.set("limits", limits);
+            }
         }
         if source.serves == "python" {
             if config.get("isolation").is_none() {

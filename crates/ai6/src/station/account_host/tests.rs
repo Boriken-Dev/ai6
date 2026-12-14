@@ -732,3 +732,129 @@ fn the_fetch_limits_are_the_settings() {
         (Limit::at(5), TimeLimit::UNBOUNDED, FetchOrigins::Any)
     );
 }
+
+#[test]
+fn an_environment_proxy_is_never_used_and_a_denied_address_is_still_refused() {
+    const CHILD: &str = "AI6_TEST_PROXY_CHILD";
+    // The child: a process of its own, so the proxy variables are its alone.
+    if let Ok(origin) = std::env::var(CHILD) {
+        let (audit, _) = audit_log();
+        let wide = FetchLimits {
+            origins: FetchOrigins::Any,
+            ..limits()
+        };
+        let (object, _) = builder(audit, wide, &[&origin]).lend();
+        let egress = object.egress("").unwrap();
+        let answer = egress.fetch(get(&format!("{origin}/usage"))).unwrap();
+        assert_eq!(
+            answer.status, 200,
+            "the account's own address is reached directly"
+        );
+        for denied in [
+            "http://169.254.169.254/latest/",
+            "http://[64:ff9b::a9fe:a9fe]/",
+        ] {
+            let said = said_of(egress.fetch(get(denied)));
+            assert!(
+                said.contains("not one a provider's fetch may reach"),
+                "{denied}: {said}"
+            );
+        }
+        return;
+    }
+    let proxy = Standin::start(|_| Reply::ok(b"through the proxy".to_vec()));
+    let origin = Standin::start(|_| Reply::ok(b"direct".to_vec()));
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "station::account_host::tests::an_environment_proxy_is_never_used_and_a_denied_address_is_still_refused",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(CHILD, &origin.address)
+        .env("HTTP_PROXY", &proxy.address)
+        .env("http_proxy", &proxy.address)
+        .env("HTTPS_PROXY", &proxy.address)
+        .env("https_proxy", &proxy.address)
+        .env("ALL_PROXY", &proxy.address)
+        .env("all_proxy", &proxy.address)
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(
+        proxy.requests().is_empty(),
+        "the proxy was asked: {:?}",
+        proxy.requests()
+    );
+    assert_eq!(origin.requests().len(), 1);
+}
+
+#[test]
+fn the_other_metadata_and_translated_addresses_are_never_reached() {
+    let (audit, _) = audit_log();
+    let wide = FetchLimits {
+        origins: FetchOrigins::Any,
+        ..limits()
+    };
+    let (object, _) = builder(audit, wide, &[]).lend();
+    let egress = object.egress("").unwrap();
+    for denied in [
+        "http://[fd20:ce::254]/",
+        "http://[64:ff9b::a9fe:a9fe]/",
+        "http://[64:ff9b::a9fe:1]/",
+        "http://[64:ff9b::1]/",
+        "http://0.1.2.3/",
+        "http://0.0.0.0/",
+    ] {
+        let said = said_of(egress.fetch(get(denied)));
+        assert!(
+            said.contains("not one a provider's fetch may reach"),
+            "{denied}: {said}"
+        );
+    }
+}
+
+#[test]
+fn only_the_settings_a_kind_marks_as_an_address_are_the_accounts_origins() {
+    use coqui_acp_api::{AccountKindInfo, EndpointSlot};
+    let schema = crate::provider_settings::ChosenSettings::from_serde(&serde_json::json!({
+        "type": "object",
+        "properties": {
+            "base_url": { "type": "string", "format": "uri" },
+            "mirror": { "type": "string", "format": "uri" },
+            "docs": { "type": "string" },
+            "gateway": { "type": "string" },
+            "api_key": { "type": "string", "writeOnly": true, "x-sensitive": true }
+        }
+    }))
+    .unwrap();
+    let mut info = AccountKindInfo::new("k", "K");
+    info.settings = schema.value().clone();
+    info.endpoints = vec![
+        EndpointSlot::new("model_api")
+            .key("gateway")
+            .default_url("http://default.invalid"),
+    ];
+    let settings = crate::provider_settings::ChosenSettings::from_serde(&serde_json::json!({
+        "base_url": "http://a.invalid",
+        "mirror": "http://b.invalid",
+        "docs": "http://not-an-endpoint.invalid",
+        "gateway": "http://c.invalid",
+        "note": "http://also-not.invalid"
+    }))
+    .unwrap();
+    let mut own = super::account_addresses(&info, &settings, false);
+    own.sort();
+    assert_eq!(
+        own,
+        ["http://a.invalid", "http://b.invalid", "http://c.invalid"]
+    );
+    let with_default = super::account_addresses(&info, &settings, true);
+    assert!(with_default.contains(&"http://default.invalid".to_owned()));
+}

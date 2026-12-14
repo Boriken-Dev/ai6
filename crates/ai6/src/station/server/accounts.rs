@@ -4707,6 +4707,98 @@ api_key = { secret = "gw-key" }
     }
 
     #[test]
+    fn a_provider_cannot_declare_the_address_its_accounts_key_may_go_to() {
+        for scripted in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let name = if scripted {
+                "declares_script"
+            } else {
+                "declares_native"
+            };
+            let (state, _now, _logins) = pooled_state(
+                root.path(),
+                "",
+                "",
+                &gateway_pool("claude", false, &HOST_ONE.replace("hosted", name)),
+            );
+            if scripted {
+                state.plugins.pretend_script("test_host_accounts");
+            }
+            let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+            let pool = catalog.pool("gw").unwrap();
+            super::super::provided::usage(
+                &state,
+                &broker,
+                pool,
+                pool.get(name).unwrap(),
+                "usage-gw",
+                None,
+            )
+            .expect("answered");
+            let [hosted] = account_testing::hosted_of(&format!("gw/{name}"))
+                .try_into()
+                .unwrap_or_else(|left: Vec<_>| panic!("one read, got {}", left.len()));
+            assert_eq!(
+                hosted.declared,
+                Some(crate::guatiao::Status::GUATIAO_ERR_BAD_VALUE),
+                "scripted {scripted}: the provider's own default is no origin of the account's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_that_says_the_key_in_every_field_is_kept_without_it() {
+        for scripted in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let name = if scripted {
+                "reports_script"
+            } else {
+                "reports_native"
+            };
+            let accounts = HOST_ONE
+                .replace("hosted", name)
+                .replace("http://127.0.0.1:1", "http://127.0.0.1:4");
+            let (state, _now, _logins) = pooled_state(
+                root.path(),
+                "",
+                "",
+                &gateway_pool("claude", false, &accounts),
+            );
+            if scripted {
+                state.plugins.pretend_script("test_host_accounts");
+            }
+            let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+            let pool = catalog.pool("gw").unwrap();
+            let report = super::super::provided::usage(
+                &state,
+                &broker,
+                pool,
+                pool.get(name).unwrap(),
+                "usage-gw",
+                None,
+            )
+            .expect("the provider answered");
+            let kept = serde_json::to_string(&report).unwrap();
+            assert!(!kept.contains("fake-gw-key"), "scripted {scripted}: {kept}");
+            for field in [
+                "account [removed]",
+                "because [removed]",
+                "source [removed]",
+                "id [removed]",
+                "label [removed]",
+                "group [removed]",
+                "model [removed]",
+                "evidence [removed]",
+            ] {
+                assert!(
+                    kept.contains(field),
+                    "scripted {scripted}: {field} in {kept}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_native_providers_grant_still_holds_its_credential() {
         let root = tempfile::tempdir().unwrap();
         let loadouts = gateway_pool("claude", false, &HOST_ONE.replace("hosted", "native"));

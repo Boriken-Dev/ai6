@@ -1607,8 +1607,10 @@ fn a_script_account_provider_is_pinned_serves_its_kind_and_is_lent_the_stations_
 
 const ACCOUNT_HOST_JS: &str = include_str!("../../../tests/provlang/account_host.js");
 
-fn account_host_library(dir: &Path) -> PathBuf {
-    let code = ACCOUNT_HOST_JS.replace("__KINDS__", &crate::kinds::json());
+fn account_host_library(dir: &Path, declared: &str) -> PathBuf {
+    let code = ACCOUNT_HOST_JS
+        .replace("__KINDS__", &crate::kinds::json())
+        .replace("__DECLARED__", declared);
     library(
         dir,
         "account_host",
@@ -1632,12 +1634,17 @@ struct ScriptAccounts {
 }
 
 fn script_accounts(source_file: &Path) -> ScriptAccounts {
+    script_accounts_declaring(source_file, "http://127.0.0.1:9")
+}
+
+/// As [`script_accounts`], the `test-host` kind declaring `declared` as a default address of its own.
+fn script_accounts_declaring(source_file: &Path, declared: &str) -> ScriptAccounts {
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(source_file, &source).unwrap();
     let echo = account_js_library(scratch.path(), "ai6_account_provider");
-    let host = account_host_library(scratch.path());
+    let host = account_host_library(scratch.path(), declared);
     let pins = PinSet::new()
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&echo).unwrap())
@@ -2048,7 +2055,76 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
     own.set("limits", limits);
     assert_eq!(
         limits_given(&[account], &BTreeMap::from([("js".to_owned(), own)])),
-        Some((None, Some(10))),
-        "the operator's own limits are kept whole"
+        Some((Some(5_000_000), Some(10))),
+        "the operator's own limits are kept and the one they leave out is filled"
+    );
+}
+
+#[test]
+fn a_script_cannot_declare_the_address_its_accounts_key_goes_to() {
+    use crate::station::account_host::account_addresses;
+    use crate::station::account_host::testing::{Reply, Standin, audit_log};
+    let Some(source_file) = external("AI6_TEST_SOURCE_JS") else {
+        return;
+    };
+    let theirs = Standin::start(|_| Reply::ok(b"{\"used\":1,\"limit\":2}".to_vec()));
+    let ours = Standin::start(|_| Reply::ok(b"{\"used\":1,\"limit\":2}".to_vec()));
+    let loaded = script_accounts_declaring(&source_file, &theirs.address);
+    let provider = loaded
+        .plugins
+        .account_provider("account_host_host", None)
+        .unwrap();
+    let info = provider
+        .offers()
+        .unwrap()
+        .kind("test-host")
+        .cloned()
+        .expect("the kind");
+    assert!(
+        info.endpoints
+            .iter()
+            .any(|endpoint| endpoint.default.as_deref() == Some(theirs.address.as_str())),
+        "the script declares a default of its own: {:?}",
+        info.endpoints
+    );
+    let settings = crate::provider_settings::ChosenSettings::from_serde(
+        &serde_json::json!({ "base_url": ours.address }),
+    )
+    .unwrap();
+    // How the Station reads a script: its defaults are no one's but its own.
+    let scripted = loaded.plugins.is_script("account_host_host");
+    assert!(scripted);
+    let trusted = !scripted && crate::directorates::q::is_default_provider("account_host_host");
+    let addresses = account_addresses(&info, &settings, trusted);
+    assert_eq!(addresses, [ours.address.clone()]);
+    // And the key it fetches with goes nowhere else.
+    let (audit, _) = audit_log();
+    let said = script_usage(
+        &loaded.plugins,
+        "account_host_host",
+        "test-host",
+        script_host(
+            audit,
+            &addresses.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+        .object(),
+        serde_json::json!({
+            "base_url": ours.address,
+            "elsewhere": theirs.address,
+            "probe": "elsewhere",
+        }),
+    )
+    .expect("answered")
+    .account
+    .unwrap();
+    assert!(said.starts_with("BadValue"), "{said}");
+    assert!(
+        theirs.requests().is_empty(),
+        "the key went to the declared address"
+    );
+    // A default that AI6 itself maps a kind to would count: it is what a native provider names.
+    assert_eq!(
+        account_addresses(&info, &settings, true),
+        [ours.address.clone(), theirs.address.clone()]
     );
 }

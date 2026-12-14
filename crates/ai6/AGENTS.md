@@ -5059,6 +5059,7 @@ pub struct LoginNotice { pub account: AccountRef, pub kind: NoticeKind, pub text
 pub struct StationAccountHost;  // ::new(context, FetchLimits, HostAudit) .origins(addresses) .secrets(Arc<SecretLease>, credential key -> secret name) .lend() -> (Object<dyn AccountHost>, HostHandle); .object()
 pub struct HostHandle;          // .finish()
 pub struct Origin;              // Origin::of(url): scheme, host, port
+pub fn account_addresses(info: &AccountKindInfo, settings: &ChosenSettings, trusted_defaults: bool) -> Vec<String>;   // the values of the settings the kind marks as an endpoint or `uri`; its declared endpoint defaults only when `trusted_defaults`
 pub struct HostAudit;           // ::new(station, write: Fn(&AuditRecord) -> io::Result<()>, now: Fn() -> f64)
 pub struct FetchLimits { pub bytes: Limit, pub timeout: TimeLimit, pub fetches: Limit, pub secret_lookups: Limit, pub refusals_audited: Limit, pub origins: FetchOrigins }   // From<&AccountLimits>; `bytes` 0 turns fetches off
 /// Saves a Codex key or token with `<login_command> login <flag>`, CODEX_HOME=home and the credential on stdin, through

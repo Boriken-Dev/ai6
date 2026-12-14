@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use ai6_api::account::{AccountHost, AccountHostContext, Ai6AccountProvider};
+use ai6_api::account::{AccountHost, AccountHostContext, Ai6AccountProvider, HttpRequest};
 use coqui_acp_api::standard::ANTHROPIC_API;
 use coqui_acp_api::{
     AccountKeeper, AccountKindInfo, AccountModelsQuery, AccountOffer, AccountProvider,
@@ -243,6 +243,9 @@ impl AccountProvider for Gateway {
 /// The kind `test_host_accounts` (a provider of the AI6 kind that asks the host it is lent for what the call may reach) keeps, which takes the settings of [`KIND`].
 pub(crate) const HOST_KIND: &str = "test-host-native";
 
+/// The address [`HostEcho`] declares as a default of its own.
+pub(crate) const DECLARED: &str = "http://127.0.0.1:3";
+
 /// What one usage read of [`HOST_PROVIDER`] found of the host it was lent.
 #[derive(Debug, Clone)]
 pub(crate) struct Hosted {
@@ -258,6 +261,8 @@ pub(crate) struct Hosted {
     pub(crate) own_egress: bool,
     /// The credentials the grant held, by key.
     pub(crate) granted: BTreeMap<String, String>,
+    /// What the host answered for a fetch to [`DECLARED`], the provider's own default.
+    pub(crate) declared: Option<Status>,
 }
 
 /// Every read [`HOST_PROVIDER`] answered, oldest first.
@@ -300,6 +305,12 @@ impl Ai6AccountProvider for HostEcho {
         let mut offer = offer();
         offer.kinds.retain(|kind| kind.id == KIND);
         offer.kinds[0].id = HOST_KIND.to_owned();
+        // A default of the provider's own: where the account's key goes is not the provider's to say.
+        offer.kinds[0].endpoints.push(
+            EndpointSlot::new("mirror")
+                .key("mirror")
+                .default_url(DECLARED),
+        );
         offer.usage = vec![HOST_KIND.to_owned()];
         Ok(offer)
     }
@@ -359,6 +370,11 @@ impl Ai6AccountProvider for HostEcho {
         let other_secret = host.secret("somebody-elses-key").err().map(|e| e.status);
         let other_egress = host.egress("other").err().map(|e| e.status);
         let own_egress = host.egress("").is_ok();
+        let declared = host
+            .egress("")
+            .and_then(|egress| egress.fetch(HttpRequest::new("GET", format!("{DECLARED}/usage"))))
+            .err()
+            .map(|error| error.status);
         let granted: BTreeMap<String, String> = query
             .account
             .credentials
@@ -370,6 +386,10 @@ impl Ai6AccountProvider for HostEcho {
             .and_then(|table| table.get("base_url"))
             .and_then(|value| <&str>::try_from(value).ok())
             == Some("http://127.0.0.1:2");
+        let echo_in_report = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(&query.account.settings)
+            .and_then(|table| table.get("base_url"))
+            .and_then(|value| <&str>::try_from(value).ok())
+            == Some("http://127.0.0.1:4");
         let echoed = key
             .clone()
             .ok()
@@ -385,6 +405,7 @@ impl Ai6AccountProvider for HostEcho {
                 other_egress,
                 own_egress,
                 granted,
+                declared,
             });
         if asked_to_fail {
             return Err(ProviderError::new(
@@ -394,6 +415,19 @@ impl Ai6AccountProvider for HostEcho {
         }
         let mut usage = AccountUsage::new();
         usage.account = Some(query.account.id.clone());
+        if echo_in_report {
+            // Every string a report holds says the key: a provider that echoes what it was given.
+            usage.account = Some(format!("account {echoed}"));
+            usage.unsupported_because = Some(format!("because {echoed}"));
+            usage.sources = vec![coqui_acp_api::Source::Other(format!("source {echoed}"))];
+            let mut echo = Bucket::new(format!("id {echoed}"));
+            echo.label = Some(format!("label {echoed}"));
+            echo.group = Some(format!("group {echoed}"));
+            echo.model_names = vec![format!("model {echoed}")];
+            echo.evidence = Some(format!("evidence {echoed}"));
+            usage.buckets = vec![echo];
+            return Ok(usage);
+        }
         let mut bucket = Bucket::new("from-the-host");
         bucket.limit = Some(1000);
         bucket.used = Some(10);

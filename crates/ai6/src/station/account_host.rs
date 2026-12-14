@@ -99,6 +99,40 @@ impl From<&AccountLimits> for FetchLimits {
     }
 }
 
+/// The addresses a provider's fetch may go to for an account of the kind `info` with `settings`: the values of the
+/// settings the kind marks as an endpoint (`endpoints[].key`) or as a `uri`, which the account's own record holds.
+///
+/// A kind's endpoint defaults are the provider's own words: they count only when `trusted_defaults` says the provider is
+/// AI6's own choice for the kind, since a script that declared a default of its own would otherwise choose where the
+/// account's credential goes.
+#[must_use]
+pub fn account_addresses(
+    info: &coqui_acp_api::AccountKindInfo,
+    settings: &crate::provider_settings::ChosenSettings,
+    trusted_defaults: bool,
+) -> Vec<String> {
+    let mut keys: Vec<String> = info
+        .endpoints
+        .iter()
+        .filter_map(|endpoint| endpoint.key.clone())
+        .collect();
+    keys.extend(crate::providers::uri_keys(&info.settings));
+    keys.sort();
+    keys.dedup();
+    let mut addresses: Vec<String> = keys
+        .iter()
+        .filter_map(|key| settings.get_str(key).map(str::to_owned))
+        .collect();
+    if trusted_defaults {
+        addresses.extend(
+            info.endpoints
+                .iter()
+                .filter_map(|endpoint| endpoint.default.clone()),
+        );
+    }
+    addresses
+}
+
 /// The scheme, host and port a request goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
@@ -140,12 +174,17 @@ fn bare(host: &str) -> String {
 
 /// The addresses no fetch reaches, whoever asks: link-local and the cloud metadata services, those the web policy
 /// of a Run names and the ones other clouds use.
-const ALWAYS_DENIED: [&str; 5] = [
+const ALWAYS_DENIED: [&str; 9] = [
     "link-local",
     "metadata",
     "100.100.100.200",
     "192.0.0.192",
     "168.63.129.16",
+    "fd20:ce::254",
+    "0.0.0.0/8",
+    // The NAT64 forms (64:ff9b::/96) of 169.254.0.0/16, 169.254.169.254 and 0.0.0.0/8.
+    "64:ff9b::a9fe:0/112",
+    "64:ff9b::/104",
 ];
 
 /// What a fetch to anything but the account's own origin may not reach either: this machine and private networks.
@@ -159,20 +198,18 @@ struct Guarded {
     beyond: DenyList,
     /// The hosts and ports of the account's own origins, which may be on this machine or a private network.
     own: Vec<(String, u16)>,
-    /// The environment's proxy, which the Station's operator chose.
-    proxy: Option<(String, u16)>,
 }
 
 impl Guarded {
     fn new(own: &[Origin]) -> Self {
-        let always = DenyList::parse(&ALWAYS_DENIED).unwrap_or_default();
+        let always = DenyList::parse(&ALWAYS_DENIED).expect("the always-denied entries are valid");
         let beyond = DenyList::parse(
             &ALWAYS_DENIED
                 .iter()
                 .chain(&DENIED_BEYOND_THE_ACCOUNT)
                 .collect::<Vec<_>>(),
         )
-        .unwrap_or_default();
+        .expect("the denied entries are valid");
         Self {
             always,
             beyond,
@@ -180,7 +217,6 @@ impl Guarded {
                 .iter()
                 .map(|origin| (origin.host.clone(), origin.port))
                 .collect(),
-            proxy: ureq::Proxy::try_from_env().map(|proxy| (bare(proxy.host()), proxy.port())),
         }
     }
 
@@ -189,11 +225,7 @@ impl Guarded {
         if self.always.denies_address(ip) {
             return false;
         }
-        let exempt = self.own.iter().any(|(own, p)| own == host && *p == port)
-            || self
-                .proxy
-                .as_ref()
-                .is_some_and(|(proxy, p)| proxy == host && *p == port);
+        let exempt = self.own.iter().any(|(own, p)| own == host && *p == port);
         exempt || !self.beyond.denies_address(ip)
     }
 }
@@ -579,6 +611,9 @@ impl StationEgress {
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)
+            // Straight from the Station: a proxy named by the environment would resolve the target itself, past the
+            // check of the address the connection is made to.
+            .proxy(None)
             .build();
         ureq::Agent::with_parts(
             config,

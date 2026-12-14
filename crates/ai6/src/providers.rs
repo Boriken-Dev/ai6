@@ -664,6 +664,25 @@ pub fn credential_keys(schema: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The keys of `schema`, a kind's settings schema, that hold an address: the properties declared `format: uri`.
+#[must_use]
+pub fn uri_keys(schema: &Value) -> Vec<String> {
+    SchemaRef::new(schema)
+        .map(|schema| {
+            schema
+                .fields()
+                .filter(|field| {
+                    TryAsRef::<Map>::try_as_ref(field.as_value())
+                        .and_then(|table| table.get("format"))
+                        .and_then(|format| <&str>::try_from(format).ok())
+                        == Some("uri")
+                })
+                .map(|field| field.key().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Judges `settings` against `schema`, the settings schema of the kind `kind` of `provider`: every key is one the
 /// schema declares, every value is what it accepts, and a credential is a secret reference (or, with `inline`, a
 /// value written in the record).

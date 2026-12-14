@@ -17,12 +17,15 @@ use crate::directorates::q::GATEWAY_KIND;
 use crate::directorates::q::harness_accounts::{self, Applying};
 use crate::directorates::q::{
     Account, AccountPool, Loadout, SecretBroker, SecretLease, SecretLeaseRequest,
+    is_default_provider,
 };
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{check_kind_schema, credential_keys};
 
 use super::DaemonState;
-use crate::station::account_host::{FetchLimits, HostAudit, HostHandle, StationAccountHost};
+use crate::station::account_host::{
+    FetchLimits, HostAudit, HostHandle, StationAccountHost, account_addresses,
+};
 
 /// Where the value of one credential comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -504,6 +507,33 @@ pub(super) fn usage(
         tracing::warn!("a credential lease for {holder} was not revoked: {error}");
     }
     read.map_err(|error| scrub(&error, &values))
+        .map(|report| scrub_report(report, &values))
+}
+
+/// `report` with every one of `values` removed from every string in it (the account, the reason, the sources, and each
+/// bucket's id, label, group, models, unit, source and evidence): a provider's report is kept and shown, and it may echo
+/// what it was given. A report that cannot be read back after the removal is replaced by one that says so.
+pub(super) fn scrub_report(
+    report: coqui_acp_api::UsageReport,
+    values: &[String],
+) -> coqui_acp_api::UsageReport {
+    let Ok(mut text) = serde_json::to_string(&report) else {
+        return coqui_acp_api::UsageReport::unsupported(
+            "the provider's report could not be checked",
+        );
+    };
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        text = text.replace(value.as_str(), "[removed]");
+        // The text of a value as JSON writes it inside a string.
+        if let Ok(escaped) = serde_json::to_string(value.as_str()) {
+            text = text.replace(&escaped[1..escaped.len() - 1], "[removed]");
+        }
+    }
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        coqui_acp_api::UsageReport::unsupported(
+            "the provider's report held a credential and was withheld",
+        )
+    })
 }
 
 /// The values of every secret of `lease`.
@@ -536,6 +566,20 @@ pub(super) fn scrub(text: &str, values: &[String]) -> String {
     clean
 }
 
+/// The addresses a provider's fetch may go to for `account`: the values of its settings the kind marks as an endpoint
+/// (`endpoints[].key`) or as a `uri`, which the account's own record holds.
+///
+/// A kind's endpoint defaults are the provider's own words, so they count only for a native provider of a kind AI6
+/// itself maps to it (`DEFAULT_PROVIDERS`): a script that declared a default of its own would otherwise choose where
+/// the account's credential goes.
+fn fetch_addresses(account: &Account, resolved: &Resolved) -> Vec<String> {
+    let trusted = !resolved.scripted
+        && account
+            .provided()
+            .is_some_and(|provided| is_default_provider(provided.provider_id()));
+    account_addresses(&resolved.info, &resolved.settings, trusted)
+}
+
 /// The host lent to a provider for a read of `account` of `pool`, made for the Station (a plan usage read names no Run,
 /// so its egress is the Station's own) and for `operation` when the read is made for one. It answers `secret` from
 /// `lease`, with the account's own secrets and no other.
@@ -565,21 +609,7 @@ pub(super) fn host_for(
         FetchLimits::from(&state.station.limits().accounts),
         audit,
     );
-    // The addresses a fetch may reach: the account's own, which are its URL-valued settings and its kind's endpoint
-    // defaults.
-    let mut addresses: Vec<String> = resolved
-        .settings
-        .iter()
-        .filter_map(|(key, _)| resolved.settings.get_str(key).map(str::to_owned))
-        .collect();
-    addresses.extend(
-        resolved
-            .info
-            .endpoints
-            .iter()
-            .filter_map(|endpoint| endpoint.default.clone()),
-    );
-    host = host.origins(addresses);
+    host = host.origins(fetch_addresses(account, resolved));
     if let Some(lease) = lease {
         let credentials = resolved
             .sources

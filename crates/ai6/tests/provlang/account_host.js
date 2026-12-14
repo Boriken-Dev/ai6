@@ -100,7 +100,10 @@ export class Host extends Provider {
             required: ['api_key'],
             additionalProperties: false,
           },
-          endpoints: [{ purpose: 'model_api', key: 'base_url' }],
+          endpoints: [
+            { purpose: 'model_api', key: 'base_url' },
+            { purpose: 'mirror', key: 'mirror', default: '__DECLARED__' },
+          ],
           rotates: false,
           history_portable: false,
           state_dir: false,
