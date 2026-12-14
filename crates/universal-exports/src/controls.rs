@@ -146,6 +146,15 @@ impl ControlBook {
             let mut entry = entry_of(record, wall, self.limits.ttl.0)?;
             entry.revision = revision;
             while !self.limits.controls.allows(self.entries.len() + 1) && self.forget_finished() {}
+            // Every control held is open, so none can give way: this one is left in the Registry,
+            // where a gateway with room (and a status read here, by id) still finds it. The book
+            // never holds more than `[controls] controls`.
+            if !self.limits.controls.allows(self.entries.len() + 1) {
+                tracing::warn!(
+                    "control {id} is not copied: this gateway already holds as many open controls as [controls] controls allows"
+                );
+                return Ok(false);
+            }
             self.keys.insert(entry.key.clone(), id.clone());
             self.order.push_back(id.clone());
             if entry.status.status == "queued" {
@@ -2727,5 +2736,43 @@ pub(crate) mod tests {
         bad.action = "frobnicate".to_owned();
         assert!(book.apply(bad, 1, 2.0).is_err());
         assert!(book.entries.is_empty());
+    }
+
+    #[test]
+    fn the_book_keeps_to_its_limit_by_dropping_the_oldest_finished_or_leaving_an_open_control_out()
+    {
+        let mut limits = ai6::ControlLimits::default();
+        limits.controls = ai6::Limit::at(2);
+        let mut book = ControlBook::new(limits);
+        assert!(
+            book.apply(record("c1", "worker", "queued"), 1, 2.0)
+                .unwrap()
+        );
+        assert!(
+            book.apply(record("c2", "worker", "queued"), 2, 2.0)
+                .unwrap()
+        );
+        // Every control held is open and none can give way: the third is not copied.
+        assert!(
+            !book
+                .apply(record("c3", "worker", "queued"), 3, 2.0)
+                .unwrap()
+        );
+        assert_eq!(book.entries.len(), 2);
+        assert!(!book.entries.contains_key("c3"));
+        // Once one is finished, it is the one that gives way.
+        let mut done = record("c1", "worker", "applied");
+        done.finished_at = Some(3.0);
+        assert!(book.apply(done, 4, 3.0).unwrap());
+        assert!(
+            book.apply(record("c3", "worker", "queued"), 5, 3.0)
+                .unwrap()
+        );
+        assert_eq!(book.entries.len(), 2);
+        assert!(
+            !book.entries.contains_key("c1"),
+            "the finished one was dropped"
+        );
+        assert!(book.entries.contains_key("c2") && book.entries.contains_key("c3"));
     }
 }
