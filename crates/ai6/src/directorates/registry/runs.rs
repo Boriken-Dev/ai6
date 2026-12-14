@@ -1425,6 +1425,10 @@ pub(super) fn take(
         }
         record.station = station.to_owned();
         record.fence = term()?.max(record.fence + 1);
+        // What the earlier holder knew of how the harness ended is its own; the new holder
+        // sees for itself.
+        record.ended_by = None;
+        record.last_activity_at = None;
     }
     record.lease_expires = now + ttl.as_secs_f64();
     Ok(())
@@ -2271,6 +2275,7 @@ mod tests {
         a_lost_run_reports_its_mission_queued_not_working,
         a_lost_run_keeps_how_it_ended_and_when_it_was_last_active,
         a_run_lost_with_no_end_written_lost_its_station,
+        a_station_that_takes_a_run_over_does_not_inherit_the_end_its_holder_wrote,
         settling_results_ends_every_closed_run_still_reporting_work,
         healing_ends_the_earlier_runs_of_a_mission_whose_latest_run_ended,
         the_holder_records_launch_recent_events_and_checkpoints_within_bounds,
@@ -2753,6 +2758,34 @@ mod tests {
         assert_eq!(read.status, RunStatus::Lost);
         assert_eq!(read.ended_by, Some(RunEnd::exit_code(137)));
         assert_eq!(read.last_activity_at, Some(NOW - 30.0));
+    }
+
+    fn a_station_that_takes_a_run_over_does_not_inherit_the_end_its_holder_wrote(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let opened = registry.open_run_at(new_run(), TTL, NOW).unwrap();
+        // The holder wrote how it saw the harness end, but did not get to mark the Run lost.
+        registry
+            .write_fenced(
+                "s-1",
+                "station-a",
+                opened.fence,
+                NOW,
+                None,
+                RunUpdate::default().ended(RunEnd::exit_code(9), Some(NOW - 5.0)),
+            )
+            .unwrap();
+        // Its renewal of its own lease keeps what it wrote.
+        let renewed = registry
+            .take_run_at("s-1", "station-a", TTL, NOW + 10.0)
+            .unwrap();
+        assert_eq!(renewed.ended_by, Some(RunEnd::exit_code(9)));
+        // Another Station that takes the lapsed lease starts with none of it.
+        let taken = registry
+            .take_run_at("s-1", "station-b", TTL, NOW + 500.0)
+            .unwrap();
+        assert_eq!((taken.ended_by, taken.last_activity_at), (None, None));
     }
 
     fn a_run_lost_with_no_end_written_lost_its_station(store: &dyn Store) {

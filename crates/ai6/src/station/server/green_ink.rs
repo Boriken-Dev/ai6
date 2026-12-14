@@ -2621,6 +2621,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cause_longer_than_the_timeline_takes_is_cut_and_still_written() {
+        use super::super::recovery::{note_cause, timeline_text};
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = patient_station(root.path(), "long-cause");
+        let max = state.intake.limits().timeline.text_bytes.or_max();
+        let long = format!("first line\n{}\u{7}", "x".repeat(300));
+        assert!(long.len() > max);
+        note_cause(
+            &state,
+            &mission_id,
+            "fenced",
+            Some("run-1"),
+            [(TimelineDetailKey::Reason, long)],
+        );
+        let written = run_events(&state, &mission_id, "fenced");
+        assert_eq!(written.len(), 1, "the event is not dropped for its length");
+        let reason = &written[0].detail[TimelineDetailKey::Reason];
+        assert!(reason.len() <= max && !reason.contains(char::is_control));
+        assert!(reason.starts_with("first line"), "{reason}");
+
+        // A multi-byte character is never cut in two, and an empty value is not an empty one.
+        let wide = "\u{e9}".repeat(max);
+        assert!(timeline_text(&wide, max).len() <= max);
+        assert_eq!(timeline_text("\n\t", max), "-");
+    }
+
+    #[tokio::test]
     async fn a_reattached_runs_gate_is_checked_and_the_outcome_is_reported() {
         use super::super::recovery::{GateCheck, check_gate_after_reattach, gate_check_for};
         let root = tempfile::tempdir().unwrap();

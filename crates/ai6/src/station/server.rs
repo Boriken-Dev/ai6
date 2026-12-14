@@ -2653,10 +2653,11 @@ fn run_hold(state: &DaemonState, mission_id: &str) -> Option<RunHold> {
 /// Mirrors a Mission's state into its shared Run record, fenced by this Station's token,
 /// and, while it holds the Run, counts a finished or stalled state on its Agent's record.
 ///
-/// A refused token means another Station took the Run, so this Station stops acting on it.
-fn sync_run_record(state: &DaemonState, mission_id: &str) {
+/// A refused token means another Station took the Run, so this Station stops acting on it and
+/// `false` is answered; `true` otherwise.
+fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
     let Some(hold) = run_hold(state, mission_id) else {
-        return;
+        return true;
     };
     let Some(mission) = state
         .missions
@@ -2664,7 +2665,7 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
         .ok()
         .and_then(|missions| missions.get(mission_id).cloned())
     else {
-        return;
+        return true;
     };
     let mut update = RunUpdate::default();
     if let Some(provider) = mission.run_ids.last() {
@@ -2685,7 +2686,7 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
             .changes(mission.safe_house.as_ref().map(|house| house.changes.len())),
     );
     update = match mission.state {
-        MissionState::Queued => return,
+        MissionState::Queued => return true,
         MissionState::Parked => update
             .status(RunStatus::Parked)
             .parked_until(mission.parked_until.unwrap_or_default() as f64),
@@ -2702,11 +2703,16 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
             if is_terminal_state(mission.state) {
                 standing::settle_earlier_runs(state, mission_id, mission.state);
             }
+            true
         }
         Err(error @ (RunError::Stale | RunError::HeldBy(_))) => {
-            fence_out(state, mission_id, &hold, "status update", &error)
+            fence_out(state, mission_id, &hold, "status update", &error);
+            false
         }
-        Err(error) => tracing::warn!("Run record {:?} not updated: {error}", hold.id),
+        Err(error) => {
+            tracing::warn!("Run record {:?} not updated: {error}", hold.id);
+            true
+        }
     }
 }
 
@@ -2762,16 +2768,17 @@ fn acquire_run_hold(
     Ok(hold)
 }
 
-/// Adds a resume to the start record of the Run this Station holds for a Mission.
+/// Adds a resume to the start record of the Run this Station holds for a Mission. `false`
+/// when the Registry refused it because the Run is another Station's now.
 fn record_resumed_start(
     state: &DaemonState,
     mission_id: &str,
     handler: &str,
     provider_id: &RunId,
     prompt: PromptRecord,
-) {
+) -> bool {
     let Some(hold) = run_hold(state, mission_id) else {
-        return;
+        return true;
     };
     let start = RunStart::new(
         state.clock.now() as f64,
@@ -2791,11 +2798,13 @@ fn record_resumed_start(
         match error {
             // The Run went to another Station while its harness started: nothing here may go on.
             RunError::Stale | RunError::HeldBy(_) => {
-                fence_out(state, mission_id, &hold, "start record", &error)
+                fence_out(state, mission_id, &hold, "start record", &error);
+                return false;
             }
             error => tracing::error!("Run record {:?} start not recorded: {error}", hold.id),
         }
     }
+    true
 }
 
 /// What the Mission is called now: its handle in the Registry, else the one this Station
@@ -2862,6 +2871,17 @@ fn note_fenced(
         hold.fence
     );
     tracing::warn!("Mission {mission_id:?} fenced out: {cause}");
+    // Each check-in meets the same refusal until the Mission is settled; the timeline hears of a
+    // fence once.
+    static NOTED: Mutex<BTreeSet<(String, u64)>> = Mutex::new(BTreeSet::new());
+    if let Ok(mut noted) = NOTED.lock() {
+        if noted.len() >= 1024 {
+            noted.clear();
+        }
+        if !noted.insert((hold.id.clone(), hold.fence)) {
+            return cause;
+        }
+    }
     recovery::note_cause(
         state,
         mission_id,
@@ -7011,9 +7031,16 @@ async fn start_mission(
                 None,
                 [(
                     TimelineDetailKey::Reason,
-                    format!(
-                        "the Registry refused the Run record while the harness started: {error}"
-                    ),
+                    match &error {
+                        RunError::Io(_) => format!(
+                            "the Run record could not be written while the harness started \
+                             (a Registry error, not a refusal; the start is tried again): {error}"
+                        ),
+                        _ => format!(
+                            "the Registry refused the Run record while the harness started: \
+                             {error}"
+                        ),
+                    },
                 )],
             );
             return Err(start_failure_with_run(
@@ -8075,14 +8102,22 @@ async fn resume_mission(
     if reattach.is_none() {
         record_configured_start(&state, &working, "cables", &resume_theater, cables_reason);
     }
-    sync_run_record(&state, &mission_id);
-    record_resumed_start(
-        &state,
-        &mission_id,
-        &handler_provider,
-        &run_id,
-        resume_prompt,
-    );
+    // Either write may find the Run is another Station's now, which has already stopped this
+    // one: nothing goes on, and no pump is started.
+    let held = sync_run_record(&state, &mission_id)
+        && record_resumed_start(
+            &state,
+            &mission_id,
+            &handler_provider,
+            &run_id,
+            resume_prompt,
+        );
+    if !held {
+        close_replaced(&mission_id, replaced).await;
+        return Err(conflict(
+            "the Run's Registry lease is no longer available to this Station",
+        ));
+    }
     if let Ok(mut missions) = state.missions.lock()
         && let Some(mut manifest) = missions.operation(&mission_id)
     {
@@ -12728,7 +12763,7 @@ queue = 1
             .take_run_at(&hold.id, "other-station", DEFAULT_LEASE, later)
             .unwrap();
 
-        record_resumed_start(
+        let held = record_resumed_start(
             &state,
             "mission-1",
             "mock-agent",
@@ -12736,6 +12771,13 @@ queue = 1
             PromptRecord::new("go on", 100),
         );
 
+        // The resume is told it lost the Run, so it starts no pump; the status write says the
+        // same, and a second refusal of the same fence is not written to the timeline again.
+        assert!(
+            !held,
+            "a fenced-out start reports it no longer holds the Run"
+        );
+        assert!(!sync_run_record(&state, "mission-1"));
         assert!(state.runs.lock().unwrap().is_empty(), "nothing goes on");
         let fenced = state
             .intake
@@ -12746,6 +12788,45 @@ queue = 1
             .expect("the refused start says why");
         assert_eq!(fenced.detail[TimelineDetailKey::Control], "start record");
         assert!(fenced.detail[TimelineDetailKey::Reason].contains("other-station"));
+        let written = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "run" && event.action == "fenced")
+            .count();
+        assert_eq!(written, 1, "the same fence is on the timeline once");
+    }
+
+    #[tokio::test]
+    async fn a_run_given_up_that_the_registry_no_longer_lets_this_station_lose_is_fenced_not_lost()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 2, 2);
+        start_first_mission(&state).await;
+        let hold = run_hold(&state, "mission-1").unwrap();
+        let later = unix_now() + 3_600.0;
+        FileRegistry::open(root.path().join("registry"))
+            .take_run_at(&hold.id, "other-station", DEFAULT_LEASE, later)
+            .unwrap();
+
+        recovery::give_up(&state, "mission-1", None, "its harness is gone");
+
+        let on_timeline = |action: &str| {
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "run" && event.action == action)
+                .count()
+        };
+        assert_eq!(on_timeline("lost"), 0, "the Run is not lost on record");
+        assert_eq!(on_timeline("fenced"), 1, "the timeline says why instead");
+        assert_eq!(
+            state.intake.run(&hold.id).unwrap().unwrap().station,
+            "other-station"
+        );
     }
 
     /// A state whose clock stands at `start` and moves only when the test stores a new time.

@@ -268,19 +268,39 @@ pub(super) fn give_up_with(
         hold
     });
     if let Some(hold) = &hold {
-        lose_held(state, hold, reason, &end, last_activity);
-        note_cause(
-            state,
-            mission_id,
-            "lost",
-            Some(&hold.id),
-            [
-                (TimelineDetailKey::Reason, reason.to_owned()),
-                (TimelineDetailKey::Kind, end.to_string()),
-            ]
-            .into_iter()
-            .chain(last_activity.map(|at| (TimelineDetailKey::LastActivityAt, format!("{at:.0}")))),
-        );
+        if lose_held(state, hold, reason, &end, last_activity) {
+            note_cause(
+                state,
+                mission_id,
+                "lost",
+                Some(&hold.id),
+                [
+                    (TimelineDetailKey::Reason, reason.to_owned()),
+                    (TimelineDetailKey::Kind, end.to_string()),
+                ]
+                .into_iter()
+                .chain(
+                    last_activity.map(|at| (TimelineDetailKey::LastActivityAt, format!("{at:.0}"))),
+                ),
+            );
+        } else {
+            // Another Station holds the Run, or the Registry would not close it: it is not
+            // lost on record, and the timeline says so instead.
+            note_cause(
+                state,
+                mission_id,
+                "fenced",
+                Some(&hold.id),
+                [(
+                    TimelineDetailKey::Reason,
+                    format!(
+                        "this Station gave the Run up ({reason}), but the Registry did not mark \
+                         it lost: it held fence {}",
+                        hold.fence
+                    ),
+                )],
+            );
+        }
     }
     let to = hand_back(state, mission_id);
     if to == MissionState::Failed {
@@ -318,9 +338,27 @@ pub(super) fn give_up_with(
     state.event_ready.notify_waiters();
 }
 
+/// `text` as a timeline detail: control characters dropped, cut to `max` bytes on a character
+/// boundary, and never empty, since the timeline refuses a value that is any of those.
+pub(super) fn timeline_text(text: &str, max: usize) -> String {
+    let mut clean = String::new();
+    for character in text.chars().filter(|character| !character.is_control()) {
+        if clean.len() + character.len_utf8() > max {
+            break;
+        }
+        clean.push(character);
+    }
+    if clean.trim().is_empty() {
+        "-".to_owned()
+    } else {
+        clean
+    }
+}
+
 /// Writes what ended or stopped a Mission's Run to its Operation's timeline, with the Run
 /// and the details that name the cause. A Mission with no Operation has no timeline; the
-/// cause is only logged.
+/// cause is only logged. Each value is cut to what the timeline takes, so the event is
+/// written whatever the cause says.
 pub(super) fn note_cause(
     state: &DaemonState,
     mission_id: &str,
@@ -336,6 +374,7 @@ pub(super) fn note_cause(
     else {
         return;
     };
+    let max = state.intake.limits().timeline.text_bytes.or_max();
     let mut event = TimelineEvent::new("run", action, operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id);
@@ -343,7 +382,7 @@ pub(super) fn note_cause(
         event = event.run(run);
     }
     for (key, value) in details {
-        event = event.detail(key, value.chars().take(400).collect::<String>());
+        event = event.detail(key, timeline_text(&value, max));
     }
     if let Err(error) = state.intake.record_event(&event) {
         tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
@@ -444,14 +483,16 @@ pub(super) fn check_gate_after_reattach(
     Err(cause)
 }
 
-/// Lets the Run lease `hold` names lapse and marks the Run lost.
+/// Lets the Run lease `hold` names lapse and marks the Run lost. Whether the Run was marked
+/// lost: it is not when it ended or another Station holds it now, which are not this Station's
+/// to lose.
 fn lose_held(
     state: &DaemonState,
     hold: &RunHold,
     reason: &str,
     end: &RunEnd,
     last_activity: Option<f64>,
-) {
+) -> bool {
     let station = state.station_id.as_str();
     // Written while the lease is still live, so it is on the record `lose_run` closes.
     if let Err(error) = state.intake.update_run(
@@ -465,26 +506,27 @@ fn lose_held(
     for _ in 0..state.station.limits().recovery.give_up_tries {
         match state.intake.renew_run(&hold.id, station, hold.fence, LAPSE) {
             Ok(_) => {}
-            // Ended, or another Station holds it now: it is not this Station's to lose.
-            Err(RunError::Ended | RunError::Stale | RunError::HeldBy(_)) => return,
+            Err(RunError::Ended | RunError::Stale | RunError::HeldBy(_)) => return false,
             Err(error) => {
                 tracing::warn!("Run {:?} not marked lost: {error}", hold.id);
-                return;
+                return false;
             }
         }
         match state.intake.lose_run(&hold.id, reason) {
-            Ok(_) | Err(RunError::Ended) => return,
+            Ok(_) => return true,
+            Err(RunError::Ended) => return false,
             // Within the clock tick it lapsed in, the lease reads as live.
             Err(RunError::HeldBy(holder)) if holder == station => {
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(error) => {
                 tracing::warn!("Run {:?} not marked lost: {error}", hold.id);
-                return;
+                return false;
             }
         }
     }
     tracing::info!("Run {:?} not marked lost yet", hold.id);
+    false
 }
 
 /// Lets this Station's brief lease on the Mission lapse and recovers it under the
