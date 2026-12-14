@@ -10,8 +10,7 @@
 
 use std::io;
 
-use guatiao::schema::KindBuilder;
-use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -280,81 +279,6 @@ impl core::str::FromStr for PluginProfile {
                 "plugin profile {other:?} is not strict, report or off"
             )),
         }
-    }
-}
-
-/// How [`KeepVerified::All`] is written.
-const KEEP_EVERY: &str = "none";
-
-/// Which verified copies of provider libraries a host keeps besides the ones it just loaded:
-/// `keep_verified` of `[station.plugins]` and `[unex.plugins]`. Default the newest 8 files, by
-/// when each was written.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeepVerified {
-    /// The newest this many; `0` removes every copy the scan did not load. Written as a number.
-    Newest(u64),
-    /// Every copy, so nothing is removed. Written `none`: no limit.
-    All,
-}
-
-impl Default for KeepVerified {
-    fn default() -> Self {
-        Self::Newest(8)
-    }
-}
-
-impl core::fmt::Display for KeepVerified {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Newest(count) => write!(formatter, "{count}"),
-            Self::All => formatter.write_str(KEEP_EVERY),
-        }
-    }
-}
-
-impl core::str::FromStr for KeepVerified {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if text == KEEP_EVERY {
-            return Ok(Self::All);
-        }
-        text.parse()
-            .map(Self::Newest)
-            .map_err(|_| format!("keep_verified {text:?} is not a count or \"none\""))
-    }
-}
-
-impl ToValue for KeepVerified {
-    fn to_value_in(&self, alloc: Alloc) -> Result<Value, ValueError> {
-        match self {
-            Self::Newest(count) => count.to_value_in(alloc),
-            Self::All => KEEP_EVERY.to_owned().to_value_in(alloc),
-        }
-    }
-}
-
-impl FromValue for KeepVerified {
-    fn from_value(value: &Value) -> Result<Self, MapError> {
-        if <&str>::try_from(value).is_ok_and(|text| text == KEEP_EVERY) {
-            return Ok(Self::All);
-        }
-        u64::from_value(value)
-            .map(Self::Newest)
-            .map_err(|_| MapError::bad_value("a count, 0 or more, or \"none\" for no limit"))
-    }
-}
-
-impl Schema for KeepVerified {
-    fn kind(alloc: Alloc) -> KindBuilder {
-        KindBuilder::union_in(
-            alloc,
-            vec![
-                KindBuilder::int_bounds_in(alloc, Some(0), None),
-                KindBuilder::enumeration_in(alloc, &[(KEEP_EVERY, "No limit")]),
-            ],
-        )
     }
 }
 
@@ -1264,36 +1188,6 @@ reach = [\"ai6_secret\", \"ai6_source\"]
         assert_eq!(both.weakenings(), Vec::<String>::new());
         let digest = PinSet::new().library(LibraryPin::digest("a.so", pin));
         assert_eq!(digest.weakenings(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn keep_verified_reads_a_count_or_none_and_round_trips_through_its_text() {
-        #[derive(guatiao::FromValue)]
-        struct Table {
-            keep_verified: KeepVerified,
-        }
-        let read = |text: &str| {
-            crate::directorates::m::records::from_toml::<Table>(text)
-                .map(|table| table.keep_verified)
-        };
-        assert_eq!(KeepVerified::default(), KeepVerified::Newest(8));
-        assert_eq!(read("keep_verified = 3").unwrap(), KeepVerified::Newest(3));
-        assert_eq!(read("keep_verified = 0").unwrap(), KeepVerified::Newest(0));
-        assert_eq!(read("keep_verified = \"none\"").unwrap(), KeepVerified::All);
-        for refused in [
-            "keep_verified = -1",
-            "keep_verified = \"all\"",
-            "keep_verified = 1.5",
-        ] {
-            assert!(read(refused).is_err(), "{refused}");
-        }
-        for keep in [
-            KeepVerified::Newest(0),
-            KeepVerified::Newest(8),
-            KeepVerified::All,
-        ] {
-            assert_eq!(keep.to_string().parse::<KeepVerified>(), Ok(keep));
-        }
     }
 
     #[test]

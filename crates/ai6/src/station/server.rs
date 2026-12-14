@@ -248,7 +248,7 @@ pub struct StationConfig {
     /// check-in.
     tls_weakened: Vec<String>,
     /// The pins and profile a runner the Station starts on its own host checks against.
-    runner_pins: Option<(crate::PinSet, crate::PluginProfile, crate::KeepVerified)>,
+    runner_pins: Option<(crate::PinSet, crate::PluginProfile)>,
     /// The `station` record's tables: what bounds and paces the Station's work.
     limits: Arc<StationLimits>,
 }
@@ -501,7 +501,6 @@ pub struct ServeConfig {
     plugin_paths: Vec<PathBuf>,
     plugin_policy: Option<plugins::PluginPolicy>,
     plugin_profile: Option<crate::PluginProfile>,
-    keep_verified: crate::KeepVerified,
     config_dir: Option<PathBuf>,
     secrets_dir: Option<PathBuf>,
     config_source: Option<Arc<dyn ConfigProvider>>,
@@ -524,7 +523,6 @@ impl ServeConfig {
             plugin_paths: Vec::new(),
             plugin_policy: None,
             plugin_profile: None,
-            keep_verified: crate::KeepVerified::default(),
             config_dir: None,
             secrets_dir: None,
             config_source: None,
@@ -559,15 +557,6 @@ impl ServeConfig {
     #[must_use]
     pub fn plugin_profile(mut self, profile: crate::PluginProfile) -> Self {
         self.plugin_profile = Some(profile);
-        self
-    }
-
-    /// Which old verified copies of provider libraries a `strict` scan removes: the host's own
-    /// choice ([`PluginSettings::keep_verified`](crate::bootstrap::PluginSettings)). A policy
-    /// from [`ServeConfig::plugin_policy`] has its own.
-    #[must_use]
-    pub fn keep_verified(mut self, keep: crate::KeepVerified) -> Self {
-        self.keep_verified = keep;
         self
     }
 
@@ -980,8 +969,7 @@ where
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
         None => {
-            let policy = plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
-                .keep_verified(config.keep_verified);
+            let policy = plugins::PluginPolicy::builder(snapshot.settings.pins.clone());
             match config.plugin_profile {
                 Some(profile) => policy.profile(profile),
                 None => policy,
@@ -990,11 +978,7 @@ where
         }
     };
     if snapshot.settings.pins.is_some() || config.plugin_profile.is_some() {
-        config.station.runner_pins = Some((
-            plugin_policy.pins().clone(),
-            plugin_policy.profile(),
-            plugin_policy.keep_verified(),
-        ));
+        config.station.runner_pins = Some((plugin_policy.pins().clone(), plugin_policy.profile()));
     }
     let cable_config = snapshot.settings.cables.clone();
     let provider_loadouts = snapshot.settings.loadouts.clone();
@@ -3343,7 +3327,7 @@ fn runner_link(state: &DaemonState, theater_id: &str) -> Result<Option<Arc<Runne
     Ok(link
         .map(|link| link.settings(settings))
         .map(|link| match &state.station.runner_pins {
-            Some((pins, profile, keep)) => link.pins(pins.clone(), *profile, *keep),
+            Some((pins, profile)) => link.pins(pins.clone(), *profile),
             None => link,
         })
         .map(Arc::new))

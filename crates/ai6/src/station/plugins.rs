@@ -33,7 +33,7 @@ use sha2::Digest as _;
 #[cfg(test)]
 use crate::directorates::registry::bona_fides::library_pin;
 use crate::directorates::registry::bona_fides::{
-    KeepVerified, LibraryPin, PinCheck, PinSet, PluginProfile, PublisherKey, publisher_message,
+    LibraryPin, PinCheck, PinSet, PluginProfile, PublisherKey, publisher_message,
 };
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{
@@ -124,7 +124,6 @@ pub struct LibraryCheck {
 pub struct PluginPolicy {
     profile: PluginProfile,
     pins: PinSet,
-    keep_verified: KeepVerified,
     source_settings: BTreeMap<String, guatiao::Map>,
     bundle_limits: BundleLimits,
 }
@@ -135,7 +134,6 @@ impl Default for PluginPolicy {
         Self {
             profile: PluginProfile::Report,
             pins: PinSet::new(),
-            keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
         }
@@ -150,7 +148,6 @@ impl PluginPolicy {
         Self {
             profile,
             pins: pins.unwrap_or_default(),
-            keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
         }
@@ -210,11 +207,6 @@ impl PluginPolicy {
         self.profile
     }
 
-    /// Which old verified copies a `strict` scan keeps. Nothing is copied now, so it has no effect.
-    pub fn keep_verified(&self) -> KeepVerified {
-        self.keep_verified
-    }
-
     /// The accepted libraries.
     pub fn pins(&self) -> &PinSet {
         &self.pins
@@ -270,12 +262,6 @@ impl PluginPolicyBuilder {
     /// Uses `profile` whatever the pin set asks for.
     pub fn profile(mut self, profile: PluginProfile) -> Self {
         self.0.profile = profile;
-        self
-    }
-
-    /// Has no effect: nothing is copied now.
-    pub fn keep_verified(mut self, keep: KeepVerified) -> Self {
-        self.0.keep_verified = keep;
         self
     }
 }
@@ -1884,7 +1870,6 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     let policy = PluginPolicy {
         profile: PluginProfile::Strict,
         pins: pins.clone(),
-        keep_verified: KeepVerified::default(),
         source_settings: BTreeMap::new(),
         bundle_limits: BundleLimits::default(),
     };

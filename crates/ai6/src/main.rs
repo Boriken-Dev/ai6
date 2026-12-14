@@ -540,16 +540,11 @@ struct PinArgs {
     /// resolved.
     #[arg(long = "pins", value_name = "PATH")]
     plugin_pins: Option<PathBuf>,
-    /// How provider libraries are checked: strict (only pinned or signed ones load, from a
-    /// verified copy), report (all load; unpinned ones are reported) or off (default: strict
-    /// with a pin set and report without).
+    /// How provider libraries are checked: strict (only pinned or signed ones load), report (all
+    /// load; unpinned ones are reported) or off (default: strict with a pin set and report
+    /// without).
     #[arg(long, value_name = "PROFILE")]
     plugin_profile: Option<ai6::PluginProfile>,
-    /// Which verified copies a strict scan keeps besides those it loaded: a count, 0 for none of
-    /// them, or `none` for no limit (default: 8). A Station passes its own `[station.plugins]
-    /// keep_verified`.
-    #[arg(long, value_name = "N|none")]
-    keep_verified: Option<ai6::KeepVerified>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1151,7 +1146,6 @@ async fn serve(args: ServeArgs) -> ExitCode {
     if let Some(profile) = located.value.station.plugins.profile {
         config = config.plugin_profile(profile);
     }
-    config = config.keep_verified(located.value.station.plugins.keep_verified());
     if let Some(station) = &located.value.station.id {
         config = config.station_id(station);
     }
@@ -1462,8 +1456,7 @@ fn plugin_policy(
     located: &Located<Bootstrap>,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
-        .keep_verified(located.value.station.plugins.keep_verified());
+    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone());
     match located.value.station.plugins.profile {
         Some(profile) => policy.profile(profile),
         None => policy,
@@ -1887,9 +1880,6 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                 if let Some(profile) = args.pins.plugin_profile {
                     arguments.extend(["--plugin-profile".into(), profile.as_str().into()]);
                 }
-                if let Some(keep) = args.pins.keep_verified {
-                    arguments.extend(["--keep-verified".into(), keep.to_string().into()]);
-                }
                 let started = std::env::current_exe().and_then(|program| {
                     ai6::station::runner::spawn_detached(
                         &program,
@@ -1933,10 +1923,6 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                     eprintln!("ai6: provider library pins: {error}");
                     return ExitCode::FAILURE;
                 }
-            };
-            let policy = match args.pins.keep_verified {
-                Some(keep) => policy.into_builder().keep_verified(keep).build(),
-                None => policy,
             };
             let mut config = ai6::station::runner::RunnerConfig::new(&state_dir)
                 .plugin_paths(args.plugin_paths)

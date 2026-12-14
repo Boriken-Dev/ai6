@@ -360,31 +360,29 @@ fn a_ca_file_that_trusts_nothing_is_refused_naming_it() {
 }
 
 #[test]
-fn plugins_keep_verified_is_a_count_or_none_and_defaults_to_eight() {
+fn plugins_keep_verified_is_no_setting_since_nothing_is_copied() {
     let dir = tempfile::tempdir().unwrap();
     let read = |text: &str| {
         let path = write(dir.path(), "ai6.cfg", text);
-        Bootstrap::find(Some(&path)).map(|located| located.value.station.plugins.keep_verified())
+        Bootstrap::find(Some(&path))
     };
-    assert_eq!(read("").unwrap(), ai6::KeepVerified::Newest(8));
-    assert_eq!(
-        read("[station.plugins]\nkeep_verified = 0\n").unwrap(),
-        ai6::KeepVerified::Newest(0)
+    assert!(
+        read(
+            "[station.plugins]
+profile = \"strict\"
+"
+        )
+        .is_ok()
     );
-    assert_eq!(
-        read("[station.plugins]\nkeep_verified = 3\n").unwrap(),
-        ai6::KeepVerified::Newest(3)
-    );
-    assert_eq!(
-        read("[station.plugins]\nkeep_verified = \"none\"\n").unwrap(),
-        ai6::KeepVerified::All
-    );
-    for refused in ["-1", "\"all\""] {
-        assert!(
-            read(&format!("[station.plugins]\nkeep_verified = {refused}\n")).is_err(),
-            "{refused}"
-        );
-    }
+    let refused = read(
+        "[station.plugins]
+keep_verified = 3
+",
+    )
+    .map(|_| ())
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("keep_verified"), "{refused}");
 }
 
 #[test]

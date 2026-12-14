@@ -230,8 +230,8 @@ pub use directorates::registry::backend::{
     SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
 };
 pub use directorates::registry::bona_fides::{
-    KeepVerified, LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey,
-    Require, SignatureCheck, library_pin, record_digest,
+    LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey, Require,
+    SignatureCheck, library_pin, record_digest,
 };
 pub use directorates::registry::brief_data::{
     BriefData, FollowUp, LeaseMeta, Opaque, OriginEvent, OriginManual, SleeperOrigin, SourceOrigin,

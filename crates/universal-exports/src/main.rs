@@ -1056,8 +1056,7 @@ fn plugin_policy(
     settings: &Settings,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
-        .keep_verified(settings.located.value.unex.plugins.keep_verified());
+    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone());
     match settings.located.value.unex.plugins.profile {
         Some(profile) => policy.profile(profile),
         None => policy,

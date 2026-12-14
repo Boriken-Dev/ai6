@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 
 use crate::bounds::Seconds;
 use crate::directorates::q::secret_kind::{self, SecretFields, SecretSource};
-use crate::directorates::registry::bona_fides::{KeepVerified, PluginProfile};
+use crate::directorates::registry::bona_fides::PluginProfile;
 
 use self::format::Format;
 
@@ -490,10 +490,6 @@ pub struct PluginSettings {
     /// How a library is checked. Default: `strict` with a pin set, `report` without.
     #[schema(title = "How libraries are checked")]
     pub profile: Option<PluginProfile>,
-    /// Which verified copies a `strict` scan keeps besides the ones it loaded: a count, `0` for
-    /// none of them, or `"none"` for no limit. Default: the newest 8.
-    #[schema(title = "Verified copies kept")]
-    pub keep_verified: Option<KeepVerified>,
 }
 
 /// `[station.secrets]`: where the Station's own secret backend reads values.
@@ -1385,11 +1381,6 @@ impl PluginSettings {
             *path = beside(dir, path);
         }
     }
-
-    /// [`PluginSettings::keep_verified`], or its default.
-    pub fn keep_verified(&self) -> KeepVerified {
-        self.keep_verified.unwrap_or_default()
-    }
 }
 
 impl Bootstrap {
@@ -2167,10 +2158,6 @@ mod tests {
             "how libraries are verified, before any is loaded",
         ),
         (
-            ".station.plugins.keep_verified",
-            "verified copies of libraries are made at load",
-        ),
-        (
             ".station.identity",
             "the table for the Station's certificate identity",
         ),
@@ -2254,10 +2241,6 @@ mod tests {
         (
             ".unex.plugins.profile",
             "how libraries are verified, before any is loaded",
-        ),
-        (
-            ".unex.plugins.keep_verified",
-            "verified copies of libraries are made at load",
         ),
         (".unex.access", "the table for the first chief"),
         (
