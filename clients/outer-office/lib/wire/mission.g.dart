@@ -313,6 +313,8 @@ class WireBoardMissionHistory {
     this.theater,
     required this.status,
     this.lost,
+    this.endedBy,
+    this.lastActivityAt,
     this.checkpointBranch,
     this.route,
     this.account,
@@ -353,6 +355,12 @@ class WireBoardMissionHistory {
 
   /// Why the run was lost; set only when `status` is `lost`.
   final String? lost;
+
+  /// How its harness was seen to end, when the run was lost.
+  final WireBoardMissionHistoryEndedBy? endedBy;
+
+  /// When its harness was last seen active, as Unix seconds, when the run was lost.
+  final double? lastActivityAt;
 
   /// The branch its work was last checkpointed to, when it was.
   final String? checkpointBranch;
@@ -400,6 +408,8 @@ class WireBoardMissionHistory {
     theater: json['theater'] == null ? null : json['theater'] as String,
     status: json['status'] as String,
     lost: json['lost'] == null ? null : json['lost'] as String,
+    endedBy: json['ended_by'] == null ? null : WireBoardMissionHistoryEndedBy.fromJson(json['ended_by'] as Map<String, dynamic>),
+    lastActivityAt: json['last_activity_at'] == null ? null : (json['last_activity_at'] as num).toDouble(),
     checkpointBranch: json['checkpoint_branch'] == null ? null : json['checkpoint_branch'] as String,
     route: json['route'] == null ? null : WireBoardMissionHistoryRoute.fromJson(json['route'] as Map<String, dynamic>),
     account: json['account'] == null ? null : WireBoardMissionHistoryAccount.fromJson(json['account'] as Map<String, dynamic>),
@@ -412,6 +422,30 @@ class WireBoardMissionHistory {
     recommendation: json['recommendation'] == null ? null : WireBoardMissionHistoryRecommendation.fromJson(json['recommendation'] as Map<String, dynamic>),
     starts: json['starts'] == null ? const [] : [for (final item0 in json['starts'] as List<dynamic>) WireBoardMissionHistoryStarts.fromJson(item0 as Map<String, dynamic>)],
     finalReport: json['final_report'] == null ? null : json['final_report'] as String,
+  );
+}
+
+/// How its harness was seen to end, when the run was lost.
+class WireBoardMissionHistoryEndedBy {
+  const WireBoardMissionHistoryEndedBy({
+    required this.by,
+    this.code,
+    this.signal,
+  });
+
+  /// The kind of end.
+  final String by;
+
+  /// The exit code, for [`RunEndKind::ExitCode`].
+  final int? code;
+
+  /// The signal, for [`RunEndKind::Signal`].
+  final int? signal;
+
+  factory WireBoardMissionHistoryEndedBy.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEndedBy(
+    by: json['by'] as String,
+    code: json['code'] == null ? null : (json['code'] as num).toInt(),
+    signal: json['signal'] == null ? null : (json['signal'] as num).toInt(),
   );
 }
 
