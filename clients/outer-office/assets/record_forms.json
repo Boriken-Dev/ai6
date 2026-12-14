@@ -10114,6 +10114,46 @@
             "watch_ttl": 15.0,
             "hold_ttl": 30.0
           }
+        },
+        "moved_credentials": {
+          "type": "object",
+          "properties": {
+            "sweep_every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "The sweep runs every",
+              "description": "Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the values of retired ones and deletes their records.",
+              "default": 30.0
+            },
+            "remove_attempts": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Removals asked before giving up",
+              "description": "Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More is looser: a value that cannot be removed is asked about for longer; `none` never stops.",
+              "default": 5
+            }
+          },
+          "additionalProperties": false,
+          "title": "Moved credentials",
+          "description": "`[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.",
+          "default": {
+            "sweep_every": 30.0,
+            "remove_attempts": 5
+          }
         }
       },
       "additionalProperties": false
