@@ -5780,6 +5780,9 @@ struct EffectiveOperation {
     inherit: bool,
     definition: ai6::StoredRecord,
     origins: std::collections::BTreeMap<String, String>,
+    /// What an exposed Run is held to, once the preset is applied; absent from an older gateway.
+    #[serde(default)]
+    exposure_restrictions: Option<Vec<ai6::Restriction>>,
 }
 
 /// Each Operation indented under its parent, roots in ID order, with the person's actions.
@@ -5813,10 +5816,27 @@ fn print_operation_tree(operations: &[OperationAccess]) {
     print(operations, None, 0);
 }
 
+/// What an exposed Run of the Operation is held to once its preset applies; nothing from a gateway
+/// that does not say.
+fn exposure_line(effective: &EffectiveOperation) -> Option<String> {
+    effective
+        .exposure_restrictions
+        .as_deref()
+        .map(|restrictions| {
+            format!(
+                "exposure restrictions\t{}",
+                restrictions_column(restrictions)
+            )
+        })
+}
+
 /// The lineage and each written key of `effective`, with the Operation it comes from.
 fn print_effective(effective: &EffectiveOperation) {
     println!("lineage\t{}", effective.lineage.join(" > "));
     println!("inherit\t{}", effective.inherit);
+    if let Some(line) = exposure_line(effective) {
+        println!("{line}");
+    }
     for (key, writer) in &effective.origins {
         let mut table = effective.definition.map();
         let mut leaf = None;
@@ -6154,6 +6174,24 @@ mod tests {
             charge_row(&charge),
             "operation:G	007	12	claude opus (pool team)"
         );
+    }
+
+    #[test]
+    fn the_effective_view_shows_the_restrictions_a_preset_means() {
+        let effective: EffectiveOperation = serde_json::from_value(serde_json::json!({
+            "operation_id": "G", "lineage": [], "inherit": true, "definition": {},
+            "origins": {}, "exposure_restrictions": ["proposals", "approvals", "cables", "issues"]
+        }))
+        .unwrap();
+        assert_eq!(
+            exposure_line(&effective).unwrap(),
+            "exposure restrictions\tproposals,approvals,cables,issues"
+        );
+        let older: EffectiveOperation = serde_json::from_value(serde_json::json!({
+            "operation_id": "G", "lineage": [], "inherit": true, "definition": {}, "origins": {}
+        }))
+        .unwrap();
+        assert_eq!(exposure_line(&older), None, "an older gateway says nothing");
     }
 
     #[test]

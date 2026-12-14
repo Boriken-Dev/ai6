@@ -79,6 +79,10 @@ pub struct EffectiveOperation {
     pub locks_below: Vec<EffectiveCeiling>,
     /// The roster revision it was read at, in decimal.
     pub revision: String,
+    /// The restrictions an exposed Run of the Operation is held to, once its exposure preset and
+    /// its own `restrict` list are applied, in a stable order: what `definition` alone does not
+    /// say for a preset.
+    pub exposure_restrictions: Vec<ai6::Restriction>,
 }
 
 /// One locked key's ceiling for an Operation placed under another.
@@ -700,6 +704,7 @@ pub(crate) async fn effective(
             })
             .collect(),
         revision: snapshot.revision.get().to_string(),
+        exposure_restrictions: operation.exposure.restrictions().collect(),
     }))
 }
 

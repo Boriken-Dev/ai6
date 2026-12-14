@@ -65,6 +65,7 @@ async fn serve() -> (String, oneshot::Sender<()>, tempfile::TempDir) {
     std::fs::write(
         config.join("operations.toml"),
         "[operation.BODYGUARD]\n[operation.BODYGUARD.green_ink]\npreset = \"licensed\"\n\
+         [operation.BODYGUARD.exposure]\npreset = \"strict-except-secrets\"\n\
          [operation.FORTITUDE]\nparent = \"BODYGUARD\"\n\
          [operation.SOUTH]\nparent = \"FORTITUDE\"\npath = \"/srv/south\"\n\
          station_labels = { site = \"dover\" }\n[operation.OTHER]\npath = \"/srv/other\"\n",
@@ -263,6 +264,11 @@ async fn a_subtree_filter_lists_a_grandchilds_missions_and_effective_names_each_
     assert_eq!(effective["definition"]["green_ink"]["preset"], "licensed");
     assert_eq!(effective["origins"]["green_ink.preset"], "BODYGUARD");
     assert_eq!(effective["origins"]["station_labels.site"], "SOUTH");
+    assert_eq!(
+        effective["exposure_restrictions"],
+        serde_json::json!(["proposals", "approvals", "cables", "issues"]),
+        "the preset's meaning, before it is applied: every restriction but secrets"
+    );
     let (status, _) = get(&base, &admin, "/v1/user/roster/operation/MISSING/effective").await;
     assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
     let _ = shutdown.send(());
