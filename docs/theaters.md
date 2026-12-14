@@ -357,9 +357,11 @@ the Run: the endpoint's bearer never leaves the Station, and the Theater needs n
 is attached the relay answers `503`, saying so. Before a re-attached Run goes on, the Station makes one
 `check_approval` round trip with no steps (the gate that carries green ink and approvals) by the way
 the harness reaches it: for a runner's Run the runner sends it through the Run's relay, which carries it
-to the Station attached to the Run (`_ai6/cable_probe`); for a wrapped harness the Station checks the
-endpoint and then posts to it through the forwarded port on the Theater; for a Run in this process, on
-its own endpoint. A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
+to the Station attached to the Run (`_ai6/cable_probe`); for a wrapped harness (checked at each resume) the Station checks the
+endpoint and then posts to it through the forwarded port on the Theater, with `curl` or else `nc` under POSIX `sh`;
+a Theater with neither is `gate-unprobeable`, which is refused like a gate that is down, since the gate was not seen to
+answer, and `[recovery] gate_check_tries = 0` goes on without the check (reported); for a Run in this process, on
+its own endpoint. The runner answers the probe only for the Station its Run is bound to. A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
 does not (`gate-unavailable`) gives the Run up and says why. The check runs once the Run is being read, since a
 runner's relay is answered by the Station only while it reads the Run. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
 quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`
