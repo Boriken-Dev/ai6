@@ -2421,13 +2421,23 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
         )
         .unwrap();
     let prompt = "Fix the failing test in the parser.";
+    let rollover: ai6::WorkspaceRollover = serde_json::from_value(serde_json::json!({
+        "cause": "missing",
+        "reason": "No such file or directory",
+        "abandoned": "/state/old",
+        "changes": 2,
+        "kept": false,
+        "now": "/state/new",
+    }))
+    .unwrap();
     let first = ai6::RunStart::new(
         1_800_000_000.0,
         "claude",
         "worker-01",
         ai6::RunHistory::Fresh,
         ai6::PromptRecord::new(prompt, 12),
-    );
+    )
+    .workspace(ai6::WorkspaceNotes::new(false).rolled_over(Some(rollover)));
     let digest = first.prompt.sha256.clone();
     let opened = registry
         .open_run(
@@ -2490,10 +2500,17 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
         shown.contains("WORKSPACE\tdetached\t"),
         "a start in a detached source says so: {shown}"
     );
+    assert!(
+        shown.contains(
+            "WORKSPACE\trolled-over\tmissing\t/state/old\t2 change(s)\tgone\t/state/new\t\
+             No such file or directory"
+        ),
+        "a start in a fresh safe house says why and what it left: {shown}"
+    );
     assert_eq!(
         shown.matches("WORKSPACE\t").count(),
-        1,
-        "only the start that had one: {shown}"
+        2,
+        "only the starts that had one: {shown}"
     );
 
     let run = ai6ctl(server, Some(access_token), &["run", "provider-id-007"]).await;

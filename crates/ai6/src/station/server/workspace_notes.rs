@@ -4,16 +4,21 @@
 use super::DaemonState;
 use crate::TimelineDetailKey;
 use crate::directorates::m::mission::Mission;
-use crate::directorates::registry::runs::WorkspaceNotes;
+use crate::directorates::registry::runs::{WorkspaceNotes, WorkspaceRollover};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::safehouse::SafeHouse;
 
 /// The timeline action of a safe house opened on a detached `HEAD`.
 pub(super) const DETACHED_ACTION: &str = "safe-house.detached";
 
+/// The timeline action of a standing Mission that started in a fresh safe house because its
+/// kept one could not be re-attached.
+pub(super) const ROLLED_OVER_ACTION: &str = "safe-house.rolled-over";
+
 /// What `safe_house` tells about the working area a Run starts in.
 pub(super) fn notes_of(safe_house: Option<&SafeHouse>) -> WorkspaceNotes {
     WorkspaceNotes::new(safe_house.is_some_and(SafeHouse::is_detached))
+        .rolled_over(safe_house.and_then(SafeHouse::rollover).cloned())
 }
 
 /// Why a detached source matters, for a timeline line.
@@ -21,6 +26,24 @@ fn detached_reason() -> String {
     "the Operation's checkout is on a detached HEAD: the Mission's work has no branch of it to \
      be compared with or published to, so the shared-history and ancestry checks cannot run"
         .to_owned()
+}
+
+/// Says what a rollover left behind and why it happened, for a timeline line: nothing of the
+/// abandoned safe house is removed.
+fn rolled_over_reason(rollover: &WorkspaceRollover) -> String {
+    let left = if rollover.kept {
+        "left on disk, not removed"
+    } else {
+        "not on disk"
+    };
+    format!(
+        "its kept safe house {} could not be re-attached ({}: {}); it held {} reported change(s) and is {left}; this Run works in {}",
+        rollover.abandoned,
+        rollover.cause.as_str(),
+        rollover.reason,
+        rollover.changes,
+        rollover.now
+    )
 }
 
 /// Records on the Mission's timeline each unusual thing `notes` tells about its working area.
@@ -31,6 +54,9 @@ pub(super) fn tell(state: &DaemonState, mission: &Mission, notes: &WorkspaceNote
     let mut events = Vec::new();
     if notes.detached {
         events.push((DETACHED_ACTION, detached_reason()));
+    }
+    if let Some(rollover) = &notes.rolled_over {
+        events.push((ROLLED_OVER_ACTION, rolled_over_reason(rollover)));
     }
     for (action, reason) in events {
         let mission_id = mission.mission_id.as_str();
@@ -52,7 +78,7 @@ mod tests {
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
     };
-    use crate::directorates::registry::runs::{PromptRecord, RunHistory, RunStart};
+    use crate::directorates::registry::runs::{PromptRecord, RolloverCause, RunHistory, RunStart};
     use guatiao::library::{Object, ProviderError};
     use guatiao::{ToValue, Value};
 
@@ -116,6 +142,75 @@ mod tests {
             clone: None,
         };
         SafeHouse::open(&Source { detached }, &spec).unwrap()
+    }
+
+    #[test]
+    fn a_rollover_is_told_to_the_timeline_with_its_cause_and_what_it_left() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", "");
+        let mission = state
+            .missions
+            .lock()
+            .unwrap()
+            .get("mission-1")
+            .unwrap()
+            .clone();
+        let left = root.path().join("old");
+        std::fs::create_dir_all(&left).unwrap();
+        let abandoned = SafeHouseReport {
+            path: left.to_string_lossy().into_owned(),
+            branch: Some("b".to_owned()),
+            base: Some("base0".to_owned()),
+            kept: true,
+            changes: vec!["abc one".to_owned(), "def two".to_owned()],
+        };
+        let rolled = house(false).rolled_over(&abandoned, "branch does not match", true);
+        let notes = notes_of(Some(&rolled));
+        let rollover = notes.rolled_over.clone().expect("noted");
+        assert_eq!(rollover.cause, RolloverCause::Refused);
+        assert_eq!((rollover.changes, rollover.kept), (2, true));
+
+        tell(&state, &mission, &notes);
+        let events = state.intake.timeline_events("G").unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].action, ROLLED_OVER_ACTION);
+        let reason = &events[0].detail[TimelineDetailKey::Reason];
+        for part in [
+            "refused",
+            "branch does not match",
+            "2 reported",
+            "left on disk",
+        ] {
+            assert!(reason.contains(part), "{part:?} missing from {reason}");
+        }
+
+        // What the Run's start keeps is what `ai6ctl` and the gateway show.
+        let start = RunStart::new(
+            1.0,
+            "mock",
+            "test",
+            RunHistory::Fresh,
+            PromptRecord::new("p", 8),
+        )
+        .workspace(notes.clone());
+        assert_eq!(start.workspace, Some(notes));
+
+        // One that was gone says so.
+        let gone = SafeHouseReport {
+            path: root.path().join("gone").to_string_lossy().into_owned(),
+            ..abandoned
+        };
+        let rollover = notes_of(Some(&house(false).rolled_over(
+            &gone,
+            "no such directory",
+            false,
+        )))
+        .rolled_over
+        .unwrap();
+        assert_eq!(
+            (rollover.cause, rollover.kept),
+            (RolloverCause::Missing, false)
+        );
     }
 
     #[test]

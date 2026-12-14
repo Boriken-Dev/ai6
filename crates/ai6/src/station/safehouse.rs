@@ -14,6 +14,10 @@ use crate::directorates::q::safehouse::{
     Change, ChangeLog, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports,
     SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
 };
+use crate::directorates::registry::runs::{RolloverCause, WorkspaceRollover};
+
+/// How much of a provider's refusal a rollover record keeps.
+const ROLLOVER_REASON_CHARS: usize = 240;
 
 /// A rejected safe-house operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +38,7 @@ pub struct SafeHouse {
     run: Arc<Object<dyn SafeHouseRun>>,
     info: SafeHouseInfo,
     trial: Option<Arc<DiscardTrial>>,
+    rollover: Option<WorkspaceRollover>,
 }
 
 struct DiscardTrial(Arc<Object<dyn SafeHouseRun>>);
@@ -68,7 +73,38 @@ impl SafeHouse {
             trial: trial.then(|| Arc::new(DiscardTrial(run.clone()))),
             run,
             info,
+            rollover: None,
         })
+    }
+
+    /// Records that this safe house replaced `abandoned`, which could not be re-attached
+    /// because of `refusal`; `was_there` says whether its directory existed before this one
+    /// opened. Nothing of the abandoned one is removed.
+    #[must_use]
+    pub fn rolled_over(
+        mut self,
+        abandoned: &SafeHouseReport,
+        refusal: &str,
+        was_there: bool,
+    ) -> Self {
+        self.rollover = Some(WorkspaceRollover {
+            cause: if was_there {
+                RolloverCause::Refused
+            } else {
+                RolloverCause::Missing
+            },
+            reason: refusal.chars().take(ROLLOVER_REASON_CHARS).collect(),
+            abandoned: abandoned.path.clone(),
+            changes: u32::try_from(abandoned.changes.len()).unwrap_or(u32::MAX),
+            kept: Path::new(&abandoned.path).exists(),
+            now: self.info.path.clone(),
+        });
+        self
+    }
+
+    /// The rollover that gave a standing Mission this safe house, when it did.
+    pub fn rollover(&self) -> Option<&WorkspaceRollover> {
+        self.rollover.as_ref()
     }
 
     /// The working directory.

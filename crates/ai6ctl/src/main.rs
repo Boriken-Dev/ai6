@@ -5771,6 +5771,17 @@ fn print_starts(run: &MissionRun) {
 
 /// What was unusual about the working area a start used, one line each.
 fn print_workspace(workspace: &WorkspaceNotes) {
+    if let Some(rollover) = &workspace.rolled_over {
+        println!(
+            "WORKSPACE\trolled-over\t{}\t{}\t{} change(s)\t{}\t{}\t{}",
+            rollover.cause.as_str(),
+            plain(&rollover.abandoned),
+            rollover.changes,
+            if rollover.kept { "kept" } else { "gone" },
+            plain(&rollover.now),
+            plain(&rollover.reason)
+        );
+    }
     if workspace.detached {
         println!(
             "WORKSPACE\tdetached\tthe source checkout was on a detached HEAD: the work has no \

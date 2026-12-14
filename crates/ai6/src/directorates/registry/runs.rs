@@ -293,12 +293,80 @@ pub struct WorkspaceNotes {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[map(default)]
     pub detached: bool,
+    /// The Mission's kept safe house could not be re-attached, so the Run started in a fresh
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled_over: Option<WorkspaceRollover>,
+}
+
+/// Why a standing Mission's kept safe house could not be re-attached.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
+#[serde(rename_all = "lowercase")]
+#[map(rename_all = "lowercase")]
+pub enum RolloverCause {
+    /// Its directory is gone.
+    Missing,
+    /// Its directory is there, but the provider refused it: it is not registered with the
+    /// Operation's repository, its branch is not the one recorded, or its base is no
+    /// longer an ancestor.
+    Refused,
+}
+
+impl RolloverCause {
+    /// The spelling used in the timeline and by `ai6ctl`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// A standing Mission's move from a safe house it could not re-attach to a fresh one.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceRollover {
+    /// Why the kept safe house could not be re-attached.
+    pub cause: RolloverCause,
+    /// The provider's own words for it.
+    pub reason: String,
+    /// Where the safe house it left was.
+    pub abandoned: String,
+    /// How many changes the abandoned safe house reported when it was last kept.
+    pub changes: u32,
+    /// Whether the abandoned directory is still on disk: a rollover deletes nothing.
+    pub kept: bool,
+    /// Where the Run works now.
+    pub now: String,
 }
 
 impl WorkspaceNotes {
     /// Notes for a working area whose source checkout was `detached` or not.
     pub fn new(detached: bool) -> Self {
-        Self { detached }
+        Self {
+            detached,
+            rolled_over: None,
+        }
+    }
+
+    /// Adds the rollover that gave the Run its working area.
+    #[must_use]
+    pub fn rolled_over(mut self, rollover: Option<WorkspaceRollover>) -> Self {
+        self.rolled_over = rollover;
+        self
     }
 
     /// Whether there is nothing to tell.

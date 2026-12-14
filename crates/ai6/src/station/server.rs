@@ -5453,7 +5453,13 @@ fn resolve_working_area(
         // window starts in a fresh one.
         Err(error) if roll_over && kept.is_some() => {
             tracing::warn!(%error, "Mission {name:?} could not resume its safe house, so it starts a fresh one");
-            open(None)
+            let there = kept.as_ref().is_some_and(|old| Path::new(&old.path).exists());
+            open(None).map(|opened| {
+                opened.map(|house| match &kept {
+                    Some(old) => house.rolled_over(old, &error, there),
+                    None => house,
+                })
+            })
         }
         opened => opened,
     }
@@ -15105,6 +15111,48 @@ handler = \"mock-agent\"
         let fresh = area(true).unwrap().safe_house.unwrap();
         assert!(fresh.path().starts_with(&state) && fresh.path().is_dir());
         assert!(!fresh.path().ends_with("vanished"));
+
+        // The move is recorded: why, from where, and that nothing was removed.
+        let rolled = fresh.rollover().expect("the rollover is recorded");
+        assert_eq!(
+            rolled.cause,
+            crate::directorates::registry::runs::RolloverCause::Missing
+        );
+        assert!(rolled.abandoned.ends_with("vanished") && !rolled.kept);
+        assert!(rolled.reason.contains("No such file or directory"));
+        assert_eq!(rolled.now, fresh.path().to_string_lossy());
+
+        // A directory that is there but is refused is told apart, and stays where it is.
+        let left = root.path().join("vanished");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("unsaved.txt"), "work").unwrap();
+        let refused = area(true).unwrap().safe_house.unwrap();
+        let rolled = refused.rollover().unwrap();
+        assert_eq!(
+            rolled.cause,
+            crate::directorates::registry::runs::RolloverCause::Refused
+        );
+        assert!(rolled.kept);
+        assert!(
+            left.join("unsaved.txt").is_file(),
+            "a rollover deletes nothing"
+        );
+
+        // A Mission with nothing kept just opens: no rollover.
+        let mut unkept = mission.clone();
+        unkept.safe_house = None;
+        let opened = resolve_working_area(
+            &roster,
+            &plugins,
+            Some("G"),
+            None,
+            Some(&state),
+            &unkept,
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(opened.safe_house.unwrap().rollover().is_none());
     }
 
     #[test]
