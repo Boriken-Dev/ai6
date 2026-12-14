@@ -140,7 +140,6 @@ listen = "127.0.0.1:7081"
 [station.plugins]
 paths = ["/usr/lib/ai6"]              # directories or library files to scan for providers
 profile = "strict"                    # strict, report or off; default strict with pins, report without
-keep_verified = 8                     # verified copies kept besides those loaded; 0 keeps none of them, "none" means no limit
 
 [station.identity]
 dir = "/var/lib/ai6"                  # identity.pem, peers/ and sealing.key; default: the state directory

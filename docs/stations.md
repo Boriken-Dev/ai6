@@ -968,15 +968,14 @@ Every way a provider arrives passes the same checks, under the same profiles, wi
 messages and the same approval from Outer Office:
 
 - **A source file** is code the Station maps, so it is pinned by the digest of its bytes (or
-  signed) by its own file name, copied under `strict`, and refused when unpinned, exactly as a
-  provider library is.
+  signed) by its own file name and refused when unpinned, exactly as a provider library is.
 - **A script library** is pinned, and signed, by its manifest's file name. Its digest is
   SHA-256 over one byte string: for each file in name order (the manifest, then every file under
   its `paths`, with the signature `NAME.guatiao.sig` left out), the length of its name, the name, the length of its
   content and the content, each length 8 bytes big endian. `ai6 plugins pin` and `ai6 plugins sign`
-  take the manifest and print or write exactly that. Under `strict` an accepted library is copied
-  into the verified directory as `sha256-HEX.script/` and served from the copy; old copies are
-  cleared as library copies are.
+  take the manifest and print or write exactly that. Under `strict` the check of the registry that
+  serves it admits the SHA-256 of each file of an accepted library and no other file a source reads
+  for it: a file changed after the pin was checked is refused when the source reads it.
 - **What is refused** under every profile that checks (`strict` and `report`; only `off` checks
   nothing), since such a library cannot be told from another by its bytes: a `paths` entry that
   is absolute, leaves the manifest's directory, or has a symbolic link on its way; a symbolic
@@ -990,7 +989,7 @@ messages and the same approval from Outer Office:
 - **Limits.** A library is walked by metadata first and refused before any file is read when it
   has more than 10,000 files and directories together (guatiao's limit counts files), 512 MiB,
   directories nested deeper than 8, more than 64 `paths` entries (each once, and none under
-  another), or a manifest over 1 MiB; its files are then hashed and copied as streams, each read to
+  another), or a manifest over 1 MiB; its files are then hashed as streams, each read to
   the length the walk saw and refused if it grew. `PluginPolicy::bundle_limits`
   raises them, and each limit raised is reported as a weakening. The pin check sees the SHA-256
   only, so a library pinned by another digest never matches.
@@ -999,11 +998,11 @@ messages and the same approval from Outer Office:
   code the pin cannot vouch for. Guatiao itself refuses `child` in a peer manifest, so only a
   source setting an operator wrote could reach it. Start a peer server yourself and name it by
   address.
-- **The verified copy** is read-only, and on Windows its directory is restricted to the account the
-  process runs as, named by its token's SID (`whoami /user`), with inheritance cut and every other
-  entry removed (`icacls` from `System32`); native library copies go in the same directory. A copy
-  that holds any entry outside the bundle is rebuilt, never reused. The Windows side has not been
-  built or run: there is no Windows build host.
+- **Verified load.** Every plugin loads through Guatiao's verified load, held in place (a Windows
+  file is held open and unwritable until it is unloaded, a Linux file is mapped from a sealed
+  anonymous copy of the bytes that were checked), whatever the profile: nothing is copied, and no
+  process mixes verified and unverified loads. A Python source refuses extension modules and zips
+  while a check is set, so a Python library holds source files only.
 - **A manifest with no source file** of its type on the paths is reported in `failed`; a source
   file with no manifest to serve is not run.
 
@@ -1053,8 +1052,8 @@ never the shared provider's) decides what loads:
 
 | Profile | Default when | What loads |
 | --- | --- | --- |
-| `strict` | a pin set exists | only libraries a pin or publisher accepts. Each is read once, checked, and loaded from a copy written to the state directory's `plugins/verified/sha256-HEX.EXT`, never from where it was found. A refusal names the expected and found digests or the publisher. |
-| `report` | there is no pin set | every library, from where it was found; each one no entry accepts is a weakening |
+| `strict` | a pin set exists | only libraries a pin or publisher accepts. Each is read once, checked, and mapped from those same bytes (Guatiao's verified load), never opened again by its path. A refusal names the expected and found digests or the publisher. |
+| `report` | there is no pin set | every library; each one no entry accepts is a weakening |
 | `off` | never | every library, unchecked (itself a weakening) |
 
 At startup the Station logs configured choices and reports unpinned libraries allowed by the
@@ -1063,22 +1062,16 @@ warning that names the mismatch. `GET /internal/plugins` lists each library's di
 and the Station publishes the report at check-in (`plugins_weakened`). The scan checks libraries
 that declare an AI6 provider kind.
 
-After a `strict` scan the copies in `plugins/verified/` it did not load are removed, keeping the
-newest `[station.plugins] keep_verified` files by when each was written (default 8; `0` keeps none of
-them; `"none"` means no limit, so every copy stays). A process keeps a shared lock on each copy it
-loaded for as long as it runs, so another process's scan leaves that copy, and a scan holds
-the directory's `.lock` from before its first copy until its last load, so no clearing removes a
-copy between the two: clearing happens only when no other scan is under way, and otherwise waits
-for the next one. A copy that cannot be removed is left and listed (`verified_held` in
-`GET /internal/plugins`); it never fails the scan. On a file system that takes no locks nothing is
-removed. `verified_removed` lists what went.
+Every profile loads through the verified load, so a process never mixes verified and unverified
+loads. Where a file is held (Windows: open, shared for reading only; Linux: a sealed anonymous
+file) is Guatiao's, and nothing is copied or cleared. A platform that cannot hold a file loads no
+provider library and says so in `failed`.
 
 Every command that loads providers checks them the same way, with the same defaults:
 `ai6 theater provision`, Universal Exports for its access providers (the provider's `plugin`
 records, `[unex.plugins] profile` or `--plugin-profile`), and the field runner
-(`ai6 runner serve --pins PATH --plugin-profile P --keep-verified N`, whose verified copies go
-under its own state directory; a Station starting one on its own host writes the pins it
-resolved into the runner's state directory and passes them with its own `keep_verified`). Each
+(`ai6 runner serve --pins PATH --plugin-profile P`; a Station starting one on its own host writes
+the pins it resolved into the runner's state directory and passes them). Each
 prints what it refused and every weakening when it starts. A Station hands every runner it starts its record's `[runner]` and
 `[providers.<id>]` tables (`--settings`, [The field runner](theaters.md#the-field-runner)).
 

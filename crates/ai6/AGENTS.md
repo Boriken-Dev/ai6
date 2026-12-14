@@ -1234,8 +1234,7 @@ pub struct ProviderSettings { location: Option<String>, password: Option<SecretR
 pub struct RegistrySettings { location: Option<String>, password: Option<SecretRef>, headquarters_lease: Option<Seconds>,
     sqlite_busy_timeout: Option<Seconds> }   // the limits are the `registry` record
 pub struct IdentitySettings { dir: Option<PathBuf> }
-pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile>, keep_verified: Option<KeepVerified> }
-impl PluginSettings { pub fn keep_verified(&self) -> KeepVerified; } // its default: the newest 8
+pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> }
 pub struct SecretSettings { dir: Option<PathBuf> }
 pub struct StationSettings { id: Option<String>, state_dir: Option<PathBuf>, listen: Option<SocketAddr>,
     plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings }
@@ -7073,25 +7072,22 @@ impl Plugins {
 }
 pub struct PluginPolicy;   // Default: report, no pins
 impl PluginPolicy {
-    pub fn new(pins: Option<PinSet>, verified_dir: impl Into<PathBuf>) -> Self; // profile: pin set's, else strict with pins, report without
-    pub fn load(pins: Option<&Path>, default_pins: Option<&Path>, profile: Option<PluginProfile>,
-                verified_dir: impl Into<PathBuf>) -> io::Result<Self>; // a named pin set must exist
-    pub fn builder(pins: Option<PinSet>, verified_dir: impl Into<PathBuf>) -> PluginPolicyBuilder;  // Default builder: report, no pins
+    pub fn new(pins: Option<PinSet>) -> Self; // profile: pin set's, else strict with pins, report without
+    pub fn load(pins: Option<&Path>, default_pins: Option<&Path>, profile: Option<PluginProfile>)
+        -> io::Result<Self>; // a named pin set must exist
+    pub fn builder(pins: Option<PinSet>) -> PluginPolicyBuilder;  // Default builder: report, no pins
     pub fn scan(&self, paths: &[PathBuf]) -> Plugins;   // Plugins::scan(paths) is the default policy's
     pub fn profile(&self) -> PluginProfile;  pub fn pins(&self) -> &PinSet;
-    pub fn keep_verified(&self) -> KeepVerified;
 }
 impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
     pub fn profile(self, profile: PluginProfile) -> Self;
-    pub fn keep_verified(self, keep: KeepVerified) -> Self;
     pub fn bundle_limits(self, limits: BundleLimits) -> Self;
     pub fn source_settings(self, serves: impl Into<String>, settings: guatiao::Map) -> Self;
 }
 pub struct PluginScanSummary { pub profile: String, pub loaded, skipped, failed, unreadable: Vec<String>,
-    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String>,
-    pub verified_removed: Vec<String>, pub verified_held: Vec<String> /* left, with why */ }
+    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String> }
 pub struct LibraryCheck { pub path: String, pub digest: String /* sha256:HEX */,
-    pub verdict: String /* accepted: ... | unpinned | refused: ... */, pub loaded_from: Option<String> }
+    pub verdict: String /* accepted: ... | unpinned | refused: ... */ }
 pub fn pin_entry(path: &Path) -> io::Result<LibraryPin>;  // the digest entry for an AI6 provider library
 pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> io::Result<LibraryPin>; // the same, by publisher
 pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary; // strict verdicts; loads and writes nothing
@@ -7102,11 +7098,10 @@ impl PublisherSigner {
     pub fn public_key(&self) -> PublisherKey;
     pub fn sign(&self, path: &Path) -> io::Result<PathBuf>; // writes FILE.sig beside an AI6 provider library
 }
-pub fn log_scan(summary: &PluginScanSummary);           // refusals, weakenings and copies cleared, as `tracing` events
+pub fn log_scan(summary: &PluginScanSummary);           // refusals and weakenings, as `tracing` events
 
 // ai6::directorates::registry::bona_fides
 pub enum PluginProfile { Strict, Report, Off }           // lowercase; FromStr; default_for(pins: bool)
-pub enum KeepVerified { Newest(u64), All }               // default Newest(8); FromStr/Display/TOML: a count or "none" (All)
 pub struct PublisherKey;                                 // "ed25519:" + 64 hex; from_bytes, as_bytes
 pub enum Require { Either /* default */, Both }
 pub struct LibraryPin { pub file: String, pub pin: Option<coqui_peer::PeerId>, pub publisher: Option<PublisherKey>, pub require: Require }
@@ -7129,18 +7124,19 @@ pub enum PinCheck { Accepted(String), Unpinned, Refused(String) }
 pub fn library_pin(bytes: &[u8]) -> coqui_peer::PeerId;  // sha256:HEX
 ```
 
-Only files that declare an AI6 provider kind are checked. Under `strict` each is read once,
-checked against the pin set by its file name, and handed to Guatiao as a copy
-`verified_dir/sha256-HEX.EXT`; anything else is skipped without reaching the loader. A
+Only files that declare an AI6 provider kind are checked. Every plugin loads through Guatiao's
+verified load (`Registry::set_verify` with `Placement::Held`), whatever the profile, so a process
+never mixes verified and unverified loads: each library or source file is read once, hashed, shown to
+the policy's check, and mapped from those same bytes (Windows: the file held open until it is
+unloaded; Linux: a sealed anonymous file), never opened again by its path. Under `strict` the check
+refuses a file the pin set does not accept by its file name and nothing of it is mapped, and a
+source reads no file of a script library but the files of a library a pin accepted (matched by
+SHA-256, since the path shown to a check is only a label). Guatiao's own weakenings (`Unheld`,
+`ChangedDeclaration`) are never allowed. A
 publisher entry needs `FILE.sig` beside the library: the 64-byte Ed25519 signature of
 `publisher_message(FILE, sha256)`, so a signature is valid only under the file name it was
 made for. A publisher entry without `require = "both"` admits anything that key signed for the
-name, older builds included, with no revocation; `PinSet::weakenings` lists each such key. A
-`strict` scan then removes the copies it did not hand to Guatiao, past the newest
-`KeepVerified`: it holds `verified_dir/.lock` shared from before its first copy until its last
-load, takes it exclusive to clear (not at all while another scan holds it), and keeps a shared
-lock on each copy it loaded for the life of the process, which clearing asks about first. A
-copy left is listed in `verified_held`; it never fails the scan. A pin covers the library file
+name, older builds included, with no revocation; `PinSet::weakenings` lists each such key. A pin covers the library file
 only: a non-system library it imports is found by
 the operating system's loader (on Windows also beside the executable, in the current
 directory and on `PATH`). Under `report` libraries load from where they were found and each
@@ -7217,18 +7213,16 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   it unknown), `safe_house_caches` (replacing `DEFAULT_CACHE_DIRS`) and
   `safe_house_cache_age`; seconds may be fractional, and an invalid value exits 1. The pins
   are the provider's `plugin` records (`ServeConfig::plugin_policy` overrides them in
-  code); the profile is `[station.plugins] profile` (`ServeConfig::plugin_profile`); verified
-  copies go to the state directory's `plugins/verified/`, and `[station.plugins] keep_verified`
-  (`ServeConfig::keep_verified`) says which old ones stay.
+  code); the profile is `[station.plugins] profile` (`ServeConfig::plugin_profile`).
 - Records are not changed by the `ai6` binary: `ai6ctl get|apply|edit|set|unset|delete` do it through
   Universal Exports. The library keeps what they use: `config::parse_document` reads a document
   (any of the three formats, a whole-file family's file by its name) into records,
   `config::document_tables` writes records back as one, `config::family_of_kind` maps a kind or
   its plural to a `ConfigRecord`, `ConfigProvider::check_all` checks a `put_all` without keeping
   it (SQL rolls the transaction back), and `config::references_to` finds what still names a record.
-- `ai6 runner serve [--state-dir PATH] [--listen ADDR] [--plugin-path PATH]... [--pins PATH] [--plugin-profile P] [--keep-verified N|none] [--terminal ID] [--settings PATH] [--detach]`:
+- `ai6 runner serve [--state-dir PATH] [--listen ADDR] [--plugin-path PATH]... [--pins PATH] [--plugin-profile P] [--terminal ID] [--settings PATH] [--detach]`:
   run the field runner on this host until Ctrl-C or SIGTERM (provider libraries checked as
-  the Station's, verified copies under its state directory); `--detach` starts it in the
+  the Station's); `--detach` starts it in the
   background and prints its `runner.json`. `ai6 runner connect [--state-dir PATH]` relays
   standard input and output to it over ACP, authenticated; exit 3 means no runner answered.
 - `ai6 green-ink gate`: Claude Code's `PreToolUse` hook for shell commands (see Harness
