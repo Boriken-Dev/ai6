@@ -25,6 +25,8 @@ use crate::directorates::m::recovery::{DEFAULT_LOST_AFTER_SECS, adopter, reattac
 use crate::directorates::m::roster::OnLost;
 use crate::directorates::m::theaters::TheaterAccess;
 use crate::directorates::q::safehouse::{CheckpointSpec, SafeHouseCheckpoint};
+#[cfg(feature = "cables-mcp")]
+use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::runs::{
@@ -33,6 +35,8 @@ use crate::directorates::registry::runs::{
 use crate::directorates::registry::store::{Lease, LeaseRecovery};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::reach::ReachWatch;
+#[cfg(feature = "cables-mcp")]
+use crate::station::runner::client::RunnerLink;
 use crate::{MissionId, RunId};
 use coqui_acp_provider::{AgentEvent, AgentSession};
 
@@ -389,38 +393,129 @@ pub(super) fn note_cause(
     }
 }
 
-/// What a re-attached Run's gate channel was checked as.
+/// How the harness of a re-attached Run reaches its gate.
+#[cfg(feature = "cables-mcp")]
+pub(super) enum GatePath {
+    /// The Station's own endpoint, which a harness in this process reaches directly.
+    Local { url: String, token: String },
+    /// A runner's relay: the runner sends the check through it to the Station attached to the
+    /// Run.
+    Runner { link: Arc<RunnerLink>, key: String },
+    /// The reverse forward on the Theater of a wrapped harness, and the endpoint behind it.
+    Wrapped {
+        url: String,
+        token: String,
+        theater: Arc<TransportClient>,
+        port: u16,
+    },
+    /// No way there is open; the reason.
+    Down(String),
+}
+
+/// What a re-attached Run's gate is checked by and how far the check may go.
 #[cfg(feature = "cables-mcp")]
 pub(super) struct GateCheck {
-    /// The Cable endpoint's address and bearer for the Run, when it has one.
-    pub(super) endpoint: Option<(String, String)>,
+    /// How the harness reaches the gate; `None` for a Run with no Cable endpoint.
+    pub(super) path: Option<GatePath>,
     /// Tries at the round trip; `0` skips it.
     pub(super) tries: u32,
     /// Wait between tries.
     pub(super) wait: Duration,
+    /// How long one round trip may take (`[green_ink] gate_timeout`).
+    pub(super) timeout: Duration,
+    /// How long the whole check may take, below `[scheduler] control_timeout`.
+    pub(super) budget: Duration,
 }
 
-/// The Cable endpoint a Run's gate answers on, and the limits the check is held to.
 #[cfg(feature = "cables-mcp")]
-pub(super) fn gate_check_for(state: &DaemonState, mission_id: &str) -> GateCheck {
-    let recovery = &state.station.limits().recovery;
-    GateCheck {
-        endpoint: state.runs.lock().ok().and_then(|runs| {
-            let endpoint = runs.get(mission_id)?.cables_mcp.as_ref()?;
-            Some((endpoint.url().to_owned(), endpoint.token().to_owned()))
-        }),
-        tries: recovery.gate_check_tries,
-        wait: recovery.first_reattach_delay.0,
+impl GateCheck {
+    /// The check of `path`, held to the Station's limits.
+    pub(super) fn new(state: &DaemonState, path: Option<GatePath>) -> Self {
+        let limits = state.station.limits();
+        Self {
+            path,
+            tries: limits.recovery.gate_check_tries,
+            wait: limits.recovery.first_reattach_delay.0,
+            timeout: limits.green_ink.gate_timeout.0,
+            budget: limits
+                .scheduler
+                .control_timeout
+                .get()
+                .map_or(Duration::MAX, |limit| limit / 4 * 3),
+        }
     }
 }
 
+/// One round trip over `path`: the gate answered, or why it did not.
+#[cfg(feature = "cables-mcp")]
+fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), String> {
+    use crate::directorates::q::transport::{RunSpec, describe};
+    use crate::directorates::section_00::gate::GateClient;
+    use guatiao::Bytes;
+
+    match path {
+        GatePath::Local { url, token } => GateClient::for_endpoint(url, token, timeout)
+            .check(&[])
+            .map(drop),
+        GatePath::Runner { link, key } => link.probe_cable(key, timeout),
+        GatePath::Down(why) => Err(why.clone()),
+        GatePath::Wrapped {
+            url,
+            token,
+            theater,
+            port,
+        } => {
+            // The endpoint's desks, then the forward the harness reaches them through.
+            GateClient::for_endpoint(url, token, timeout)
+                .check(&[])
+                .map(drop)?;
+            let output = theater
+                .run(&RunSpec {
+                    argv: vec!["bash".to_owned(), "-s".to_owned()],
+                    // On standard input, so the bearer is not in the Theater's process list.
+                    stdin: Some(Bytes(forward_probe(*port, token).into_bytes())),
+                    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                    ..RunSpec::default()
+                })
+                .map_err(|error| describe(&error))?;
+            let first = String::from_utf8_lossy(&output.stdout.0);
+            if output.code == Some(0) && first.starts_with("HTTP/1.1 200") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the forwarded port {port} on the Theater did not reach the Cable endpoint \
+                     (exit {:?}, answer {:?})",
+                    output.code,
+                    first.lines().next().unwrap_or_default()
+                ))
+            }
+        }
+    }
+}
+
+/// A shell script that posts an MCP `initialize` to the Cable endpoint through the forwarded
+/// `port` on a Theater and prints the first line of the answer.
+#[cfg(feature = "cables-mcp")]
+fn forward_probe(port: u16, token: &str) -> String {
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ai6","version":"0"}}}"#;
+    format!(
+        "exec 3<>/dev/tcp/127.0.0.1/{port} || exit 3\n\
+         printf 'POST /mcp HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer {token}\\r\\n\
+         Content-Type: application/json\\r\\nAccept: application/json, text/event-stream\\r\\n\
+         Content-Length: {}\\r\\nConnection: close\\r\\n\\r\\n%s' '{body}' >&3\n\
+         head -n 1 <&3\n",
+        body.len()
+    )
+}
+
 /// Checks, before a re-attached Run goes on, that its gate (`check_approval`, which carries
-/// green ink and approvals) answers for it: one round trip with no steps on the Run's Cable
-/// endpoint. The outcome is on the Mission's timeline. An `Err` says why the channel is not
-/// there, and the caller refuses to continue the Run; the gate fails closed meanwhile. Blocks.
+/// green ink and approvals) answers for it by the way its harness reaches it: one round trip
+/// with no steps. The outcome is on the Mission's timeline. An `Err` says why the channel is
+/// not there, and the caller refuses to continue the Run; the gate fails closed meanwhile.
+/// Blocks.
 ///
 /// A Run with no Cable endpoint has no gate channel to check. `tries == 0` skips the check, a
-/// weakening the timeline reports.
+/// weakening the timeline reports. The tries stop once the budget would be passed.
 #[cfg(feature = "cables-mcp")]
 pub(super) fn check_gate_after_reattach(
     state: &DaemonState,
@@ -428,9 +523,7 @@ pub(super) fn check_gate_after_reattach(
     run: Option<&str>,
     check: GateCheck,
 ) -> Result<(), String> {
-    use crate::directorates::section_00::gate::GateClient;
-
-    let Some((url, token)) = check.endpoint else {
+    let Some(path) = &check.path else {
         return Ok(());
     };
     if check.tries == 0 {
@@ -448,11 +541,11 @@ pub(super) fn check_gate_after_reattach(
         );
         return Ok(());
     }
-    let client = GateClient::for_endpoint(url, token);
+    let started = Instant::now();
     let mut why = String::new();
     for attempt in 1..=check.tries {
-        match client.check(&[]) {
-            Ok(_) => {
+        match gate_answers(path, check.timeout) {
+            Ok(()) => {
                 note_cause(
                     state,
                     mission_id,
@@ -467,9 +560,14 @@ pub(super) fn check_gate_after_reattach(
             }
             Err(error) => why = error,
         }
-        if attempt < check.tries {
-            std::thread::sleep(check.wait);
+        let next = started
+            .elapsed()
+            .saturating_add(check.wait)
+            .saturating_add(check.timeout);
+        if attempt == check.tries || next > check.budget {
+            break;
         }
+        std::thread::sleep(check.wait);
     }
     let cause = format!("the gate channel is unavailable after re-attach: {why}");
     tracing::warn!("Mission {mission_id:?}: {cause}");

@@ -175,6 +175,11 @@ impl CableProxy {
         })
     }
 
+    /// The relay's URL and bearer, as the harness has them.
+    pub(super) fn endpoint(&self) -> (&str, &str) {
+        (&self.url, &self.token)
+    }
+
     /// Points the harness's Cable endpoint at the relay.
     pub(super) fn add_environment(&self, environment: &mut BTreeMap<String, String>) {
         environment.insert(URL_KEY.to_owned(), self.url.clone());

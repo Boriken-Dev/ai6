@@ -779,3 +779,70 @@ async fn a_cancel_the_runner_cannot_confirm_is_rejected_each_time_it_is_asked() 
         .count();
     assert_eq!(unconfirmed, 2, "each unconfirmed cancel is on the timeline");
 }
+
+/// A re-attached runner Run's gate is checked through the runner's relay, which carries the
+/// request to the Station attached to the Run: attached, it answers; with the Station
+/// detached the relay has no one to ask, and the Run is refused.
+#[cfg(feature = "cables-mcp")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_runs_gate_is_checked_through_its_relay_and_a_detached_tunnel_is_refused() {
+    use super::recovery::{GateCheck, GatePath, check_gate_after_reattach};
+    let root = tempfile::tempdir().unwrap();
+    let (state, _runner, key) = live_on_a_runner(root.path()).await;
+    let link = runner_link(&state, "near").unwrap().unwrap();
+    let check = |state: &DaemonState| {
+        let mut check = GateCheck::new(
+            state,
+            Some(GatePath::Runner {
+                link: link.clone(),
+                key: key.clone(),
+            }),
+        );
+        check.tries = 1;
+        check.timeout = Duration::from_secs(10);
+        check
+    };
+    let events = |action: &str| {
+        state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.kind == "run"
+                    && event.action == action
+                    && event.mission.as_deref() == Some("mission-1")
+            })
+            .count()
+    };
+
+    let attached = {
+        let (worker, check) = (state.clone(), check(&state));
+        tokio::task::spawn_blocking(move || {
+            check_gate_after_reattach(&worker, "mission-1", Some("run-1"), check)
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(attached, Ok(()), "the Station attached to the Run answers");
+    assert_eq!(events("gate-checked"), 1);
+
+    detach_from_runner(&state, "mission-1");
+    // The runner lets the Station's connection go when it ends.
+    let mut refused = Ok(());
+    for _ in 0..200 {
+        let (worker, check) = (state.clone(), check(&state));
+        refused = tokio::task::spawn_blocking(move || {
+            check_gate_after_reattach(&worker, "mission-1", Some("run-1"), check)
+        })
+        .await
+        .unwrap();
+        if refused.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let why = refused.expect_err("no Station is attached to answer the relay");
+    assert!(why.contains("unavailable after re-attach"), "{why}");
+    assert!(events("gate-unavailable") >= 1);
+}

@@ -2620,6 +2620,29 @@ mod tests {
             .collect()
     }
 
+    /// The way a Run in this process reaches its own gate.
+    fn own_path(state: &DaemonState, mission_id: &str) -> Option<super::super::recovery::GatePath> {
+        let runs = state.runs.lock().unwrap();
+        let endpoint = runs.get(mission_id)?.cables_mcp.as_ref()?;
+        Some(super::super::recovery::GatePath::Local {
+            url: endpoint.url().to_owned(),
+            token: endpoint.token().to_owned(),
+        })
+    }
+
+    /// A check of `path` with `tries` tries, as quick as a test needs.
+    fn checked(
+        state: &DaemonState,
+        path: Option<super::super::recovery::GatePath>,
+        tries: u32,
+    ) -> super::super::recovery::GateCheck {
+        let mut check = super::super::recovery::GateCheck::new(state, path);
+        check.tries = tries;
+        check.wait = Duration::from_millis(5);
+        check.timeout = Duration::from_secs(5);
+        check
+    }
+
     #[tokio::test]
     async fn a_cause_longer_than_the_timeline_takes_is_cut_and_still_written() {
         use super::super::recovery::{note_cause, timeline_text};
@@ -2649,17 +2672,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_reattached_runs_gate_is_checked_and_the_outcome_is_reported() {
-        use super::super::recovery::{GateCheck, check_gate_after_reattach, gate_check_for};
+        use super::super::recovery::{GatePath, check_gate_after_reattach};
         let root = tempfile::tempdir().unwrap();
         let (state, mission_id) = patient_station(root.path(), "reattach-gate");
         start_mission_by_id(&state, &mission_id).await;
         wait_for_state(&state, &mission_id, MissionState::Blocked).await;
 
         // The Run's own endpoint answers a check with no steps.
-        let own = gate_check_for(&state, &mission_id);
-        assert!(
-            own.endpoint.is_some(),
-            "the started Run has a Cable endpoint"
+        let own = checked(
+            &state,
+            Some(own_path(&state, &mission_id).expect("the started Run has a Cable endpoint")),
+            2,
         );
         let (worker, id) = (state.clone(), mission_id.clone());
         tokio::task::spawn_blocking(move || {
@@ -2686,11 +2709,14 @@ mod tests {
                 &worker,
                 &id,
                 Some("run-1"),
-                GateCheck {
-                    endpoint: Some((unreachable, "token".to_owned())),
-                    tries: 2,
-                    wait: Duration::from_millis(5),
-                },
+                checked(
+                    &worker,
+                    Some(GatePath::Local {
+                        url: unreachable,
+                        token: "token".to_owned(),
+                    }),
+                    2,
+                ),
             )
         })
         .await
@@ -2709,11 +2735,14 @@ mod tests {
                 &worker,
                 &id,
                 None,
-                GateCheck {
-                    endpoint: Some((closed, "token".to_owned())),
-                    tries: 0,
-                    wait: Duration::ZERO,
-                },
+                checked(
+                    &worker,
+                    Some(GatePath::Local {
+                        url: closed,
+                        token: "token".to_owned(),
+                    }),
+                    0,
+                ),
             )
         })
         .await

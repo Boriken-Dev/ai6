@@ -18,7 +18,7 @@ use agent_client_protocol::{
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{Hosted, Launch, RunReport, Runner, cable, lock_of};
+use super::{CableProbed, Hosted, Launch, RunReport, Runner, cable, lock_of};
 use crate::directorates::section_00::acp::{
     AcpMeta, EVENT_NOTIFICATION, EventAck, EventNotice, InitializeReply, LaunchMeta,
     RUNNER_TOKEN_METHOD, ResumeMeta, UNBOUNDED_LINE_BYTES, ends_turn, initialize_reply, launch_of,
@@ -36,6 +36,16 @@ enum RunnerReply {
     Load(LoadSessionResponse),
     Close(CloseSessionResponse),
     Status(RunReport),
+    Probe(CableProbed),
+}
+
+/// The parameters of `_ai6/cable_probe`.
+#[derive(Deserialize)]
+struct CableProbeRequest {
+    #[serde(alias = "sessionId")]
+    key: String,
+    /// Milliseconds the round trip may take.
+    timeout_ms: u64,
 }
 
 /// The AI6 control methods also accept the Run key under its original name.
@@ -297,6 +307,24 @@ fn dispatch(
             } = read_params(message)?;
             let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
             Ok(RunnerReply::Status(hosted.report()))
+        })(),
+        "_ai6/cable_probe" => (|| {
+            let request: CableProbeRequest = read_params(message)?;
+            let hosted = runner
+                .hosted(&request.key)
+                .ok_or_else(|| not_found(&request.key))?;
+            let probed =
+                match hosted.probe_cable(std::time::Duration::from_millis(request.timeout_ms)) {
+                    Ok(()) => CableProbed {
+                        reached: true,
+                        reason: None,
+                    },
+                    Err(reason) => CableProbed {
+                        reached: false,
+                        reason: Some(reason),
+                    },
+                };
+            Ok(RunnerReply::Probe(probed))
         })(),
         "session/new" => (|| {
             let params: NewSessionRequest = read_params(message)?;

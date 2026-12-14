@@ -8038,6 +8038,69 @@ async fn resume_mission(
             typed_interrupt(&state, &mission_id),
         )));
     }
+    // A Run this Station took up has a new gate channel, and goes on only when the harness's own
+    // way to it answers. This is before the Run is put in the book and the Mission set working,
+    // so a refusal leaves nothing half done.
+    #[cfg(feature = "cables-mcp")]
+    if reattach.is_some() {
+        let path = cables_mcp.as_ref().map(|endpoint| {
+            let (url, token) = (endpoint.url().to_owned(), endpoint.token().to_owned());
+            match (&runner, &attachment, &cable) {
+                (Some(link), Some(attachment), _) => recovery::GatePath::Runner {
+                    link: link.clone(),
+                    key: attachment.key.clone(),
+                },
+                (_, _, Some(route)) => {
+                    let open = forward
+                        .lock()
+                        .ok()
+                        .and_then(|slot| slot.as_ref().map(|open| open.info().remote_port));
+                    match open {
+                        Some(port) => recovery::GatePath::Wrapped {
+                            url,
+                            token,
+                            theater: route.transport.clone(),
+                            port,
+                        },
+                        None => recovery::GatePath::Down(
+                            "the Cable forward to the Theater is not open".to_owned(),
+                        ),
+                    }
+                }
+                _ => recovery::GatePath::Local { url, token },
+            }
+        });
+        let check = recovery::GateCheck::new(&state, path);
+        let (worker, id, held) = (
+            state.clone(),
+            mission_id.clone(),
+            run_id.as_str().to_owned(),
+        );
+        let checked = tokio::task::spawn_blocking(move || {
+            recovery::check_gate_after_reattach(&worker, &id, Some(&held), check)
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
+        if let Err(cause) = checked {
+            // The harness keeps running on its runner for the next run to end.
+            if let Some(attachment) = &attachment {
+                attachment.detached.store(true, Ordering::Release);
+            }
+            stop_refused_resume(&state, &mission_id, resumed).await;
+            let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                recovery::give_up_with(
+                    &worker,
+                    &id,
+                    None,
+                    &reason,
+                    RunEnd::new(RunEndKind::Stopped),
+                )
+            })
+            .await;
+            return Err(provider_error(cause));
+        }
+    }
     // The runs lock orders this against a pump finishing the replaced Run: either the pump
     // took it first and the resume is refused, or the pump finds it is no longer the Mission's.
     let replaced = {
@@ -8149,36 +8212,6 @@ async fn resume_mission(
         state
             .ledgers
             .prompt(&state, &mission_id, Some(run_id.as_str()), text);
-    }
-    // A Run this Station took up has a new gate channel; it goes on only when that answers.
-    #[cfg(feature = "cables-mcp")]
-    if reattach.is_some() {
-        let (worker, id, held) = (
-            state.clone(),
-            mission_id.clone(),
-            run_id.as_str().to_owned(),
-        );
-        let check = recovery::gate_check_for(&state, &mission_id);
-        let checked = tokio::task::spawn_blocking(move || {
-            recovery::check_gate_after_reattach(&worker, &id, Some(&held), check)
-        })
-        .await
-        .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
-        if let Err(cause) = checked {
-            let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
-            let _ = tokio::task::spawn_blocking(move || {
-                recovery::give_up_with(
-                    &worker,
-                    &id,
-                    None,
-                    &reason,
-                    RunEnd::new(RunEndKind::Stopped),
-                )
-            })
-            .await;
-            close_replaced(&mission_id, replaced).await;
-            return Err(provider_error(cause));
-        }
     }
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;

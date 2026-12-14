@@ -370,10 +370,18 @@ mod client {
             ))
         }
 
-        /// The client for the Cable endpoint at `url`, which `token` opens, with the default
-        /// exchange timeout and nesting depth.
-        pub fn for_endpoint(url: impl Into<String>, token: impl Into<String>) -> Self {
-            Self::new(url.into(), token.into(), settings(|_| None))
+        /// The client for the Cable endpoint at `url`, which `token` opens, waiting `timeout` for
+        /// an exchange (`[green_ink] gate_timeout`) and with the default nesting depth.
+        pub fn for_endpoint(
+            url: impl Into<String>,
+            token: impl Into<String>,
+            timeout: Duration,
+        ) -> Self {
+            Self::new(
+                url.into(),
+                token.into(),
+                (timeout, ApprovalLimits::default().classify_nesting),
+            )
         }
 
         fn new(url: String, token: String, (timeout, nesting): (Duration, usize)) -> Self {

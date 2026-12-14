@@ -513,6 +513,29 @@ impl RunnerLink {
         }
     }
 
+    /// Asks the runner to send a `check_approval` through Run `key`'s Cable relay, which carries
+    /// it to the Station attached to the Run: whether the harness's gate would be answered now.
+    pub(crate) fn probe_cable(&self, key: &str, timeout: Duration) -> Result<(), String> {
+        let request = CableProbeParams {
+            key,
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        };
+        let answer = self
+            .exchange::<_, super::CableProbed>(Some(("_ai6/cable_probe", request)))
+            .map_err(|Unreachable(why)| why)?;
+        match answer {
+            Some(Ok(probed)) if probed.reached => Ok(()),
+            Some(Ok(probed)) => Err(probed
+                .reason
+                .unwrap_or_else(|| "the gate did not answer".to_owned())),
+            Some(Err(RpcFailure { code, .. })) if code == NOT_FOUND => {
+                Err("the runner no longer has the Run".to_owned())
+            }
+            Some(Err(failure)) => Err(format!("the runner refused: {}", failure.message)),
+            None => Err("the runner gave no answer".to_owned()),
+        }
+    }
+
     /// Ends Run `key` on the runner, attached or not.
     pub(crate) fn close_run(&self, key: &str) -> Result<(), String> {
         use agent_client_protocol::schema::v1::{CloseSessionRequest, CloseSessionResponse};
@@ -854,6 +877,13 @@ pub(crate) fn authenticated_stream(
 #[derive(serde::Serialize)]
 struct RunKey<'a> {
     key: &'a str,
+}
+
+/// The parameters of `_ai6/cable_probe`.
+#[derive(serde::Serialize)]
+struct CableProbeParams<'a> {
+    key: &'a str,
+    timeout_ms: u64,
 }
 
 /// What `ai6 runner connect` does: relays this process's standard input and output to the

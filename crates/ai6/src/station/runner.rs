@@ -474,6 +474,16 @@ pub(crate) struct RunReport {
     pub(crate) cursor: u64,
 }
 
+/// What a runner answers to `_ai6/cable_probe`: whether a `check_approval` sent through the
+/// Run's Cable relay came back from the Station attached to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CableProbed {
+    /// The gate answered.
+    pub(crate) reached: bool,
+    /// Why it did not, in the relay's or the Station's words.
+    pub(crate) reason: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct RunFile {
     handler: String,
@@ -692,6 +702,22 @@ impl Hosted {
             last: spool.last(),
             cursor: spool.cursor(),
         }
+    }
+
+    /// Sends one `check_approval`, with no steps, to the Station through this Run's Cable
+    /// relay: the path the harness's gate takes. Blocks until it answers or `timeout` passes.
+    fn probe_cable(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let (url, token) = {
+            let proxy = lock_of(&self.cable);
+            let proxy = proxy
+                .as_ref()
+                .ok_or("the Run has no Cable relay on this runner")?;
+            let (url, token) = proxy.endpoint();
+            (url.to_owned(), token.to_owned())
+        };
+        crate::directorates::section_00::gate::GateClient::for_endpoint(url, token, timeout)
+            .check(&[])
+            .map(drop)
     }
 
     fn persist(&self) {
