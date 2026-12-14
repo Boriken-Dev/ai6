@@ -801,6 +801,10 @@ pub struct Approval {
     /// lapses with neither this nor `spent_at` set was never used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_at: Option<f64>,
+    /// The Run that resolved the Mission another way before the approval lapsed unused. Never
+    /// `used_at`: no step was taken under the approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
     /// Which offered option was approved, when the request offered options.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<String>,
@@ -1527,8 +1531,16 @@ pub trait ApprovalStore {
     /// `NotFound` for a request without a decision; I/O errors otherwise.
     fn mark_approval_used(&self, operation: &str, id: &str, at: f64) -> io::Result<()>;
 
+    /// Records that the Mission the approval was for was resolved by `run` without a step taken
+    /// under it, the first time only. It is not a use: `used_at` stays unset.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for a request without a decision; I/O errors otherwise.
+    fn supersede_approval(&self, operation: &str, id: &str, run: &str) -> io::Result<()>;
+
     /// The Operation's approvals that lapsed in `(since, now]` with no step ever taken under
-    /// them: approved, not revoked, never used or spent. Oldest first.
+    /// them: approved, not revoked, never used, spent or superseded. Oldest first.
     ///
     /// # Errors
     ///
@@ -1920,6 +1932,23 @@ impl ApprovalStore for FileRegistry {
         Ok(())
     }
 
+    fn supersede_approval(&self, operation: &str, id: &str, run: &str) -> io::Result<()> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        let _lock = self.lock()?;
+        let path = self
+            .approvals_dir("decided", operation)
+            .join(format!("{id}.json"));
+        let mut approval = self.read_json::<Approval>(&path)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "no decided green ink request")
+        })?;
+        if approval.superseded_by.is_none() {
+            approval.superseded_by = Some(run.to_owned());
+            self.write_json(&path, &approval)?;
+        }
+        Ok(())
+    }
+
     fn lapsed_approvals(&self, operation: &str, since: f64, now: f64) -> io::Result<Vec<Approval>> {
         validate_registry_key(operation)?;
         let _lock = self.lock()?;
@@ -2152,6 +2181,7 @@ pub(super) fn never_used(approvals: Vec<Approval>, since: f64, now: f64) -> Vec<
                 && approval.revoked.is_none()
                 && approval.spent_at.is_none()
                 && approval.used_at.is_none()
+                && approval.superseded_by.is_none()
                 && approval
                     .expires_at
                     .is_some_and(|expires| expires > since && expires <= now)
@@ -2270,6 +2300,7 @@ pub(super) fn expired(request: &ApprovalRequest) -> Approval {
         notified_at: None,
         spent_at: None,
         used_at: None,
+        superseded_by: None,
         option: None,
         answers: None,
     }
@@ -2331,6 +2362,7 @@ pub(super) fn ruled(mut request: ApprovalRequest, ruling: &Ruling) -> io::Result
         notified_at: None,
         spent_at: None,
         used_at: None,
+        superseded_by: None,
         option,
         answers,
     })
@@ -2355,6 +2387,7 @@ pub(super) fn class_approval(
         notified_at: Some(now),
         spent_at: None,
         used_at: None,
+        superseded_by: None,
         option,
         answers: None,
     }

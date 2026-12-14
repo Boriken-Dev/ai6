@@ -1197,21 +1197,34 @@ fn report_unspent_since(state: &DaemonState, since: f64, now: f64) {
         };
         for approval in lapsed {
             let request = &approval.request;
-            super::observations::observe(
-                state,
-                super::observations::Observed {
-                    operation: &operation.id,
-                    filer: ReportFiler::Probe {
-                        probe: "green-ink".to_owned(),
-                    },
-                    kind: "green_ink",
-                    severity: Severity::Warning,
-                    about: &request.id,
-                    title: format!(
+            let resolved_by = resolving_run(state, request.mission.as_str());
+            let (severity, title, text) = match &resolved_by {
+                Some(run) => (
+                    Severity::Info,
+                    format!(
+                        "Approved {} {} lapsed unused; the Mission resolved by {run}",
+                        request.scope.kind, request.scope.target
+                    ),
+                    format!(
+                        "{} approved request {} to {} {} for Mission {} at {}, valid until {}, \
+                         and no step was taken under it before it lapsed. The Mission is done: \
+                         it resolved by {run}, so nothing is left to do.",
+                        approval.signer,
+                        request.id,
+                        request.scope.kind,
+                        request.scope.target,
+                        request.mission,
+                        utc_text(Some(approval.at)),
+                        utc_text(approval.expires_at),
+                    ),
+                ),
+                None => (
+                    Severity::Warning,
+                    format!(
                         "Approved {} {} lapsed unspent",
                         request.scope.kind, request.scope.target
                     ),
-                    text: format!(
+                    format!(
                         "{} approved request {} to {} {} for Mission {} at {}, valid until {}, \
                          and no step was taken under it before it lapsed. The work it was for \
                          did not happen; ask for it again or do it by hand.",
@@ -1223,20 +1236,66 @@ fn report_unspent_since(state: &DaemonState, since: f64, now: f64) {
                         utc_text(Some(approval.at)),
                         utc_text(approval.expires_at),
                     ),
+                ),
+            };
+            super::observations::observe(
+                state,
+                super::observations::Observed {
+                    operation: &operation.id,
+                    filer: ReportFiler::Probe {
+                        probe: "green-ink".to_owned(),
+                    },
+                    kind: "green_ink",
+                    severity,
+                    about: &request.id,
+                    title,
+                    text,
                     mission: Some(request.mission.as_str()),
                     links: Vec::new(),
                 },
             );
+            if let Some(run) = &resolved_by
+                && let Err(error) = state
+                    .intake
+                    .supersede_approval(&operation.id, &request.id, run)
+            {
+                tracing::warn!(
+                    "approval {:?} was not marked superseded: {error}",
+                    request.id
+                );
+            }
             gate_line(
                 state,
                 &operation.id,
                 request.mission.as_str(),
                 &request.scope.kind,
                 &request.scope.target,
-                &format!("approval {} lapsed unspent", request.id),
+                &match &resolved_by {
+                    Some(run) => format!(
+                        "approval {} lapsed unused; the Mission resolved by {run}",
+                        request.id
+                    ),
+                    None => format!("approval {} lapsed unspent", request.id),
+                },
             );
         }
     }
+}
+
+/// The Run a Mission that ended done resolved by (its last), or `None` when the Mission is
+/// unknown here or ended otherwise.
+fn resolving_run(state: &DaemonState, mission: &str) -> Option<String> {
+    let missions = state.missions.lock().ok()?;
+    let mission = missions.get(mission)?;
+    if mission.state != MissionState::Done {
+        return None;
+    }
+    Some(
+        mission
+            .run_ids
+            .last()
+            .map_or_else(|| "no Run".to_owned(), ToString::to_string),
+    )
 }
 
 /// Takes up a request a person re-armed: a working Mission waits for it as for a new request, and
@@ -3513,6 +3572,122 @@ mod tests {
             panic!("decided")
         };
         assert!(used.used_at.is_some());
+    }
+
+    #[test]
+    fn an_approval_that_lapses_after_its_mission_resolved_is_superseded_not_reported_undone() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "resolved");
+        let desk = Desk::new(state.clone());
+        let at = now(&state);
+        let request = desk
+            .request(asked(&mission_id, "007", "merge", "PR 21"))
+            .unwrap()
+            .request_id
+            .unwrap();
+        state
+            .intake
+            .decide_approval(
+                "G",
+                &request,
+                &Ruling::approve("operator-m", at - 100.0, at - 10.0),
+            )
+            .unwrap();
+        {
+            let mut missions = state.missions.lock().unwrap();
+            missions
+                .attach_run(&mission_id, RunId::try_new("provider-id-resolver").unwrap())
+                .unwrap();
+            missions
+                .transition(&mission_id, MissionState::Working)
+                .unwrap();
+            missions
+                .transition(&mission_id, MissionState::Done)
+                .unwrap();
+        }
+
+        report_unspent_since(&state, 0.0, at);
+        let reports = state
+            .intake
+            .reports(
+                &crate::directorates::registry::reports::ReportFilter::all().of_kind("green_ink"),
+            )
+            .unwrap();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].severity, Severity::Info, "{reports:?}");
+        assert!(
+            reports[0]
+                .title
+                .contains("lapsed unused; the Mission resolved by provider-id-resolver"),
+            "{}",
+            reports[0].title
+        );
+        assert!(
+            !reports[0].text.contains("did not happen"),
+            "{}",
+            reports[0].text
+        );
+        let ApprovalStatus::Decided(approval) =
+            state.intake.approval("G", &request, at).unwrap().unwrap()
+        else {
+            panic!("decided")
+        };
+        assert_eq!(
+            approval.superseded_by.as_deref(),
+            Some("provider-id-resolver")
+        );
+        assert_eq!(approval.used_at, None, "superseded is not used");
+        assert!(
+            state
+                .intake
+                .lapsed_approvals("G", 0.0, at)
+                .unwrap()
+                .is_empty(),
+            "a superseded approval is not swept again"
+        );
+    }
+
+    #[test]
+    fn an_approval_that_lapses_with_its_mission_unfinished_is_still_reported_undone() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "unfinished");
+        let desk = Desk::new(state.clone());
+        let at = now(&state);
+        let request = desk
+            .request(asked(&mission_id, "007", "merge", "PR 22"))
+            .unwrap()
+            .request_id
+            .unwrap();
+        state
+            .intake
+            .decide_approval(
+                "G",
+                &request,
+                &Ruling::approve("operator-m", at - 100.0, at - 10.0),
+            )
+            .unwrap();
+
+        report_unspent_since(&state, 0.0, at);
+        let reports = state
+            .intake
+            .reports(
+                &crate::directorates::registry::reports::ReportFilter::all().of_kind("green_ink"),
+            )
+            .unwrap();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].severity, Severity::Warning);
+        assert!(
+            reports[0].title.contains("lapsed unspent"),
+            "{}",
+            reports[0].title
+        );
+        assert!(reports[0].text.contains("did not happen"));
+        let ApprovalStatus::Decided(approval) =
+            state.intake.approval("G", &request, at).unwrap().unwrap()
+        else {
+            panic!("decided")
+        };
+        assert_eq!(approval.superseded_by, None);
     }
 
     #[test]

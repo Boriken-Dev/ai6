@@ -605,6 +605,19 @@ impl ApprovalStore for SqlRegistry {
         })
     }
 
+    fn supersede_approval(&self, operation: &str, id: &str, run: &str) -> io::Result<()> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        self.write(|tx, revision| {
+            let mut approval = decided_in(tx, operation, id)?;
+            if approval.superseded_by.is_none() {
+                approval.superseded_by = Some(run.to_owned());
+                settle(tx, &approval, revision, &self.current_limits().approvals)?;
+            }
+            Ok(())
+        })
+    }
+
     fn lapsed_approvals(&self, operation: &str, since: f64, now: f64) -> io::Result<Vec<Approval>> {
         validate_registry_key(operation)?;
         self.read(|tx| {
