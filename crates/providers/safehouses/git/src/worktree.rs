@@ -26,6 +26,9 @@ pub(crate) struct Runner {
     pub(crate) measure_every: Duration,
     /// Whether work that shares no history with its target branch is refused at its push.
     pub(crate) require_shared_root: bool,
+    /// Whether work is refused at its push when its target branch was rewritten since it began
+    /// or its history no longer descends from its base.
+    pub(crate) require_ancestry: bool,
 }
 
 impl Default for Runner {
@@ -34,6 +37,7 @@ impl Default for Runner {
             timeout: Duration::from_secs(120),
             measure_every: Duration::from_millis(250),
             require_shared_root: true,
+            require_ancestry: true,
         }
     }
 }
@@ -123,7 +127,11 @@ impl Worktree {
             && git(run, &repository, &["remote", "get-url", "origin"]).is_ok()
         {
             let exec = |args: &[&str]| git(run, &repository, args);
-            shares_root_with(&exec, "origin", target, &commit, &branch)?;
+            let checks = Checks {
+                shared_root: true,
+                ancestry_of: None,
+            };
+            publish_checks(&exec, "origin", target, &commit, &branch, &checks)?;
         }
 
         let path = root
@@ -269,11 +277,11 @@ impl Worktree {
             .trim()
             .to_owned()
         };
-        if self.run.require_shared_root
-            && let Some(target) = &self.target
+        if let Some(target) = &self.target
+            && let Some(checks) = self.publish_checks()
         {
             let exec = |args: &[&str]| git(&self.run, &self.path, args);
-            shares_root_with(&exec, &spec.remote, target, &commit, branch)?;
+            publish_checks(&exec, &spec.remote, target, &commit, branch, &checks)?;
         }
         // Each checkpoint replaces the last on the branch; it holds everything the last did.
         git(
@@ -292,6 +300,14 @@ impl Worktree {
             branch: branch.clone(),
             commit,
             base: Some(self.base.clone()),
+        })
+    }
+
+    /// What a push of this work is checked for, or `None` when nothing is.
+    pub(crate) fn publish_checks(&self) -> Option<Checks<'_>> {
+        (self.run.require_shared_root || self.run.require_ancestry).then(|| Checks {
+            shared_root: self.run.require_shared_root,
+            ancestry_of: self.run.require_ancestry.then_some(self.base.as_str()),
         })
     }
 
@@ -724,16 +740,32 @@ fn shares_root(
     }
 }
 
-/// Fetches `branch` of `remote` and runs [`shares_root`] of `tip` against it. A branch the
+/// What a push of work is checked for before it goes out.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Checks<'a> {
+    /// The work must share a commit with the target branch.
+    pub(crate) shared_root: bool,
+    /// The commit the work started from, when the work must still descend from it and the
+    /// target branch must not have been rewritten since.
+    pub(crate) ancestry_of: Option<&'a str>,
+}
+
+/// Fetches `branch` of `remote` and checks `tip` against it as `checks` says. A branch the
 /// remote does not have, a remote that cannot be reached and a shallow history, which cannot
-/// show a common root, are not refusals. `label` names the work in the refusal.
-pub(crate) fn shares_root_with(
+/// show a common root or an ancestor, are not refusals. `label` names the work in the refusal.
+pub(crate) fn publish_checks(
     exec: &dyn Fn(&[&str]) -> Result<String, Failure>,
     remote: &str,
     branch: &str,
     tip: &str,
     label: &str,
+    checks: &Checks<'_>,
 ) -> Result<(), Failure> {
+    // Asked before the fetch, which may move the remote-tracking ref the base is found by.
+    let published = checks
+        .ancestry_of
+        .filter(|base| !base.is_empty())
+        .map(|base| (base, was_published(exec, remote, branch, base)));
     let head = format!("refs/heads/{branch}");
     if exec(&["fetch", "--quiet", "--no-tags", remote, &head]).is_err() {
         return Ok(());
@@ -741,21 +773,161 @@ pub(crate) fn shares_root_with(
     let Ok(target) = exec(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"]) else {
         return Ok(());
     };
+    let target = target.trim();
     let shallow =
         exec(&["rev-parse", "--is-shallow-repository"]).is_ok_and(|out| out.trim() == "true");
     if shallow {
         return Ok(());
     }
-    shares_root(exec, tip, target.trim()).map_err(|error| {
-        if !error.is_empty() {
-            return error;
-        }
-        format!(
-            "{label} shares no history with {remote}/{branch}: its base predates the current \
-             root; start the Mission again from the current {branch} (or set \
-             `require_shared_root = false` to push it anyway)"
-        )
-    })
+    if checks.shared_root {
+        shares_root(exec, tip, target).map_err(|error| {
+            if !error.is_empty() {
+                return error;
+            }
+            format!(
+                "{label} shares no history with {remote}/{branch}: its base predates the current \
+                 root; start the Mission again from the current {branch} (or set \
+                 `require_shared_root = false` to push it anyway)"
+            )
+        })?;
+    }
+    if let Some((base, published)) = published {
+        keeps_ancestry(
+            exec,
+            base,
+            published,
+            tip,
+            target,
+            &Names {
+                label,
+                remote,
+                branch,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// What the refusals of [`keeps_ancestry`] call the work and its target.
+struct Names<'a> {
+    label: &'a str,
+    remote: &'a str,
+    branch: &'a str,
+}
+
+/// Whether `ancestor` is an ancestor of `descendant`; `None` when either is not a commit here,
+/// which a caller reads as "cannot tell".
+fn is_ancestor(
+    exec: &dyn Fn(&[&str]) -> Result<String, Failure>,
+    ancestor: &str,
+    descendant: &str,
+) -> Option<bool> {
+    let resolves = |revision: &str| {
+        exec(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{revision}^{{commit}}"),
+        ])
+        .is_ok()
+    };
+    if !(resolves(ancestor) && resolves(descendant)) {
+        return None;
+    }
+    Some(exec(&["merge-base", "--is-ancestor", ancestor, descendant]).is_ok())
+}
+
+/// Whether `base` was once on `remote`'s `branch`, as far as this repository knows: it is on
+/// the remote-tracking ref of that branch, or in the log of that ref.
+fn was_published(
+    exec: &dyn Fn(&[&str]) -> Result<String, Failure>,
+    remote: &str,
+    branch: &str,
+    base: &str,
+) -> bool {
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let held = exec(&[
+        "for-each-ref",
+        "--contains",
+        base,
+        "--format=%(refname)",
+        &tracking,
+    ])
+    .is_ok_and(|refs| !refs.trim().is_empty());
+    if held {
+        return true;
+    }
+    let Ok(full) = exec(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{base}^{{commit}}"),
+    ]) else {
+        return false;
+    };
+    exec(&["reflog", "show", "--format=%H", &tracking])
+        .is_ok_and(|log| log.lines().any(|line| line.trim() == full.trim()))
+}
+
+/// One-line summaries of at most five commits of `from` that `not` lacks, for a refusal.
+fn commits_of(exec: &dyn Fn(&[&str]) -> Result<String, Failure>, from: &str, not: &str) -> String {
+    let log =
+        exec(&["log", "--max-count=5", "--format=%h %s", from, "--not", not]).unwrap_or_default();
+    let list: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if list.is_empty() {
+        "none".to_owned()
+    } else {
+        list.join("; ")
+    }
+}
+
+fn short(commit: &str) -> &str {
+    commit.get(..10).unwrap_or(commit)
+}
+
+/// Refuses work whose history no longer descends from `base`, and work whose target branch
+/// was rewritten since it began: `base` was on the remote's branch (`published`) and is no
+/// longer in `target`, the branch's tip now. A `base` that was never pushed is not a rewrite,
+/// whatever the branch did since.
+fn keeps_ancestry(
+    exec: &dyn Fn(&[&str]) -> Result<String, Failure>,
+    base: &str,
+    published: bool,
+    tip: &str,
+    target: &str,
+    names: &Names<'_>,
+) -> Result<(), Failure> {
+    let Names {
+        label,
+        remote,
+        branch,
+    } = names;
+    let relax = "set `allow_rewritten_base = true` on the Operation's workspace to push it anyway";
+    if is_ancestor(exec, base, tip) == Some(false) {
+        return Err(format!(
+            "{label} no longer descends from where it started: its base {} is not an ancestor of \
+             its tip {} (the history was rewritten or reset; commits of the base the tip lacks: \
+             {}); {relax}",
+            short(base),
+            short(tip),
+            commits_of(exec, base, tip)
+        ));
+    }
+    if published && is_ancestor(exec, base, target) == Some(false) {
+        return Err(format!(
+            "{remote}/{branch} was rewritten after the work began: its base {} is no longer in \
+             the branch, which is now at {} (commits only in the old history: {}); start the \
+             Mission again from the current {branch}, or {relax}",
+            short(base),
+            short(target),
+            commits_of(exec, base, target)
+        ));
+    }
+    Ok(())
 }
 
 fn branch_exists(run: &Runner, repository: &Path, branch: &str) -> bool {
@@ -1191,6 +1363,7 @@ mod tests {
                 checkpoint: None,
                 trial: None,
                 clone: None,
+                allow_rewritten_base: false,
             }
         }
     }

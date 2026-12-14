@@ -48,6 +48,11 @@ pub struct SafeHouseSpec {
     pub clone: Option<SafeHouseClone>,
     /// A throwaway trial clone, whose base may be a commit and which may never publish.
     pub trial: Option<bool>,
+    /// Let work be published although its base branch was rewritten since it began, or its
+    /// history no longer descends from the commit it started from. `false` refuses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default)]
+    pub allow_rewritten_base: bool,
 }
 
 /// Where a cloned safe house goes. Crosses as a value, inside a [`SafeHouseSpec`].
@@ -325,6 +330,7 @@ mod tests {
             checkpoint: None,
             trial: None,
             clone: None,
+            allow_rewritten_base: false,
         }
     }
 

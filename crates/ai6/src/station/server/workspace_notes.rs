@@ -140,6 +140,7 @@ mod tests {
             checkpoint: None,
             trial: None,
             clone: None,
+            allow_rewritten_base: false,
         };
         SafeHouse::open(&Source { detached }, &spec).unwrap()
     }

@@ -402,6 +402,7 @@ pub(super) fn open_clone(
             timeout_secs: Some(limits.timeout.as_secs_f64().ceil() as u64),
             max_bytes: limits.max_bytes,
         }),
+        allow_rewritten_base: false,
     };
     SafeHouse::open(provider, &spec).map_err(|error| error.to_string())
 }

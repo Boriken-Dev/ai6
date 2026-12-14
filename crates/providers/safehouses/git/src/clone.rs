@@ -27,7 +27,7 @@ use ai6::directorates::q::safehouse::{
 };
 
 use crate::worktree::{
-    Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, shares_root_with,
+    Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, publish_checks,
 };
 
 /// The settings every command of a clone runs with. `core.hooksPath` names a directory that
@@ -643,9 +643,9 @@ impl Worktree {
         if repo.resolve(&tracking).is_ok_and(|pushed| pushed == head) {
             return saved(branch);
         }
-        if self.run.require_shared_root {
+        if let Some(checks) = self.publish_checks() {
             let exec = |args: &[&str]| repo.run(args, &env);
-            shares_root_with(&exec, &spec.remote, branch, &head, branch)?;
+            publish_checks(&exec, &spec.remote, branch, &head, branch, &checks)?;
         }
         let target = format!("HEAD:refs/heads/{branch}");
         let Err(refused) = run(&["push", "--quiet", &spec.remote, &target]) else {
@@ -922,6 +922,7 @@ mod tests {
                 timeout_secs: None,
                 max_bytes: None,
             }),
+            allow_rewritten_base: false,
         }
     }
 

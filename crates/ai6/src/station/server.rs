@@ -5528,6 +5528,7 @@ fn open_safe_house(
         reopen,
         trial: None,
         clone: None,
+        allow_rewritten_base: operation.workspace.allow_rewritten_base,
     };
     SafeHouse::open(provider.as_ref(), &spec)
         .map(Some)
@@ -11728,10 +11729,17 @@ queue = 1
     pub(super) static SAFE_HOUSE_OPENS: Mutex<Vec<(String, Option<SafeHouseCheckpoint>)>> =
         Mutex::new(Vec::new());
 
+    /// Whether each Mission's mock safe house was told to allow work on a rewritten base.
+    static SAFE_HOUSE_RELAXED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+
     impl SafeHouseProvider for MockSafeHouseProvider {
         fn open(&self, spec: &Value) -> Result<Object<dyn SafeHouseRun>, ProviderError> {
             let spec = SafeHouseSpec::from_value(spec)
                 .map_err(|error| test_provider_error(&error.to_string()))?;
+            SAFE_HOUSE_RELAXED
+                .lock()
+                .unwrap()
+                .push((spec.mission_id.clone(), spec.allow_rewritten_base));
             SAFE_HOUSE_OPENS
                 .lock()
                 .unwrap()
@@ -15056,6 +15064,59 @@ handler = \"mock-agent\"
     }
 
     #[test]
+    fn an_operation_that_allows_a_rewritten_base_tells_its_safe_house_and_the_default_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let checkout = root.path().join("checkout");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(
+            root.path().join("operations.toml"),
+            format!(
+                "[operation.G]\npath = {0:?}\nworkspace = {{ provider = \"mock-safehouse\" }}\n\
+                 [operation.R]\npath = {0:?}\nworkspace = {{ provider = \"mock-safehouse\", \
+                 settings = {{ allow_rewritten_base = true }} }}\n",
+                checkout.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let roster = Roster::read_dir(root.path()).unwrap();
+        let plugins = test_plugins();
+        for (operation, id, relaxed) in [
+            ("G", "mission-strict", false),
+            ("R", "mission-relaxed", true),
+        ] {
+            let mission = MissionStore::default()
+                .create(
+                    MissionId::try_new(id).unwrap(),
+                    Some(operation.to_owned()),
+                    "Inspect".to_owned(),
+                    Some("007".to_owned()),
+                    None,
+                )
+                .unwrap();
+            resolve_working_area(
+                &roster,
+                &plugins,
+                Some(operation),
+                None,
+                Some(&root.path().join("state")),
+                &mission,
+                None,
+                false,
+            )
+            .unwrap();
+            let told = SAFE_HOUSE_RELAXED.lock().unwrap();
+            assert_eq!(
+                told.iter()
+                    .rev()
+                    .find(|(mission, _)| mission == id)
+                    .map(|(_, flag)| *flag),
+                Some(relaxed),
+                "{operation}"
+            );
+        }
+    }
+
+    #[test]
     fn a_standing_mission_whose_safe_house_cannot_resume_rolls_to_a_fresh_one() {
         let root = tempfile::tempdir().unwrap();
         let checkout = root.path().join("checkout");
@@ -15307,6 +15368,7 @@ handler = \"mock-agent\"
             checkpoint: None,
             trial: None,
             clone: None,
+            allow_rewritten_base: false,
         };
         let house = SafeHouse::open(&MockPlainProvider, &spec).unwrap();
         state.runs.lock().unwrap().insert(

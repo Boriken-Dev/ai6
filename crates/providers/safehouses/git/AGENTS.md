@@ -21,6 +21,7 @@ them in `[providers.git]`.
 | `git_timeout_ms` | 120000 | Milliseconds one Git command may run before it is killed |
 | `measure_every_ms` | 250 | Milliseconds between measurements of a size-bounded command's directories |
 | `require_shared_root` | true | Refuse a push whose work shares no history with its target branch (`merge-base` finds nothing against the remote's `<base>` at open, and against the branch saved to at each save or checkpoint); a branch that is absent, a remote that cannot be reached and a shallow clone are not refusals. `false` pushes such work |
+| `allow_rewritten_base` | false | An Operation's setting (`workspace.settings`), carried in `SafeHouseSpec::allow_rewritten_base`; the Station's own value is not read. Off, a push (a checkpoint, or a clone's save) is also refused when the target branch was rewritten since the work began (the base was on the remote branch, by its remote-tracking ref or that ref's log, and the fetched tip no longer holds it) or the work's history no longer descends from its base (`merge-base --is-ancestor`); the refusal names the base, the tip and up to five commits. A base never pushed is not a rewrite, and a branch that is absent, a remote that cannot be reached and a shallow clone are not refusals. On pushes such work, and the Station reports it as a weakening |
 
 ## Behaviour of `open(SafeHouseSpec)`
 
@@ -76,7 +77,7 @@ them in `[providers.git]`.
 
 ## Run behaviour
 
-- `info()`: path, branch, base, `supports_history = true`, and `isolated`.
+- `info()`: path, branch, base, `supports_history = true`, `isolated`, and `detached`: the source checkout's `HEAD` was on no branch when the safe house opened (always the case in place on a detached `HEAD`; for a worktree when `base` is `HEAD`), so there is no branch to compare the work with or push it to and the shared-history and ancestry checks do not run.
 - `changes()`: commits in `<base>..HEAD`, newest first, with full ID, `Name <email>` author
   and committer, and full message.
 - `finish()`: an isolated worktree with no commits and a clean status is removed together

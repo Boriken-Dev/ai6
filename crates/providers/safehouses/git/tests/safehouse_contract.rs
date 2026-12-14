@@ -34,6 +34,7 @@ fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
         checkpoint: None,
         trial: None,
         clone: None,
+        allow_rewritten_base: false,
     }
 }
 
@@ -304,10 +305,12 @@ fn a_mission_change_is_read_through_the_kind_uncommitted_and_new_files_included_
     assert_eq!(cut.text.len(), 10);
 }
 
-/// A bare remote with one commit on `main`, and a clone of it opened through the kind.
+/// A bare remote with one commit on `main`, and a clone of it opened through the kind, with
+/// the Operation's `allow_rewritten_base` as given.
 fn cloned_remote(
     root: &Path,
     provider: &Git,
+    allow_rewritten_base: bool,
 ) -> (
     std::path::PathBuf,
     std::path::PathBuf,
@@ -335,6 +338,7 @@ fn cloned_remote(
     let target = root.join("clone");
     let spec = SafeHouseSpec {
         base: "main".to_owned(),
+        allow_rewritten_base,
         trial: None,
         clone: Some(SafeHouseClone {
             path: target.to_string_lossy().into_owned(),
@@ -396,7 +400,7 @@ fn save_main(run: &Object<dyn SafeHouseRun>) -> Result<SafeHouseCheckpoint, Prov
 #[test]
 fn a_branch_made_before_a_history_reset_is_refused_at_push() {
     let root = tempfile::tempdir().unwrap();
-    let (bare, target, run) = cloned_remote(root.path(), &Git::default());
+    let (bare, target, run) = cloned_remote(root.path(), &Git::default(), false);
     fs::write(target.join("work.txt"), "work\n").unwrap();
     reset_history(&bare);
     let Err(error) = save_main(&run) else {
@@ -419,22 +423,36 @@ fn a_branch_made_before_a_history_reset_is_refused_at_push() {
         "nothing was pushed"
     );
 
-    // An operator who weakens the check gets the push.
+    // A reset also rewrites the base, so an operator who weakens the check weakens both: the
+    // shared-root check alone still leaves the push refused.
     let root = tempfile::tempdir().unwrap();
     let weak = Git::new(GitConfig {
         require_shared_root: false,
         ..GitConfig::default()
     });
-    let (bare, target, run) = cloned_remote(root.path(), &weak);
+    let (bare, target, run) = cloned_remote(root.path(), &weak, false);
     fs::write(target.join("work.txt"), "work\n").unwrap();
     reset_history(&bare);
-    save_main(&run).expect("require_shared_root = false pushes");
+    let Err(error) = save_main(&run) else {
+        panic!("a rewritten base is refused even when a shared root is not required");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("was rewritten after the work began"),
+        "{error}"
+    );
+    let root = tempfile::tempdir().unwrap();
+    let (bare, target, run) = cloned_remote(root.path(), &weak, true);
+    fs::write(target.join("work.txt"), "work\n").unwrap();
+    reset_history(&bare);
+    save_main(&run).expect("both checks weakened pushes");
 }
 
 #[test]
 fn a_branch_that_shares_the_current_root_is_pushed() {
     let root = tempfile::tempdir().unwrap();
-    let (bare, target, run) = cloned_remote(root.path(), &Git::default());
+    let (bare, target, run) = cloned_remote(root.path(), &Git::default(), false);
     fs::write(target.join("work.txt"), "work\n").unwrap();
     save_main(&run).unwrap();
     git(&bare, &["cat-file", "-e", "main:work.txt"]);
@@ -443,7 +461,7 @@ fn a_branch_that_shares_the_current_root_is_pushed() {
 #[test]
 fn a_worktree_based_on_a_branch_the_origin_has_reset_is_refused() {
     let root = tempfile::tempdir().unwrap();
-    let (bare, _target, _run) = cloned_remote(root.path(), &Git::default());
+    let (bare, _target, _run) = cloned_remote(root.path(), &Git::default(), false);
     let source = root.path().join("checkout");
     git(
         root.path(),
@@ -537,4 +555,243 @@ fn a_source_on_a_detached_head_is_reported_by_the_safe_house() {
         ..spec(&source, &state)
     };
     assert!(!detached_of(&Git::default(), &named));
+}
+
+fn git_out(cwd: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?} failed");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Commits `file` with `text` in `repo` as `message`.
+fn commit_file(repo: &Path, file: &str, text: &str, message: &str) {
+    git(repo, &["config", "user.name", "Test"]);
+    git(repo, &["config", "user.email", "test@example.invalid"]);
+    fs::write(repo.join(file), text).unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "--quiet", "-m", message]);
+}
+
+/// A bare remote whose `main` holds the commits `first` and `second`.
+fn remote_of_two(root: &Path) -> std::path::PathBuf {
+    let seed = root.join("seed");
+    fs::create_dir_all(&seed).unwrap();
+    git(&seed, &["init", "--quiet", "--initial-branch=main"]);
+    commit_file(&seed, "a.txt", "a\n", "first");
+    commit_file(&seed, "b.txt", "b\n", "second");
+    let bare = root.join("remote.git");
+    git(
+        root,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            seed.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    bare
+}
+
+/// Force-pushes the remote's `main` to a different commit on the same parent as its tip: the
+/// history keeps its root, and the tip's commit is dropped.
+fn rewrite_tip(root: &Path, bare: &Path) {
+    let pusher = root.join("pusher");
+    git(
+        root,
+        &[
+            "clone",
+            "--quiet",
+            bare.to_str().unwrap(),
+            pusher.to_str().unwrap(),
+        ],
+    );
+    git(&pusher, &["reset", "--quiet", "--hard", "HEAD~1"]);
+    commit_file(&pusher, "c.txt", "c\n", "rewritten");
+    git(&pusher, &["push", "--quiet", "--force", "origin", "main"]);
+}
+
+/// A clone of `bare` opened through the kind, `allow` as the Operation's `allow_rewritten_base`.
+fn open_clone(
+    bare: &Path,
+    root: &Path,
+    allow: bool,
+) -> (std::path::PathBuf, Object<dyn SafeHouseRun>) {
+    let target = root.join(if allow { "clone-relaxed" } else { "clone" });
+    let spec = SafeHouseSpec {
+        base: "main".to_owned(),
+        allow_rewritten_base: allow,
+        clone: Some(SafeHouseClone {
+            path: target.to_string_lossy().into_owned(),
+            create_source: false,
+            git_dir: None,
+            depth: None,
+            timeout_secs: None,
+            max_bytes: None,
+        }),
+        ..spec(bare, &root.join("state"))
+    };
+    let run = Git::default().open(&spec.to_value().unwrap()).unwrap();
+    (target, run)
+}
+
+fn on_remote(bare: &Path, file: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(bare)
+        .args(["cat-file", "-e", &format!("main:{file}")])
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn work_on_a_base_the_remote_force_pushed_away_is_refused_naming_the_commits() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = remote_of_two(root.path());
+    let (target, run) = open_clone(&bare, root.path(), false);
+    let base = git_out(&target, &["rev-parse", "HEAD"]);
+    fs::write(target.join("work.txt"), "work\n").unwrap();
+    rewrite_tip(root.path(), &bare);
+    let rewritten = git_out(&bare, &["rev-parse", "main"]);
+
+    let Err(error) = save_main(&run) else {
+        panic!("work on a base the remote rewrote must not be pushed");
+    };
+    let text = error.to_string();
+    assert!(
+        text.contains("was rewritten after the work began")
+            && text.contains("allow_rewritten_base"),
+        "{text}"
+    );
+    assert!(text.contains(&base[..10]), "names the base: {text}");
+    assert!(text.contains("second"), "names the dropped commit: {text}");
+    assert_eq!(git_out(&bare, &["rev-parse", "main"]), rewritten);
+    assert!(!on_remote(&bare, "work.txt"), "nothing was pushed");
+
+    // An Operation that allows it gets the push.
+    let root = tempfile::tempdir().unwrap();
+    let bare = remote_of_two(root.path());
+    let (target, run) = open_clone(&bare, root.path(), true);
+    fs::write(target.join("work.txt"), "work\n").unwrap();
+    rewrite_tip(root.path(), &bare);
+    save_main(&run).expect("allow_rewritten_base pushes");
+    assert!(on_remote(&bare, "work.txt"));
+}
+
+#[test]
+fn work_that_no_longer_descends_from_where_it_started_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = remote_of_two(root.path());
+    let (target, run) = open_clone(&bare, root.path(), false);
+    let base = git_out(&target, &["rev-parse", "HEAD"]);
+    // The agent drops the commit the Mission began on and builds on its parent.
+    git(&target, &["reset", "--quiet", "--hard", "HEAD~1"]);
+    fs::write(target.join("work.txt"), "work\n").unwrap();
+
+    let Err(error) = save_main(&run) else {
+        panic!("work that dropped its base must not be pushed");
+    };
+    let text = error.to_string();
+    assert!(
+        text.contains("no longer descends from where it started")
+            && text.contains(&base[..10])
+            && text.contains("second"),
+        "{text}"
+    );
+    assert!(!on_remote(&bare, "work.txt"), "nothing was pushed");
+
+    let root = tempfile::tempdir().unwrap();
+    let bare = remote_of_two(root.path());
+    let (target, run) = open_clone(&bare, root.path(), true);
+    git(&target, &["reset", "--quiet", "--hard", "HEAD~1"]);
+    fs::write(target.join("work.txt"), "work\n").unwrap();
+    save_main(&run).expect("allow_rewritten_base pushes");
+    assert!(on_remote(&bare, "work.txt"));
+}
+
+fn checkpoint_to_own_branch(run: &Object<dyn SafeHouseRun>) -> Result<(), ProviderError> {
+    run.checkpoint(
+        &CheckpointSpec {
+            remote: "origin".to_owned(),
+            message: "wip".to_owned(),
+            author_name: Some("Eve".to_owned()),
+            author_email: Some("eve@example.invalid".to_owned()),
+            branch: None,
+            fallback: None,
+            files: None,
+            exclude: None,
+            max_bytes: None,
+        }
+        .to_value()
+        .unwrap(),
+    )
+    .map(|_| ())
+}
+
+fn open_worktree(
+    source: &Path,
+    root: &Path,
+    mission: &str,
+    allow: bool,
+) -> Object<dyn SafeHouseRun> {
+    let spec = SafeHouseSpec {
+        base: "main".to_owned(),
+        mission_id: mission.to_owned(),
+        allow_rewritten_base: allow,
+        ..spec(source, &root.join("worktrees"))
+    };
+    Git::default().open(&spec.to_value().unwrap()).unwrap()
+}
+
+#[test]
+fn a_checkpoint_of_a_worktree_on_a_force_pushed_base_is_refused_but_an_unpushed_base_is_not() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = remote_of_two(root.path());
+    let source = root.path().join("checkout");
+    git(
+        root.path(),
+        &[
+            "clone",
+            "--quiet",
+            bare.to_str().unwrap(),
+            source.to_str().unwrap(),
+        ],
+    );
+    let strict = open_worktree(&source, root.path(), "mission-1", false);
+    let relaxed = open_worktree(&source, root.path(), "mission-2", true);
+    rewrite_tip(root.path(), &bare);
+
+    let Err(error) = checkpoint_to_own_branch(&strict) else {
+        panic!("a checkpoint of work on a rewritten base must be refused");
+    };
+    let text = error.to_string();
+    assert!(
+        text.contains("was rewritten after the work began") && text.contains("second"),
+        "{text}"
+    );
+    checkpoint_to_own_branch(&relaxed).expect("allow_rewritten_base saves it");
+
+    // A base that was never pushed is not a rewrite, whatever the branch did since.
+    let local = root.path().join("checkout-local");
+    git(
+        root.path(),
+        &[
+            "clone",
+            "--quiet",
+            bare.to_str().unwrap(),
+            local.to_str().unwrap(),
+        ],
+    );
+    commit_file(&local, "local.txt", "local\n", "local only");
+    let ahead = open_worktree(&local, root.path(), "mission-3", false);
+    let pusher = root.path().join("pusher");
+    commit_file(&pusher, "d.txt", "d\n", "upstream moved");
+    git(&pusher, &["push", "--quiet", "origin", "main"]);
+    checkpoint_to_own_branch(&ahead).expect("an unpushed base is not a rewrite");
 }

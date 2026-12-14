@@ -874,6 +874,10 @@ pub struct Workspace {
     pub checkpoint_remote: Option<String>,
     /// Seconds between checkpoints while a Run runs.
     pub checkpoint_secs: u64,
+    /// Whether its safe houses publish work although the base branch was rewritten since the
+    /// Mission began, or the work's history no longer descends from the commit it started
+    /// from. `false` (the default) refuses such work; `true` is a weakening.
+    pub allow_rewritten_base: bool,
 }
 
 /// Seconds between safe-house checkpoints when an Operation does not say.
@@ -891,6 +895,7 @@ impl Default for Workspace {
             isolate: true,
             checkpoint_remote: None,
             checkpoint_secs: DEFAULT_CHECKPOINT_SECS,
+            allow_rewritten_base: false,
         }
     }
 }
@@ -2570,8 +2575,9 @@ impl Default for OperationDefinition {
 ///
 /// The safe house is a provider the Stations report, and what it takes is that provider's own
 /// configuration: the keys of its schema marked for the Operation (`x-section = "operation"`).
-/// Those of a safe house that cuts copies are `base`, `branch`, `isolate`, `checkpoint_remote`
-/// and `checkpoint_secs`, which the Station's placement reads (see [`Workspace`]).
+/// Those of a safe house that cuts copies are `base`, `branch`, `isolate`, `checkpoint_remote`,
+/// `checkpoint_secs` and `allow_rewritten_base`, which the Station's placement reads (see
+/// [`Workspace`]).
 #[derive(Debug, Clone, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 struct WorkspaceDefinition {
@@ -2638,6 +2644,10 @@ impl WorkspaceDefinition {
                 "checkpoint_secs" => {
                     workspace.checkpoint_secs = u64::from_value(value)
                         .map_err(|_| bad(key, "a whole number of seconds"))?;
+                }
+                "allow_rewritten_base" => {
+                    workspace.allow_rewritten_base =
+                        bool::from_value(value).map_err(|_| bad(key, "true or false"))?;
                 }
                 // Another key is the safe house's own; its schema judges it where it is loaded.
                 _ => {}
@@ -2784,6 +2794,20 @@ impl Operation {
             denied: self.web_denied.clone(),
             locked: false,
         }
+    }
+
+    /// Each of its workspace settings looser than the default, worded for a log line.
+    pub fn workspace_weakenings(&self) -> Vec<String> {
+        let mut weakened = Vec::new();
+        if self.workspace.allow_rewritten_base {
+            weakened.push(
+                "workspace.settings.allow_rewritten_base is set to true (default false): its safe \
+                 houses publish work whose base branch was rewritten since the Mission began, or \
+                 whose history no longer descends from its base"
+                    .to_owned(),
+            );
+        }
+        weakened
     }
 
     /// Each value of its web settings looser than the default, and each `web_denied` entry its
@@ -4680,6 +4704,29 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
+    fn work_on_a_rewritten_base_is_refused_unless_an_operation_allows_it_and_that_is_a_weakening() {
+        let directory = TestDirectory::new();
+        directory.write(
+            "operations.toml",
+            "[operation.A]\n[operation.B]\nworkspace = { settings = { allow_rewritten_base = true } }\n",
+        );
+        let roster = Roster::read_dir(&directory.0).unwrap();
+        let strict = roster.operation("A").unwrap();
+        assert!(!strict.workspace.allow_rewritten_base);
+        assert!(strict.workspace_weakenings().is_empty());
+        let relaxed = roster.operation("B").unwrap();
+        assert!(relaxed.workspace.allow_rewritten_base);
+        let told = relaxed.workspace_weakenings();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(
+                "workspace.settings.allow_rewritten_base is set to true (default false)"
+            ),
+            "{told:?}"
+        );
+    }
+
+    #[test]
     fn a_workspace_setting_of_the_wrong_type_is_refused_naming_the_key_and_the_type() {
         let directory = TestDirectory::new();
         for (setting, wanted) in [
@@ -4691,6 +4738,7 @@ sources = {{ jira = \"GUA\" }}\n",
                 "workspace.settings.checkpoint_remote must be text",
             ),
             ("checkpoint_secs = 1.5", "must be a whole number of seconds"),
+            ("allow_rewritten_base = 1", "must be true or false"),
         ] {
             directory.write(
                 "operations.toml",

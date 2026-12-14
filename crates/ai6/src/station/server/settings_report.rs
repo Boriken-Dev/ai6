@@ -124,6 +124,12 @@ fn collect(state: &DaemonState) -> BTreeSet<SettingsNotice> {
                 SettingsNotice::risk(line).in_context(&scope)
             }
         }));
+        notices.extend(
+            operation
+                .workspace_weakenings()
+                .into_iter()
+                .map(|line| SettingsNotice::risk(line).in_context(&scope)),
+        );
         notices.extend(operation.harness.weakenings().into_iter().map(|line| {
             if line.starts_with("harness.project_settings") {
                 SettingsNotice::risk(line).in_context(&scope)
@@ -222,5 +228,37 @@ pub(super) fn log_changes(previous: &BTreeSet<SettingsNotice>, current: &BTreeSe
         if !previous.contains(notice) {
             log("ai6", notice.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::test_state;
+    use super::*;
+
+    fn notices_of(operation_settings: &str) -> Vec<String> {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), operation_settings, "");
+        collect(&state)
+            .into_iter()
+            .map(|notice| notice.text)
+            .filter(|text| text.contains("allow_rewritten_base"))
+            .collect()
+    }
+
+    #[test]
+    fn publishing_work_on_a_rewritten_base_is_reported_as_a_weakening() {
+        assert!(notices_of("").is_empty(), "the default is the strict one");
+        assert!(
+            notices_of("workspace = { settings = { allow_rewritten_base = false } }\n").is_empty()
+        );
+        let told = notices_of("workspace = { settings = { allow_rewritten_base = true } }\n");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(
+                "Operation \"G\": workspace.settings.allow_rewritten_base is set to true"
+            ),
+            "{told:?}"
+        );
     }
 }

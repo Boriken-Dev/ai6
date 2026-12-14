@@ -61,6 +61,12 @@ pub struct GitConfig {
     /// push such work anyway. Default true.
     #[map(default = true)]
     pub require_shared_root: bool,
+    /// Push work although its base branch was rewritten (force-pushed) since the Mission
+    /// began, or its history no longer descends from the commit it started from. Off by
+    /// default: such work is refused, naming the commits. Set per Operation.
+    #[schema(title = "Push work on a rewritten base", section = "operation")]
+    #[map(default)]
+    pub allow_rewritten_base: bool,
 }
 
 impl Default for GitConfig {
@@ -74,6 +80,7 @@ impl Default for GitConfig {
             git_timeout_ms: 120_000,
             measure_every_ms: 250,
             require_shared_root: true,
+            allow_rewritten_base: false,
         }
     }
 }
@@ -116,6 +123,7 @@ impl SafeHouseProvider for Git {
                 timeout: std::time::Duration::from_millis(self.config.git_timeout_ms),
                 measure_every: std::time::Duration::from_millis(self.config.measure_every_ms),
                 require_shared_root: self.config.require_shared_root,
+                require_ancestry: !spec.allow_rewritten_base,
             },
         )
         .map_err(|error| refuse(Status::GUATIAO_ERR_INTERNAL, error))?;

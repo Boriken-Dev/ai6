@@ -71,6 +71,7 @@ pub(super) fn area(
             timeout_secs: None,
             max_bytes: None,
         }),
+        allow_rewritten_base: false,
     };
     let provider = state
         .plugins
