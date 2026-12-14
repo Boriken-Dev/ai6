@@ -421,6 +421,14 @@ impl crate::relay::Driver for ControlsDriver {
         &self.due
     }
 
+    fn wants(&self, heads: Option<&ai6::RelayHeads>) -> bool {
+        heads.is_none_or(|heads| {
+            self.book
+                .lock()
+                .map_or(true, |book| heads.controls > book.cursor)
+        })
+    }
+
     fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> std::io::Result<bool> {
         let wall =
             unix_timestamp().map_err(|_| std::io::Error::other("the clock is unreadable"))?;

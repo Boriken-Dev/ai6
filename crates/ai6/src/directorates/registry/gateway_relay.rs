@@ -17,6 +17,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::controls::ControlStore;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -111,6 +113,17 @@ impl MailHead {
     }
 }
 
+/// The newest revision the Registry holds of what a gateway's poller reads by revision: a poller
+/// that has read up to it has nothing to ask for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RelayHeads {
+    /// The newest piece of mail in the post.
+    pub mail: u64,
+    /// The newest write of a control.
+    pub controls: u64,
+}
+
 /// One frame of a stream, as the Registry keeps it.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -171,6 +184,14 @@ pub trait GatewayRelayStore {
     ///
     /// The store's own errors.
     fn mail_sweep(&self, now: f64) -> io::Result<usize>;
+    /// The newest revisions of the mail and of the controls, in one statement that reads an index and
+    /// no row: what the poller asks first, so it reads a table only when something there is newer than
+    /// what it has read.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn relay_heads(&self) -> io::Result<RelayHeads>;
 
     /// Appends `frames` (sequence number and bytes) to `stream` in one write, then drops the
     /// oldest rows of the stream past `keep_rows` rows or `keep_bytes` bytes, and returns how many
@@ -515,6 +536,21 @@ impl GatewayRelayStore for FileRegistry {
         }
     }
 
+    fn relay_heads(&self) -> io::Result<RelayHeads> {
+        // Revisions are in the names of the mail files, and in the records of the controls.
+        let mail = Self::names(&self.mail_dir())?
+            .iter()
+            .filter_map(|name| name.split('-').next()?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        let controls = ControlStore::controls_since(self, 0, usize::MAX)?
+            .into_iter()
+            .map(|(_, revision)| revision)
+            .max()
+            .unwrap_or(0);
+        Ok(RelayHeads { mail, controls })
+    }
+
     fn mail_sweep(&self, now: f64) -> io::Result<usize> {
         let _lock = self.lock()?;
         let mut swept = 0;
@@ -673,6 +709,7 @@ mod tests {
         two_handles_take_two_hundred_mails_between_them_with_none_twice,
         mail_is_taken_oldest_first_and_only_by_its_addressee,
         mail_is_bounded_per_addressee_and_ids_are_unique,
+        the_heads_say_the_newest_revision_of_the_mail_and_of_the_controls,
         mail_past_its_expiry_is_no_part_of_what_a_post_holds,
         mail_since_answers_only_what_is_newer_and_a_sweep_removes_what_expired,
         frames_past_the_bounds_drop_the_oldest,
@@ -775,6 +812,45 @@ mod tests {
                 .kind(),
             io::ErrorKind::QuotaExceeded
         );
+    }
+
+    fn the_heads_say_the_newest_revision_of_the_mail_and_of_the_controls(store: &dyn Store) {
+        use crate::directorates::registry::controls::ControlRecord;
+        let registry = store.handle();
+        assert_eq!(registry.relay_heads().unwrap(), RelayHeads::default());
+        let first = registry.mail_put(&mail("m1", "a"), 4).unwrap();
+        let heads = registry.relay_heads().unwrap();
+        assert_eq!((heads.mail, heads.controls), (first, 0));
+        let record = ControlRecord {
+            control_id: "c1".to_owned(),
+            operation: "G".to_owned(),
+            mission: "m-1".to_owned(),
+            run: None,
+            asked_run: None,
+            action: "cancel".to_owned(),
+            agent: None,
+            message: None,
+            station: "worker".to_owned(),
+            status: "queued".to_owned(),
+            state: None,
+            reason: None,
+            requested_by: "ada".to_owned(),
+            requested_at: 1.0,
+            finished_at: None,
+            idempotency_key: "k".to_owned(),
+            actor: "person:ada".to_owned(),
+        };
+        registry.put_control(&record).unwrap();
+        let heads = registry.relay_heads().unwrap();
+        assert_eq!(heads.mail, first);
+        assert!(heads.controls > first, "a control written after the mail");
+        let second = registry.mail_put(&mail("m2", "a"), 4).unwrap();
+        let heads = registry.relay_heads().unwrap();
+        assert!(second > heads.controls && heads.mail == second);
+        // A mail taken leaves the head behind what a poller read, which is no reason to read.
+        registry.mail_take_next("a", &["note"]).unwrap();
+        registry.mail_take_next("a", &["note"]).unwrap();
+        assert!(registry.relay_heads().unwrap().mail <= second);
     }
 
     fn mail_is_bounded_per_addressee_and_ids_are_unique(store: &dyn Store) {

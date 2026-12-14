@@ -157,6 +157,16 @@ impl Row {
         }
     }
 
+    pub(crate) fn opt_int(&self, index: usize) -> io::Result<Option<i64>> {
+        match self.get(index)? {
+            Value::Null => Ok(None),
+            Value::Int(value) => Ok(Some(*value)),
+            other => Err(invalid(format!(
+                "column {index} is not an integer: {other:?}"
+            ))),
+        }
+    }
+
     pub(crate) fn bytes(&self, index: usize) -> io::Result<Vec<u8>> {
         match self.get(index)? {
             Value::Bytes(value) => Ok(value.clone()),

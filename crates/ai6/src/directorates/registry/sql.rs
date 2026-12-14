@@ -952,6 +952,7 @@ mod tests {
             assert_eq!(registry.control("c1").unwrap().unwrap().status, "delivered");
         });
     }
+
     #[test]
     fn an_empty_mail_post_and_a_poll_of_new_mail_write_nothing() {
         use crate::directorates::registry::gateway_relay::GatewayRelayStore;
@@ -963,6 +964,7 @@ mod tests {
             assert_eq!(registry.mail_take("nothing").unwrap(), None);
             assert_eq!(registry.mail_sweep(1.0e12).unwrap(), 0);
             assert!(registry.mail_since(0, 10).unwrap().is_empty());
+            assert_eq!(registry.relay_heads().unwrap(), Default::default());
             assert!(registry.frames_since(&["s"], 0, 10).unwrap().is_empty());
             let (after, _) = registry.tally();
             assert_eq!(after, calls, "no transaction opened");

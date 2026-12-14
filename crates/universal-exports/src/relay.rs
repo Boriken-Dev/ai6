@@ -557,6 +557,12 @@ pub(crate) trait Driver: Send + Sync {
     fn due(&self) -> &Mutex<Option<Instant>>;
     /// Reads what is newer than the cursor; true when a full page came back.
     fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool>;
+    /// Whether the Registry may hold something newer than the cursor, by what it said of its newest
+    /// revisions (`None`: it did not say, so look).
+    fn wants(&self, heads: Option<&ai6::RelayHeads>) -> bool {
+        let _ = heads;
+        true
+    }
     /// Replaces the copy with every document the family holds.
     fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()>;
 }
@@ -730,6 +736,8 @@ pub struct Relay {
     /// The local takers of each addressee.
     takers: Mutex<HashMap<String, Arc<Notify>>>,
     drivers: Mutex<Vec<Arc<dyn Driver>>>,
+    /// The newest revisions the Registry said it held at the last look, when it said.
+    heads: Mutex<Option<ai6::RelayHeads>>,
     presence: Mirror<Presence>,
     frames: Mutex<Frames>,
     kick: Arc<Kick>,
@@ -776,6 +784,7 @@ impl Relay {
             cursor: AtomicU64::new(0),
             takers: Mutex::default(),
             drivers: Mutex::default(),
+            heads: Mutex::new(None),
             presence,
             frames: Mutex::default(),
             kick: Arc::default(),
@@ -1034,8 +1043,8 @@ impl Relay {
         self.take_any(&[to], kinds, wait).await
     }
 
-    /// As [`take`](Self::take) for several posts and some of the kinds of mail: the oldest piece of
-    /// one of `kinds` in the first of `to` that has any, so the posts are served in the order they
+    /// As [`take`](Self::take) for several posts: the oldest piece of one of `kinds` in the first of
+    /// `to` that has any, so the posts are served in the order they
     /// are named and each in revision order. Mail of any other kind stays where it is, for a taker
     /// that reads it.
     ///
@@ -1486,6 +1495,22 @@ impl Relay {
 
     fn poll_mail(&self, limits: &UnexRelayLimits) {
         let page = usize::try_from(limits.mail_page).unwrap_or(usize::MAX);
+        // One statement over two indexes says whether anything is newer than what was read: the
+        // tables are read only when it is, so an idle gateway asks little however many families it
+        // follows.
+        self.stats.read();
+        match self.registry.relay_heads() {
+            Ok(heads) => {
+                *locked(&self.heads) = Some(heads);
+                if heads.mail <= self.cursor.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
+            Err(error) => {
+                *locked(&self.heads) = None;
+                self.say("reading the newest revisions", &error);
+            }
+        }
         for _ in 0..PAGES_PER_LOOK {
             self.stats.read();
             match self
@@ -1538,6 +1563,10 @@ impl Relay {
                     continue;
                 }
                 *due = Some(now + every);
+                let heads = *locked(&self.heads);
+                if !driver.wants(heads.as_ref()) {
+                    continue;
+                }
             }
             for _ in 0..PAGES_PER_LOOK {
                 self.stats.read();

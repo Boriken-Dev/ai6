@@ -1087,7 +1087,7 @@ fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl
 }
 
 #[tokio::test]
-async fn ha_relay_an_idle_gateway_at_the_defaults_reads_eight_times_a_second_and_writes_rarely()
+async fn ha_relay_an_idle_gateway_at_the_defaults_reads_about_four_times_a_second_and_writes_rarely()
  {
     for pair in pairs(UnexLimits::default()).await {
         let name = pair.backing.name();
@@ -1104,7 +1104,7 @@ async fn ha_relay_an_idle_gateway_at_the_defaults_reads_eight_times_a_second_and
             "{name}: an idle gateway read {reads} times and wrote {writes} times in {window:?}"
         );
         assert!(
-            (24..=96).contains(&reads),
+            (8..=40).contains(&reads),
             "{name}: {reads} reads in {window:?}"
         );
         assert!(writes <= 3, "{name}: {writes} writes in {window:?}");
@@ -2033,7 +2033,7 @@ async fn ha_the_load_on_the_registry_is_fixed_by_the_settings_and_input_adds_a_t
         for (reads, writes) in [idle_a, idle_b] {
             // A mail read and a control read each poll, the presence read and write each
             // presence_every, and no write besides the presence.
-            assert!(reads <= 12.0, "{name}: {reads} reads a second at idle");
+            assert!(reads <= 7.0, "{name}: {reads} reads a second at idle");
             assert!(writes <= 0.5, "{name}: {writes} writes a second at idle");
         }
         // Fifty inputs typed at A, taken at B.
