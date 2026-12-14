@@ -14,17 +14,17 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::wire::green_ink::{
-    ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest,
+    ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest, UNREADABLE_HEADER,
 };
 use ai6::{
     Amendment, Approval, ApprovalAnswers, ApprovalRequest, ApprovalStatus, AuditRecord,
-    CLEARANCE_KIND, ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation,
-    Ruling, ThreadKind, TimelineEvent,
+    CLEARANCE_KIND, ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Reading, Rearming,
+    Revocation, Ruling, ThreadKind, TimelineEvent,
 };
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -158,22 +158,44 @@ async fn audit(
     Ok(())
 }
 
+/// A list's rows, with the `UNREADABLE_HEADER` when `reading` left records out.
+fn listed<T>(reading: Reading<T>) -> (HeaderMap, Json<Vec<T>>) {
+    let mut headers = HeaderMap::new();
+    if let Some(notice) = reading.notice() {
+        let visible: String = notice
+            .chars()
+            .map(|c| {
+                if c.is_ascii_graphic() || c == ' ' {
+                    c
+                } else {
+                    '?'
+                }
+            })
+            .collect();
+        if let Ok(value) = HeaderValue::from_str(&visible) {
+            headers.insert(UNREADABLE_HEADER, value);
+        }
+    }
+    (headers, Json(reading.rows))
+}
+
 /// `GET /v1/user/operations/{operation_id}/green-ink`: the requests waiting for a decision,
-/// oldest first.
+/// oldest first. the `UNREADABLE_HEADER` names the stored requests that could not be read.
 pub(crate) async fn pending(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-) -> Result<Json<Vec<ApprovalRequest>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<ApprovalRequest>>), ApiError> {
     let (_, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
-    let requests = tokio::task::spawn_blocking(move || registry.pending_approvals(&operation, now))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(registry_error)?;
-    Ok(Json(requests))
+    let requests =
+        tokio::task::spawn_blocking(move || registry.pending_approvals_reading(&operation, now))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(registry_error)?;
+    Ok(listed(requests))
 }
 
 /// `GET /v1/user/operations/{operation_id}/green-ink/questions`: pending `ask_person` questions,
@@ -182,19 +204,18 @@ pub(crate) async fn questions(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-) -> Result<Json<Vec<ApprovalRequest>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<ApprovalRequest>>), ApiError> {
     let (_, operation, registry) =
         authorized(&gateway, &headers, operation_id, "mission.read").await?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
-    let requests = tokio::task::spawn_blocking(move || registry.pending_approvals(&operation, now))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(registry_error)?
-        .into_iter()
-        .filter(|request| request.question)
-        .collect();
-    Ok(Json(requests))
+    let mut reading =
+        tokio::task::spawn_blocking(move || registry.pending_approvals_reading(&operation, now))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(registry_error)?;
+    reading.rows.retain(|request| request.question);
+    Ok(listed(reading))
 }
 
 /// `GET /v1/user/operations/{operation_id}/green-ink/{request_id}/document`: the request as a
@@ -281,7 +302,7 @@ pub(crate) async fn rejected(
     headers: HeaderMap,
     Path(operation_id): Path<String>,
     Query(query): Query<ExpiredQuery>,
-) -> Result<Json<Vec<Approval>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<Approval>>), ApiError> {
     if query.since.is_some_and(|since| !since.is_finite()) {
         return Err(ApiError::bad_request());
     }
@@ -295,11 +316,12 @@ pub(crate) async fn rejected(
             .map_or(0.0, |window| now - window.as_secs_f64())
     });
     let operation = operation.to_string();
-    let found = tokio::task::spawn_blocking(move || registry.rejected_approvals(&operation, since))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(registry_error)?;
-    Ok(Json(found))
+    let found =
+        tokio::task::spawn_blocking(move || registry.rejected_approvals_reading(&operation, since))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(registry_error)?;
+    Ok(listed(found))
 }
 
 /// `GET /v1/user/operations/{operation_id}/green-ink/expired?since=`: the requests that expired
@@ -309,7 +331,7 @@ pub(crate) async fn expired(
     headers: HeaderMap,
     Path(operation_id): Path<String>,
     Query(query): Query<ExpiredQuery>,
-) -> Result<Json<Vec<Approval>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<Approval>>), ApiError> {
     if query.since.is_some_and(|since| !since.is_finite()) {
         return Err(ApiError::bad_request());
     }
@@ -323,12 +345,13 @@ pub(crate) async fn expired(
             .map_or(0.0, |window| now - window.as_secs_f64())
     });
     let operation = operation.to_string();
-    let requests =
-        tokio::task::spawn_blocking(move || registry.expired_approvals(&operation, since, now))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(registry_error)?;
-    Ok(Json(requests))
+    let requests = tokio::task::spawn_blocking(move || {
+        registry.expired_approvals_reading(&operation, since, now)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
+    Ok(listed(requests))
 }
 
 /// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/rearm`: re-opens a request

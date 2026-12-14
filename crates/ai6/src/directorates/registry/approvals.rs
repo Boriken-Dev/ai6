@@ -891,6 +891,51 @@ impl Ruling {
     }
 }
 
+/// The records a read decoded, and the keys of the stored records it could not.
+///
+/// A record that cannot be decoded is named by its key only: its text may hold a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading<T> {
+    /// The records that decoded, in the read's order.
+    pub rows: Vec<T>,
+    /// The keys of the stored records that did not decode, in the order they were met.
+    pub unreadable: Vec<String>,
+}
+
+impl<T> Default for Reading<T> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            unreadable: Vec::new(),
+        }
+    }
+}
+
+impl<T> Reading<T> {
+    /// `N records unreadable: key, key`, or `None` when every record decoded.
+    pub fn notice(&self) -> Option<String> {
+        unreadable_notice(&self.unreadable)
+    }
+}
+
+/// `N records unreadable: key, key` for `keys`, or `None` for no keys.
+pub fn unreadable_notice(keys: &[String]) -> Option<String> {
+    match keys {
+        [] => None,
+        [one] => Some(format!("1 record unreadable: {one}")),
+        many => Some(format!(
+            "{} records unreadable: {}",
+            many.len(),
+            many.join(", ")
+        )),
+    }
+}
+
+/// Whether `error` says a stored record did not decode, as against the store failing.
+pub(crate) fn is_unreadable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::InvalidData
+}
+
 /// A request waiting for a decision, or its decision.
 #[derive(Debug, Clone, PartialEq)]
 // A decision carries its whole request; boxing it would change every match on this public enum.
@@ -1227,24 +1272,73 @@ impl FileRegistry {
         Ok(Some(ApprovalStatus::Pending(request)))
     }
 
+    /// Overwrites the stored text of a request (`state` `pending`) or decision (`decided`), as a
+    /// bad write or an older build would leave it.
+    #[cfg(test)]
+    pub(crate) fn corrupt_approval(&self, state: &str, operation: &str, id: &str, record: &str) {
+        fs::write(
+            self.approvals_dir(state, operation)
+                .join(format!("{id}.json")),
+            record,
+        )
+        .unwrap();
+    }
+
+    /// Every decision stored for the Operation; a file that does not decode is named.
+    fn decided_reading_locked(&self, operation: &str) -> io::Result<Reading<Approval>> {
+        let mut reading = Reading::default();
+        for path in json_files(&self.approvals_dir("decided", operation))? {
+            match self.read_json::<Approval>(&path) {
+                Ok(Some(approval)) if approval.request.operation == operation => {
+                    reading.rows.push(approval);
+                }
+                Ok(_) => {}
+                Err(error) if is_unreadable(&error) => reading.unreadable.push(file_key(&path)),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(reading)
+    }
+
+    /// The Mission's requests with their decisions; a record that does not decode is named, not
+    /// returned.
+    fn mission_approvals_reading_locked(
+        &self,
+        operation: &str,
+        mission: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalStatus>> {
+        let ids = self
+            .read_json::<Vec<String>>(&self.mission_index(operation, mission))?
+            .unwrap_or_default();
+        let mut reading = Reading::default();
+        for id in ids {
+            if validate_registry_key(&id).is_err() {
+                continue;
+            }
+            match self.status_locked(operation, &id, now) {
+                Ok(Some(status)) => reading.rows.push(status),
+                Ok(None) => {}
+                Err(error) if is_unreadable(&error) => reading.unreadable.push(id),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(reading)
+    }
+
+    /// As the reading, refusing when a record does not decode: a decision on a Mission's
+    /// approvals must not pass over one it cannot read.
     fn mission_approvals_locked(
         &self,
         operation: &str,
         mission: &str,
         now: f64,
     ) -> io::Result<Vec<ApprovalStatus>> {
-        let ids = self
-            .read_json::<Vec<String>>(&self.mission_index(operation, mission))?
-            .unwrap_or_default();
-        let mut statuses = Vec::new();
-        for id in ids {
-            if validate_registry_key(&id).is_ok()
-                && let Some(status) = self.status_locked(operation, &id, now)?
-            {
-                statuses.push(status);
-            }
+        let reading = self.mission_approvals_reading_locked(operation, mission, now)?;
+        match reading.notice() {
+            Some(notice) => Err(invalid_data(format!("green ink: {notice}"))),
+            None => Ok(reading.rows),
         }
-        Ok(statuses)
     }
 
     fn expire_locked(&self, request: &ApprovalRequest) -> io::Result<Approval> {
@@ -1410,6 +1504,54 @@ pub trait ApprovalStore {
         mission: &str,
         now: f64,
     ) -> io::Result<Vec<ApprovalStatus>>;
+
+    /// As [`ApprovalStore::mission_approvals`], but a record that does not decode is named in
+    /// [`Reading::unreadable`] and the rest are returned. Decisions use `mission_approvals`,
+    /// which refuses on an unreadable record; a view uses this.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovalStore::mission_approvals`], except for an undecodable record.
+    fn mission_approvals_reading(
+        &self,
+        operation: &str,
+        mission: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalStatus>>;
+
+    /// As [`ApprovalStore::pending_approvals`], naming the request files that do not decode.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovalStore::pending_approvals`].
+    fn pending_approvals_reading(
+        &self,
+        operation: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalRequest>>;
+
+    /// As [`ApprovalStore::expired_approvals`], naming the decisions that do not decode.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovalStore::expired_approvals`].
+    fn expired_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+        now: f64,
+    ) -> io::Result<Reading<Approval>>;
+
+    /// As [`ApprovalStore::rejected_approvals`], naming the decisions that do not decode.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovalStore::rejected_approvals`].
+    fn rejected_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+    ) -> io::Result<Reading<Approval>>;
 
     /// The live approval that covers `scope` for a Mission, if one exists
     /// ([`ActionScope::covers`]).
@@ -1635,12 +1777,27 @@ impl ApprovalStore for FileRegistry {
     }
 
     fn pending_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<ApprovalRequest>> {
+        Ok(self.pending_approvals_reading(operation, now)?.rows)
+    }
+
+    fn pending_approvals_reading(
+        &self,
+        operation: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalRequest>> {
         validate_registry_key(operation)?;
         let _lock = self.lock()?;
         let mut waiting = Vec::new();
+        let mut unreadable = Vec::new();
         for path in json_files(&self.approvals_dir("pending", operation))? {
-            let Ok(Some(request)) = self.read_json::<ApprovalRequest>(&path) else {
-                continue;
+            let request = match self.read_json::<ApprovalRequest>(&path) {
+                Ok(Some(request)) => request,
+                Ok(None) => continue,
+                Err(error) if is_unreadable(&error) => {
+                    unreadable.push(file_key(&path));
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
             if request.operation != operation {
                 continue;
@@ -1656,7 +1813,10 @@ impl ApprovalStore for FileRegistry {
                 .total_cmp(&right.requested_at)
                 .then_with(|| left.id.cmp(&right.id))
         });
-        Ok(waiting)
+        Ok(Reading {
+            rows: waiting,
+            unreadable,
+        })
     }
 
     fn step_requests(&self, operation: &str, kind: &str) -> io::Result<Vec<ApprovalStatus>> {
@@ -1692,6 +1852,18 @@ impl ApprovalStore for FileRegistry {
         validate_registry_key(mission)?;
         let _lock = self.lock()?;
         self.mission_approvals_locked(operation, mission, now)
+    }
+
+    fn mission_approvals_reading(
+        &self,
+        operation: &str,
+        mission: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalStatus>> {
+        validate_registry_key(operation)?;
+        validate_registry_key(mission)?;
+        let _lock = self.lock()?;
+        self.mission_approvals_reading_locked(operation, mission, now)
     }
 
     fn live_approval(
@@ -1779,39 +1951,48 @@ impl ApprovalStore for FileRegistry {
         since: f64,
         now: f64,
     ) -> io::Result<Vec<Approval>> {
+        Ok(self.expired_approvals_reading(operation, since, now)?.rows)
+    }
+
+    fn expired_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+        now: f64,
+    ) -> io::Result<Reading<Approval>> {
         self.pending_approvals(operation, now)?;
         let _lock = self.lock()?;
-        let mut expired = Vec::new();
-        for path in json_files(&self.approvals_dir("decided", operation))? {
-            if let Ok(Some(approval)) = self.read_json::<Approval>(&path)
-                && approval.request.operation == operation
-            {
-                expired.push(approval);
-            }
-        }
-        Ok(newest_expired(
-            expired,
-            since,
-            self.current_limits().approvals.expired_listed,
-        ))
+        let decided = self.decided_reading_locked(operation)?;
+        Ok(Reading {
+            rows: newest_expired(
+                decided.rows,
+                since,
+                self.current_limits().approvals.expired_listed,
+            ),
+            unreadable: decided.unreadable,
+        })
     }
 
     fn rejected_approvals(&self, operation: &str, since: f64) -> io::Result<Vec<Approval>> {
+        Ok(self.rejected_approvals_reading(operation, since)?.rows)
+    }
+
+    fn rejected_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+    ) -> io::Result<Reading<Approval>> {
         validate_registry_key(operation)?;
         let _lock = self.lock()?;
-        let mut found = Vec::new();
-        for path in json_files(&self.approvals_dir("decided", operation))? {
-            if let Ok(Some(approval)) = self.read_json::<Approval>(&path)
-                && approval.request.operation == operation
-            {
-                found.push(approval);
-            }
-        }
-        Ok(newest_rejected(
-            found,
-            since,
-            self.current_limits().approvals.expired_listed,
-        ))
+        let decided = self.decided_reading_locked(operation)?;
+        Ok(Reading {
+            rows: newest_rejected(
+                decided.rows,
+                since,
+                self.current_limits().approvals.expired_listed,
+            ),
+            unreadable: decided.unreadable,
+        })
     }
 
     fn rearm_approval(
@@ -2604,6 +2785,12 @@ pub fn validate_form_answers(form: &ApprovalForm, answers: &ApprovalAnswers) -> 
     Ok(())
 }
 
+/// The key a record file is stored under: its name without `.json`.
+fn file_key(path: &Path) -> String {
+    path.file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
+}
+
 fn json_files(directory: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -2654,6 +2841,7 @@ mod tests {
         a_request_is_sent_back_talked_over_and_asked_again,
         a_request_with_options_picks_one_and_covers_only_it,
         a_request_form_validates_schema_answers_and_refuses_secrets,
+        an_unreadable_approval_is_named_and_the_rest_are_read,
     );
 
     const NOW: f64 = 1_800_000_000.0;
@@ -3019,6 +3207,77 @@ mod tests {
                 .kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    fn an_unreadable_approval_is_named_and_the_rest_are_read(store: &dyn Store) {
+        let registry = store.handle();
+        let mut id = std::collections::BTreeMap::new();
+        for name in ["good", "decided", "bad-pending", "bad-decided"] {
+            let asked = request(name, "release", name).expiring(NOW, HOUR);
+            registry.request_approval(&asked).unwrap();
+            id.insert(name, asked.id);
+        }
+        for name in ["decided", "bad-decided"] {
+            registry
+                .decide_approval("G", &id[name], &Ruling::reject("p", NOW + 1.0, None))
+                .unwrap();
+        }
+        // A record with a value in it that no notice may repeat.
+        let planted = r#"{"secret":"hunter2"}"#;
+        registry.corrupt_approval("pending", "G", &id["bad-pending"], planted);
+        registry.corrupt_approval("decided", "G", &id["bad-decided"], planted);
+        let sorted = |mut keys: Vec<String>| {
+            keys.sort();
+            keys
+        };
+        let both_bad = sorted(vec![id["bad-pending"].clone(), id["bad-decided"].clone()]);
+
+        let history = registry
+            .mission_approvals_reading("G", "mission-1", NOW)
+            .unwrap();
+        let mut read: Vec<_> = history
+            .rows
+            .iter()
+            .map(|status| status.request().id.clone())
+            .collect();
+        read.sort();
+        assert_eq!(
+            read,
+            sorted(vec![id["good"].clone(), id["decided"].clone()])
+        );
+        assert_eq!(sorted(history.unreadable.clone()), both_bad);
+        let notice = history.notice().unwrap();
+        assert!(notice.starts_with("2 records unreadable: "), "{notice}");
+        assert!(!notice.contains("hunter2"), "{notice}");
+
+        // A decision on the Mission's approvals refuses rather than pass over a record.
+        let error = registry
+            .mission_approvals("G", "mission-1", NOW)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("2 records unreadable"),
+            "{error}"
+        );
+        assert!(!error.to_string().contains("hunter2"), "{error}");
+
+        let pending = registry.pending_approvals_reading("G", NOW).unwrap();
+        assert_eq!(pending.rows.len(), 1);
+        assert_eq!(pending.rows[0].id, id["good"]);
+        assert_eq!(pending.unreadable, vec![id["bad-pending"].clone()]);
+        assert_eq!(registry.pending_approvals("G", NOW).unwrap().len(), 1);
+
+        let rejected = registry.rejected_approvals_reading("G", 0.0).unwrap();
+        assert_eq!(rejected.rows.len(), 1);
+        assert_eq!(rejected.rows[0].request.id, id["decided"]);
+        assert_eq!(rejected.unreadable, vec![id["bad-decided"].clone()]);
+
+        let lapsed = registry
+            .expired_approvals_reading("G", 0.0, NOW + 2.0 * 3600.0)
+            .unwrap();
+        assert_eq!(lapsed.unreadable, vec![id["bad-decided"].clone()]);
+        assert_eq!(lapsed.rows.len(), 1);
+        assert_eq!(lapsed.rows[0].request.id, id["good"]);
     }
 
     fn requests_are_listed_by_the_kind_of_step(store: &dyn Store) {

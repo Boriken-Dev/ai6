@@ -3683,8 +3683,10 @@ async fn green_ink(
                 Method::GET,
                 &[&operation, "green-ink", "expired"],
             )?;
-            let lapsed: Vec<Decided> = send(request, PERMISSION, "expired green ink").await?;
+            let (lapsed, unreadable): (Vec<Decided>, _) =
+                send_listing(request, PERMISSION, "expired green ink").await?;
             print_expired(&lapsed);
+            print_unreadable(unreadable.as_deref());
             return Ok(());
         }
         GreenInkCommand::List {
@@ -3702,19 +3704,25 @@ async fn green_ink(
                 .send()
                 .await
                 .map_err(|error| crate::contact_failure(&error))?;
-            let steps: Vec<WaitingStep> = if response.status() == StatusCode::FORBIDDEN {
-                let fallback = operation_request(
-                    client,
-                    server,
-                    token,
-                    Method::GET,
-                    &[&operation, "green-ink", "questions"],
-                )?;
-                send(fallback, "mission.read", "green ink questions").await?
-            } else {
-                finish_response(response, PERMISSION, "green ink list").await?
-            };
+            let unreadable = unreadable_header(&response);
+            let (steps, unreadable): (Vec<WaitingStep>, _) =
+                if response.status() == StatusCode::FORBIDDEN {
+                    let fallback = operation_request(
+                        client,
+                        server,
+                        token,
+                        Method::GET,
+                        &[&operation, "green-ink", "questions"],
+                    )?;
+                    send_listing(fallback, "mission.read", "green ink questions").await?
+                } else {
+                    (
+                        finish_response(response, PERMISSION, "green ink list").await?,
+                        unreadable,
+                    )
+                };
             print_waiting(&steps);
+            print_unreadable(unreadable.as_deref());
             return Ok(());
         }
         GreenInkCommand::Rearm {
@@ -4653,6 +4661,40 @@ async fn send<T: DeserializeOwned>(
         .await
         .map_err(|error| crate::contact_failure(&error))?;
     finish_response(response, permission, what).await
+}
+
+/// The gateway's note that a list left stored records out (`N records unreadable: ids`).
+fn unreadable_header(response: &reqwest::Response) -> Option<String> {
+    let value = response
+        .headers()
+        .get(ai6::wire::green_ink::UNREADABLE_HEADER)?
+        .to_str()
+        .ok()?;
+    Some(plain(value))
+}
+
+/// Says which records a list could not read, after the list.
+fn print_unreadable(notice: Option<&str>) {
+    if let Some(notice) = notice {
+        println!("{notice}");
+    }
+}
+
+/// As [`send`], with the note of the records the gateway could not read.
+async fn send_listing<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    permission: &str,
+    what: &str,
+) -> Result<(T, Option<String>), String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|error| crate::contact_failure(&error))?;
+    let unreadable = unreadable_header(&response);
+    Ok((
+        finish_response(response, permission, what).await?,
+        unreadable,
+    ))
 }
 
 /// The reason a refusal body gives, when it is a refusal body.

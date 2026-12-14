@@ -217,8 +217,8 @@ pub use directorates::registry::api_keys::{ApiKeyRecord, ApiKeyStore};
 pub use directorates::registry::approvals::{
     Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalOption,
     ApprovalRequest, ApprovalStatus, Awaiting, ClassAuthorization, Decision, EXPIRY_SIGNER,
-    QUESTION_KIND, Rearming, Revising, Revision, Revocation, Ruling, ThreadEntry, ThreadKind,
-    validate_form_answers, validate_form_schema,
+    QUESTION_KIND, Reading, Rearming, Revising, Revision, Revocation, Ruling, ThreadEntry,
+    ThreadKind, unreadable_notice, validate_form_answers, validate_form_schema,
 };
 pub use directorates::registry::assistant_log::{
     AssistantConversation, AssistantLogEntry, AssistantLogEvent, AssistantTurn,

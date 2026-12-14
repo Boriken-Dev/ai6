@@ -475,7 +475,7 @@ pub(crate) async fn read(
             Some(Read::Unavailable(cause)) => pools_read.gap(scope.clone(), &cause, cause_bytes),
         }
         match Read::of(requests) {
-            Read::Done(Json(requests)) => {
+            Read::Done((_, Json(requests))) => {
                 green_read.checked.push(scope.clone());
                 push_green_ink(
                     requests, operation, &names, &scope, now, &mut asked, &mut found,
@@ -483,7 +483,7 @@ pub(crate) async fn read(
             }
             Read::NotPermitted => {
                 green_read.not_permitted.push(scope.clone());
-                if let Read::Done(Json(questions)) = Read::of(
+                if let Read::Done((_, Json(questions))) = Read::of(
                     green_ink::questions(
                         State(gateway.clone()),
                         headers.clone(),

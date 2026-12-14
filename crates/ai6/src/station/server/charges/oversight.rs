@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::decide::DecisionDesk;
 use crate::bounds::Limit;
 use crate::directorates::m::knowledge::fenced;
-use crate::directorates::registry::approvals::{ApprovalRequest, ApprovalStatus};
+use crate::directorates::registry::approvals::{ApprovalRequest, ApprovalStatus, Reading};
 use crate::directorates::registry::products::{MissionStatus, mission_status};
 use crate::directorates::registry::runs::RunStatus;
 use crate::directorates::registry::store::{BriefSearch, FiledBrief};
@@ -131,12 +131,18 @@ struct Timeline {
 #[derive(Serialize)]
 struct Pending<'a> {
     pending: Vec<RequestRow<'a>>,
+    /// `N records unreadable: ids` when a stored request could not be decoded; never its text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unreadable: Option<String>,
 }
 
 #[derive(Serialize)]
 struct MissionApprovals<'a> {
     mission: &'a str,
     approvals: Vec<StatusRow<'a>>,
+    /// `N records unreadable: ids` when a stored request could not be decoded; never its text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unreadable: Option<String>,
 }
 
 /// One request of an Agent, as the charge reads it.
@@ -348,10 +354,10 @@ impl DecisionDesk {
         Ok(fenced("timeline", &Timeline { events, more }))
     }
 
-    fn pending(&self) -> Result<Vec<ApprovalRequest>, String> {
+    fn pending(&self) -> Result<Reading<ApprovalRequest>, String> {
         self.state
             .intake
-            .pending_approvals(&self.operation, self.state.clock.now() as f64)
+            .pending_approvals_reading(&self.operation, self.state.clock.now() as f64)
             .map_err(|error| error.to_string())
     }
 
@@ -365,24 +371,33 @@ impl DecisionDesk {
         match mission {
             Some(name) => {
                 let key = self.filed(name)?.brief.key();
-                let statuses = self
+                let reading = self
                     .state
                     .intake
-                    .mission_approvals(&self.operation, &key, now)
+                    .mission_approvals_reading(&self.operation, &key, now)
                     .map_err(|error| error.to_string())?;
-                let approvals = statuses.iter().map(status_row).collect();
+                let unreadable = reading.notice();
+                let approvals = reading.rows.iter().map(status_row).collect();
                 Ok(fenced(
                     "approvals",
                     &MissionApprovals {
                         mission: &key,
                         approvals,
+                        unreadable,
                     },
                 ))
             }
             None => {
-                let pending = self.pending()?;
-                let pending = pending.iter().map(request_row).collect();
-                Ok(fenced("approvals", &Pending { pending }))
+                let reading = self.pending()?;
+                let unreadable = reading.notice();
+                let pending = reading.rows.iter().map(request_row).collect();
+                Ok(fenced(
+                    "approvals",
+                    &Pending {
+                        pending,
+                        unreadable,
+                    },
+                ))
             }
         }
     }

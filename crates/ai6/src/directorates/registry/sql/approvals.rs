@@ -8,7 +8,7 @@ use super::{SqlRegistry, bounded_json, from_json};
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
-    Decision, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
+    Decision, Reading, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
     first_open_decision, match_class_approval, never_used, newest_expired, newest_rejected,
     pending_for_amendment, rearmed, ruled, validate_note, validate_rearming, validate_ruling,
 };
@@ -49,6 +49,48 @@ fn status_in(
     Ok(Some(ApprovalStatus::Pending(request)))
 }
 
+/// The Mission's requests with their decisions, naming the rows that do not decode.
+fn mission_approvals_reading_in(
+    tx: &mut Tx<'_>,
+    operation: &str,
+    mission: &str,
+    now: f64,
+    revision: i64,
+    limits: &ApprovalLimits,
+) -> io::Result<Reading<ApprovalStatus>> {
+    let rows = tx.query(
+        "SELECT id, state, record FROM ai6_approvals WHERE operation = $1 AND mission = $2 \
+         ORDER BY seq, id",
+        &[operation.into(), mission.into()],
+    )?;
+    let mut reading = Reading::default();
+    for row in rows {
+        let id = row.text(0)?;
+        let record = row.text(2)?;
+        if row.text(1)? == "decided" {
+            match serde_json::from_str::<Approval>(&record) {
+                Ok(approval) => reading.rows.push(ApprovalStatus::Decided(approval)),
+                Err(_) => reading.unreadable.push(id),
+            }
+            continue;
+        }
+        let Ok(request) = serde_json::from_str::<ApprovalRequest>(&record) else {
+            reading.unreadable.push(id);
+            continue;
+        };
+        if now > 0.0 && request.expires_at <= now {
+            let approval = expired(&request);
+            settle(tx, &approval, revision, limits)?;
+            reading.rows.push(ApprovalStatus::Decided(approval));
+        } else {
+            reading.rows.push(ApprovalStatus::Pending(request));
+        }
+    }
+    Ok(reading)
+}
+
+/// As the reading, refusing when a row does not decode: a decision on a Mission's approvals
+/// must not pass over one it cannot read.
 fn mission_approvals_in(
     tx: &mut Tx<'_>,
     operation: &str,
@@ -57,17 +99,11 @@ fn mission_approvals_in(
     revision: i64,
     limits: &ApprovalLimits,
 ) -> io::Result<Vec<ApprovalStatus>> {
-    let ids = tx.query(
-        "SELECT id FROM ai6_approvals WHERE operation = $1 AND mission = $2 ORDER BY seq, id",
-        &[operation.into(), mission.into()],
-    )?;
-    let mut statuses = Vec::with_capacity(ids.len());
-    for row in ids {
-        if let Some(status) = status_in(tx, operation, &row.text(0)?, now, revision, limits)? {
-            statuses.push(status);
-        }
+    let reading = mission_approvals_reading_in(tx, operation, mission, now, revision, limits)?;
+    match reading.notice() {
+        Some(notice) => Err(invalid_data(format!("green ink: {notice}"))),
+        None => Ok(reading.rows),
     }
-    Ok(statuses)
 }
 
 /// Stores a decision in place of its pending request.
@@ -196,6 +232,43 @@ fn put_class(
     Ok(())
 }
 
+impl SqlRegistry {
+    /// Every decision stored for the Operation; a row that does not decode is named.
+    fn decided_reading(&self, operation: &str) -> io::Result<Reading<Approval>> {
+        self.read(|tx| {
+            let rows = tx.query(
+                "SELECT id, record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
+                &[operation.into()],
+            )?;
+            let mut reading = Reading::default();
+            for row in rows {
+                match serde_json::from_str::<Approval>(&row.text(1)?) {
+                    Ok(approval) if approval.request.operation == operation => {
+                        reading.rows.push(approval);
+                    }
+                    Ok(_) => {}
+                    Err(_) => reading.unreadable.push(row.text(0)?),
+                }
+            }
+            Ok(reading)
+        })
+    }
+
+    /// Overwrites the stored text of a request or decision, as a bad write or an older build
+    /// would leave it.
+    #[cfg(test)]
+    pub(crate) fn corrupt_approval(&self, _state: &str, operation: &str, id: &str, record: &str) {
+        self.write(|tx, _| {
+            tx.execute(
+                "UPDATE ai6_approvals SET record = $1 WHERE operation = $2 AND id = $3",
+                &[record.into(), operation.into(), id.into()],
+            )
+            .map(drop)
+        })
+        .unwrap();
+    }
+}
+
 impl ApprovalStore for SqlRegistry {
     fn file_approval(
         &self,
@@ -290,15 +363,25 @@ impl ApprovalStore for SqlRegistry {
     }
 
     fn pending_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<ApprovalRequest>> {
+        Ok(self.pending_approvals_reading(operation, now)?.rows)
+    }
+
+    fn pending_approvals_reading(
+        &self,
+        operation: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalRequest>> {
         validate_registry_key(operation)?;
         self.write(|tx, revision| {
             let rows = tx.query(
-                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'pending'",
+                "SELECT id, record FROM ai6_approvals WHERE operation = $1 AND state = 'pending'",
                 &[operation.into()],
             )?;
             let mut waiting = Vec::new();
+            let mut unreadable = Vec::new();
             for row in rows {
-                let Ok(request) = serde_json::from_str::<ApprovalRequest>(&row.text(0)?) else {
+                let Ok(request) = serde_json::from_str::<ApprovalRequest>(&row.text(1)?) else {
+                    unreadable.push(row.text(0)?);
                     continue;
                 };
                 if request.operation != operation {
@@ -320,7 +403,10 @@ impl ApprovalStore for SqlRegistry {
                     .total_cmp(&right.requested_at)
                     .then_with(|| left.id.cmp(&right.id))
             });
-            Ok(waiting)
+            Ok(Reading {
+                rows: waiting,
+                unreadable,
+            })
         })
     }
 
@@ -334,6 +420,26 @@ impl ApprovalStore for SqlRegistry {
         validate_registry_key(mission)?;
         self.write(|tx, revision| {
             mission_approvals_in(
+                tx,
+                operation,
+                mission,
+                now,
+                revision,
+                &self.current_limits().approvals,
+            )
+        })
+    }
+
+    fn mission_approvals_reading(
+        &self,
+        operation: &str,
+        mission: &str,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalStatus>> {
+        validate_registry_key(operation)?;
+        validate_registry_key(mission)?;
+        self.write(|tx, revision| {
+            mission_approvals_reading_in(
                 tx,
                 operation,
                 mission,
@@ -437,48 +543,45 @@ impl ApprovalStore for SqlRegistry {
         since: f64,
         now: f64,
     ) -> io::Result<Vec<Approval>> {
+        Ok(self.expired_approvals_reading(operation, since, now)?.rows)
+    }
+
+    fn expired_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+        now: f64,
+    ) -> io::Result<Reading<Approval>> {
         self.pending_approvals(operation, now)?;
-        self.read(|tx| {
-            let rows = tx.query(
-                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
-                &[operation.into()],
-            )?;
-            let mut approvals = Vec::new();
-            for row in rows {
-                if let Ok(approval) = serde_json::from_str::<Approval>(&row.text(0)?)
-                    && approval.request.operation == operation
-                {
-                    approvals.push(approval);
-                }
-            }
-            Ok(newest_expired(
-                approvals,
+        let decided = self.decided_reading(operation)?;
+        Ok(Reading {
+            rows: newest_expired(
+                decided.rows,
                 since,
                 self.current_limits().approvals.expired_listed,
-            ))
+            ),
+            unreadable: decided.unreadable,
         })
     }
 
     fn rejected_approvals(&self, operation: &str, since: f64) -> io::Result<Vec<Approval>> {
+        Ok(self.rejected_approvals_reading(operation, since)?.rows)
+    }
+
+    fn rejected_approvals_reading(
+        &self,
+        operation: &str,
+        since: f64,
+    ) -> io::Result<Reading<Approval>> {
         validate_registry_key(operation)?;
-        self.read(|tx| {
-            let rows = tx.query(
-                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
-                &[operation.into()],
-            )?;
-            let mut approvals = Vec::new();
-            for row in rows {
-                if let Ok(approval) = serde_json::from_str::<Approval>(&row.text(0)?)
-                    && approval.request.operation == operation
-                {
-                    approvals.push(approval);
-                }
-            }
-            Ok(newest_rejected(
-                approvals,
+        let decided = self.decided_reading(operation)?;
+        Ok(Reading {
+            rows: newest_rejected(
+                decided.rows,
                 since,
                 self.current_limits().approvals.expired_listed,
-            ))
+            ),
+            unreadable: decided.unreadable,
         })
     }
 

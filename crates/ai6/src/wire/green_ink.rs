@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ApprovalAnswers;
 
+/// The response header of a green ink list that could not decode every stored record: `N
+/// records unreadable: ids`, never a record's text.
+pub const UNREADABLE_HEADER: &str = "x-ai6-unreadable";
+
 /// The body of `POST .../green-ink/{id}/approve`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

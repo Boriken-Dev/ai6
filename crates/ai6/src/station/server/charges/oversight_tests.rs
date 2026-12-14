@@ -438,3 +438,55 @@ mod over_mcp {
         client.cancel().await.unwrap();
     }
 }
+
+/// Every file named `name` below `dir`.
+fn files_named(dir: &Path, name: &str, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files_named(&path, name, found);
+        } else if path.file_name().is_some_and(|file| file == name) {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_request_is_named_beside_the_ones_that_read() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    filed(&state, "G-2", "G", "009", None);
+    let now = state.clock.now() as f64;
+    let mut ids = Vec::new();
+    for key in ["good", "bad"] {
+        let request = ApprovalRequest::try_new(
+            "G",
+            crate::directorates::m::identity::MissionId::try_new("G-2").unwrap(),
+            crate::directorates::m::identity::RunId::try_new("run-1").unwrap(),
+            "008",
+            crate::directorates::m::approvals::ActionScope::try_new("merge", key).unwrap(),
+            "ready",
+            key,
+            &Default::default(),
+        )
+        .unwrap()
+        .expiring(now, std::time::Duration::from_secs(3_600));
+        ids.push(request.id.clone());
+        state.intake.request_approval(&request).unwrap();
+    }
+    let mut stored = Vec::new();
+    files_named(root.path(), &format!("{}.json", ids[1]), &mut stored);
+    let stored: Vec<_> = stored
+        .into_iter()
+        .filter(|path| path.components().any(|part| part.as_os_str() == "pending"))
+        .collect();
+    assert_eq!(stored.len(), 1, "the pending file of the bad request");
+    std::fs::write(&stored[0], r#"{"secret":"hunter2"}"#).unwrap();
+    let desk = desk(&state);
+
+    let waiting = data(&desk.approvals(None).unwrap());
+    assert_eq!(waiting["pending"].as_array().unwrap().len(), 1);
+    let notice = waiting["unreadable"].as_str().unwrap();
+    assert_eq!(notice, format!("1 record unreadable: {}", ids[1]));
+    assert!(!desk.approvals(None).unwrap().contains("hunter2"));
+}

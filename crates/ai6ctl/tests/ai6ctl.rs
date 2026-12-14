@@ -2917,3 +2917,35 @@ async fn quarantine_list_prints_the_reason_and_lift_needs_one() {
     assert!(!registry.is_quarantined("007", Some("G")).unwrap());
     let _ = shutdown.send(());
 }
+
+#[tokio::test]
+async fn green_ink_list_names_the_records_the_gateway_could_not_read() {
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let good = asked(&registry, "origin:refs/heads/main", "push-main");
+    let bad = asked(&registry, "origin:refs/tags/v1.0.0", "push-tag");
+    // A stored request nothing can decode, with a value no listing may repeat.
+    let path = directory
+        .path()
+        .join("approvals")
+        .join("pending")
+        .join("operation-01")
+        .join(format!("{}.json", bad.id));
+    std::fs::write(&path, r#"{"secret":"hunter2"}"#).unwrap();
+
+    let listed = ai6ctl(
+        server,
+        Some(token),
+        &["green-ink", "list", "--operation", "operation-01"],
+    )
+    .await;
+    assert_eq!(listed.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&listed.stdout);
+    assert!(text.contains(good.id.as_str()), "{text}");
+    assert!(
+        text.contains(&format!("1 record unreadable: {}", bad.id)),
+        "{text}"
+    );
+    assert!(!text.contains("hunter2"), "{text}");
+    let _ = shutdown.send(());
+}

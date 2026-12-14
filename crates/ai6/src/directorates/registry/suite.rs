@@ -66,6 +66,10 @@ pub(crate) trait TestRegistry: RegistryBackend {
     /// Whether records are stored as indented JSON (the file Registry) or compact (SQL).
     fn stores_indented_json(&self) -> bool;
 
+    /// Overwrites the stored text of the request or decision `id` (`state` `pending` or
+    /// `decided`) with `record`.
+    fn corrupt_approval(&self, state: &str, operation: &str, id: &str, record: &str);
+
     /// Writes a raw stored `Report` JSON record directly to the backend, bypassing `ReportStore`.
     fn drop_report(&self, report: &super::reports::Report, raw_json: &str);
 
@@ -141,6 +145,10 @@ macro_rules! clocked_runs {
 
             fn drop_report(&self, report: &super::reports::Report, raw_json: &str) {
                 <$registry>::drop_report(self, report, raw_json)
+            }
+
+            fn corrupt_approval(&self, state: &str, operation: &str, id: &str, record: &str) {
+                <$registry>::corrupt_approval(self, state, operation, id, record)
             }
 
             fn raw_report(&self, id: &str, scope: &super::reports::ReportScope) -> Option<String> {
