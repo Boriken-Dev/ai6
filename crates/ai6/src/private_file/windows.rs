@@ -125,12 +125,14 @@ unsafe fn sid_text(sid: PSID) -> io::Result<String> {
 }
 
 /// A security descriptor that gives the current user full control and nobody else anything, and
-/// does not inherit from the directory.
+/// does not inherit from the directory. For a directory the entry is inherited by what it will
+/// hold, files and directories alike.
 struct OwnerOnly(Local);
 
 impl OwnerOnly {
-    fn new() -> io::Result<Self> {
-        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{})", current_user()?)
+    fn new(directory: bool) -> io::Result<Self> {
+        let inherit = if directory { "OICI" } else { "" };
+        let sddl: Vec<u16> = format!("D:P(A;{inherit};FA;;;{})", current_user()?)
             .encode_utf16()
             .chain([0])
             .collect();
@@ -158,7 +160,7 @@ impl OwnerOnly {
 ///
 /// [`io::ErrorKind::AlreadyExists`] when `path` exists; the system's otherwise.
 pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let owner = OwnerOnly::new()?;
+    let owner = OwnerOnly::new(false)?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: owner.0.0,
@@ -195,7 +197,22 @@ pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// The system's, naming nothing but the code; [`io::ErrorKind::InvalidInput`] for a link or a
 /// directory.
 pub(super) fn restrict(path: &Path) -> io::Result<()> {
-    let owner = OwnerOnly::new()?;
+    restrict_kind(path, false)
+}
+
+/// [`restrict`] for a directory: its access list is the current user's alone, protected from
+/// inheritance, and what is made in it inherits that. A link, a junction or a file is refused.
+///
+/// # Errors
+///
+/// The system's, naming nothing but the code; [`io::ErrorKind::InvalidInput`] for a link or a
+/// file.
+pub(super) fn restrict_dir(path: &Path) -> io::Result<()> {
+    restrict_kind(path, true)
+}
+
+fn restrict_kind(path: &Path, directory: bool) -> io::Result<()> {
+    let owner = OwnerOnly::new(directory)?;
     let (mut present, mut defaulted) = (0, 0);
     let mut dacl: *mut ACL = null_mut();
     // SAFETY: the descriptor is live; the out pointers are valid, and the ACL returned points into
@@ -233,10 +250,11 @@ pub(super) fn restrict(path: &Path) -> io::Result<()> {
     if unsafe { GetFileInformationByHandle(raw, &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    if info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
+    let is_directory = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || is_directory != directory {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "a link, which is not followed, or a directory",
+            "a link, which is not followed, or not what was asked for",
         ));
     }
     // SAFETY: `raw` is the open handle with `WRITE_DAC` access and `dacl` a valid ACL; the owner,
@@ -407,6 +425,40 @@ mod tests {
         assert!(!super::is_owner_only(&plain).unwrap());
         super::restrict(&plain).unwrap();
         assert_owner_only(&plain);
+    }
+
+    #[test]
+    fn a_directory_is_restricted_to_its_owner_and_what_is_made_in_it_inherits_that() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(!super::is_owner_only(&dir).unwrap(), "the control");
+        super::restrict_dir(&dir).unwrap();
+        assert!(super::is_owner_only(&dir).unwrap());
+        let held = entries(&dir);
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert!(
+            held[0].contains("(OI)") && held[0].contains("(CI)"),
+            "{held:?}"
+        );
+        let child = dir.join("child");
+        std::fs::write(&child, b"x").unwrap();
+        let inherited = entries(&child);
+        assert_eq!(inherited.len(), 1, "{inherited:?}");
+        assert!(
+            inherited[0]
+                .to_lowercase()
+                .starts_with(&format!("{}:", me()))
+        );
+        // A file is not a directory, and the other way round.
+        assert_eq!(
+            super::restrict_dir(&child).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            super::restrict(&dir).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

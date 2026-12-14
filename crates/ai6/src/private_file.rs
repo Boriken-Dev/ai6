@@ -232,6 +232,52 @@ fn restrict_in_place(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the directory at `path` open to its owner alone, and what is made in it too: on Unix its
+/// mode becomes `0700`, on Windows its access list the current user's alone, protected from
+/// inheritance and inherited by its children. A link is not followed.
+///
+/// # Errors
+///
+/// The system's; [`io::ErrorKind::InvalidInput`] when `path` is a link or not a directory;
+/// [`io::ErrorKind::PermissionDenied`] on Unix when another user owns it.
+pub fn restrict_dir(path: &Path) -> io::Result<()> {
+    restrict_dir_in_place(path)
+}
+
+#[cfg(unix)]
+fn restrict_dir_in_place(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+
+    let directory = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| {
+            if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                io::Error::new(io::ErrorKind::InvalidInput, "a link or not a directory")
+            } else {
+                error
+            }
+        })?;
+    if directory.metadata()?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another user owns it",
+        ));
+    }
+    directory.set_permissions(std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(windows)]
+fn restrict_dir_in_place(path: &Path) -> io::Result<()> {
+    windows::restrict_dir(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn restrict_dir_in_place(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Whether the file at `path` is open to its owner alone.
 ///
 /// # Errors
@@ -351,6 +397,30 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         assert_eq!(std::fs::read(&path).unwrap(), b"secret");
         assert!(is_owner_only(&path).unwrap());
+    }
+
+    #[test]
+    fn a_directory_is_made_owner_only_and_a_file_or_a_link_is_refused() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_owner_only(&dir).unwrap());
+        restrict_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert!(is_owner_only(&dir).unwrap());
+        let file = parent.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(
+            restrict_dir(&file).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let link = parent.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert_eq!(
+            restrict_dir(&link).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

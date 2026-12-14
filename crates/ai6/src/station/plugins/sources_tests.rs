@@ -1792,14 +1792,25 @@ fn the_kind_descriptions_go_under_the_work_directory_and_only_this_account_may_c
     assert!(summary.failed.is_empty(), "{summary:?}");
     assert!(crate::private_file::is_owner_only(&work).unwrap());
     drop(guard);
+    // What cannot be made a private directory is refused, with the reason.
+    let not_a_directory = state.path().join("file");
+    std::fs::write(&not_a_directory, b"x").unwrap();
+    let mut refused = PluginScanSummary::default();
+    assert!(sources::describe_kinds(Some(&not_a_directory), &mut refused).is_none());
+    assert!(
+        refused
+            .failed
+            .iter()
+            .any(|line| line.contains("not written")),
+        "{refused:?}"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        // Not ours to tighten, and open to others: refused.
+        // Open to others and ours: tightened rather than refused.
         let other = state.path().join("shared");
         std::fs::create_dir(&other).unwrap();
         std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o777)).unwrap();
-        // The owner is this account, so it is tightened rather than refused.
         let mut again = PluginScanSummary::default();
         assert!(
             sources::describe_kinds(Some(&other), &mut again).is_some(),

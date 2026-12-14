@@ -1328,70 +1328,22 @@ pub(super) fn describe_kinds(
     }
 }
 
-/// Makes `dir` if it is missing and checks that only this account may change it.
+/// Makes `dir` if it is missing and makes it, and checks that it is, open to this account alone.
 fn private_directory(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-        let found = std::fs::metadata(dir)?;
-        if found.uid() == rustix::process::geteuid().as_raw() {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-    }
-    #[cfg(windows)]
-    if !crate::private_file::is_owner_only(dir)? {
-        restrict_to_owner(dir)?;
-    }
+    let refused = |why: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "{} cannot be made private to this account ({why}), and the files a source reads for a library would sit in it",
+                dir.display()
+            ),
+        )
+    };
+    crate::private_file::restrict_dir(dir).map_err(|error| refused(error.to_string()))?;
     if crate::private_file::is_owner_only(dir)? {
         Ok(())
     } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!(
-                "{} can be changed by another account, and the files a source reads for a library would sit in it",
-                dir.display()
-            ),
-        ))
+        Err(refused("its access list still names others".to_owned()))
     }
-}
-
-/// Cuts `dir` off from its parent's access list and grants this account, named by the SID of its
-/// token (`whoami /user`), full control of it and what it will hold.
-#[cfg(windows)]
-fn restrict_to_owner(dir: &Path) -> std::io::Result<()> {
-    use std::process::Command;
-    let system = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .ok_or_else(|| std::io::Error::other("no SystemRoot"))?
-        .join("System32");
-    let who = Command::new(system.join("whoami.exe"))
-        .args(["/user", "/fo", "csv", "/nh"])
-        .output()?;
-    let who = String::from_utf8_lossy(&who.stdout).into_owned();
-    let sid = who
-        .trim()
-        .split("\",\"")
-        .nth(1)
-        .map(|field| field.trim_matches('"').to_owned())
-        .filter(|sid| sid.starts_with("S-1-"))
-        .ok_or_else(|| std::io::Error::other("the process token's SID was not read"))?;
-    for args in [
-        vec![dir.as_os_str().to_owned(), "/inheritance:r".into()],
-        vec![
-            dir.as_os_str().to_owned(),
-            "/grant:r".into(),
-            format!("*{sid}:(OI)(CI)F").into(),
-        ],
-    ] {
-        let done = Command::new(system.join("icacls.exe"))
-            .args(&args)
-            .output()?;
-        if !done.status.success() {
-            return Err(std::io::Error::other(
-                "icacls did not restrict the directory",
-            ));
-        }
-    }
-    Ok(())
 }
