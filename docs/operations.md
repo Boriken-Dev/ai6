@@ -579,7 +579,10 @@ path = "~/projects/fortitude-south"
   `open`), `budget.run_tokens`, `budget.mission_tokens`,
   `budget.mission_cost_usd` and `budget.operation_cost_usd_per_day`; any other key in `locked`
   is refused naming it. `locked` itself is not inherited. Removing a lock or raising a locked
-  value on the parent loosens it.
+  value on the parent loosens it. A write that loosens (a subtree cap raised or lifted, a key
+  dropped from `locked`, a locked value raised, an Operation removed while it held a cap or a
+  lock) is stored, told in the answer's `weakened` lines, one per change, and audited as
+  `roster.loosened`; moving an Operation to another parent is not a loosening.
 - **A parent that is not registered, or a cycle, refuses the roster**; the message names the
   chain (`A -> C -> B -> A`). Removing an Operation that still has subordinates is refused
   the same way; moving one is an edit of `parent`.
@@ -673,7 +676,8 @@ Operations and Agents from their own pages too, each in a form drawn from the re
 the same words, defaults and choices the roster reads it with. What a field holds is declared once,
 on its struct.
 The source checks the whole roster before it keeps an edit; an accepted edit is audited as
-`roster.update` or `roster.remove`, a refused one answers with the reason and is audited as
+`roster.update` or `roster.remove` (and, when it loosens a subtree cap or a lock,
+`roster.loosened` as well), a refused one answers with the reason and is audited as
 `roster.refused`. A configuration directory is listed read-only: its files are edited by
 hand, and every Station using it takes up the change at its next poll.
 

@@ -2135,7 +2135,9 @@ still named it.
   reads a secret and names none. The provider's own checks still apply: the removal is refused
   if the configuration it leaves is not acceptable, such as an Agent another `extends`.
 - Each store, removal and refusal is an audit record, `roster.update`, `roster.remove` or
-  `roster.refused`, on the kind's resource.
+  `roster.refused`, on the kind's resource; an Operation write that raises or lifts a subtree
+  cap, drops a lock, raises a locked value or removes a capped or locking Operation adds one
+  `roster.loosened`.
 - A directory of files takes no changes: edit its files, or move the configuration to SQL.
 
 A first install starts every service on an empty database. The bootstrap's `chief` is the first

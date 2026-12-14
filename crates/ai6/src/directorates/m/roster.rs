@@ -4717,6 +4717,61 @@ sources = {{ jira = \"GUA\" }}\n",
         );
     }
 
+    fn loosened(before: &str, after: &str) -> Vec<String> {
+        locks::loosenings(
+            &read_operations(before).unwrap(),
+            &read_operations(after).unwrap(),
+        )
+    }
+
+    #[test]
+    fn each_loosening_of_a_cap_or_a_lock_gives_one_line_naming_the_operation_and_key() {
+        let capped = "[operation.P]\nlocked = [\"clearance\", \"max_concurrent\", \"budget.mission_cost_usd\"]\nclearance = \"field\"\nmax_concurrent = 4\n[operation.P.subtree]\nmax_concurrent = 2\ncost_usd_per_day = 60\n[operation.P.budget]\nmission_cost_usd = 5\n";
+        let cases = [
+            (
+                "[operation.P.subtree]\nmax_concurrent = 2\n",
+                "[operation.P.subtree]\nmax_concurrent = 5\n",
+                "max_concurrent raised from 2 to 5",
+            ),
+            (
+                "[operation.P.subtree]\ncost_usd_per_day = 60\n",
+                "[operation.P]\n",
+                "cost_usd_per_day lifted (was $60.00)",
+            ),
+            (
+                "[operation.P]\nlocked = [\"clearance\"]\nclearance = \"field\"\n",
+                "[operation.P]\nclearance = \"field\"\n",
+                "no longer locks clearance (was field)",
+            ),
+            (
+                "[operation.P]\nlocked = [\"budget.mission_cost_usd\"]\n[operation.P.budget]\nmission_cost_usd = 5\n",
+                "[operation.P]\nlocked = [\"budget.mission_cost_usd\"]\n[operation.P.budget]\nmission_cost_usd = 9\n",
+                "locked budget.mission_cost_usd raised from $5.00 to $9.00",
+            ),
+            (
+                capped,
+                "[operation.Q]\n",
+                "was removed with its subtree cap and locks (clearance, max_concurrent, budget.mission_cost_usd)",
+            ),
+        ];
+        for (before, after, expected) in cases {
+            let lines = loosened(before, after);
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(
+                lines[0].contains("\"P\"") && lines[0].contains(expected),
+                "{} should name P and {expected}",
+                lines[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_tightened_cap_a_new_lock_a_lower_locked_value_a_move_and_no_change_give_none() {
+        let before = "[operation.P]\nlocked = [\"max_concurrent\"]\nmax_concurrent = 4\n[operation.P.subtree]\nmax_concurrent = 5\ncost_usd_per_day = 60\n[operation.C]\nparent = \"P\"\n[operation.R]\n";
+        assert!(loosened(before, before).is_empty());
+        let after = "[operation.P]\nlocked = [\"max_concurrent\", \"clearance\"]\nmax_concurrent = 2\n[operation.P.subtree]\nmax_concurrent = 3\ncost_usd_per_day = 10\n[operation.C]\nparent = \"R\"\n[operation.R]\n[operation.N.subtree]\nmax_concurrent = 9\n";
+        assert_eq!(loosened(before, after), Vec::<String>::new());
+    }
     #[test]
     fn web_is_denied_unless_an_operation_sets_it_and_each_mode_reads_back() {
         let roster = read_operations(

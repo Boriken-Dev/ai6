@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::directorates::m::assistant::NetworkPolicy;
-use crate::directorates::m::roster::{Operation, RosterError, clearance_rank};
+use crate::directorates::m::roster::{Operation, Roster, RosterError, clearance_rank};
 use crate::directorates::m::web::{hosts_within, reach};
 use crate::directorates::medical::usage::usd_text;
 
@@ -169,4 +169,86 @@ pub(crate) fn check<'a>(
         }
     }
     Ok(())
+}
+
+/// What a change to the roster loosens, one line each, sorted by Operation: a subtree cap
+/// raised or lifted, a key dropped from `locked`, a locked value raised (the ceiling of every
+/// Operation under it), and an Operation removed while it held a cap or a lock. Tightening,
+/// a new lock, a new Operation and a move to another parent give none.
+pub fn loosenings(before: &Roster, after: &Roster) -> Vec<String> {
+    let mut lines = Vec::new();
+    for old in before.operations() {
+        let id = &old.id;
+        let Ok(new) = after.operation(id) else {
+            let mut held = Vec::new();
+            if old.subtree.is_limited() {
+                held.push("its subtree cap".to_owned());
+            }
+            if !old.locked.is_empty() {
+                held.push(format!("locks ({})", old.locked.join(", ")));
+            }
+            if !held.is_empty() {
+                lines.push(format!(
+                    "Operation {id:?} was removed with {}",
+                    held.join(" and ")
+                ));
+            }
+            continue;
+        };
+        if let Some(line) = cap_raised(
+            "max_concurrent",
+            old.subtree.max_concurrent.map(|cap| cap as u64),
+            new.subtree.max_concurrent.map(|cap| cap as u64),
+            false,
+        ) {
+            lines.push(format!("Operation {id:?}: subtree {line}"));
+        }
+        if let Some(line) = cap_raised(
+            "cost_usd_per_day",
+            old.subtree.cost_micro_usd_per_day,
+            new.subtree.cost_micro_usd_per_day,
+            true,
+        ) {
+            lines.push(format!("Operation {id:?}: subtree {line}"));
+        }
+        for key in &old.locked {
+            let (Some(was), Some(now)) = (Held::of(old, key), Held::of(new, key)) else {
+                continue;
+            };
+            if !new.locked.contains(key) {
+                lines.push(format!(
+                    "Operation {id:?} no longer locks {key} (was {})",
+                    was.show()
+                ));
+            } else if now.exceeds(&was) {
+                lines.push(format!(
+                    "Operation {id:?}: locked {key} raised from {} to {}, the ceiling of every \
+                     Operation under it",
+                    was.show(),
+                    now.show()
+                ));
+            }
+        }
+    }
+    lines.sort();
+    lines
+}
+
+/// The wording of one subtree cap that rose or was lifted; `None` when it tightened, was newly
+/// set or did not change.
+fn cap_raised(key: &str, was: Option<u64>, now: Option<u64>, usd: bool) -> Option<String> {
+    let show = |value: u64| {
+        if usd {
+            format!("${}", usd_text(value))
+        } else {
+            value.to_string()
+        }
+    };
+    match (was, now) {
+        (Some(was), None) => Some(format!("{key} lifted (was {})", show(was))),
+        (Some(was), Some(now)) if now > was => {
+            Some(format!("{key} raised from {} to {}", show(was), show(now)))
+        }
+        _ => None,
+    }
 }

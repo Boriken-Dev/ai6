@@ -77,6 +77,45 @@ pub struct EffectiveOperation {
     pub revision: String,
 }
 
+/// The line an Operation write carries when the roster could not be read to tell what it loosens.
+const UNREADABLE: &str = "the roster could not be read to tell what this loosens";
+
+/// The resolved roster, or `None` when the source cannot be read.
+fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster> {
+    source.load("").ok().map(|snapshot| snapshot.roster)
+}
+
+/// What the write that took the roster from `before` to `after` loosens: a subtree cap raised
+/// or lifted, a key dropped from `locked`, a locked value raised, an Operation removed with a
+/// cap or a lock.
+fn operation_loosenings(before: Option<ai6::Roster>, after: Option<ai6::Roster>) -> Vec<String> {
+    match (before, after) {
+        (Some(before), Some(after)) => ai6::directorates::m::locks::loosenings(&before, &after),
+        _ => vec![UNREADABLE.to_owned()],
+    }
+}
+
+/// Audits what an accepted Operation write loosened, once, after its own audit row.
+async fn audit_loosened(
+    gateway: &Gateway,
+    person: &Person,
+    resource: &str,
+    target: &str,
+    lines: &[String],
+) -> Result<(), ApiError> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    audit(
+        gateway,
+        person,
+        resource,
+        "roster.loosened",
+        &format!("{target}: {}", lines.join("; ")),
+    )
+    .await
+}
+
 /// An accepted edit.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -84,7 +123,9 @@ pub struct RosterChange {
     /// The roster revision the edit moved to, in decimal.
     pub revision: String,
     /// What the stored `assistant` record loosens or redirects against the settings in force
-    /// before it ([`AssistantSettings::changes_from`]); omitted when there is nothing.
+    /// before it ([`AssistantSettings::changes_from`]), and what a stored Operation loosens
+    /// (a subtree cap raised, a lock dropped or raised, a capped or locking Operation removed);
+    /// omitted when there is nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub weakened: Vec<String>,
 }
@@ -660,9 +701,10 @@ pub(crate) async fn put_record(
                 &[(key.clone(), definition.clone())],
             )?;
             if !held.is_empty() {
-                return Ok(Ok((None, held)));
+                return Ok(Ok((None, held, Vec::new())));
             }
         }
+        let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         // What an `assistant` record changes is told against the settings in force just
         // before it, and only for an accepted edit, whose definition the source parsed the
         // same way.
@@ -705,21 +747,25 @@ pub(crate) async fn put_record(
                     .filter(|line| !before.contains(line)),
             );
         }
-        Ok(Ok((Some(revision), weakened)))
+        let loosening = before
+            .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+            .unwrap_or_default();
+        weakened.extend(loosening.iter().cloned());
+        Ok(Ok((Some(revision), weakened, loosening)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
-    let (outcome, weakened) = match outcome {
-        Ok(Ok((None, weakened))) => {
+    let (outcome, weakened, loosening) = match outcome {
+        Ok(Ok((None, weakened, _))) => {
             return Ok(Json(Held {
                 applied: false,
                 weakened,
             })
             .into_response());
         }
-        Ok(Ok((Some(revision), weakened))) => (Ok(Some(revision)), weakened),
+        Ok(Ok((Some(revision), weakened, loosening))) => (Ok(Some(revision)), weakened, loosening),
         Ok(Err(changed)) => return Ok(changed_response(changed)),
-        Err(error) => (Err(error), Vec::new()),
+        Err(error) => (Err(error), Vec::new(), Vec::new()),
     };
     // The audit row names the person who set it (its actor) and what the pool now gives up.
     let target = if record == ConfigRecord::Pool && !weakened.is_empty() {
@@ -727,7 +773,8 @@ pub(crate) async fn put_record(
     } else {
         target
     };
-    settle(
+    let loosened_target = target.clone();
+    let response = settle(
         &gateway,
         &person,
         &family.resource,
@@ -736,7 +783,16 @@ pub(crate) async fn put_record(
         "roster.update",
         weakened,
     )
-    .await
+    .await?;
+    audit_loosened(
+        &gateway,
+        &person,
+        &family.resource,
+        &loosened_target,
+        &loosening,
+    )
+    .await?;
+    Ok(response)
 }
 
 /// `DELETE /v1/user/roster/{kind}/{key}`: needs `roster.manage`. 200 with the new revision;
@@ -779,8 +835,14 @@ pub(crate) async fn remove_record(
         if !names.is_empty() && !force {
             return Ok(Removal::Named(names));
         }
+        let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         Ok(match source.remove(record, &scope, &key)? {
-            Some(revision) => Removal::Removed(revision, names),
+            Some(revision) => {
+                let loosening = before
+                    .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+                    .unwrap_or_default();
+                Removal::Removed(revision, names, loosening)
+            }
             None => Removal::Gone,
         })
     })
@@ -805,22 +867,32 @@ pub(crate) async fn remove_record(
             )
                 .into_response())
         }
-        Ok(Removal::Removed(revision, names)) => {
+        Ok(Removal::Removed(revision, names, loosening)) => {
+            let loosened_target = target.clone();
             let target = if names.is_empty() {
                 target
             } else {
                 format!("{target}, forced: still named by {}", names.join(", "))
             };
-            settle(
+            let response = settle(
                 &gateway,
                 &person,
                 &family.resource,
                 target,
                 Ok(Some(revision)),
                 "roster.remove",
-                Vec::new(),
+                loosening.clone(),
             )
-            .await
+            .await?;
+            audit_loosened(
+                &gateway,
+                &person,
+                &family.resource,
+                &loosened_target,
+                &loosening,
+            )
+            .await?;
+            Ok(response)
         }
         Err(error) => {
             settle(
@@ -845,8 +917,8 @@ enum Removal {
     Gone,
     /// Other records name it, and the request did not force.
     Named(Vec<String>),
-    /// Removed, and what still named it.
-    Removed(ai6::ConfigRevision, Vec<String>),
+    /// Removed, what still named it, and what the removal loosens.
+    Removed(ai6::ConfigRevision, Vec<String>, Vec<String>),
 }
 
 /// An edit held back because it loosens what is in force; repeat it with `confirm=true`.
@@ -901,7 +973,8 @@ struct Applied {
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
     records: Vec<AppliedRecord>,
-    /// What the records loosen or redirect against what is in force.
+    /// What the records loosen or redirect against what is in force, and what a stored
+    /// Operation loosens (a subtree cap raised, a lock dropped or raised).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     weakened: Vec<String>,
     /// Pins the stored records leave unable to take what they are pinned to (a sleeper's Agent
@@ -1036,7 +1109,13 @@ pub(crate) async fn apply(
             }
         }
         if stored.is_empty() {
-            return Ok(Applying::Done(changes, None, weakened, Vec::new()));
+            return Ok(Applying::Done(
+                changes,
+                None,
+                weakened,
+                Vec::new(),
+                Vec::new(),
+            ));
         }
         if dry_run {
             source.check_all(&read_scope, &stored)?;
@@ -1059,11 +1138,19 @@ pub(crate) async fn apply(
                 .map(ai6::PinProblem::line)
                 .collect()
         };
+        let before_roster = stored
+            .iter()
+            .any(|(record, _, _)| *record == ConfigRecord::Operation)
+            .then(|| roster_of(source.as_ref()));
         let before = source
             .load("")
             .map(|held| lines(&held.roster))
             .unwrap_or_default();
         let revision = source.put_all(&read_scope, &stored)?;
+        let loosening = before_roster
+            .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+            .unwrap_or_default();
+        weakened.extend(loosening.iter().cloned());
         let warnings = source
             .load("")
             .map(|held| lines(&held.roster))
@@ -1071,7 +1158,9 @@ pub(crate) async fn apply(
             .into_iter()
             .filter(|line| !before.contains(line))
             .collect();
-        Ok(Applying::Done(changes, revision, weakened, warnings))
+        Ok(Applying::Done(
+            changes, revision, weakened, warnings, loosening,
+        ))
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -1104,11 +1193,20 @@ pub(crate) async fn apply(
             warnings: Vec::new(),
         })
         .into_response()),
-        Ok(Applying::Done(changes, revision, weakened, warnings)) => {
+        Ok(Applying::Done(changes, revision, weakened, warnings, loosening)) => {
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
                 if *change != "unchanged" {
                     audit(&gateway, &person, resource, "roster.update", target).await?;
                 }
+            }
+            let first = targets
+                .iter()
+                .zip(&changes)
+                .find(|(_, (record, _, change, _))| {
+                    *record == ConfigRecord::Operation && *change != "unchanged"
+                });
+            if let Some(((resource, target), _)) = first {
+                audit_loosened(&gateway, &person, resource, target, &loosening).await?;
             }
             Ok(Json(Applied {
                 applied: true,
@@ -1155,6 +1253,7 @@ enum Applying {
     Done(
         Vec<(ConfigRecord, String, &'static str, String)>,
         Option<ai6::ConfigRevision>,
+        Vec<String>,
         Vec<String>,
         Vec<String>,
     ),
@@ -3214,6 +3313,153 @@ mod tests {
         assert!(
             again["weakened"].as_array().is_none_or(Vec::is_empty),
             "{again}"
+        );
+    }
+
+    /// A gateway over a SQLite roster holding `P`, which caps and locks, and a capped `Q`.
+    #[cfg(feature = "cli")]
+    async fn capped_roster() -> (Served, tempfile::TempDir) {
+        use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        for (key, definition) in [
+            ("P", parent_definition(&["clearance", "max_concurrent"], 2)),
+            ("Q", json!({"subtree": {"cost_usd_per_day": 20}})),
+        ] {
+            source
+                .put(
+                    ConfigRecord::Operation,
+                    &ai6::ConfigScope::Global,
+                    key,
+                    &crate::rec(definition),
+                )
+                .unwrap();
+        }
+        (served_with_roster(ROLES, Some(source)).await, directory)
+    }
+
+    #[cfg(feature = "cli")]
+    fn parent_definition(locked: &[&str], cap: u64) -> serde_json::Value {
+        json!({
+            "locked": locked,
+            "clearance": "field",
+            "max_concurrent": 4,
+            "subtree": {"max_concurrent": cap}
+        })
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn an_operation_write_that_loosens_a_cap_or_a_lock_is_told_and_audited() {
+        let (served, _directory) = capped_roster().await;
+        let put = |definition: serde_json::Value| {
+            let served = &served;
+            async move {
+                let response = call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::PUT,
+                    "roster/operations/P",
+                    Some(definition),
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::OK);
+                response.json::<serde_json::Value>().await.unwrap()
+            }
+        };
+
+        // Tightening the cap says nothing.
+        let lowered = put(parent_definition(&["clearance", "max_concurrent"], 1)).await;
+        assert!(lowered.get("weakened").is_none(), "{lowered}");
+        assert!(audits(&served, "roster.loosened").is_empty());
+
+        // Raising it is told and audited once.
+        let raised = put(parent_definition(&["clearance", "max_concurrent"], 5)).await;
+        let lines = raised["weakened"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{raised}");
+        let line = lines[0].as_str().unwrap();
+        assert!(
+            line.contains("\"P\"") && line.contains("max_concurrent"),
+            "{line}"
+        );
+        let rows = audits(&served, "roster.loosened");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(
+            rows[0].target.contains("P") && rows[0].target.contains("max_concurrent raised"),
+            "{}",
+            rows[0].target
+        );
+
+        // Dropping a key from `locked` is one line and one more row.
+        let dropped = put(parent_definition(&["max_concurrent"], 5)).await;
+        let lines = dropped["weakened"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{dropped}");
+        assert!(
+            lines[0]
+                .as_str()
+                .unwrap()
+                .contains("no longer locks clearance"),
+            "{dropped}"
+        );
+        assert_eq!(audits(&served, "roster.loosened").len(), 2);
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn removing_a_capped_operation_and_applying_a_dropped_lock_are_told_and_audited() {
+        let (served, _directory) = capped_roster().await;
+
+        let removed = call(
+            &served,
+            &served.operator,
+            reqwest::Method::DELETE,
+            "roster/operations/Q",
+            None,
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        let removed: serde_json::Value = removed.json().await.unwrap();
+        let lines = removed["weakened"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{removed}");
+        assert!(
+            lines[0].as_str().unwrap().contains("\"Q\"")
+                && lines[0].as_str().unwrap().contains("subtree cap"),
+            "{removed}"
+        );
+        assert_eq!(audits(&served, "roster.loosened").len(), 1);
+
+        let applied = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            "resources/apply",
+            Some(json!({"records": [{
+                "kind": "operation",
+                "key": "P",
+                "definition": parent_definition(&["max_concurrent"], 2)
+            }]})),
+        )
+        .await;
+        assert_eq!(applied.status(), StatusCode::OK);
+        let applied: serde_json::Value = applied.json().await.unwrap();
+        assert_eq!(applied["applied"], true, "{applied}");
+        let lines = applied["weakened"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{applied}");
+        assert!(
+            lines[0]
+                .as_str()
+                .unwrap()
+                .contains("no longer locks clearance"),
+            "{applied}"
+        );
+        let rows = audits(&served, "roster.loosened");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|row| row.target.contains("no longer locks clearance")),
+            "{rows:?}"
         );
     }
 }
