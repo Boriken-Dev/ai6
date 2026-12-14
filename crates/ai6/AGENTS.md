@@ -955,8 +955,8 @@ pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_tim
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 pub struct AssistantExternalLimits { pub session_token_ttl: Seconds, pub session_tokens: Limit,
-    pub tool_calls_per_minute: Limit }   // [assistant.external]: 900 s, 4, 120 (the gateway's); validate() refuses a
-    // zero; weakenings() reports every raised bound
+    pub tool_calls_per_minute: Limit, pub proposals: Limit, pub proposal_ttl: Seconds }   // [assistant.external]: 900 s, 4,
+    // 120 (the gateway's), 16 waiting a person, 86,400 s; validate() refuses a zero; weakenings() reports every raised bound
 impl AssistantSettings { pub fn external(&self) -> &AssistantExternalLimits;
                          pub fn external(self, external: AssistantExternalLimits) -> Self; }
 // AssistantLimits also images (4) and image_bytes (5 MiB): what one message carries.

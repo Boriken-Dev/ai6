@@ -949,6 +949,15 @@ pub struct AssistantExternalLimits {
     #[schema(title = "Tool calls a minute, per key")]
     #[map(default = AssistantExternalLimits::default().tool_calls_per_minute)]
     pub tool_calls_per_minute: Limit,
+    /// Proposals from assistants outside AI6 that wait for one person's confirmation at once;
+    /// past it a proposal tool answers the limit.
+    #[schema(title = "Proposals waiting per person")]
+    #[map(default = AssistantExternalLimits::default().proposals)]
+    pub proposals: Limit,
+    /// Seconds a proposal from an assistant outside AI6 waits for the person's confirmation.
+    #[schema(title = "An outside proposal waits")]
+    #[map(default = AssistantExternalLimits::default().proposal_ttl)]
+    pub proposal_ttl: Seconds,
 }
 
 impl Default for AssistantExternalLimits {
@@ -957,6 +966,8 @@ impl Default for AssistantExternalLimits {
             session_token_ttl: Seconds::new(900),
             session_tokens: Limit::at(4),
             tool_calls_per_minute: AssistantGatewayLimits::default().tool_calls_per_minute,
+            proposals: Limit::at(16),
+            proposal_ttl: Seconds::new(86_400),
         }
     }
 }
@@ -972,11 +983,15 @@ impl AssistantExternalLimits {
         if self.session_token_ttl.0.is_zero() {
             return Err("assistant.external.session_token_ttl: more than 0".to_owned());
         }
+        if self.proposal_ttl.0.is_zero() {
+            return Err("assistant.external.proposal_ttl: more than 0".to_owned());
+        }
         at_least_one(
             "assistant.external",
             &[
                 ("session_tokens", self.session_tokens),
                 ("tool_calls_per_minute", self.tool_calls_per_minute),
+                ("proposals", self.proposals),
             ],
         )
     }

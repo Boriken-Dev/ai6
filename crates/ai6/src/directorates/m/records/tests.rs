@@ -279,7 +279,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "gateway": {"conversations": 3, "conversation_age": 60, "token_ttl": 60},
             "pages": {"max_pages": 3, "network": "own", "scripts": false, "open_ttl": 60},
             "own_agent": {"code_ttl": 120, "links_per_person": 2, "idle_ping": 10},
-            "external": {"session_token_ttl": 60, "session_tokens": 2, "tool_calls_per_minute": 10}
+            "external": {"session_token_ttl": 60, "session_tokens": 2, "tool_calls_per_minute": 10, "proposals": 3, "proposal_ttl": 60}
         }),
         ConfigRecord::Roster => json!({
             "max_operation_depth": 3,

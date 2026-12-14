@@ -2041,7 +2041,9 @@ mod tests {
             "[external]
 session_token_ttl = 3600
 session_tokens = 8
-tool_calls_per_minute = 600",
+tool_calls_per_minute = 600
+proposals = 32
+proposal_ttl = 172800",
         )
         .unwrap();
         assert_eq!(settings.validate(), Ok(()));
@@ -2050,16 +2052,22 @@ tool_calls_per_minute = 600",
         assert_eq!(
             lines,
             [
+                "assistant.external.proposal_ttl 172800.0 is looser than the default 86400.0",
+                "assistant.external.proposals 32 is looser than the default 16",
                 "assistant.external.session_token_ttl 3600.0 is looser than the default 900.0",
                 "assistant.external.session_tokens 8 is looser than the default 4",
                 "assistant.external.tool_calls_per_minute 600 is looser than the default 120",
             ]
         );
-        assert_eq!(lines, settings.changes_from(&strict));
+        let mut changes = settings.changes_from(&strict);
+        changes.sort();
+        assert_eq!(lines, changes);
         for zero in [
             "session_token_ttl = 0",
             "session_tokens = 0",
             "tool_calls_per_minute = 0",
+            "proposals = 0",
+            "proposal_ttl = 0",
         ] {
             let refused: AssistantSettings =
                 crate::directorates::m::records::from_toml(&format!("[external]\n{zero}")).unwrap();
@@ -2072,11 +2080,10 @@ tool_calls_per_minute = 600",
                 "{zero}"
             );
         }
-        assert!(
-            crate::directorates::m::records::from_toml::<AssistantSettings>(
-                "[external]\nproposals = 1"
-            )
-            .is_err()
+        assert_eq!(strict.external().proposals, crate::bounds::Limit::at(16));
+        assert_eq!(
+            strict.external().proposal_ttl,
+            crate::bounds::Seconds::new(86_400)
         );
     }
 
