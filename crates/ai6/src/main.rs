@@ -2163,15 +2163,25 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             let mut output = String::new();
             for operation in roster.operations() {
                 for (name, sleeper) in &operation.sleepers {
-                    let state = match registry
+                    let approval = registry
                         .sleeper_authorization(&operation.id, name)
-                        .map_err(|e| e.to_string())?
-                    {
+                        .map_err(|e| e.to_string())?;
+                    let state = match &approval {
                         Some(approval) if approval.fingerprint == sleeper.fingerprint() => {
                             format!("authorized by {}", approval.authorized_by)
                         }
                         Some(_) => "changed since it was authorized".to_owned(),
                         None => "waiting for authorization".to_owned(),
+                    };
+                    // The reason the latest window has not fired, while it has not.
+                    let state = match approval
+                        .as_ref()
+                        .and_then(|approval| approval.mark.as_ref())
+                        .filter(|mark| !mark.settled)
+                        .and_then(|mark| mark.why.as_deref())
+                    {
+                        Some(why) => format!("{state}; why not fired: {why}"),
+                        None => state,
                     };
                     let state = match pin_problem(&operation.id, name) {
                         Some(problem) => format!("{state}; its pin is unqualified: {problem}"),

@@ -994,6 +994,48 @@ fn sleepers_are_listed_authorized_and_revoked() {
 }
 
 #[test]
+fn the_sleeper_listing_says_why_a_window_did_not_fire() {
+    use ai6::SleeperStore as _;
+    let config = tempfile::tempdir().unwrap();
+    let file = bootstrap(config.path(), "");
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G]\n[operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\ntitle = \"Update dependencies\"\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .args(["sleeper", "--config"])
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&["authorize", "G", "deps"]);
+    let registry = ai6::directorates::registry::store::FileRegistry::open(
+        config.path().join("state").join("registry"),
+    );
+    let mark = |settled: bool| ai6::directorates::registry::sleepers::SleeperMark {
+        since: 1,
+        window: 2,
+        settled,
+        why: Some("the last run is verifying since 2026-10-25T03:01:30Z".to_owned()),
+    };
+    registry.mark_sleeper("G", "deps", &mark(false)).unwrap();
+    let listing = run(&["list"]);
+    assert!(
+        listing.contains("why not fired: the last run is verifying since 2026-10-25T03:01:30Z"),
+        "{listing}"
+    );
+    registry.mark_sleeper("G", "deps", &mark(true)).unwrap();
+    assert!(
+        !run(&["list"]).contains("why not fired"),
+        "a settled window has nothing to say"
+    );
+}
+
+#[test]
 fn authorizing_a_sleeper_pinned_to_an_agent_without_the_role_is_refused_naming_the_role() {
     let config = tempfile::tempdir().unwrap();
     let file = bootstrap(config.path(), "");
