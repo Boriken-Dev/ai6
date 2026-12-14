@@ -3671,7 +3671,8 @@ impl HarnessTerminal {
                     .ok()
                     .and_then(|slot| slot.as_ref().map(|open| open.info().remote_port));
                 if let Err(error) = reopen_forward(&client, &target, &forward, port) {
-                    tracing::info!("{error}");
+                    // The harness keeps its old URL and its gate calls fail closed until it is back.
+                    tracing::warn!("the gate channel of a wrapped harness is down: {error}");
                 }
             }));
         }
@@ -8113,6 +8114,36 @@ async fn resume_mission(
         state
             .ledgers
             .prompt(&state, &mission_id, Some(run_id.as_str()), text);
+    }
+    // A Run this Station took up has a new gate channel; it goes on only when that answers.
+    #[cfg(feature = "cables-mcp")]
+    if reattach.is_some() {
+        let (worker, id, held) = (
+            state.clone(),
+            mission_id.clone(),
+            run_id.as_str().to_owned(),
+        );
+        let check = recovery::gate_check_for(&state, &mission_id);
+        let checked = tokio::task::spawn_blocking(move || {
+            recovery::check_gate_after_reattach(&worker, &id, Some(&held), check)
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
+        if let Err(cause) = checked {
+            let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                recovery::give_up_with(
+                    &worker,
+                    &id,
+                    None,
+                    &reason,
+                    RunEnd::new(RunEndKind::Stopped),
+                )
+            })
+            .await;
+            close_replaced(&mission_id, replaced).await;
+            return Err(provider_error(cause));
+        }
     }
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;

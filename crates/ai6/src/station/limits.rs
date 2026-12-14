@@ -649,6 +649,12 @@ pub struct RecoveryLimits {
     #[schema(title = "Longest look at a Theater")]
     #[map(default = RecoveryLimits::default().probe_timeout)]
     pub probe_timeout: Seconds,
+    /// Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on;
+    /// each failed try waits the first re-attach delay. `0` skips the check, which weakens it and
+    /// is reported on the Mission's timeline at each re-attach.
+    #[schema(title = "Tries to check a re-attached Run's gate")]
+    #[map(default = RecoveryLimits::default().gate_check_tries)]
+    pub gate_check_tries: u32,
 }
 
 impl Default for RecoveryLimits {
@@ -659,6 +665,7 @@ impl Default for RecoveryLimits {
             give_up_tries: 10,
             notes_every: Seconds::new(15),
             probe_timeout: Seconds::new(30),
+            gate_check_tries: 3,
         }
     }
 }

@@ -2605,6 +2605,99 @@ mod tests {
             .map(|output| serde_json::from_str(&output).unwrap())
     }
 
+    /// The events of Mission `mission_id` on Operation G's timeline named `action`.
+    fn run_events(state: &DaemonState, mission_id: &str, action: &str) -> Vec<TimelineEvent> {
+        state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.kind == "run"
+                    && event.action == action
+                    && event.mission.as_deref() == Some(mission_id)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_reattached_runs_gate_is_checked_and_the_outcome_is_reported() {
+        use super::super::recovery::{GateCheck, check_gate_after_reattach, gate_check_for};
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = patient_station(root.path(), "reattach-gate");
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_state(&state, &mission_id, MissionState::Blocked).await;
+
+        // The Run's own endpoint answers a check with no steps.
+        let own = gate_check_for(&state, &mission_id);
+        assert!(
+            own.endpoint.is_some(),
+            "the started Run has a Cable endpoint"
+        );
+        let (worker, id) = (state.clone(), mission_id.clone());
+        tokio::task::spawn_blocking(move || {
+            check_gate_after_reattach(&worker, &id, Some("run-1"), own)
+        })
+        .await
+        .unwrap()
+        .expect("a gate that answers is not refused");
+        assert_eq!(run_events(&state, &mission_id, "gate-checked").len(), 1);
+
+        // A port nothing listens on, as the channel of a forward that did not come back.
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!(
+                "http://127.0.0.1:{}/mcp",
+                listener.local_addr().unwrap().port()
+            )
+        };
+        // A channel that does not answer is refused, with its cause on the timeline.
+        let unreachable = closed.clone();
+        let (worker, id) = (state.clone(), mission_id.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            check_gate_after_reattach(
+                &worker,
+                &id,
+                Some("run-1"),
+                GateCheck {
+                    endpoint: Some((unreachable, "token".to_owned())),
+                    tries: 2,
+                    wait: Duration::from_millis(5),
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .expect_err("a gate that cannot be reached is refused");
+        assert!(refused.contains("unavailable after re-attach"), "{refused}");
+        let down = run_events(&state, &mission_id, "gate-unavailable");
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0].run.as_deref(), Some("run-1"));
+        assert!(down[0].detail[TimelineDetailKey::Reason].contains("unavailable"));
+
+        // Switching the check off is allowed and reported.
+        let (worker, id) = (state.clone(), mission_id.clone());
+        tokio::task::spawn_blocking(move || {
+            check_gate_after_reattach(
+                &worker,
+                &id,
+                None,
+                GateCheck {
+                    endpoint: Some((closed, "token".to_owned())),
+                    tries: 0,
+                    wait: Duration::ZERO,
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .expect("a skipped check refuses nothing");
+        assert_eq!(
+            run_events(&state, &mission_id, "gate-check-skipped").len(),
+            1
+        );
+        state.stopping.store(true, Ordering::Release);
+    }
     #[tokio::test]
     async fn the_gate_holds_a_protected_push_until_green_ink_covers_it() {
         let root = tempfile::tempdir().unwrap();

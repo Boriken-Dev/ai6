@@ -370,6 +370,12 @@ mod client {
             ))
         }
 
+        /// The client for the Cable endpoint at `url`, which `token` opens, with the default
+        /// exchange timeout and nesting depth.
+        pub fn for_endpoint(url: impl Into<String>, token: impl Into<String>) -> Self {
+            Self::new(url.into(), token.into(), settings(|_| None))
+        }
+
         fn new(url: String, token: String, (timeout, nesting): (Duration, usize)) -> Self {
             let agent = ureq::Agent::config_builder()
                 .timeout_global(Some(timeout))

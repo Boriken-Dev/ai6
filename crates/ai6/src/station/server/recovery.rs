@@ -350,6 +350,100 @@ pub(super) fn note_cause(
     }
 }
 
+/// What a re-attached Run's gate channel was checked as.
+#[cfg(feature = "cables-mcp")]
+pub(super) struct GateCheck {
+    /// The Cable endpoint's address and bearer for the Run, when it has one.
+    pub(super) endpoint: Option<(String, String)>,
+    /// Tries at the round trip; `0` skips it.
+    pub(super) tries: u32,
+    /// Wait between tries.
+    pub(super) wait: Duration,
+}
+
+/// The Cable endpoint a Run's gate answers on, and the limits the check is held to.
+#[cfg(feature = "cables-mcp")]
+pub(super) fn gate_check_for(state: &DaemonState, mission_id: &str) -> GateCheck {
+    let recovery = &state.station.limits().recovery;
+    GateCheck {
+        endpoint: state.runs.lock().ok().and_then(|runs| {
+            let endpoint = runs.get(mission_id)?.cables_mcp.as_ref()?;
+            Some((endpoint.url().to_owned(), endpoint.token().to_owned()))
+        }),
+        tries: recovery.gate_check_tries,
+        wait: recovery.first_reattach_delay.0,
+    }
+}
+
+/// Checks, before a re-attached Run goes on, that its gate (`check_approval`, which carries
+/// green ink and approvals) answers for it: one round trip with no steps on the Run's Cable
+/// endpoint. The outcome is on the Mission's timeline. An `Err` says why the channel is not
+/// there, and the caller refuses to continue the Run; the gate fails closed meanwhile. Blocks.
+///
+/// A Run with no Cable endpoint has no gate channel to check. `tries == 0` skips the check, a
+/// weakening the timeline reports.
+#[cfg(feature = "cables-mcp")]
+pub(super) fn check_gate_after_reattach(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+    check: GateCheck,
+) -> Result<(), String> {
+    use crate::directorates::section_00::gate::GateClient;
+
+    let Some((url, token)) = check.endpoint else {
+        return Ok(());
+    };
+    if check.tries == 0 {
+        tracing::warn!("Mission {mission_id:?}: the gate check after re-attach is switched off");
+        note_cause(
+            state,
+            mission_id,
+            "gate-check-skipped",
+            run,
+            [(
+                TimelineDetailKey::Reason,
+                "the gate channel was not checked after re-attach: gate_check_tries is 0"
+                    .to_owned(),
+            )],
+        );
+        return Ok(());
+    }
+    let client = GateClient::for_endpoint(url, token);
+    let mut why = String::new();
+    for attempt in 1..=check.tries {
+        match client.check(&[]) {
+            Ok(_) => {
+                note_cause(
+                    state,
+                    mission_id,
+                    "gate-checked",
+                    run,
+                    [(
+                        TimelineDetailKey::Reason,
+                        "the gate channel answered after re-attach".to_owned(),
+                    )],
+                );
+                return Ok(());
+            }
+            Err(error) => why = error,
+        }
+        if attempt < check.tries {
+            std::thread::sleep(check.wait);
+        }
+    }
+    let cause = format!("the gate channel is unavailable after re-attach: {why}");
+    tracing::warn!("Mission {mission_id:?}: {cause}");
+    note_cause(
+        state,
+        mission_id,
+        "gate-unavailable",
+        run,
+        [(TimelineDetailKey::Reason, cause.clone())],
+    );
+    Err(cause)
+}
+
 /// Lets the Run lease `hold` names lapse and marks the Run lost.
 fn lose_held(
     state: &DaemonState,
