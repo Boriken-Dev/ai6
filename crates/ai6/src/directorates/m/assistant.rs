@@ -59,8 +59,8 @@ use crate::directorates::section_00::denied::DenyList;
 mod limits;
 
 pub use limits::{
-    AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantOwnAgentLimits,
-    AssistantPageLimits, PageNetwork,
+    AssistantDeskLimits, AssistantExternalLimits, AssistantGatewayLimits, AssistantLimits,
+    AssistantOwnAgentLimits, AssistantPageLimits, PageNetwork,
 };
 
 /// The name a person's identifier takes in `personal_repo`.
@@ -192,6 +192,11 @@ pub struct AssistantSettings {
     #[map(default, skip_serializing_if = is_default)]
     #[form(form)]
     own_agent: AssistantOwnAgentLimits,
+    /// How an assistant outside AI6 uses the person's MCP endpoint.
+    #[schema(title = "Assistants outside AI6", section = "limits", advanced)]
+    #[map(default, skip_serializing_if = is_default)]
+    #[form(form)]
+    external: AssistantExternalLimits,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -221,6 +226,7 @@ impl Default for AssistantSettings {
             gateway: AssistantGatewayLimits::default(),
             pages: AssistantPageLimits::default(),
             own_agent: AssistantOwnAgentLimits::default(),
+            external: AssistantExternalLimits::default(),
         }
     }
 }
@@ -902,6 +908,11 @@ impl AssistantSettings {
         &self.own_agent
     }
 
+    /// How an assistant outside AI6 uses the person's MCP endpoint, `[assistant.external]`.
+    pub fn external(&self) -> &AssistantExternalLimits {
+        &self.external
+    }
+
     /// Whether her scripts may run unsandboxed where the harness has no sandbox.
     pub fn unsandboxed_scripts(&self) -> bool {
         self.unsandboxed_scripts
@@ -1069,6 +1080,7 @@ impl AssistantSettings {
         self.gateway.validate()?;
         self.pages.validate()?;
         self.own_agent.validate()?;
+        self.external.validate()?;
         if let Some(template) = &self.personal_repo {
             RepoKind::of(template)
                 .map_err(|reason| format!("assistant.personal_repo: {reason}"))?;
@@ -1251,6 +1263,7 @@ impl AssistantSettings {
         weakened.extend(self.gateway.weakenings());
         weakened.extend(self.pages().weakenings());
         weakened.extend(self.own_agent.weakenings());
+        weakened.extend(self.external.weakenings());
         weakened
     }
 
@@ -1497,6 +1510,12 @@ impl AssistantSettingsBuilder {
     /// Sets how a person's own agent links to Universal Exports.
     pub fn own_agent(mut self, own_agent: AssistantOwnAgentLimits) -> Self {
         self.0.own_agent = own_agent;
+        self
+    }
+
+    /// Sets how an assistant outside AI6 uses the person's MCP endpoint.
+    pub fn external(mut self, external: AssistantExternalLimits) -> Self {
+        self.0.external = external;
         self
     }
 }
@@ -2002,6 +2021,62 @@ mod tests {
             zero.validate()
                 .unwrap_err()
                 .contains("assistant.own_agent.links_per_person")
+        );
+    }
+
+    #[test]
+    fn an_outside_assistants_limits_are_strict_and_a_raised_one_is_a_weakening() {
+        let strict = AssistantSettings::default();
+        assert_eq!(
+            strict.external().session_token_ttl,
+            crate::bounds::Seconds::new(900)
+        );
+        assert_eq!(
+            strict.external().tool_calls_per_minute,
+            strict.gateway().tool_calls_per_minute,
+            "a key gets the gateway's rate"
+        );
+        assert!(strict.weakenings().is_empty());
+        let settings: AssistantSettings = crate::directorates::m::records::from_toml(
+            "[external]
+session_token_ttl = 3600
+session_tokens = 8
+tool_calls_per_minute = 600",
+        )
+        .unwrap();
+        assert_eq!(settings.validate(), Ok(()));
+        let mut lines = settings.weakenings();
+        lines.sort();
+        assert_eq!(
+            lines,
+            [
+                "assistant.external.session_token_ttl 3600.0 is looser than the default 900.0",
+                "assistant.external.session_tokens 8 is looser than the default 4",
+                "assistant.external.tool_calls_per_minute 600 is looser than the default 120",
+            ]
+        );
+        assert_eq!(lines, settings.changes_from(&strict));
+        for zero in [
+            "session_token_ttl = 0",
+            "session_tokens = 0",
+            "tool_calls_per_minute = 0",
+        ] {
+            let refused: AssistantSettings =
+                crate::directorates::m::records::from_toml(&format!("[external]\n{zero}")).unwrap();
+            let key = zero.split(' ').next().unwrap();
+            assert!(
+                refused
+                    .validate()
+                    .unwrap_err()
+                    .contains(&format!("assistant.external.{key}")),
+                "{zero}"
+            );
+        }
+        assert!(
+            crate::directorates::m::records::from_toml::<AssistantSettings>(
+                "[external]\nproposals = 1"
+            )
+            .is_err()
         );
     }
 

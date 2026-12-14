@@ -928,6 +928,65 @@ impl AssistantOwnAgentLimits {
 
 const OWN_AGENT_PACE: &[&str] = &["idle_ping", "refusal_window"];
 
+/// `[assistant.external]`: how an assistant outside AI6 uses the person's MCP endpoint
+/// (`/v1/mcp`). Every default is strict; an operator may raise each, and a raised bound is
+/// reported as a weakening.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct AssistantExternalLimits {
+    /// Seconds a session token, which a signed-in person makes for an assistant they run
+    /// interactively, is accepted. It is not renewed: the person makes another.
+    #[schema(title = "A session token lasts")]
+    #[map(default = AssistantExternalLimits::default().session_token_ttl)]
+    pub session_token_ttl: Seconds,
+    /// Session tokens one person holds at once; the oldest is withdrawn to make room.
+    #[schema(title = "Session tokens per person")]
+    #[map(default = AssistantExternalLimits::default().session_tokens)]
+    pub session_tokens: Limit,
+    /// Tool calls one key or session token may make in a minute; the next is refused until the
+    /// minute is over.
+    #[schema(title = "Tool calls a minute, per key")]
+    #[map(default = AssistantExternalLimits::default().tool_calls_per_minute)]
+    pub tool_calls_per_minute: Limit,
+}
+
+impl Default for AssistantExternalLimits {
+    fn default() -> Self {
+        Self {
+            session_token_ttl: Seconds::new(900),
+            session_tokens: Limit::at(4),
+            tool_calls_per_minute: AssistantGatewayLimits::default().tool_calls_per_minute,
+        }
+    }
+}
+
+impl AssistantExternalLimits {
+    /// Checks what cannot work: a session token that lasts no time, a person who may hold
+    /// none, or a key that may make no call.
+    ///
+    /// # Errors
+    ///
+    /// Names the first key that is not acceptable.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.session_token_ttl.0.is_zero() {
+            return Err("assistant.external.session_token_ttl: more than 0".to_owned());
+        }
+        at_least_one(
+            "assistant.external",
+            &[
+                ("session_tokens", self.session_tokens),
+                ("tool_calls_per_minute", self.tool_calls_per_minute),
+            ],
+        )
+    }
+
+    /// One line per bound looser than its default.
+    pub fn weakenings(&self) -> Vec<String> {
+        looser("assistant.external", self, &[], &[])
+    }
+}
+
 /// The keys of each table that pace work rather than bound it: never a weakening.
 const DESK_PACE: &[&str] = &[
     "token_margin",

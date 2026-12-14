@@ -61,10 +61,10 @@ pub use directorates::m::approvals::{
     Requirement, SAFE_HOUSE_DELETE, StepRule, classify, clearance_at_least,
 };
 pub use directorates::m::assistant::{
-    AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantNarrowing,
-    AssistantNarrowingBuilder, AssistantOwnAgentLimits, AssistantPageLimits, AssistantSettings,
-    AssistantSettingsBuilder, AssistantViewLimits, NetworkPolicy, PageNetwork, RepoKind,
-    SharedRepo,
+    AssistantDeskLimits, AssistantExternalLimits, AssistantGatewayLimits, AssistantLimits,
+    AssistantNarrowing, AssistantNarrowingBuilder, AssistantOwnAgentLimits, AssistantPageLimits,
+    AssistantSettings, AssistantSettingsBuilder, AssistantViewLimits, NetworkPolicy, PageNetwork,
+    RepoKind, SharedRepo,
 };
 pub use directorates::m::charges::{Charge, ChargeDefinition, ChargeScope};
 pub use directorates::m::compartments::{
