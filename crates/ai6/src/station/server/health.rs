@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use super::{DaemonState, recovery, unix_now};
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::Degradation;
+use crate::directorates::registry::runs::{RunEnd, RunEndKind};
 use crate::station::issues::TrackerBuilder;
 use crate::station::sources::{PollHealth, SourceSetup, build_tracker, source_setups};
 
@@ -312,7 +313,13 @@ pub(super) fn surrender_stuck(state: &DaemonState) -> Vec<String> {
                 unix_now() + scheduler.claim_exclusion.0.as_secs_f64(),
             );
         }
-        recovery::give_up(state, &mission_id, Some(&run), &why.reason());
+        recovery::give_up_with(
+            state,
+            &mission_id,
+            Some(&run),
+            &why.reason(),
+            RunEnd::new(RunEndKind::Stopped),
+        );
         given_back.push(mission_id);
     }
     given_back

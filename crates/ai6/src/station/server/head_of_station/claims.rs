@@ -106,7 +106,15 @@ pub(super) fn surrender(
         .intake
         .record_audit(&record)
         .map_err(|error| format!("the surrender was not audited, so the Run goes on: {error}"))?;
-    recovery::give_up(state, mission_id, None, &why);
+    recovery::give_up_with(
+        state,
+        mission_id,
+        None,
+        &why,
+        crate::directorates::registry::runs::RunEnd::new(
+            crate::directorates::registry::runs::RunEndKind::Stopped,
+        ),
+    );
     let now = state
         .missions
         .lock()

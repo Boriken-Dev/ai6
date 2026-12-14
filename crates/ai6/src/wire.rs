@@ -64,7 +64,7 @@ use serde::{Deserialize, Serialize};
 use crate::station::settings_status::SettingsNotice;
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
-    MissionVerdict, ProbeReport, Provenance, Requirements, Resources, RouteRef, RunStart,
+    MissionVerdict, ProbeReport, Provenance, Requirements, Resources, RouteRef, RunEnd, RunStart,
     StationReport,
 };
 
@@ -159,6 +159,12 @@ pub struct MissionRun {
     pub status: String,
     /// Why the run was lost; set only when `status` is `lost`.
     pub lost: Option<String>,
+    /// How its harness was seen to end, when the run was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<RunEnd>,
+    /// When its harness was last seen active, as Unix seconds, when the run was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<f64>,
     /// The branch its work was last checkpointed to, when it was.
     pub checkpoint_branch: Option<String>,
     /// The handler, model and pool it ran on, once it was launched.

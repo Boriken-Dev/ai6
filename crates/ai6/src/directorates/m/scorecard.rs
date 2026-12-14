@@ -667,6 +667,8 @@ mod tests {
             checkpoint: None,
             checkpointed_at: None,
             lost: None,
+            ended_by: None,
+            last_activity_at: None,
             account: None,
             opened_at: Some(1_000.0),
             closed_at: matches!(state, "done" | "failed" | "blown" | "abandoned")

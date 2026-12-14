@@ -146,8 +146,8 @@ use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
-    NewRun, PromptRecord, RunError, RunHistory, RunRecord, RunResult, RunStart, RunStatus,
-    RunUpdate,
+    NewRun, PromptRecord, RunEnd, RunEndKind, RunError, RunHistory, RunRecord, RunResult, RunStart,
+    RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
@@ -2601,7 +2601,13 @@ async fn settle_at_restart(state: &DaemonState, mission_id: &str) -> bool {
     if lost {
         tracing::info!(error = %why, "Mission {mission_id:?} lost its Run at restart");
         let _ = tokio::task::spawn_blocking(move || {
-            recovery::give_up(&worker, &id, None, "Run lost at restart")
+            recovery::give_up_with(
+                &worker,
+                &id,
+                None,
+                "Run lost at restart",
+                RunEnd::new(RunEndKind::StationGone),
+            )
         })
         .await;
         return true;
@@ -2697,7 +2703,9 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
                 standing::settle_earlier_runs(state, mission_id, mission.state);
             }
         }
-        Err(RunError::Stale | RunError::HeldBy(_)) => fence_out(state, mission_id),
+        Err(error @ (RunError::Stale | RunError::HeldBy(_))) => {
+            fence_out(state, mission_id, &hold, "status update", &error)
+        }
         Err(error) => tracing::warn!("Run record {:?} not updated: {error}", hold.id),
     }
 }
@@ -2780,7 +2788,13 @@ fn record_resumed_start(
         hold.fence,
         RunUpdate::default().started(start),
     ) {
-        tracing::error!("Run record {:?} start not recorded: {error}", hold.id);
+        match error {
+            // The Run went to another Station while its harness started: nothing here may go on.
+            RunError::Stale | RunError::HeldBy(_) => {
+                fence_out(state, mission_id, &hold, "start record", &error)
+            }
+            error => tracing::error!("Run record {:?} start not recorded: {error}", hold.id),
+        }
     }
 }
 
@@ -2825,10 +2839,53 @@ fn run_error(error: RunError) -> ApiErrorResponse {
     }
 }
 
+/// Records why this Station's write to a Run record was refused: which operation, the fence
+/// it held and who holds the Run now. It goes to the Operation's timeline and the log; the
+/// Run record itself is the new holder's to write.
+fn note_fenced(
+    state: &DaemonState,
+    mission_id: &str,
+    hold: &RunHold,
+    operation: &str,
+    error: &RunError,
+) -> String {
+    let now = match state.intake.run(&hold.id) {
+        Ok(Some(record)) => format!(
+            "Station {:?} at fence {}, status {:?}",
+            record.station, record.fence, record.status
+        ),
+        _ => "not readable from the Registry".to_owned(),
+    };
+    let cause = format!(
+        "the Registry refused this Station's {operation} of its Run ({error}): it held fence {}, \
+         and the Run is now held by {now}",
+        hold.fence
+    );
+    tracing::warn!("Mission {mission_id:?} fenced out: {cause}");
+    recovery::note_cause(
+        state,
+        mission_id,
+        "fenced",
+        Some(&hold.id),
+        [
+            (TimelineDetailKey::Reason, cause.clone()),
+            (TimelineDetailKey::Control, operation.to_owned()),
+        ],
+    );
+    cause
+}
+
 /// Stops acting on a Run whose lease another Station now holds.
 ///
 /// The harness is closed but its safe house is left alone: the new holder resumes from it.
-fn fence_out(state: &DaemonState, mission_id: &str) {
+fn fence_out(
+    state: &DaemonState,
+    mission_id: &str,
+    hold: &RunHold,
+    operation: &str,
+    error: &RunError,
+) {
+    note_fenced(state, mission_id, hold, operation, error);
     let operation = state
         .runs
         .lock()
@@ -2856,7 +2913,6 @@ fn fence_out(state: &DaemonState, mission_id: &str) {
     {
         let _ = missions.transition(mission_id, MissionState::Abandoned);
     }
-    tracing::info!("Mission {mission_id:?} fenced out: another Station holds its Run");
 }
 
 /// What a Station does with the Registry at each check-in. The lease renewals come first: the
@@ -2918,7 +2974,9 @@ fn renew_run_leases(state: &DaemonState) {
             state.mission_lease(),
         ) {
             Ok(_) | Err(RunError::Ended) => {}
-            Err(RunError::Stale | RunError::HeldBy(_)) => fence_out(state, &mission_id),
+            Err(error @ (RunError::Stale | RunError::HeldBy(_))) => {
+                fence_out(state, &mission_id, &hold, "lease renewal", &error)
+            }
             Err(error) => tracing::warn!("Run lease {:?} not renewed: {error}", hold.id),
         }
     }
@@ -6944,6 +7002,19 @@ async fn start_mission(
             fence: record.fence,
         },
         Err(error) => {
+            // Another Station may hold the claim or the Run by now: the cause is kept.
+            recovery::note_cause(
+                &state,
+                &mission_id,
+                "start-refused",
+                None,
+                [(
+                    TimelineDetailKey::Reason,
+                    format!(
+                        "the Registry refused the Run record while the harness started: {error}"
+                    ),
+                )],
+            );
             return Err(start_failure_with_run(
                 &state,
                 &mission_id,
@@ -8657,7 +8728,13 @@ fn spawn_event_pump_with_monitor(
                     notes.write_if_due(&state, &mission_id);
                     if let Some(reason) = reach.lost() {
                         notes.write_now(&state, &mission_id);
-                        recovery::give_up(&state, &mission_id, Some(&run), &reason);
+                        recovery::give_up_with(
+                            &state,
+                            &mission_id,
+                            Some(&run),
+                            &reason,
+                            RunEnd::new(RunEndKind::StationGone),
+                        );
                         break;
                     }
                 }
@@ -8665,7 +8742,13 @@ fn spawn_event_pump_with_monitor(
                 Err(_) if reach.lost().is_some() => {
                     let reason = reach.lost().unwrap_or_default();
                     notes.write_now(&state, &mission_id);
-                    recovery::give_up(&state, &mission_id, Some(&run), &reason);
+                    recovery::give_up_with(
+                        &state,
+                        &mission_id,
+                        Some(&run),
+                        &reason,
+                        RunEnd::new(RunEndKind::StationGone),
+                    );
                     break;
                 }
                 Err(error) => {
@@ -9774,15 +9857,18 @@ fn hand_off_for(state: &DaemonState, mission_id: &str, agent: String, reason: &s
         .lock()
         .ok()
         .is_some_and(|mut missions| missions.requeue_for(mission_id, agent).is_ok());
-    if handed_off && let Some(hold) = replaced {
-        let _ = state.intake.update_run(
+    if handed_off
+        && let Some(hold) = replaced
+        && let Err(error @ (RunError::Stale | RunError::HeldBy(_))) = state.intake.update_run(
             &hold.id,
             &state.station_id,
             hold.fence,
             RunUpdate::default()
                 .result(RunResult::new("abandoned").reason(Some(reason.to_owned())))
                 .status(RunStatus::Ended),
-        );
+        )
+    {
+        note_fenced(state, mission_id, &hold, "hand-off", &error);
     }
     handed_off
 }
@@ -12578,6 +12664,57 @@ queue = 1
         let record = state.intake.run(&hold.id).unwrap().unwrap();
         assert_eq!(record.station, "other-station");
         assert_eq!(record.fence, taken.fence);
+        let fenced = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == "run" && event.action == "fenced")
+            .expect("the fence loss is on the Mission's timeline");
+        assert_eq!(fenced.run.as_deref(), Some(hold.id.as_str()));
+        let cause = &fenced.detail[TimelineDetailKey::Reason];
+        assert!(cause.contains("other-station"), "{cause}");
+        assert!(
+            cause.contains(&format!("held fence {}", hold.fence)),
+            "{cause}"
+        );
+        assert!(cause.contains(&format!("fence {}", taken.fence)), "{cause}");
+        assert_eq!(
+            fenced.detail[TimelineDetailKey::Control],
+            "lease renewal",
+            "the refused operation is named"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resumed_start_the_registry_refuses_fences_the_mission_out_with_its_cause() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 2, 2);
+        start_first_mission(&state).await;
+        let hold = run_hold(&state, "mission-1").unwrap();
+        let later = unix_now() + 3_600.0;
+        FileRegistry::open(root.path().join("registry"))
+            .take_run_at(&hold.id, "other-station", DEFAULT_LEASE, later)
+            .unwrap();
+
+        record_resumed_start(
+            &state,
+            "mission-1",
+            "mock-agent",
+            &RunId::try_new("provider-id-1").unwrap(),
+            PromptRecord::new("go on", 100),
+        );
+
+        assert!(state.runs.lock().unwrap().is_empty(), "nothing goes on");
+        let fenced = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == "run" && event.action == "fenced")
+            .expect("the refused start says why");
+        assert_eq!(fenced.detail[TimelineDetailKey::Control], "start record");
+        assert!(fenced.detail[TimelineDetailKey::Reason].contains("other-station"));
     }
 
     /// A state whose clock stands at `start` and moves only when the test stores a new time.

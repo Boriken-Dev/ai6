@@ -25,7 +25,7 @@ use crate::directorates::m::issues::OnSecret;
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
-use crate::directorates::registry::runs::{RunStatus, RunUpdate};
+use crate::directorates::registry::runs::{RunError, RunStatus, RunUpdate};
 use crate::station::publisher::{ControlDelivery, ControlOutcome};
 
 /// How often the consumer looks up from an empty queue to see whether the Station is stopping.
@@ -298,14 +298,16 @@ async fn queue_next_run(
     let agent = Some(agent);
     let mission_id = mission.mission_id.as_str();
     stop_live_run(state, mission_id).await;
-    if let Some(hold) = run_hold(state, mission_id) {
+    if let Some(hold) = run_hold(state, mission_id)
         // The stopped run is over; the next start records its replacement.
-        let _ = state.intake.update_run(
+        && let Err(error @ (RunError::Stale | RunError::HeldBy(_))) = state.intake.update_run(
             &hold.id,
             &state.station_id,
             hold.fence,
             RunUpdate::default().status(RunStatus::Ended),
-        );
+        )
+    {
+        super::note_fenced(state, mission_id, &hold, "retry", &error);
     }
     let retried = state
         .missions

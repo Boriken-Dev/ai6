@@ -71,6 +71,7 @@ detail_keys! {
     Item = "item",
     Iteration = "iteration",
     Kind = "kind",
+    LastActivityAt = "last_activity_at",
     Manifest = "manifest",
     Missions = "missions",
     Model = "model",

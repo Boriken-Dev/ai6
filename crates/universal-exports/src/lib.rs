@@ -6665,6 +6665,8 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .and_then(|status| status.as_str().map(str::to_owned))
             .unwrap_or_default(),
         lost: record.lost.clone(),
+        ended_by: record.ended_by.clone(),
+        last_activity_at: record.last_activity_at,
         checkpoint_branch: record
             .checkpoint
             .as_ref()
@@ -11071,6 +11073,7 @@ mod tests {
                     "provider_id": null,
                     "predecessor": null, "station": "hq", "theater": "local",
                     "status": "lost", "lost": "Station \"hq\" went dark",
+                    "ended_by": {"by": "station-gone"},
                     "checkpoint_branch": null, "route": null, "account": null, "state": "queued"
                 },
                 {

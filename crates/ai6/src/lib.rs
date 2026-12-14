@@ -276,8 +276,8 @@ pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::runs::{
     Evidence, FinalReport, MissionVerdict, NewRun, NewRunBuilder, OutcomeVerdict, ProbeResult,
-    PromptRecord, RolloverCause, RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart,
-    RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover,
+    PromptRecord, RolloverCause, RunEnd, RunEndKind, RunError, RunHistory, RunLaunch, RunRecord,
+    RunResult, RunStart, RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover,
 };
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RunNow, SLEEPER_BRIEF_SOURCE, Sleeper,

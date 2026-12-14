@@ -3170,6 +3170,7 @@ async fn run() -> Result<(), String> {
                 })
             {
                 print_starts(record);
+                print_lost(record);
             }
         }
     }
@@ -5790,6 +5791,27 @@ fn print_workspace(workspace: &WorkspaceNotes) {
     }
 }
 
+/// Why a lost run was lost, how its harness was seen to end and when it was last active, as one
+/// tab-separated line; `None` for a run that was not lost.
+fn lost_line(run: &MissionRun) -> Option<String> {
+    let reason = run.lost.as_ref()?;
+    Some(format!(
+        "LOST\t{}\t{}\t{}",
+        plain(reason),
+        run.ended_by
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), ToString::to_string),
+        run.last_activity_at
+            .map_or_else(|| "-".to_owned(), |at| format!("{at:.0}"))
+    ))
+}
+
+fn print_lost(run: &MissionRun) {
+    if let Some(line) = lost_line(run) {
+        println!("{line}");
+    }
+}
+
 fn print_mission(mission: &BoardMission) {
     println!("OPERATION\tMISSION\tRUNS\tNAME\tUID");
     println!(
@@ -5813,6 +5835,7 @@ fn print_mission(mission: &BoardMission) {
                 route_column(run)
             );
             print_starts(run);
+            print_lost(run);
             if let Some(verdict) = &run.verdict {
                 println!(
                     "VERDICT\t{}\t{}\t{}",
@@ -6072,6 +6095,34 @@ mod tests {
         assert_eq!(model_shown(&view(none.clone(), none)), "-");
     }
 
+    #[test]
+    fn a_lost_run_shows_why_how_its_harness_ended_and_when_it_was_last_active() {
+        let run: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 1, "run_id": "r1", "station": "worker", "status": "lost",
+            "lost": "its harness exited with code 3\u{1b}[2J",
+            "ended_by": {"by": "exit-code", "code": 3},
+            "last_activity_at": 1700000000.0,
+        }))
+        .unwrap();
+        assert_eq!(
+            lost_line(&run).unwrap(),
+            "LOST\tits harness exited with code 3\u{fffd}[2J\texit-code 3\t1700000000"
+        );
+        let silent: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 1, "run_id": "r1", "station": "worker", "status": "lost",
+            "lost": "Station worker went dark",
+        }))
+        .unwrap();
+        assert_eq!(
+            lost_line(&silent).unwrap(),
+            "LOST\tStation worker went dark\t-\t-"
+        );
+        let ended: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 1, "run_id": "r1", "station": "worker", "status": "ended",
+        }))
+        .unwrap();
+        assert_eq!(lost_line(&ended), None);
+    }
     #[test]
     fn a_run_start_reads_as_the_gateway_serves_it_and_shows_its_history_as_data() {
         let run: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({

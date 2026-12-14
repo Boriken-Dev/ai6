@@ -375,6 +375,113 @@ impl WorkspaceNotes {
     }
 }
 
+/// How a lost Run's harness was seen to end.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
+pub enum RunEndKind {
+    /// The harness exited; `code` says with which.
+    ExitCode,
+    /// A signal ended the harness; `signal` says which.
+    Signal,
+    /// Its output stream closed without an exit being seen.
+    StreamClosed,
+    /// The Station or the host running the harness was gone or out of reach.
+    StationGone,
+    /// This Station stopped acting on it (a claim surrendered, a start deadline, a restart).
+    Stopped,
+    /// Nothing was observed of how it ended.
+    Unknown,
+}
+
+/// What was observed of how a lost Run's harness ended.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
+pub struct RunEnd {
+    /// The kind of end.
+    pub by: RunEndKind,
+    /// The exit code, for [`RunEndKind::ExitCode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i64>,
+    /// The signal, for [`RunEndKind::Signal`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i64>,
+}
+
+impl RunEnd {
+    /// An end of `by` with no code or signal.
+    pub const fn new(by: RunEndKind) -> Self {
+        Self {
+            by,
+            code: None,
+            signal: None,
+        }
+    }
+
+    /// The harness exited with `code`.
+    pub const fn exit_code(code: i64) -> Self {
+        Self {
+            by: RunEndKind::ExitCode,
+            code: Some(code),
+            signal: None,
+        }
+    }
+
+    /// A signal ended the harness.
+    pub const fn signal(signal: i64) -> Self {
+        Self {
+            by: RunEndKind::Signal,
+            code: None,
+            signal: Some(signal),
+        }
+    }
+
+    /// The end a provider's reason names (`exited with code N`), else `fallback`.
+    pub fn from_reason(reason: &str, fallback: RunEndKind) -> Self {
+        const CODE: &str = "exited with code ";
+        reason
+            .find(CODE)
+            .map(|at| {
+                reason[at + CODE.len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '-')
+                    .collect::<String>()
+            })
+            .and_then(|digits| digits.parse().ok())
+            .map_or_else(
+                || {
+                    Self::new(if reason.contains("closed its connection") {
+                        RunEndKind::StreamClosed
+                    } else {
+                        fallback
+                    })
+                },
+                Self::exit_code,
+            )
+    }
+}
+
+impl std::fmt::Display for RunEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.by, self.code, self.signal) {
+            (RunEndKind::ExitCode, Some(code), _) => write!(f, "exit-code {code}"),
+            (RunEndKind::Signal, _, Some(signal)) => write!(f, "signal {signal}"),
+            (by, _, _) => f.write_str(match by {
+                RunEndKind::ExitCode => "exit-code",
+                RunEndKind::Signal => "signal",
+                RunEndKind::StreamClosed => "stream-closed",
+                RunEndKind::StationGone => "station-gone",
+                RunEndKind::Stopped => "stopped",
+                RunEndKind::Unknown => "unknown",
+            }),
+        }
+    }
+}
+
 /// One Agent Run as stored in the shared Registry.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -428,6 +535,12 @@ pub struct RunRecord {
     /// Why the Run was lost; set only with [`RunStatus::Lost`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<String>,
+    /// How the harness was seen to end, recorded with `lost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<RunEnd>,
+    /// When the harness was last seen to do anything, as Unix seconds, recorded with `lost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<f64>,
     /// The pool account whose credential the Run runs on, when its Agent draws from a
     /// pool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -963,9 +1076,19 @@ pub struct RunUpdate {
     evidence: Vec<Evidence>,
     probed: bool,
     start: Option<RunStart>,
+    ended_by: Option<RunEnd>,
+    last_activity_at: Option<f64>,
 }
 
 impl RunUpdate {
+    /// Records how the harness was seen to end and when it was last seen active (Unix
+    /// seconds); a Station writes them just before it lets the Run be marked lost.
+    pub fn ended(mut self, by: RunEnd, last_activity_at: Option<f64>) -> Self {
+        self.ended_by = Some(by);
+        self.last_activity_at = last_activity_at;
+        self
+    }
+
     /// Adds a start of the Run; the oldest beyond `[registry.limits.runs] start_entries` go
     /// first.
     pub fn started(mut self, start: RunStart) -> Self {
@@ -1266,6 +1389,8 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         checkpoint: None,
         checkpointed_at: None,
         lost: None,
+        ended_by: None,
+        last_activity_at: None,
         account: new.account,
         opened_at: Some(now),
         closed_at: None,
@@ -1389,6 +1514,10 @@ pub(super) fn apply_fenced(
             .saturating_sub(limits.start_entries.or_max());
         record.starts.drain(..skip);
     }
+    if let Some(by) = update.ended_by {
+        record.ended_by = Some(by);
+        record.last_activity_at = update.last_activity_at;
+    }
     if update.probed {
         record.probe_requested = None;
     }
@@ -1436,6 +1565,10 @@ pub(super) fn lose(
     record.status = RunStatus::Lost;
     record.closed_at = Some(now);
     record.parked_until = None;
+    // A Run lost with no end written by its holder lost its Station.
+    record
+        .ended_by
+        .get_or_insert(RunEnd::new(RunEndKind::StationGone));
     record.lost = Some(
         reason
             .chars()
@@ -2105,6 +2238,27 @@ mod tests {
     use crate::directorates::registry::store::DEFAULT_LEASE;
     use crate::directorates::registry::suite::{Store, backend_tests};
 
+    #[test]
+    fn an_end_is_read_from_what_the_provider_reported() {
+        assert_eq!(
+            RunEnd::from_reason(
+                "Claude Code exited with code 3 before completing",
+                RunEndKind::Unknown
+            ),
+            RunEnd::exit_code(3)
+        );
+        assert_eq!(
+            RunEnd::from_reason("the agent closed its connection", RunEndKind::Unknown).by,
+            RunEndKind::StreamClosed
+        );
+        assert_eq!(
+            RunEnd::from_reason("its claim had no live Run behind it", RunEndKind::Unknown),
+            RunEnd::new(RunEndKind::Unknown)
+        );
+        assert_eq!(RunEnd::exit_code(3).to_string(), "exit-code 3");
+        assert_eq!(RunEnd::signal(9).to_string(), "signal 9");
+    }
+
     backend_tests!(
         two_stations_sharing_a_registry_see_the_same_record,
         a_later_run_links_to_its_predecessor,
@@ -2115,6 +2269,8 @@ mod tests {
         a_run_keeps_its_agent_times_and_the_result_of_its_last_write,
         only_a_lapsed_run_is_lost_and_its_holder_is_fenced_out,
         a_lost_run_reports_its_mission_queued_not_working,
+        a_lost_run_keeps_how_it_ended_and_when_it_was_last_active,
+        a_run_lost_with_no_end_written_lost_its_station,
         settling_results_ends_every_closed_run_still_reporting_work,
         healing_ends_the_earlier_runs_of_a_mission_whose_latest_run_ended,
         the_holder_records_launch_recent_events_and_checkpoints_within_bounds,
@@ -2575,6 +2731,38 @@ mod tests {
             registry.run("s-1").unwrap().unwrap().result.unwrap().state,
             "queued"
         );
+    }
+
+    fn a_lost_run_keeps_how_it_ended_and_when_it_was_last_active(store: &dyn Store) {
+        let registry = store.handle();
+        let opened = registry.open_run_at(new_run(), TTL, NOW).unwrap();
+        registry
+            .write_fenced(
+                "s-1",
+                "station-a",
+                opened.fence,
+                NOW,
+                None,
+                RunUpdate::default().ended(RunEnd::exit_code(137), Some(NOW - 30.0)),
+            )
+            .unwrap();
+        registry
+            .lose_run_at("s-1", "its harness exited with code 137", NOW + 120.0)
+            .unwrap();
+        let read = registry.run("s-1").unwrap().unwrap();
+        assert_eq!(read.status, RunStatus::Lost);
+        assert_eq!(read.ended_by, Some(RunEnd::exit_code(137)));
+        assert_eq!(read.last_activity_at, Some(NOW - 30.0));
+    }
+
+    fn a_run_lost_with_no_end_written_lost_its_station(store: &dyn Store) {
+        let registry = store.handle();
+        registry.open_run_at(new_run(), TTL, NOW).unwrap();
+        let lost = registry
+            .lose_run_at("s-1", "Station station-a went dark", NOW + 120.0)
+            .unwrap();
+        assert_eq!(lost.ended_by, Some(RunEnd::new(RunEndKind::StationGone)));
+        assert_eq!(lost.last_activity_at, None);
     }
 
     fn settling_results_ends_every_closed_run_still_reporting_work(store: &dyn Store) {

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use super::{
     DaemonState, credentials, ensure_leased_mission, queue_event, run_hold, runner_link, unix_now,
 };
+use crate::TimelineDetailKey;
 use crate::directorates::m::mission::{LaunchManifest, MissionState, RunHold};
 use crate::directorates::m::placement::{OperationPolicy, PlacementRequest, StationFacts};
 use crate::directorates::m::recovery::{DEFAULT_LOST_AFTER_SECS, adopter, reattach_delay};
@@ -26,8 +27,11 @@ use crate::directorates::m::theaters::TheaterAccess;
 use crate::directorates::q::safehouse::{CheckpointSpec, SafeHouseCheckpoint};
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::RunLimits;
-use crate::directorates::registry::runs::{RunError, RunLaunch, RunRecord, RunStatus, RunUpdate};
+use crate::directorates::registry::runs::{
+    RunEnd, RunEndKind, RunError, RunLaunch, RunRecord, RunStatus, RunUpdate,
+};
 use crate::directorates::registry::store::{Lease, LeaseRecovery};
+use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::reach::ReachWatch;
 use crate::{MissionId, RunId};
 use coqui_acp_provider::{AgentEvent, AgentSession};
@@ -188,7 +192,13 @@ pub(super) fn give_up_trial(state: &DaemonState, mission_id: &str) {
         tracing::warn!(%error, "the runner Run of trial {mission_id:?} was not closed");
     }
     super::ephemeral::destroy_for_mission(state, mission_id, TRIAL_RESTARTED);
-    give_up(state, mission_id, None, TRIAL_RESTARTED);
+    give_up_with(
+        state,
+        mission_id,
+        None,
+        TRIAL_RESTARTED,
+        RunEnd::new(RunEndKind::Stopped),
+    );
 }
 
 /// Gives up a Run this Station holds whose harness is gone or stayed out of reach.
@@ -204,6 +214,19 @@ pub(super) fn give_up(
     run: Option<&Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>>,
     reason: &str,
 ) {
+    let end = RunEnd::from_reason(reason, RunEndKind::Unknown);
+    give_up_with(state, mission_id, run, reason, end);
+}
+
+/// [`give_up`] with what was seen of how the harness ended, kept on the Run record and in the
+/// Mission's timeline beside `reason`.
+pub(super) fn give_up_with(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>>,
+    reason: &str,
+    end: RunEnd,
+) {
     let operation = state.runs.lock().ok().and_then(|mut runs| {
         let current = runs
             .get(mission_id)
@@ -217,7 +240,11 @@ pub(super) fn give_up(
     if run.is_some() && operation.is_none() {
         return;
     }
-    tracing::info!("Mission {mission_id:?} lost its Run: {reason}");
+    tracing::info!("Mission {mission_id:?} lost its Run: {reason} ({end})");
+    let last_activity = operation
+        .as_ref()
+        .and_then(|operation| operation.watchdog.quiet_for())
+        .map(|quiet| state.clock.now() as f64 - quiet.as_secs_f64());
     if let Some(operation) = &operation {
         operation.gate.close();
         // A runner that comes back keeps nothing for this Station; the next run ends it.
@@ -241,7 +268,19 @@ pub(super) fn give_up(
         hold
     });
     if let Some(hold) = &hold {
-        lose_held(state, hold, reason);
+        lose_held(state, hold, reason, &end, last_activity);
+        note_cause(
+            state,
+            mission_id,
+            "lost",
+            Some(&hold.id),
+            [
+                (TimelineDetailKey::Reason, reason.to_owned()),
+                (TimelineDetailKey::Kind, end.to_string()),
+            ]
+            .into_iter()
+            .chain(last_activity.map(|at| (TimelineDetailKey::LastActivityAt, format!("{at:.0}")))),
+        );
     }
     let to = hand_back(state, mission_id);
     if to == MissionState::Failed {
@@ -279,9 +318,56 @@ pub(super) fn give_up(
     state.event_ready.notify_waiters();
 }
 
+/// Writes what ended or stopped a Mission's Run to its Operation's timeline, with the Run
+/// and the details that name the cause. A Mission with no Operation has no timeline; the
+/// cause is only logged.
+pub(super) fn note_cause(
+    state: &DaemonState,
+    mission_id: &str,
+    action: &str,
+    run: Option<&str>,
+    details: impl IntoIterator<Item = (TimelineDetailKey, String)>,
+) {
+    let Some(operation) = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.get(mission_id)?.operation_id.clone())
+    else {
+        return;
+    };
+    let mut event = TimelineEvent::new("run", action, operation, state.clock.now() as f64)
+        .station(state.station_id.clone())
+        .mission(mission_id);
+    if let Some(run) = run {
+        event = event.run(run);
+    }
+    for (key, value) in details {
+        event = event.detail(key, value.chars().take(400).collect::<String>());
+    }
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
+    }
+}
+
 /// Lets the Run lease `hold` names lapse and marks the Run lost.
-fn lose_held(state: &DaemonState, hold: &RunHold, reason: &str) {
+fn lose_held(
+    state: &DaemonState,
+    hold: &RunHold,
+    reason: &str,
+    end: &RunEnd,
+    last_activity: Option<f64>,
+) {
     let station = state.station_id.as_str();
+    // Written while the lease is still live, so it is on the record `lose_run` closes.
+    if let Err(error) = state.intake.update_run(
+        &hold.id,
+        station,
+        hold.fence,
+        RunUpdate::default().ended(end.clone(), last_activity),
+    ) {
+        tracing::warn!("Run {:?} end not recorded: {error}", hold.id);
+    }
     for _ in 0..state.station.limits().recovery.give_up_tries {
         match state.intake.renew_run(&hold.id, station, hold.fence, LAPSE) {
             Ok(_) => {}
@@ -424,7 +510,7 @@ pub(super) fn reattach_failed(state: &DaemonState, mission_id: &str) -> Option<I
         match probe_harness(state, mission_id) {
             Some(Err(why)) => {
                 reattached(state, mission_id);
-                give_up(
+                give_up_with(
                     state,
                     mission_id,
                     None,
@@ -433,6 +519,7 @@ pub(super) fn reattach_failed(state: &DaemonState, mission_id: &str) -> Option<I
                          Theater's transport failed: {why}",
                         grace.as_secs()
                     ),
+                    RunEnd::new(RunEndKind::StationGone),
                 );
                 return None;
             }
@@ -1850,10 +1937,29 @@ mod tests {
                 .unwrap();
         }
 
-        give_up(&a, &mission_id, None, "its harness is gone");
+        give_up(&a, &mission_id, None, "its harness exited with code 3");
         let run = a.intake.run(&first.id).unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Lost);
         assert_eq!(run.result.unwrap().state, "failed");
+        assert_eq!(
+            run.ended_by,
+            Some(RunEnd::exit_code(3)),
+            "the Run record says how the harness ended"
+        );
+        assert!(
+            run.last_activity_at.is_some(),
+            "and when it was last seen active"
+        );
+        let lost = a
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == "run" && event.action == "lost")
+            .expect("the Mission's timeline has the loss");
+        assert_eq!(lost.run.as_deref(), Some(first.id.as_str()));
+        assert_eq!(lost.detail[TimelineDetailKey::Kind], "exit-code 3");
+        assert!(lost.detail[TimelineDetailKey::Reason].contains("code 3"));
         a.stopping.store(true, Ordering::Release);
     }
 
