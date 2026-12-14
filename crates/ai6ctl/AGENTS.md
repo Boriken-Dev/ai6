@@ -305,12 +305,14 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   `ai6ctl station queue drop|reload <STATION> <ENTRY> [control options]` ask the Station to end an
   entry (a Mission waiting to start fails with a reason, one waiting to resume is abandoned) or to
   clear its retry wait, and print the control's outcome as `mission cancel` does.
-- `ai6ctl sleeper list <OPERATION>` prints `SLEEPER TRIGGER ENABLED AUTHORIZATION NEXT LAST LAST_MISSION LAST_STATE`
-  (`mission.read`). `ai6ctl sleeper authorize|revoke|disable|enable <OPERATION> <NAME>` and `ai6ctl sleeper fire
+- `ai6ctl sleeper list <OPERATION>` prints `SLEEPER TRIGGER ENABLED AUTHORIZATION NEXT LAST LAST_MISSION LAST_STATE WHY PIN`
+  (`mission.read`; WHY is why the latest window has not fired, PIN why the Agent it is pinned to cannot take
+  it, each `-` when there is nothing to say). `ai6ctl sleeper authorize|revoke|disable|enable <OPERATION> <NAME>` and `ai6ctl sleeper fire
   <OPERATION> <NAME> [--supersede]` print `SLEEPER STATE WINDOW` (`mission.control`): authorize approves the roster's
   current definition, revoke withdraws it, disable and enable stop and resume it, fire runs it now outside
   its schedule. A refusal prints the gateway's words (409 for an unauthorized or edited Sleeper, or a standing one
-  whose Run is in flight without `--supersede`).
+  whose Run is in flight without `--supersede`, 422 for authorizing one whose pinned Agent is retired, not posted
+  to the Operation or without its role).
 - `ai6ctl mission resume <MISSION_ID> [--message <TEXT>]` resumes a parked, blocked or
   stalled Mission now, sending `--message` to the Agent.
 - `ai6ctl charge show <SCOPE>` reads `GET /v1/user/charges/{scope}` and prints `SCOPE AGENT REVISION ROUTE`: the Agent and the roster revision and route (handler, model, pool) of the Run that took its last turn, `-` for what is not recorded.

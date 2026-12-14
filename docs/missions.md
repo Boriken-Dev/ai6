@@ -1554,8 +1554,9 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **See what recurs.** `GET /v1/user/operations/{operation_id}/sleepers` (`mission.read`) lists each
   Sleeper with what starts it (its schedule in UTC, or its `on` event), whether an operator has
   stopped it, whether its current definition is authorized, its next scheduled window, the last window
-  that fired with its Mission and how that ended, and why the latest window has not fired when it has
-  not. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
+  that fired with its Mission and how that ended, why the latest window has not fired when it has
+  not (a Run whose outcome is being verified is named as such, with when), and why the Agent it is pinned to
+  cannot take its briefs when that is so. `ai6 sleeper list` and `ai6ctl sleeper list` print both. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
 - **Run it now.** `ai6 sleeper fire`, `ai6ctl sleeper fire` and the page's **Run now** (`POST
   .../sleepers/{name}/fire`, `mission.control`, audited as `sleeper.fire`) run the Sleeper outside its
   schedule, as its current definition only and only while it is authorized: an edited or revoked one is
@@ -1567,7 +1568,8 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   fires the manual window. Superseding needs a Run a Station holds, and one request waits at a time.
 - **Authorize and revoke from the gateway.** `POST .../sleepers/{name}/authorize` approves the Sleeper as
   the roster defines it now, and `.../revoke` withdraws the approval (`mission.control`, audited as
-  `sleeper.authorize` and `sleeper.revoke`).
+  `sleeper.authorize` and `sleeper.revoke`). A Sleeper whose pinned Agent is retired, not posted to the
+  Operation or without the role it asks for is refused with 422 and the reason, as `ai6 sleeper authorize` does.
 - **One brief per window.** The Station holding the Headquarters lease checks the clock
   every 20 seconds and queues the brief for the latest scheduled minute. The brief's key
   comes from the Operation, the sleeper and that minute, so a Station that takes over the
