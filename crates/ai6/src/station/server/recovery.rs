@@ -1656,6 +1656,18 @@ mod tests {
         let record = b.intake.run(&first.id).unwrap().unwrap();
         assert_eq!(record.station, "station-b");
         assert_eq!(record.status, RunStatus::Ended);
+        // The adopting Station checked the Run's gate through the runner before it went on.
+        #[cfg(feature = "cables-mcp")]
+        assert!(
+            b.intake
+                .timeline_events("G")
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "run"
+                    && event.action == "gate-checked"
+                    && event.run.as_deref() == Some(first.id.as_str())),
+            "the re-attach was checked through the runner's relay"
+        );
         a.stopping.store(true, Ordering::Release);
         b.stopping.store(true, Ordering::Release);
     }

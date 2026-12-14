@@ -8038,69 +8038,42 @@ async fn resume_mission(
             typed_interrupt(&state, &mission_id),
         )));
     }
-    // A Run this Station took up has a new gate channel, and goes on only when the harness's own
-    // way to it answers. This is before the Run is put in the book and the Mission set working,
-    // so a refusal leaves nothing half done.
+    // A Run this Station took up has a new gate channel. How the harness reaches it is fixed here,
+    // from what the Run's operation takes with it; it is checked once the Run is being read, since
+    // a runner's relay is answered by the Station only while the Station reads the Run.
     #[cfg(feature = "cables-mcp")]
-    if reattach.is_some() {
-        let path = cables_mcp.as_ref().map(|endpoint| {
-            let (url, token) = (endpoint.url().to_owned(), endpoint.token().to_owned());
-            match (&runner, &attachment, &cable) {
-                (Some(link), Some(attachment), _) => recovery::GatePath::Runner {
-                    link: link.clone(),
-                    key: attachment.key.clone(),
-                },
-                (_, _, Some(route)) => {
-                    let open = forward
-                        .lock()
-                        .ok()
-                        .and_then(|slot| slot.as_ref().map(|open| open.info().remote_port));
-                    match open {
-                        Some(port) => recovery::GatePath::Wrapped {
-                            url,
-                            token,
-                            theater: route.transport.clone(),
-                            port,
-                        },
-                        None => recovery::GatePath::Down(
-                            "the Cable forward to the Theater is not open".to_owned(),
-                        ),
+    let gate_path = reattach
+        .is_some()
+        .then(|| {
+            cables_mcp.as_ref().map(|endpoint| {
+                let (url, token) = (endpoint.url().to_owned(), endpoint.token().to_owned());
+                match (&runner, &attachment, &cable) {
+                    (Some(link), Some(attachment), _) => recovery::GatePath::Runner {
+                        link: link.clone(),
+                        key: attachment.key.clone(),
+                    },
+                    (_, _, Some(route)) => {
+                        let open = forward
+                            .lock()
+                            .ok()
+                            .and_then(|slot| slot.as_ref().map(|open| open.info().remote_port));
+                        match open {
+                            Some(port) => recovery::GatePath::Wrapped {
+                                url,
+                                token,
+                                theater: route.transport.clone(),
+                                port,
+                            },
+                            None => recovery::GatePath::Down(
+                                "the Cable forward to the Theater is not open".to_owned(),
+                            ),
+                        }
                     }
+                    _ => recovery::GatePath::Local { url, token },
                 }
-                _ => recovery::GatePath::Local { url, token },
-            }
-        });
-        let check = recovery::GateCheck::new(&state, path);
-        let (worker, id, held) = (
-            state.clone(),
-            mission_id.clone(),
-            run_id.as_str().to_owned(),
-        );
-        let checked = tokio::task::spawn_blocking(move || {
-            recovery::check_gate_after_reattach(&worker, &id, Some(&held), check)
-        })
-        .await
-        .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
-        if let Err(cause) = checked {
-            // The harness keeps running on its runner for the next run to end.
-            if let Some(attachment) = &attachment {
-                attachment.detached.store(true, Ordering::Release);
-            }
-            stop_refused_resume(&state, &mission_id, resumed).await;
-            let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
-            let _ = tokio::task::spawn_blocking(move || {
-                recovery::give_up_with(
-                    &worker,
-                    &id,
-                    None,
-                    &reason,
-                    RunEnd::new(RunEndKind::Stopped),
-                )
             })
-            .await;
-            return Err(provider_error(cause));
-        }
-    }
+        })
+        .flatten();
     // The runs lock orders this against a pump finishing the replaced Run: either the pump
     // took it first and the resume is refused, or the pump finds it is no longer the Mission's.
     let replaced = {
@@ -8215,6 +8188,36 @@ async fn resume_mission(
     }
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;
+    // The Run goes on only when its gate answers. The Mission is Working and its pump runs, so a
+    // check cut short leaves nothing half done, and a refusal gives the Run up as any loss does.
+    #[cfg(feature = "cables-mcp")]
+    if reattach.is_some() {
+        let check = recovery::GateCheck::new(&state, gate_path);
+        // The timeline names the Run by its AI6 ID.
+        let held = run_hold(&state, &mission_id)
+            .map_or_else(|| run_id.as_str().to_owned(), |hold| hold.id);
+        let (worker, id) = (state.clone(), mission_id.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            recovery::check_gate_after_reattach(&worker, &id, Some(&held), check)
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("the gate check did not finish: {error}")));
+        if let Err(cause) = checked {
+            // The harness keeps running on its runner for the next run to end.
+            let (worker, id, reason) = (state.clone(), mission_id.clone(), cause.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                recovery::give_up_with(
+                    &worker,
+                    &id,
+                    None,
+                    &reason,
+                    RunEnd::new(RunEndKind::Stopped),
+                )
+            })
+            .await;
+            return Err(provider_error(cause));
+        }
+    }
     // A Station that took up a running harness has not read its Agent's clearance since it was
     // launched, maybe long ago.
     if reattach.is_some() {
