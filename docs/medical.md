@@ -138,6 +138,7 @@ budget_stops = 2    # budget hard stops within the window; 0 turns it off
 blown = true        # one blown cover
 window_hours = 24
 reroute = true      # move its Missions to the next qualified Agent for their role
+reset_on_lift = false  # a lift that does not choose keeps the incidents (the strict default)
 ```
 
 An operator can quarantine an Agent at any time:
@@ -163,6 +164,15 @@ reason and who lifted it are audited as `agent.quarantine.release` and kept in t
 history. `ai6ctl quarantine list [--operation OP]` and `ai6ctl quarantine lift AGENT --reason TEXT
 (--operation OP | --all)` do the same from a workstation, and the Agents view of an Operation shows
 `quarantined` (why, who, when) for an Agent held.
+
+Lifting does not by itself forget the incidents that caused the quarantine: the Agent's history
+still holds them, so with a full count the next incident quarantines it again at once. A lift
+chooses: `reset: true` (`--reset`) starts the count again from the lift, `reset: false` (`--keep`)
+keeps the incidents. A lift that says neither follows the Operation's `reset_on_lift`, which is off
+by default, so the strict choice (keep) is the default and `reset_on_lift = true` is the weakening.
+`GET /v1/user/quarantine` and the lift's answer show the counts the Registry holds (stalls and
+loops, budget stops, blown covers: the history it keeps, not only the window), and the audit entry
+says `[reset]`, `[kept]` or `[default]` before the reason.
 
 By default a quarantine reroutes: a Mission of the Agent that has a role moves to the next qualified
 Agent (the timeline says `rerouted`), and a brief pinned to the Agent is placed on the next one. With

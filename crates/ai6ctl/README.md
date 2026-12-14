@@ -102,6 +102,8 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `issues link\|unlink\|accept\|comment\|update <TRACKER:ITEM> --mission <ID> --operation <ID>` | Link, unlink or accept an issue (`issue.link`), comment (`issue.comment`), change labels, state or assignees (`issue.update`) |
 | `issues create <TRACKER> --operation <ID> --title <TEXT>` | Create an issue, optionally `--parent` and `--mission` (`issue.create`) |
 | `issue-proposals list\|approve\|reject [<ID>] --operation <ID>` | What Agents asked to create (`mission.read`); approve, with `--mark-ready` (also `mission.create`), or reject (`issue.create`) |
+| `mission-proposals list\|show\|approve\|reject [<ID>] --operation <ID>` | The child Missions Agents proposed (`mission.create`); `approve` files one as a Mission, and refuses a brief nothing can place with the reasons |
+| `quarantine list` / `quarantine lift <AGENT> --reason <TEXT> (--operation <ID> \| --all) [--reset \| --keep]` | Quarantines with their incident counts; a lift says whether the count restarts (`agent.configure`) |
 | `held-briefs list\|release\|refuse [<KEY>] --operation <ID> [--reason <TEXT>]` | Briefs vetting held, with what it found; release one to the queue or refuse it (`mission.create`) |
 
 Every command accepts `--server <ORIGIN>`, `--ca-file <PATH>` and `--timeout <SECONDS>` (default 5,

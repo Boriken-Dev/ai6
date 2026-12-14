@@ -441,6 +441,14 @@ signed by the token's person and audited with the step, never the Agent's reason
   `ID\tSTATE\tPROPOSER\tMISSION\tISSUES\tFINDINGS\tDROPPED`, never their text.
   `ai6ctl issue-proposals approve <ID> --operation <ID> [--mark-ready]` and `reject <ID> --operation
   <ID> [--reason <TEXT>]` (`issue.create`; `--mark-ready` also `mission.create`).
+- `ai6ctl mission-proposals list|show --operation <ID>` (`mission.create`): `list` prints
+  `ID	PROPOSER	PARENT	TITLE	AGENT	ROLE	VETTING`, `show <ID>` one `name	value` line per field and
+  a `finding` line each; both from `GET .../mission-proposals` (the first 100), text shown with
+  control characters replaced. `approve <ID>` and `reject <ID>` print `ID	STATE	HANDLE`; an
+  approval the placement dry run refuses is HTTP 409 with the reasons.
+- `ai6ctl quarantine lift AGENT --reason TEXT (--operation <ID> | --all) [--reset | --keep]`: the
+  answer is `AGENT	LIFTED	MISSIONS	STALLS	BUDGET_STOPS	BLOWN	COUNT` (the incident counts held at
+  the lift and `reset`, `kept` or `default`); `quarantine list` adds the same three counts.
 - `ai6ctl held-briefs list --operation <ID>` (`mission.create`): the briefs vetting held,
   oldest first, from `GET .../held-briefs`. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tFINDINGS`;
   findings are `kind: detail (related)` joined by `; `. The brief's body is never printed;
