@@ -1068,6 +1068,28 @@ pub(super) fn serve_with(
                 ));
             }
         }
+        // Where an interpreter looks for code the pins do not cover: refused under strict, a
+        // weakening under a profile that does not hold every library to its pin.
+        for key in ["paths", "home"] {
+            if config.get(key).is_none() {
+                continue;
+            }
+            if judge.is_strict() {
+                config.remove(key);
+                summary.failed.push(format!(
+                    "source settings for `{}` name `{key}`, which would let it read code no pin covers: ignored under strict",
+                    source.serves
+                ));
+            } else {
+                let line = format!(
+                    "source settings for `{}` name `{key}`, so it may read code no pin covers",
+                    source.serves
+                );
+                if !summary.weakened.contains(&line) {
+                    summary.weakened.push(line);
+                }
+            }
+        }
         // The libraries a source serves that take an account's credential run under limits on their time and work, each
         // one the operator's settings for the source do not give.
         if scripts

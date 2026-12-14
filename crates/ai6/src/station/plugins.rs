@@ -264,7 +264,9 @@ impl PluginPolicyBuilder {
     /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
     /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
     /// scan sets `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and
-    /// reported, since they would name libraries no pin covers.
+    /// reported, since they would name libraries no pin covers. Under `strict` `paths` and `home`
+    /// are dropped and reported too, for the same reason; under another profile they are allowed
+    /// and reported as a weakening.
     pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
         self.0.source_settings.insert(serves.into(), settings);
         self
@@ -1524,6 +1526,11 @@ impl Judge {
                 .into_iter()
                 .map(|(path, digest)| (label(&path), digest)),
         );
+    }
+
+    /// Whether libraries are held to their pins.
+    fn is_strict(&self) -> bool {
+        self.profile == PluginProfile::Strict
     }
 
     /// Says that `copy` is the file `from`, made for another reach, so the pin set judges it as

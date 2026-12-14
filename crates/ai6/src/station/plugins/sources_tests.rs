@@ -431,8 +431,10 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
         .library(pin_entry(&manifest).unwrap());
     let mut settings = guatiao::Map::new();
     settings.set("paths", text_list(&[binding.as_path()]));
+    // `paths` is a weakening under any profile but strict, which refuses it.
     let policy = strict(both)
         .into_builder()
+        .profile(PluginProfile::Report)
         .source_settings("python", settings)
         .build();
     let plugins = policy.scan(&paths_of(scratch.path()));
@@ -1688,6 +1690,99 @@ fn a_script_provider_keeps_the_slot_names_the_kind_describes() {
 }
 
 #[test]
+fn an_empty_module_beside_an_admitted_empty_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = dir.path().join("__init__.py");
+    let planted = dir.path().join("json.py");
+    let empty: [u8; 32] = sha2::Sha256::digest(b"").into();
+    let judge = Judge::new(PluginProfile::Strict, PinSet::new());
+    judge.admit_files([(init.clone(), empty)]);
+    let read = |path: &Path| {
+        judge.check(&Checked {
+            path,
+            bytes: b"",
+            sha256: &empty,
+            role: Role::File,
+        })
+    };
+    read(&init).expect("the admitted file");
+    let refused = read(&planted).unwrap_err();
+    assert!(
+        refused.contains("no file of a library a pin accepted"),
+        "{refused}"
+    );
+}
+
+fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = fake_source(scratch.path(), "src", "source.so", b"a source");
+    let kinds = scratch.path().join("kinds").join("ai6.kinds.json");
+    let sources = [super::sources::AcceptedSource {
+        path,
+        shown: "source.so".to_owned(),
+        serves: "js".to_owned(),
+    }];
+    let scripts = [accepted("a", "js", &[])];
+    let mut registry = Registry::new("ai6-settings", "0.0.0");
+    let mut summary = PluginScanSummary::default();
+    let judge = Judge::new(profile, PinSet::new());
+    let policy = PluginPolicy::builder(None)
+        .source_settings("js", {
+            let mut settings = guatiao::Map::new();
+            settings.set(key, "/elsewhere");
+            settings
+        })
+        .build();
+    let seen = std::cell::RefCell::new(Vec::new());
+    super::sources::serve_with(
+        &mut registry,
+        &judge,
+        &sources,
+        &scripts,
+        &policy.source_settings,
+        &kinds,
+        &mut summary,
+        |_, _, config| {
+            seen.borrow_mut().push(config.get(key).is_some());
+            Ok("added".to_owned())
+        },
+        |_, _, _| Ok(()),
+    );
+    assert_eq!(seen.borrow().len(), 1, "{summary:?}");
+    summary.notes.push(format!("kept={}", seen.borrow()[0]));
+    summary
+}
+
+#[test]
+fn paths_and_home_are_refused_under_strict_and_a_weakening_otherwise() {
+    for key in ["paths", "home"] {
+        let strict = source_serving(PluginProfile::Strict, key);
+        assert!(
+            strict
+                .failed
+                .iter()
+                .any(|line| line.contains(&format!("`{key}`"))),
+            "{strict:?}"
+        );
+        assert!(
+            strict.notes.contains(&"kept=false".to_owned()),
+            "{strict:?}"
+        );
+        for profile in [PluginProfile::Report, PluginProfile::Off] {
+            let loose = source_serving(profile, key);
+            assert!(
+                loose
+                    .weakened
+                    .iter()
+                    .any(|line| line.contains(&format!("`{key}`"))),
+                "{loose:?}"
+            );
+            assert!(loose.notes.contains(&"kept=true".to_owned()), "{loose:?}");
+        }
+    }
+}
+
+#[test]
 fn the_kind_descriptions_go_under_the_work_directory_and_only_this_account_may_change_it() {
     let state = tempfile::tempdir().unwrap();
     let work = state.path().join("plugins");
@@ -2002,29 +2097,5 @@ fn a_directory_holding_a_library_no_pin_accepts_is_not_loaded_under_strict() {
             .failed
             .iter()
             .all(|line| !line.contains("helper."))
-    );
-}
-
-#[test]
-fn an_empty_module_beside_an_admitted_empty_one_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let init = dir.path().join("__init__.py");
-    let planted = dir.path().join("json.py");
-    let empty: [u8; 32] = sha2::Sha256::digest(b"").into();
-    let judge = Judge::new(PluginProfile::Strict, PinSet::new());
-    judge.admit_files([(init.clone(), empty)]);
-    let read = |path: &Path| {
-        judge.check(&Checked {
-            path,
-            bytes: b"",
-            sha256: &empty,
-            role: Role::File,
-        })
-    };
-    read(&init).expect("the admitted file");
-    let refused = read(&planted).unwrap_err();
-    assert!(
-        refused.contains("no file of a library a pin accepted"),
-        "{refused}"
     );
 }
