@@ -126,6 +126,7 @@ pub struct PluginPolicy {
     pins: PinSet,
     source_settings: BTreeMap<String, guatiao::Map>,
     bundle_limits: BundleLimits,
+    work_dir: Option<PathBuf>,
 }
 
 impl Default for PluginPolicy {
@@ -136,6 +137,7 @@ impl Default for PluginPolicy {
             pins: PinSet::new(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
+            work_dir: None,
         }
     }
 }
@@ -150,6 +152,7 @@ impl PluginPolicy {
             pins: pins.unwrap_or_default(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
+            work_dir: None,
         }
     }
 
@@ -247,6 +250,14 @@ impl PluginPolicyBuilder {
     /// default is reported as a weakening by every scan.
     pub fn bundle_limits(mut self, limits: BundleLimits) -> Self {
         self.0.bundle_limits = limits;
+        self
+    }
+
+    /// Keeps what a scan writes for its sources (the kind descriptions, copies of a source file for
+    /// another reach) under `dir`, the Station's own directory, which must be one only this
+    /// account may change. Without one a scan uses a temporary directory.
+    pub fn work_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.work_dir = Some(dir.into());
         self
     }
 
@@ -383,6 +394,7 @@ impl Plugins {
                 .weakened
                 .push("plugin profile is off: provider libraries load unchecked".to_owned());
         }
+        let paths = &refuse_strays(paths, policy, &mut summary);
         let mut search = SearchPath::new();
         for path in paths {
             search.push(path.clone());
@@ -448,7 +460,7 @@ impl Plugins {
         let kinds = if scripts.is_empty() {
             None
         } else {
-            sources::describe_kinds(&mut summary)
+            sources::describe_kinds(policy.work_dir.as_deref(), &mut summary)
         };
         if let Some((_, file)) = &kinds {
             // The descriptions are AI6's own, and what a source reads for each library.
@@ -1872,6 +1884,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         pins: pins.clone(),
         source_settings: BTreeMap::new(),
         bundle_limits: BundleLimits::default(),
+        work_dir: None,
     };
     let mut summary = PluginScanSummary {
         profile: policy.profile.as_str().to_owned(),
@@ -1890,6 +1903,103 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         &mut summary,
     );
     summary
+}
+
+/// Whether `name` is a shared library's: `.so`, `.dll`, `.dylib`, or a versioned `.so.N`.
+fn is_library_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let versioned = lower.rsplit_once(".so.").is_some_and(|(_, rest)| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    });
+    lower.ends_with(".so") || lower.ends_with(".dll") || lower.ends_with(".dylib") || versioned
+}
+
+/// The shared libraries in `dir` that no pin accepts.
+fn stray_libraries(dir: &Path, pins: &PinSet) -> Vec<PathBuf> {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut strays: Vec<PathBuf> = listing
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .is_some_and(|name| is_library_name(&name.to_string_lossy()))
+        })
+        .filter(|path| {
+            // A plugin or source file is judged by the scan itself, with the reason in `refused`.
+            if let Ok(probed) = probe(path)
+                && (declares_source(&probed.declared)
+                    || (probed.entry && declares_ai6_kind(&probed.declared).is_ok()))
+            {
+                return false;
+            }
+            let Ok(bytes) = std::fs::read(path) else {
+                return true;
+            };
+            let file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let signature = std::fs::read(path.with_file_name(format!("{file}.sig"))).ok();
+            let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+            !matches!(
+                pins.check_digested(
+                    &file,
+                    &bytes,
+                    &sha256,
+                    signature.as_deref(),
+                    &verify_ed25519
+                ),
+                PinCheck::Accepted(_)
+            )
+        })
+        .collect();
+    strays.sort();
+    strays
+}
+
+/// Under `strict`, leaves out each plugin directory that holds a shared library no pin accepts,
+/// and says in `failed` which one.
+///
+/// A library resolves its own imports beside itself (Windows beside the file, Linux through
+/// `$ORIGIN`), and Guatiao checks only what it is told to load, so such a file would run unchecked
+/// beside a pinned plugin. Guatiao will check these imports itself: remove this function and its
+/// call when it does.
+fn refuse_strays(
+    paths: &[PathBuf],
+    policy: &PluginPolicy,
+    summary: &mut PluginScanSummary,
+) -> Vec<PathBuf> {
+    if policy.profile != PluginProfile::Strict {
+        return paths.to_vec();
+    }
+    let mut kept = Vec::new();
+    for path in paths {
+        let dir = if path.is_dir() {
+            path.clone()
+        } else {
+            path.parent().map(Path::to_path_buf).unwrap_or_default()
+        };
+        let strays = stray_libraries(&dir, &policy.pins);
+        if strays.is_empty() {
+            kept.push(path.clone());
+        } else {
+            for stray in strays {
+                summary.failed.push(format!(
+                    "{}: nothing in {} is loaded: no pin accepts this library, which a plugin beside it would resolve its imports to",
+                    stray.display(),
+                    dir.display()
+                ));
+            }
+        }
+    }
+    kept
 }
 
 /// A publisher's Ed25519 key: what signs provider libraries for a `publisher` entry. It belongs

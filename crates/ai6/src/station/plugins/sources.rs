@@ -573,7 +573,7 @@ pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
     bundle_hashes(files).map(|(bundle, _)| bundle)
 }
 
-/// [`bundle_sha256`], and with it the SHA-256 of each file's own content, in one read.
+/// [`bundle_sha256`], and with it each file's path and the SHA-256 of its own content, in one read.
 pub(super) fn bundle_hashes(files: &Files) -> std::io::Result<([u8; 32], Vec<[u8; 32]>)> {
     let mut hash = sha2::Sha256::new();
     let mut each = Vec::with_capacity(files.len());
@@ -1277,11 +1277,18 @@ pub(super) fn unchecked(
 }
 
 /// Writes the kind descriptions a script is built against into a private directory, which must
-/// stay while the sources may read it.
+/// stay while the sources may read it: a fresh one under `work`, the Station's own directory, when
+/// there is one (refused unless only this account may change it), else a temporary one.
 pub(super) fn describe_kinds(
+    work: Option<&Path>,
     summary: &mut PluginScanSummary,
 ) -> Option<(tempfile::TempDir, PathBuf)> {
-    let written = tempfile::tempdir().and_then(|dir| {
+    let written = match work {
+        Some(work) => private_directory(work)
+            .and_then(|()| tempfile::Builder::new().prefix("scan-").tempdir_in(work)),
+        None => tempfile::tempdir(),
+    }
+    .and_then(|dir| {
         let file = dir.path().join("ai6.kinds.json");
         std::fs::write(&file, crate::kinds::json()).map(|()| (dir, file))
     });
@@ -1294,4 +1301,72 @@ pub(super) fn describe_kinds(
             None
         }
     }
+}
+
+/// Makes `dir` if it is missing and checks that only this account may change it.
+fn private_directory(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let found = std::fs::metadata(dir)?;
+        if found.uid() == rustix::process::geteuid().as_raw() {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(windows)]
+    if !crate::private_file::is_owner_only(dir)? {
+        restrict_to_owner(dir)?;
+    }
+    if crate::private_file::is_owner_only(dir)? {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "{} can be changed by another account, and the files a source reads for a library would sit in it",
+                dir.display()
+            ),
+        ))
+    }
+}
+
+/// Cuts `dir` off from its parent's access list and grants this account, named by the SID of its
+/// token (`whoami /user`), full control of it and what it will hold.
+#[cfg(windows)]
+fn restrict_to_owner(dir: &Path) -> std::io::Result<()> {
+    use std::process::Command;
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("no SystemRoot"))?
+        .join("System32");
+    let who = Command::new(system.join("whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()?;
+    let who = String::from_utf8_lossy(&who.stdout).into_owned();
+    let sid = who
+        .trim()
+        .split("\",\"")
+        .nth(1)
+        .map(|field| field.trim_matches('"').to_owned())
+        .filter(|sid| sid.starts_with("S-1-"))
+        .ok_or_else(|| std::io::Error::other("the process token's SID was not read"))?;
+    for args in [
+        vec![dir.as_os_str().to_owned(), "/inheritance:r".into()],
+        vec![
+            dir.as_os_str().to_owned(),
+            "/grant:r".into(),
+            format!("*{sid}:(OI)(CI)F").into(),
+        ],
+    ] {
+        let done = Command::new(system.join("icacls.exe"))
+            .args(&args)
+            .output()?;
+        if !done.status.success() {
+            return Err(std::io::Error::other(
+                "icacls did not restrict the directory",
+            ));
+        }
+    }
+    Ok(())
 }

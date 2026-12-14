@@ -1454,9 +1454,11 @@ fn open_registry(
 /// `[station.plugins] profile` when set.
 fn plugin_policy(
     located: &Located<Bootstrap>,
+    opened: &Opened,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone());
+    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+        .work_dir(opened.state_dir.join("plugins"));
     match located.value.station.plugins.profile {
         Some(profile) => policy.profile(profile),
         None => policy,
@@ -1468,8 +1470,15 @@ fn load_plugin_policy(
     pins: Option<&Path>,
     default_pins: Option<&Path>,
     profile: Option<ai6::PluginProfile>,
+    state_dir: &Path,
 ) -> Result<ai6::station::plugins::PluginPolicy, String> {
     ai6::station::plugins::PluginPolicy::load(pins, default_pins, profile)
+        .map(|policy| {
+            policy
+                .into_builder()
+                .work_dir(state_dir.join("plugins"))
+                .build()
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -1917,6 +1926,7 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                 args.pins.plugin_pins.as_deref(),
                 default_pins.as_deref(),
                 args.pins.plugin_profile,
+                &state_dir,
             ) {
                 Ok(policy) => policy,
                 Err(error) => {
@@ -2028,7 +2038,7 @@ fn provision_command(
         eprintln!("ai6: the configuration declares no Theater {theater:?}");
         return ExitCode::FAILURE;
     };
-    let policy = plugin_policy(&located, &snapshot);
+    let policy = plugin_policy(&located, &opened, &snapshot);
     let plugins = policy.scan(&located.value.station.plugins.paths);
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let client = match plugins.theater_transport(theater, &declared.access) {

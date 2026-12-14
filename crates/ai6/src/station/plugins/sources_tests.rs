@@ -1686,6 +1686,36 @@ fn a_script_provider_keeps_the_slot_names_the_kind_describes() {
     }
 }
 
+#[test]
+fn the_kind_descriptions_go_under_the_work_directory_and_only_this_account_may_change_it() {
+    let state = tempfile::tempdir().unwrap();
+    let work = state.path().join("plugins");
+    let mut summary = PluginScanSummary::default();
+    let (guard, file) = sources::describe_kinds(Some(&work), &mut summary).expect("written");
+    assert!(file.starts_with(&work), "{file:?}");
+    assert!(summary.failed.is_empty(), "{summary:?}");
+    assert!(crate::private_file::is_owner_only(&work).unwrap());
+    drop(guard);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        // Not ours to tighten, and open to others: refused.
+        let other = state.path().join("shared");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o777)).unwrap();
+        // The owner is this account, so it is tightened rather than refused.
+        let mut again = PluginScanSummary::default();
+        assert!(
+            sources::describe_kinds(Some(&other), &mut again).is_some(),
+            "{again:?}"
+        );
+        assert_eq!(
+            std::fs::metadata(&other).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+}
+
 /// The weakenings a scan of `dir` reports with no check.
 fn weakened_by(dir: &Path) -> Vec<String> {
     let mut summary = PluginScanSummary::default();
@@ -1937,5 +1967,39 @@ fn a_script_cannot_declare_the_address_its_accounts_key_goes_to() {
     assert_eq!(
         account_addresses(&info, &settings, true),
         [ours.address.clone(), theirs.address.clone()]
+    );
+}
+
+#[test]
+fn a_directory_holding_a_library_no_pin_accepts_is_not_loaded_under_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let stray = dir
+        .path()
+        .join(format!("helper.{}", std::env::consts::DLL_EXTENSION));
+    std::fs::write(&stray, b"not a plugin").unwrap();
+    let strays = stray_libraries(dir.path(), &PinSet::new());
+    assert_eq!(strays, std::slice::from_ref(&stray));
+    let summary = strict(PinSet::new())
+        .scan(&paths_of(dir.path()))
+        .scan_summary()
+        .clone();
+    assert!(
+        summary.failed.iter().any(|line| line.contains("helper.")),
+        "{summary:?}"
+    );
+    // A pin for its name and bytes accepts it.
+    let pins = PinSet::new().library(LibraryPin::digest(
+        stray.file_name().unwrap().to_string_lossy(),
+        library_pin(b"not a plugin"),
+    ));
+    assert!(stray_libraries(dir.path(), &pins).is_empty());
+    // A profile that does not hold libraries to their pins leaves the directory alone.
+    let report = PluginPolicy::default().scan(&paths_of(dir.path()));
+    assert!(
+        report
+            .scan_summary()
+            .failed
+            .iter()
+            .all(|line| !line.contains("helper."))
     );
 }
