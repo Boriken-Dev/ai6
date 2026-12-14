@@ -260,12 +260,22 @@ fn unbind(connection: &Connection, binding: &Arc<Binding>) {
     }
 }
 
+/// The metadata of a request, as far as the Station's name goes.
+#[derive(Deserialize)]
+struct NamedStation {
+    #[serde(rename = "_meta", default)]
+    meta: Option<StationName>,
+}
+
+#[derive(Deserialize)]
+struct StationName {
+    #[serde(rename = "dev.coqui.ai6/station", default)]
+    station: Option<String>,
+}
+
 /// The Station that named itself in a request's metadata.
-fn station_of(meta: Option<&agent_client_protocol::schema::v1::Meta>) -> Option<String> {
-    meta?
-        .get(super::STATION_META_KEY)?
-        .as_str()
-        .map(str::to_owned)
+fn station_in(message: &UntypedMessage) -> Option<String> {
+    read_params::<NamedStation>(message).ok()?.meta?.station
 }
 
 fn not_found(key: &str) -> Error {
@@ -354,7 +364,7 @@ fn dispatch(
         "session/new" => (|| {
             let params: NewSessionRequest = read_params(message)?;
             let launch: LaunchMeta = launch_of(params.meta.as_ref())?;
-            let station = station_of(params.meta.as_ref());
+            let station = station_in(message);
             let key = launch
                 .key
                 .clone()
@@ -383,7 +393,7 @@ fn dispatch(
         "session/resume" => (|| {
             let params: ResumeSessionRequest = read_params(message)?;
             let meta: ResumeMeta = launch_of(params.meta.as_ref())?;
-            let station = station_of(params.meta.as_ref());
+            let station = station_in(message);
             let key = meta
                 .key
                 .clone()
@@ -431,11 +441,7 @@ fn dispatch(
                 meta,
             } = read_params(message)?;
             let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
-            let station = meta.as_ref().and_then(|meta| {
-                meta.extras
-                    .get(super::STATION_META_KEY)
-                    .and_then(|value| value.read::<String>())
-            });
+            let station = station_in(message);
             let after = meta
                 .and_then(|meta| meta.after)
                 .unwrap_or_else(|| lock_of(&hosted.spool).cursor());
