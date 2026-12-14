@@ -449,6 +449,9 @@ signed by the token's person and audited with the step, never the Agent's reason
 - `ai6ctl quarantine lift AGENT --reason TEXT (--operation <ID> | --all) [--reset | --keep]`: the
   answer is `AGENT	LIFTED	MISSIONS	STALLS	BUDGET_STOPS	BLOWN	COUNT` (the incident counts held at
   the lift and `reset`, `kept` or `default`); `quarantine list` adds the same three counts.
+- `ai6ctl held-briefs summary --operation <ID>` (`mission.read`): `GET .../held-briefs/summary`, with no text of the
+  brief. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE`; the title is `-` when the gateway left it out;
+  kinds are joined by `,`; source and title are shown with invisible characters made visible, as `list` does.
 - `ai6ctl held-briefs list --operation <ID>` (`mission.create`): the briefs vetting held,
   oldest first, from `GET .../held-briefs`. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tFINDINGS`;
   findings are `kind: detail (related)` joined by `; `. The brief's body is never printed;

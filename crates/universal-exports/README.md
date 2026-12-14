@@ -191,6 +191,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `GET` | `/v1/user/operations/{operation_id}/mission-proposals` | Require `mission.create`; list bounded pending Agent proposals for review in that Operation, each with its `vetting` once M has vetted it. |
 | `POST` | `/v1/user/operations/{operation_id}/mission-proposals/{proposal_id}/approve` | Require `mission.create`; record the approving operator and promote the proposal into scheduler-visible intake, cleared of every vetting finding but `malformed`. |
 | `POST` | `/v1/user/operations/{operation_id}/mission-proposals/{proposal_id}/reject` | Require `mission.create`; record the rejecting operator and file the proposal outside runnable intake. |
+| `GET` | `/v1/user/operations/{operation_id}/held-briefs/summary` | Require `mission.read`; list the briefs vetting holds with no text of theirs: key, handle, source, title (left out when held for screening), finding kinds and `held_at`. |
 | `GET` | `/v1/user/operations/{operation_id}/held-briefs` | Require `mission.create`; list the briefs vetting held, with what it found. |
 | `POST` | `/v1/user/operations/{operation_id}/held-briefs/{key}/release` | Require `mission.create`; return the brief to the queue, cleared of the kinds it was held for. |
 | `POST` | `/v1/user/operations/{operation_id}/held-briefs/{key}/refuse` | Require `mission.create`; file the brief as refused, with an optional `reason` for the record. |

@@ -1227,11 +1227,18 @@ hold. The Operation's timeline records each decision as an `intake` event (`pass
 brief's text.
 
 An operator with `mission.create` on the Operation reviews held briefs in Outer Office
-(Briefings → Held briefs), with `ai6ctl held-briefs`, or through the API. Listing needs
-`mission.create` as well, not `mission.read`: the list carries each brief's text on the wire, and a
-refused `ai6ctl` says so:
+(Briefings → Held briefs), with `ai6ctl held-briefs`, or through the API. The full list needs
+`mission.create` as well, not `mission.read`: it carries each brief's text, which is untrusted and
+is what vetting held the brief for, and a refused `ai6ctl` says so. A person who only reads the
+Operation (`mission.read`) can ask for the summary instead: for each held brief its key, handle,
+source, title, the kinds of finding and when it was held, and nothing of the brief's text or of a
+finding's detail (a detail can quote the text). The title is cut to `[text] mission_title_chars`
+and left out when a screening finding holds the brief, since screening covers the title. The
+attention summary uses the summary, so that person is told a brief waits and for how long; releasing
+or refusing it, and reading it, stay with `mission.create`:
 
 ```bash
+ai6ctl held-briefs summary --operation G
 ai6ctl held-briefs list --operation G
 ai6ctl held-briefs release source_jira--OPS-12 --operation G
 ai6ctl held-briefs refuse source_jira--OPS-13 --operation G --reason "a mirror of OPS-12"

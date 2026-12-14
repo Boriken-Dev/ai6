@@ -56,6 +56,7 @@ ai6ctl green-ink list --operation G
 ai6ctl green-ink approve green-ink-5c1e... --operation G --expires-in 1800 --note "main only"
 ai6ctl green-ink reject green-ink-9a02... --operation G --reason "not before the audit"
 ai6ctl class-authorizations list --operation G
+ai6ctl held-briefs summary --operation G
 ai6ctl held-briefs list --operation G
 ai6ctl held-briefs release source_jira--OPS-12 --operation G
 ```
@@ -104,6 +105,7 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `issue-proposals list\|approve\|reject [<ID>] --operation <ID>` | What Agents asked to create (`mission.read`); approve, with `--mark-ready` (also `mission.create`), or reject (`issue.create`) |
 | `mission-proposals list\|show\|approve\|reject [<ID>] --operation <ID>` | The child Missions Agents proposed (`mission.create`); `approve` files one as a Mission, and refuses a brief nothing can place with the reasons |
 | `quarantine list` / `quarantine lift <AGENT> --reason <TEXT> (--operation <ID> \| --all) [--reset \| --keep]` | Quarantines with their incident counts; a lift says whether the count restarts (`agent.configure`) |
+| `held-briefs summary --operation <ID>` | The briefs vetting holds, with no text of theirs (`mission.read`) |
 | `held-briefs list\|release\|refuse [<KEY>] --operation <ID> [--reason <TEXT>]` | Briefs vetting held, with what it found; release one to the queue or refuse it (`mission.create`) |
 
 Every command accepts `--server <ORIGIN>`, `--ca-file <PATH>` and `--timeout <SECONDS>` (default 5,
