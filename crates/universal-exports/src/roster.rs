@@ -73,8 +73,57 @@ pub struct EffectiveOperation {
     pub definition: StoredRecord,
     /// Each written key, dotted (`green_ink.kinds`), and the Operation that wrote it.
     pub origins: std::collections::BTreeMap<String, String>,
+    /// What binds an Operation placed under this one: for each locked key, the tightest
+    /// ceiling among this Operation and its ancestors.
+    pub locks_below: Vec<EffectiveCeiling>,
     /// The roster revision it was read at, in decimal.
     pub revision: String,
+}
+
+/// One locked key's ceiling for an Operation placed under another.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EffectiveCeiling {
+    /// The locked key, as `locked` lists it (`clearance`, `budget.mission_cost_usd`).
+    pub key: String,
+    /// The Operation whose value is the ceiling.
+    pub ancestor: String,
+    /// The ceiling as a person reads it.
+    pub shown: String,
+    /// The values a child may hold.
+    pub bound: EffectiveBound,
+}
+
+/// The values a child may hold under an [`EffectiveCeiling`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EffectiveBound {
+    /// A number no higher than `most`, in micro-dollars when `usd`.
+    AtMost {
+        /// The highest value.
+        most: u64,
+        /// Whether `most` is micro-dollars.
+        usd: bool,
+    },
+    /// One of these names.
+    OneOf {
+        /// The names a child may hold.
+        allowed: Vec<String>,
+    },
+    /// Only on.
+    On,
+}
+
+impl From<ai6::directorates::m::locks::Bound> for EffectiveBound {
+    fn from(bound: ai6::directorates::m::locks::Bound) -> Self {
+        use ai6::directorates::m::locks::Bound;
+        match bound {
+            Bound::AtMost { most, usd } => Self::AtMost { most, usd },
+            Bound::OneOf(allowed) => Self::OneOf { allowed },
+            Bound::On => Self::On,
+        }
+    }
 }
 
 /// The line an Operation write carries when the roster could not be read to tell what it loosens.
@@ -583,6 +632,15 @@ pub(crate) async fn effective(
         definition: StoredRecord::from_value(&guatiao::Value::from(operation.definition().clone()))
             .unwrap_or_default(),
         origins: operation.origins().clone(),
+        locks_below: ai6::directorates::m::locks::ceilings_below(&snapshot.roster, &operation.id)
+            .into_iter()
+            .map(|ceiling| EffectiveCeiling {
+                key: ceiling.key,
+                ancestor: ceiling.ancestor,
+                shown: ceiling.shown,
+                bound: ceiling.bound.into(),
+            })
+            .collect(),
         revision: snapshot.revision.get().to_string(),
     }))
 }
@@ -3460,6 +3518,56 @@ mod tests {
             rows.iter()
                 .any(|row| row.target.contains("no longer locks clearance")),
             "{rows:?}"
+        );
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_effective_view_carries_the_ceilings_that_bind_an_operation_placed_under_it() {
+        use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        for (key, definition) in [
+            (
+                "P",
+                json!({"locked": ["clearance", "max_concurrent"], "clearance": "field", "max_concurrent": 4}),
+            ),
+            (
+                "C",
+                json!({"parent": "P", "locked": ["max_concurrent"], "max_concurrent": 3}),
+            ),
+        ] {
+            source
+                .put(
+                    ConfigRecord::Operation,
+                    &ai6::ConfigScope::Global,
+                    key,
+                    &crate::rec(definition),
+                )
+                .unwrap();
+        }
+        let served = served_with_roster(ROLES, Some(source)).await;
+        let answer = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "roster/operation/C/effective",
+            None,
+        )
+        .await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let answer: serde_json::Value = answer.json().await.unwrap();
+        assert_eq!(
+            answer["locks_below"],
+            json!([
+                {"key": "clearance", "ancestor": "P", "shown": "field",
+                 "bound": {"kind": "one_of", "allowed": ["desk", "field"]}},
+                {"key": "max_concurrent", "ancestor": "C", "shown": "3",
+                 "bound": {"kind": "at_most", "most": 3, "usd": false}},
+            ]),
+            "{answer}"
         );
     }
 }

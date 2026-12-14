@@ -4772,6 +4772,45 @@ sources = {{ jira = \"GUA\" }}\n",
         let after = "[operation.P]\nlocked = [\"max_concurrent\", \"clearance\"]\nmax_concurrent = 2\n[operation.P.subtree]\nmax_concurrent = 3\ncost_usd_per_day = 10\n[operation.C]\nparent = \"R\"\n[operation.R]\n[operation.N.subtree]\nmax_concurrent = 9\n";
         assert_eq!(loosened(before, after), Vec::<String>::new());
     }
+
+    #[test]
+    fn the_ceilings_below_an_operation_are_the_tightest_locked_value_among_it_and_its_ancestors() {
+        use locks::{Bound, Ceiling};
+
+        // P locks a budget key it sets nothing for: no ceiling.
+        let roster = read_operations(
+            "[operation.P]\nlocked = [\"clearance\", \"max_concurrent\", \"budget.mission_cost_usd\"]\n\
+             clearance = \"field\"\nmax_concurrent = 4\n\
+             [operation.C]\nparent = \"P\"\nlocked = [\"max_concurrent\"]\nmax_concurrent = 3\n\
+             [operation.D]\nparent = \"C\"\n",
+        )
+        .unwrap();
+        let ceilings = locks::ceilings_below(&roster, "C");
+        assert_eq!(
+            ceilings,
+            [
+                Ceiling {
+                    key: "clearance".to_owned(),
+                    ancestor: "P".to_owned(),
+                    shown: "field".to_owned(),
+                    bound: Bound::OneOf(vec!["desk".to_owned(), "field".to_owned()]),
+                },
+                Ceiling {
+                    key: "max_concurrent".to_owned(),
+                    ancestor: "C".to_owned(),
+                    shown: "3".to_owned(),
+                    bound: Bound::AtMost {
+                        most: 3,
+                        usd: false
+                    },
+                },
+            ]
+        );
+        assert_eq!(locks::ceilings_below(&roster, "D"), ceilings);
+        // Under P itself, only P's own values bind.
+        assert_eq!(locks::ceilings_below(&roster, "P").len(), 2);
+        assert!(locks::ceilings_below(&roster, "nobody").is_empty());
+    }
     #[test]
     fn web_is_denied_unless_an_operation_sets_it_and_each_mode_reads_back() {
         let roster = read_operations(

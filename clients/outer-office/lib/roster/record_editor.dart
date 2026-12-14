@@ -301,6 +301,10 @@ class _RecordEditorState extends State<_RecordEditor> {
   List<String>? _held;
   bool _changed = false;
 
+  /// The parent whose ceilings are kept, and what they are: what binds this Operation.
+  String? _ceilingParent;
+  List<OperationCeiling> _ceilings = const [];
+
   bool get _isNew => widget.recordKey == null;
 
   @override
@@ -443,10 +447,65 @@ class _RecordEditorState extends State<_RecordEditor> {
   };
 
   /// Draws the settings form of each slot's chosen provider again when the choice changed.
+  /// Reads the ceilings of the Operations above `parent` when it changed.
+  void _watchParent(Object? parent) {
+    final name = parent is String ? parent.trim() : '';
+    if (name == _ceilingParent) return;
+    _ceilingParent = name;
+    if (name.isEmpty) {
+      if (_ceilings.isNotEmpty) setState(() => _ceilings = const []);
+      return;
+    }
+    unawaited(() async {
+      var found = const <OperationCeiling>[];
+      try {
+        found = (await widget.board.effectiveOperation(name)).locksBelow;
+      } on Object {
+        // Preview, a refusal or an answer this form cannot read: no ceilings are shown, and the
+        // gateway still refuses a looser value on save.
+        found = const [];
+      }
+      if (mounted && _ceilingParent == name) {
+        setState(() => _ceilings = found);
+      }
+    }());
+  }
+
+  /// The choices of an enum field the ceilings rule out, by field and choice, with the reason.
+  Map<String, Map<String, String>> _unavailableChoices() {
+    final choices = <String, Map<String, String>>{};
+    for (final ceiling in _ceilings) {
+      if (ceiling.kind != 'one_of') continue;
+      final all = _enumOf(_mainSchema, ceiling.key);
+      choices[ceiling.key] = {
+        for (final choice in all)
+          if (!ceiling.allowed.contains(choice))
+            choice: 'Locked by ${ceiling.ancestor} at ${ceiling.shown}',
+      };
+    }
+    return choices;
+  }
+
+  static List<String> _enumOf(Map<String, Object?> schema, String key) {
+    Object? node = schema;
+    for (final part in key.split('.')) {
+      final properties = node is Map ? node['properties'] : null;
+      node = properties is Map ? properties[part] : null;
+    }
+    if (node is! Map) return const [];
+    for (final arm in [node, ...?(node['anyOf'] as List<dynamic>?)]) {
+      if (arm is Map && arm['enum'] is List) {
+        return (arm['enum'] as List).whereType<String>().toList();
+      }
+    }
+    return const [];
+  }
+
   void _syncSlots({bool stored = false}) {
     final model = _model;
     if (model == null || !mounted) return;
     final value = model.value();
+    if (widget.kind == 'operations') _watchParent(value['parent']);
     var changed = false;
     final present = <String>{};
     for (final template in _slots) {
@@ -662,6 +721,18 @@ class _RecordEditorState extends State<_RecordEditor> {
     }
     final issues = <String, String>{};
     final definition = _assemble(issues)!;
+    if (widget.kind == 'operations') {
+      final inherits = definition['inherit'] != false;
+      for (final ceiling in _ceilings) {
+        Object? value = definition;
+        for (final part in ceiling.key.split('.')) {
+          value = value is Map ? value[part] : null;
+        }
+        if (ceiling.refuses(value, inherits: inherits) case final reason?) {
+          issues[ceiling.key] = reason;
+        }
+      }
+    }
     if (issues.isNotEmpty) {
       setState(() {
         _problems = issues;
@@ -864,6 +935,21 @@ class _RecordEditorState extends State<_RecordEditor> {
                             ),
                           ),
                         ),
+                      if (_ceilings.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            key: const Key('record-form-ceilings'),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final ceiling in _ceilings)
+                                Text(
+                                  ceiling.notice,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                            ],
+                          ),
+                        ),
                       FormToolbar(key: ValueKey(model), model: model),
                       OoFormView(
                         // A reloaded record starts its boxes over.
@@ -872,6 +958,7 @@ class _RecordEditorState extends State<_RecordEditor> {
                         choicesFor: _choices,
                         problems: _problems,
                         enabled: !_saving,
+                        unavailableChoices: _unavailableChoices(),
                       ),
                       for (final slot in _instances.values)
                         if (_subs[slot.id] case final sub?

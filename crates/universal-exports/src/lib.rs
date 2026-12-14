@@ -189,7 +189,9 @@ pub use ai6::wire::{
     BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun, BoardStation,
     BoardTheater, LaunchManifest, MissionRun, StationBoard,
 };
-pub use roster::{EffectiveOperation, RosterChange, RosterRecord, RosterRecords};
+pub use roster::{
+    EffectiveBound, EffectiveCeiling, EffectiveOperation, RosterChange, RosterRecord, RosterRecords,
+};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
 pub use station_auth::{DEFAULT_REPLAY_ENTRIES, SharedStationToken};

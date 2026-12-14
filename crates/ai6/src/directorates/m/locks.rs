@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::directorates::m::assistant::NetworkPolicy;
-use crate::directorates::m::roster::{Operation, Roster, RosterError, clearance_rank};
+use crate::directorates::m::roster::{CLEARANCES, Operation, Roster, RosterError, clearance_rank};
 use crate::directorates::m::web::{hosts_within, reach};
 use crate::directorates::medical::usage::usd_text;
 
@@ -250,5 +250,110 @@ fn cap_raised(key: &str, was: Option<u64>, now: Option<u64>, usd: bool) -> Optio
             Some(format!("{key} raised from {} to {}", show(was), show(now)))
         }
         _ => None,
+    }
+}
+
+/// What binds an Operation placed under another, for one locked key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ceiling {
+    /// The locked key (one of [`LOCKABLE`]).
+    pub key: String,
+    /// The Operation whose value is the ceiling.
+    pub ancestor: String,
+    /// The ceiling as a person reads it (`field`, `4`, `$5.00`).
+    pub shown: String,
+    /// The values a child may hold.
+    pub bound: Bound,
+}
+
+/// The values a child may hold under a [`Ceiling`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bound {
+    /// A number no higher than `most`, in micro-dollars when `usd`; a child that sets none is
+    /// looser than any ceiling unless it inherits one.
+    AtMost {
+        /// The highest value.
+        most: u64,
+        /// Whether `most` is micro-dollars.
+        usd: bool,
+    },
+    /// One of these names, tightest first.
+    OneOf(Vec<String>),
+    /// Only on.
+    On,
+}
+
+/// The ceilings that bind an Operation placed under `id`: for each lockable key, the tightest
+/// value among `id` and its ancestors that lock it, the nearest on a tie. A key whose holder
+/// sets no value sets no ceiling.
+pub fn ceilings_below(roster: &Roster, id: &str) -> Vec<Ceiling> {
+    let Ok(start) = roster.operation(id) else {
+        return Vec::new();
+    };
+    let holders: Vec<&Operation> = std::iter::once(start)
+        .chain(
+            roster
+                .lineage(id)
+                .into_iter()
+                .filter_map(|ancestor| roster.operation(ancestor).ok()),
+        )
+        .collect();
+    let mut ceilings = Vec::new();
+    for key in LOCKABLE {
+        let mut kept: Option<(&Operation, Held)> = None;
+        for holder in &holders {
+            if !holder.locked.iter().any(|locked| locked == key) {
+                continue;
+            }
+            let Some(held) = Held::of(holder, key) else {
+                continue;
+            };
+            if matches!(held, Held::Limit(None, _) | Held::On(false)) {
+                continue;
+            }
+            if kept.as_ref().is_none_or(|(_, kept)| kept.exceeds(&held)) {
+                kept = Some((holder, held));
+            }
+        }
+        if let Some((holder, held)) = kept {
+            ceilings.push(Ceiling {
+                key: key.to_owned(),
+                ancestor: holder.id.clone(),
+                shown: held.show(),
+                bound: held.bound(),
+            });
+        }
+    }
+    ceilings
+}
+
+impl Held {
+    /// The values a child may hold under this ceiling.
+    fn bound(&self) -> Bound {
+        match self {
+            Self::Limit(most, unit) => Bound::AtMost {
+                most: most.unwrap_or(u64::MAX),
+                usd: *unit == Unit::Usd,
+            },
+            Self::Level(rank, _) => Bound::OneOf(
+                CLEARANCES
+                    .iter()
+                    .take(rank + 1)
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            ),
+            Self::On(_) => Bound::On,
+            Self::Web(policy, _, _) => Bound::OneOf(
+                [
+                    NetworkPolicy::Denied,
+                    NetworkPolicy::Limited,
+                    NetworkPolicy::Open,
+                ]
+                .into_iter()
+                .filter(|level| level <= policy)
+                .map(|level| level.as_str().to_owned())
+                .collect(),
+            ),
+        }
     }
 }

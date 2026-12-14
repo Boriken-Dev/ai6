@@ -82,6 +82,7 @@ class EffectiveOperationSummary {
     required this.inherit,
     required this.definition,
     required this.origins,
+    this.locksBelow = const [],
   });
 
   final String operationId;
@@ -94,8 +95,15 @@ class EffectiveOperationSummary {
   /// Each written key, dotted, and the Operation that wrote it.
   final Map<String, String> origins;
 
+  /// What binds an Operation placed under this one: each locked key's ceiling.
+  final List<OperationCeiling> locksBelow;
+
   factory EffectiveOperationSummary.fromJson(Map<String, dynamic> json) =>
       EffectiveOperationSummary(
+        locksBelow: [
+          for (final ceiling in (json['locks_below'] as List<dynamic>? ?? []))
+            OperationCeiling.fromJson(ceiling as Map<String, dynamic>),
+        ],
         operationId: json['operation_id'] as String,
         lineage: (json['lineage'] as List<dynamic>).cast<String>(),
         inherit: json['inherit'] as bool,
@@ -112,6 +120,76 @@ class EffectiveOperationSummary {
       value = value[part];
     }
     return value;
+  }
+}
+
+/// One locked key's ceiling for an Operation placed under another, from `locks_below` of the
+/// effective view.
+@immutable
+class OperationCeiling {
+  const OperationCeiling({
+    required this.key,
+    required this.ancestor,
+    required this.shown,
+    required this.kind,
+    this.most,
+    this.usd = false,
+    this.allowed = const [],
+  });
+
+  factory OperationCeiling.fromJson(Map<String, dynamic> json) {
+    final bound = json['bound'] as Map<String, dynamic>;
+    return OperationCeiling(
+      key: json['key'] as String,
+      ancestor: json['ancestor'] as String,
+      shown: json['shown'] as String,
+      kind: bound['kind'] as String,
+      most: (bound['most'] as num?)?.toInt(),
+      usd: bound['usd'] as bool? ?? false,
+      allowed: (bound['allowed'] as List<dynamic>? ?? const []).cast<String>(),
+    );
+  }
+
+  /// The dotted key (`clearance`, `budget.mission_cost_usd`).
+  final String key;
+
+  /// The Operation whose value is the ceiling.
+  final String ancestor;
+
+  /// The ceiling as a person reads it.
+  final String shown;
+
+  /// `at_most`, `one_of` or `on`.
+  final String kind;
+
+  /// The highest value of an `at_most`, in micro-dollars when [usd].
+  final int? most;
+  final bool usd;
+
+  /// The names an `one_of` allows.
+  final List<String> allowed;
+
+  /// The words a notice and a refusal use.
+  String get notice => kind == 'on'
+      ? '$key: must be on, locked by $ancestor'
+      : '$key: at most $shown, locked by $ancestor';
+
+  /// Why `value`, the one a record is about to carry for [key], is looser than the ceiling, or
+  /// `null`. A value left out is the inherited one when the record [inherits], and the loosest
+  /// there is otherwise. For `web` only the level is judged here: the hosts and what is denied
+  /// are judged by the gateway.
+  String? refuses(Object? value, {required bool inherits}) {
+    if (value == null) {
+      return !inherits && kind != 'one_of' ? notice : null;
+    }
+    final loose = switch (kind) {
+      'at_most' =>
+        value is num && (usd ? (value * 1000000).round() : value) > (most ?? 0),
+      'one_of' => value is String && !allowed.contains(value),
+      'on' => value != true,
+      _ => false,
+    };
+    return loose ? notice : null;
   }
 }
 
