@@ -198,7 +198,7 @@ pub use ai6::wire::{
     BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun, BoardStation,
     BoardTheater, LaunchManifest, MissionRun, StationBoard,
 };
-pub use inline_seal::SealedCredential;
+pub use inline_seal::{SealedCredential, SweepReport};
 pub use roster::{
     EffectiveBound, EffectiveCeiling, EffectiveOperation, RosterChange, RosterRecord, RosterRecords,
 };

@@ -1207,6 +1207,16 @@ struct RawSecret {
     operations: Vec<String>,
     provider: Option<String>,
     key: Option<String>,
+    /// `pool:<pool>/<account>/<setting>` for a secret the gateway made from a credential written in a pool.
+    moved_from: Option<String>,
+    /// The request that put the value, which the sweep reads the answer of.
+    put_request: Option<String>,
+    /// Replaced or orphaned: kept until its value is removed.
+    #[serde(default)]
+    #[map(default)]
+    retired: bool,
+    /// The request that removes the value of a retired secret.
+    remove_request: Option<String>,
     #[serde(flatten)]
     #[map(skip)]
     fields: SecretFields,

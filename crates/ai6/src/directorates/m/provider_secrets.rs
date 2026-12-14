@@ -124,6 +124,41 @@ impl<'a> SecretBearing<'a> {
         })
     }
 
+    /// Each secret-bearing field of `config` that holds a text, at any depth, as the keys that lead to it and the
+    /// text: the same walk [`SecretBearing::redact`] makes, read-only so no copy of a value is made.
+    pub fn literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
+        let mut found = Vec::new();
+        self.collect(config, &self.declared(), &mut Vec::new(), &mut found);
+        found
+    }
+
+    fn collect(
+        &self,
+        config: &Map,
+        declared: &[FieldRef<'_>],
+        path: &mut Vec<String>,
+        found: &mut Vec<(Vec<String>, Zeroizing<String>)>,
+    ) {
+        for entry in config.iter() {
+            let field: &str = entry.key();
+            let value = entry.value();
+            let property = declared.iter().find(|property| property.key() == field);
+            let marked = property.is_some_and(FieldRef::is_sensitive);
+            path.push(field.to_owned());
+            if marked || self.listed.iter().any(|name| name == field) {
+                if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+                    found.push((path.clone(), Zeroizing::new(text.to_owned())));
+                }
+            } else if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
+                let nested: Vec<FieldRef<'_>> = property
+                    .map(|property| property.kind().fields().collect())
+                    .unwrap_or_default();
+                self.collect(inner, &nested, path, found);
+            }
+            path.pop();
+        }
+    }
+
     /// The credential fields of `config` written as a literal, by name, for a weakening.
     pub fn literals(&self, config: &Map) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
@@ -140,6 +175,22 @@ impl<'a> SecretBearing<'a> {
         );
         found
     }
+}
+
+/// Sets the value at `path` of `config` (each step a table), when every step but the last is one; whether it was set.
+pub fn set_at(config: &mut Map, path: &[String], value: Value) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut at = config;
+    for step in parents {
+        let Some(next) = at.get_mut(step).and_then(TryAsMut::<Map>::try_as_mut) else {
+            return false;
+        };
+        at = next;
+    }
+    at.set(last.as_str(), value);
+    true
 }
 
 #[cfg(test)]

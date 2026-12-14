@@ -1476,6 +1476,10 @@ pub trait ConfigProvider: Send + Sync {
     fn put_if(&self, record: ConfigRecord, scope: &ConfigScope, key: &str,
         expected: Option<&StoredRecord>, definition: &StoredRecord)
         -> Result<ConfigRevision, RosterError>;
+    /// `put_all` only while each record of `expected` is stored as it says (None: none); Conflict, changing nothing,
+    /// otherwise. SQL checks and stores in one transaction; the default reads then stores.
+    fn put_all_if(&self, scope: &ConfigScope, records: &[(ConfigRecord, String, StoredRecord)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)]) -> Result<Option<ConfigRevision>, RosterError>;
     fn remove_on_host(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
         -> Result<Option<ConfigRevision>, RosterError>;   // for someone on the host: `remove` by default; FileProvider edits its files, Universal Exports never does
     fn remove(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
@@ -4966,15 +4970,22 @@ pub trait AccountLogin: Send + Sync {
 }
 // directorates::q::inline_seal: a pool record's credentials written in its accounts' settings, and the rewrite the gateway
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
-pub struct InlineCredential { pub account: String, pub key: String, pub value: Zeroizing<String> }   // no Debug of the value
+pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String>, pub value: Zeroizing<String> }   // no Debug of the value
 pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
-    // each setting its kind's schema marks `x-sensitive` (an old `anthropic-auth-token`'s `auth_token`) holding a text but
-    // `<redacted>`; a reference, a harness kind and `credentials = "sign-in"` are skipped; Err names the kind and provider of
-    // an account no host reports that holds a text (its credentials cannot be told from its settings)
-pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // `pool.<pool>.<account>.<key>.<8 hex>`, fresh each call, a valid secret name
-pub fn rewrite(definition: &mut StoredRecord, account: &str, key: &str, secret: &str);   // the setting becomes `{ secret = secret }`
-pub fn secret_record(name: &str, scope: &str, operations: &[String]) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`
-pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<(String, String)>;   // (account, secret) the record names in the sealed_name form
+    // each setting its kind's schema marks `x-sensitive`, at any depth (`SecretBearing::literal_paths`, the walk `redact_pool`
+    // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
+    // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account
+    // with `credentials = "sign-in"` that holds a credential (of an unreported kind, any text): it is never moved or stored
+pub fn sealed_stem(pool: &str, account: &str, key: &str) -> String;   // `pool.<pool>.<account>.<key>`, unfit characters `_`, cut to 55 bytes
+pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // the stem, `.`, 8 hex: fresh each call, a valid secret name
+pub fn moved_from(pool: &str, account: &str, key: &str) -> String;   // the mark `pool:<pool>/<account>/<key>`, never cut
+pub fn is_sealed_name(name: &str, pool: &str, account: &str, key: &str) -> bool;   // exactly the stem, `.` and 8 lowercase hex
+pub fn rewrite(definition: &mut StoredRecord, account: &str, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
+pub fn secret_record(name: &str, scope: &str, operations: &[String], moved_from: &str, put_request: &str) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`, `moved_from`, `put_request`
+pub struct MovedRef { pub account: String, pub key: String, pub secret: String }
+pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef>;   // the references the record holds in the is_sealed_name shape of the setting they sit in; the record's `moved_from` is the caller's to check
+pub fn references_secret(definition: &StoredRecord, name: &str) -> bool;   // `{ secret = name }` anywhere in the record
+pub fn wipe(text: &mut String);
 pub fn plain_operations(pool_operations: &[String]) -> Vec<String>;   // the pool's `operations` when none holds `*`, `?` or `[`, else none
 pub struct PoolSealing { pub allowed: bool, pub scope: String, pub operations: Vec<String> }
 pub fn pool_sealing(definition: &StoredRecord) -> Option<PoolSealing>;   // `allow_inline_credentials`, `credential_scope` (global), `operations`
@@ -5040,7 +5051,7 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // VaultError also: Rollback(label), Rotating(scope), Refused(why), Unsigned(label), Untrusted(label, why), NoSigner, NoTerm
 // RegistrySecrets::guard(ReadGuard = Arc<dyn Fn(&Scope) -> Result<(), String>>): asked before a value opens, in the scope it is in; with none only `global` opens. Vault::read_value_guarded(name, expected, guard).
 // sealing::ask(registry, id, &SecretRequest, stations, signer: Option<(&Signer, lifetime_seconds)>, now); DEFAULT_REQUEST_LIFETIME
-// sealing::withdraw(registry, id) -> Result<bool, VaultError>: takes a request back out of the Registry when no Station has claimed or answered it (true); false leaves it, and what it did is undone with a request of its own
+// sealing::withdraw(registry, id, now) -> Result<bool, VaultError>: takes a request back out of the Registry: the caller takes its claim as a Station does (a Station that has it, or answered it, wins: false; what it did is undone with a request of its own), removes the request, then the claim; a Station that read it earlier and claims it later finds it gone and lets it be
 // directorates::q::logins (feature `daemon`): harness logins kept sealed. Only files decide: a copy that
 // lost its tokens or ends sooner is never kept, and exit status proves nothing (Grok exits 0 when refused).
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"

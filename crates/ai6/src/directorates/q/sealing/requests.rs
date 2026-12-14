@@ -144,23 +144,39 @@ pub fn ask(
     Ok(())
 }
 
-/// Takes request `id` back out of the Registry when no Station has taken it up yet, so what it asks is never done;
-/// whether it did. A request a Station has claimed or answered is left, and what it did is undone with a request of
-/// its own.
+/// Takes request `id` back out of the Registry when no Station has taken it up, so what it asks is never done;
+/// whether it did. The gateway takes the request's claim itself, as a Station does, so a Station that has it, or
+/// answered it, wins and the request is left: what it did is undone with a request of its own. A Station that read
+/// the request before it was taken back and claims it after finds it gone and lets it be.
 ///
 /// # Errors
 ///
 /// [`VaultError::NotFound`] for an `id` that is no name; the Registry's.
-pub fn withdraw(registry: &dyn RegistryBackend, id: &str) -> Result<bool, VaultError> {
+pub fn withdraw(registry: &dyn RegistryBackend, id: &str, now: f64) -> Result<bool, VaultError> {
     if !valid_id(id) {
         return Err(VaultError::NotFound);
     }
-    for prefix in [CLAIM_PREFIX, RESULT_PREFIX] {
-        if registry.sealed_value(&format!("{prefix}{id}"))?.is_some() {
-            return Ok(false);
-        }
+    if registry
+        .sealed_value(&format!("{RESULT_PREFIX}{id}"))?
+        .is_some()
+    {
+        return Ok(false);
     }
-    Ok(registry.remove_sealed(&format!("{REQUEST_PREFIX}{id}"))?)
+    let claim = format!("{CLAIM_PREFIX}{id}");
+    match registry.store_sealed(
+        &claim,
+        &plain_copy("gateway", b""),
+        "gateway",
+        SealedExpect::Absent,
+        now,
+    ) {
+        Ok(_) => {}
+        Err(SealedWriteError::Conflict { .. }) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    let removed = registry.remove_sealed(&format!("{REQUEST_PREFIX}{id}"));
+    registry.remove_sealed(&claim)?;
+    Ok(removed?)
 }
 
 /// Where request `id` stands, as far as `trust` verifies its answer at `now`: an answer no
@@ -243,6 +259,13 @@ fn answer_status(
     RequestStatus::Done(done)
 }
 
+// What a test does between a Station reading a request and claiming it.
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_CLAIM: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn plain_copy(label: &str, text: &[u8]) -> BTreeMap<String, SealedCopy> {
     BTreeMap::from([(
         label.to_owned(),
@@ -316,6 +339,12 @@ impl Vault {
             {
                 continue;
             }
+            #[cfg(test)]
+            BEFORE_CLAIM.with(|hook| {
+                if let Some(hook) = &*hook.borrow() {
+                    hook();
+                }
+            });
             match self.registry.store_sealed(
                 &claim,
                 &plain_copy(&self.station, b""),
@@ -326,6 +355,11 @@ impl Vault {
                 Ok(_) => {}
                 Err(SealedWriteError::Conflict { .. }) => continue,
                 Err(error) => return Err(error.into()),
+            }
+            // The gateway may have taken the request back between this Station reading it and claiming it.
+            if self.registry.sealed_value(&name)?.is_none() {
+                self.registry.remove_sealed(&claim)?;
+                continue;
             }
             let acted = match opened {
                 Err(error) => Err(error),
@@ -526,5 +560,121 @@ impl Vault {
                 Ok(done)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::directorates::q::sealing::{Marks, SealingKey};
+    use crate::directorates::registry::sealed::StationSealingKey;
+    use crate::directorates::registry::store::FileRegistry;
+
+    const NOW: f64 = 1_790_000_000.0;
+
+    /// A Registry and Station `a`, which holds the `global` scope key.
+    fn rig() -> (tempfile::TempDir, Arc<dyn RegistryBackend>, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(dir.path()));
+        let key = Arc::new(SealingKey::generate());
+        registry
+            .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
+            .unwrap();
+        let vault = Vault::builder(registry.clone(), "a", key)
+            .trust(Trust::unsigned())
+            .marks(Arc::new(Marks::in_memory()))
+            .clock(|| NOW)
+            .build();
+        vault
+            .put_scope_key(&Scope::global(), &[Recipient::named("a")], NOW)
+            .unwrap();
+        (dir, registry, vault)
+    }
+
+    fn put(registry: &Arc<dyn RegistryBackend>, id: &str) {
+        let request = SecretRequest::Put {
+            name: "v".to_owned(),
+            scope: Some("global".to_owned()),
+            value: "planted".to_owned(),
+            expect: None,
+            operation: None,
+            stations: Vec::new(),
+            pins: BTreeMap::new(),
+        };
+        ask(
+            registry.as_ref(),
+            &Trust::unsigned(),
+            id,
+            &request,
+            &[Recipient::named("a")],
+            None,
+            NOW,
+        )
+        .unwrap();
+    }
+
+    fn there(registry: &Arc<dyn RegistryBackend>, name: &str) -> bool {
+        registry.sealed_value(name).unwrap().is_some()
+    }
+
+    #[test]
+    fn a_request_no_station_has_claimed_is_taken_back_and_never_done() {
+        let (_dir, registry, vault) = rig();
+        put(&registry, "r1");
+        assert!(withdraw(registry.as_ref(), "r1", NOW).unwrap());
+        assert!(!there(&registry, "secret-request/r1"));
+        assert!(
+            !there(&registry, "secret-claim/r1"),
+            "the gateway lets its claim go"
+        );
+        assert!(vault.serve_requests(NOW).unwrap().is_empty());
+        assert!(vault.read_value_in("v", Some(&Scope::global())).is_err());
+    }
+
+    #[test]
+    fn a_request_a_station_has_claimed_or_answered_is_left_alone() {
+        let (_dir, registry, vault) = rig();
+        put(&registry, "r2");
+        registry
+            .store_sealed(
+                "secret-claim/r2",
+                &plain_copy("a", b""),
+                "a",
+                SealedExpect::Absent,
+                NOW,
+            )
+            .unwrap();
+        assert!(!withdraw(registry.as_ref(), "r2", NOW).unwrap());
+        assert!(there(&registry, "secret-request/r2"));
+        assert!(
+            there(&registry, "secret-claim/r2"),
+            "the Station's claim is not the gateway's to drop"
+        );
+        registry.remove_sealed("secret-claim/r2").unwrap();
+        assert_eq!(vault.serve_requests(NOW).unwrap(), ["r2"]);
+        assert!(!withdraw(registry.as_ref(), "r2", NOW).unwrap(), "answered");
+    }
+
+    #[test]
+    fn a_station_that_read_a_request_before_it_was_taken_back_does_not_do_it() {
+        let (_dir, registry, vault) = rig();
+        put(&registry, "r3");
+        let gateway = registry.clone();
+        BEFORE_CLAIM.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                assert!(withdraw(gateway.as_ref(), "r3", NOW).unwrap());
+            }));
+        });
+        let answered = vault.serve_requests(NOW).unwrap();
+        BEFORE_CLAIM.with(|hook| *hook.borrow_mut() = None);
+        assert!(answered.is_empty(), "{answered:?}");
+        assert!(
+            !there(&registry, "secret-claim/r3"),
+            "its claim is released"
+        );
+        assert!(!there(&registry, "secret-result/r3"));
+        assert!(vault.read_value_in("v", Some(&Scope::global())).is_err());
     }
 }

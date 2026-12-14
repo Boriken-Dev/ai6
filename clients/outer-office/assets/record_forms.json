@@ -7685,6 +7685,40 @@
           ],
           "title": "Key",
           "description": "Its key at that provider."
+        },
+        "moved_from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Moved from",
+          "description": "The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.",
+          "x-advanced": true
+        },
+        "put_request": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Put request",
+          "description": "The request that put the value: the gateway sets it.",
+          "x-advanced": true
+        },
+        "retired": {
+          "type": "boolean",
+          "title": "Retired",
+          "description": "Replaced or orphaned, and kept until its value is removed: the gateway sets it.",
+          "x-advanced": true,
+          "default": false
+        },
+        "remove_request": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Remove request",
+          "description": "The request that removes the value of a retired secret: the gateway sets it.",
+          "x-advanced": true
         }
       },
       "additionalProperties": false

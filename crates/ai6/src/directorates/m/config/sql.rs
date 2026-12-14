@@ -251,6 +251,7 @@ impl SqlProvider {
         &self,
         scope: &ConfigScope,
         records: &[(ConfigRecord, String, StoredRecord)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)],
         keep: bool,
     ) -> Result<Option<ConfigRevision>, RosterError> {
         for (record, key, definition) in records {
@@ -263,6 +264,17 @@ impl SqlProvider {
         }
         let scope_text = scope.as_text();
         self.change_or_check(scope, keep, move |tx, revision| {
+            for (record, key, want) in expected {
+                let stored = family(tx, *record)?
+                    .into_iter()
+                    .find(|(row_scope, row_key, _)| *row_scope == scope_text && row_key == key)
+                    .map(|(_, _, text)| StoredRecord::from_text(&text))
+                    .transpose()
+                    .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
+                if stored.as_ref() != want.as_ref() {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "changed"));
+                }
+            }
             let mut changed = false;
             for (record, key, definition) in records {
                 let sql = format!(
@@ -463,7 +475,16 @@ impl ConfigProvider for SqlProvider {
         scope: &ConfigScope,
         records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<Option<ConfigRevision>, RosterError> {
-        self.store_all(scope, records, true)
+        self.store_all(scope, records, &[], true)
+    }
+
+    fn put_all_if(
+        &self,
+        scope: &ConfigScope,
+        records: &[(ConfigRecord, String, StoredRecord)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)],
+    ) -> Result<Option<ConfigRevision>, RosterError> {
+        self.store_all(scope, records, expected, true)
     }
 
     fn check_all(
@@ -471,7 +492,7 @@ impl ConfigProvider for SqlProvider {
         scope: &ConfigScope,
         records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<(), RosterError> {
-        self.store_all(scope, records, false).map(|_| ())
+        self.store_all(scope, records, &[], false).map(|_| ())
     }
 
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError> {
@@ -1188,6 +1209,72 @@ mod tests {
     #[test]
     fn a_sql_record_is_stored_only_when_it_is_what_the_writer_read() {
         run(a_record_is_stored_only_when_it_is_what_the_writer_read);
+    }
+
+    /// Stores two secrets and a pool together, only while the pool is what the writer read.
+    fn a_conditional_put_all_stores_only_while_each_record_is_as_expected(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        let secret = |name: &str| json!({"provider": "registry", "key": name});
+        let pool = |scope: &str| {
+            json!({"handler": "claude", "credential_scope": scope,
+                "account": {"a": {"kind": "claude-oauth-token"}}})
+        };
+        let batch = |scope: &str| {
+            vec![
+                (ConfigRecord::Secret, "one".to_owned(), secret("one")),
+                (ConfigRecord::Pool, "gw".to_owned(), pool(scope)),
+            ]
+        };
+        let was =
+            |held: Option<crate::StoredRecord>| vec![(ConfigRecord::Pool, "gw".to_owned(), held)];
+        let held = || {
+            provider
+                .definitions(ConfigRecord::Pool, &GLOBAL)
+                .unwrap()
+                .records
+        };
+        // There is none yet: a writer that read one is refused, and nothing is stored.
+        let refused = provider
+            .put_all_if(&GLOBAL, &batch("global"), &was(Some(pool("global"))))
+            .unwrap_err();
+        assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+        assert!(held().is_empty());
+        assert!(
+            provider
+                .definitions(ConfigRecord::Secret, &GLOBAL)
+                .unwrap()
+                .records
+                .is_empty()
+        );
+        // One that read none stores both, together.
+        provider
+            .put_all_if(&GLOBAL, &batch("global"), &was(None))
+            .unwrap();
+        assert_eq!(held().len(), 1);
+        assert_eq!(
+            provider
+                .definitions(ConfigRecord::Secret, &GLOBAL)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        // A second writer that read none now finds one, and changes nothing.
+        let refused = provider
+            .put_all_if(&GLOBAL, &batch("operation:G"), &was(None))
+            .unwrap_err();
+        assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+        assert_eq!(held()[0].1.get_str("credential_scope"), Some("global"));
+        // One that read what is there stores.
+        provider
+            .put_all_if(&GLOBAL, &batch("operation:G"), &was(Some(pool("global"))))
+            .unwrap();
+        assert_eq!(held()[0].1.get_str("credential_scope"), Some("operation:G"));
+    }
+
+    #[test]
+    fn a_sql_conditional_put_all_stores_only_while_each_record_is_as_expected() {
+        run(a_conditional_put_all_stores_only_while_each_record_is_as_expected);
     }
 
     #[test]

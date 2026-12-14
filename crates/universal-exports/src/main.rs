@@ -609,6 +609,31 @@ async fn run(cli: Cli) -> Result<(), String> {
             snapshot.clone(),
             poll,
         ));
+        // Any replica finishes the retirements that writes of pools began.
+        let sweeping = gateway.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(poll).await;
+                match sweeping.sweep_moved_credentials().await {
+                    Ok(report) => {
+                        if !report.retired.is_empty()
+                            || !report.removed.is_empty()
+                            || !report.orphans.is_empty()
+                        {
+                            eprintln!(
+                                "universal-exports: moved credentials: retired {:?}, removed {:?}, left without a pool {:?}",
+                                report.retired, report.removed, report.orphans
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "universal-exports: the sweep of moved credentials failed: {error}"
+                        );
+                    }
+                }
+            }
+        });
     }
     match tls {
         Some(config) => {

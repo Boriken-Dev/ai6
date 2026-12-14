@@ -26,8 +26,9 @@ use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value, Val
 use zeroize::Zeroizing;
 
 /// The keys a secret's own fields may not use: the reference's (`provider`, `key`, `secret`) and
-/// AI6's (`env`, `green_ink`, `kinds`, `targets`).
-pub const RESERVED_FIELDS: [&str; 7] = [
+/// AI6's (`env`, `green_ink`, `kinds`, `targets`, and the gateway's marks of a secret it made from a pool's credential:
+/// `moved_from`, `put_request`, `retired`, `remove_request`).
+pub const RESERVED_FIELDS: [&str; 11] = [
     "provider",
     "key",
     "secret",
@@ -35,6 +36,10 @@ pub const RESERVED_FIELDS: [&str; 7] = [
     "green_ink",
     "kinds",
     "targets",
+    "moved_from",
+    "put_request",
+    "retired",
+    "remove_request",
 ];
 
 /// The providers every program has without loading anything.

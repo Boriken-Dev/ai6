@@ -389,10 +389,21 @@ pub(crate) async fn audit(
     action: &str,
     target: &str,
 ) -> Result<(), ApiError> {
+    audit_actor(gateway, &crate::actor_of(person), resource, action, target).await
+}
+
+/// [`audit`] for an actor that is no person: the gateway's own sweep.
+pub(crate) async fn audit_actor(
+    gateway: &Gateway,
+    actor: &str,
+    resource: &str,
+    action: &str,
+    target: &str,
+) -> Result<(), ApiError> {
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let record = AuditRecord {
         id: Uuid::new_v4().to_string(),
-        actor: crate::actor_of(person),
+        actor: actor.to_owned(),
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(resource.to_owned()),
@@ -526,6 +537,42 @@ pub(crate) fn store(
             }))
         }
         outcome => outcome.map(Ok),
+    }
+}
+
+/// Stores `definition` (a pool) and the `secrets` made for it in one change, only while the pool is `current`, what the
+/// writer read, and each secret is new. With `expected` (`If-Match`) the pool must also have that revision.
+pub(crate) fn store_moved(
+    source: &dyn ai6::ConfigProvider,
+    (scope, key): (&ai6::ConfigScope, &str),
+    expected: Option<&str>,
+    current: Option<&StoredRecord>,
+    (definition, secrets): (&StoredRecord, &[(String, StoredRecord)]),
+) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
+    let now = token(current);
+    if expected.is_some_and(|expected| now != expected) {
+        return Ok(Err(Changed { changed: now }));
+    }
+    let mut records: Vec<(ConfigRecord, String, StoredRecord)> = secrets
+        .iter()
+        .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), secret.clone()))
+        .collect();
+    records.push((ConfigRecord::Pool, key.to_owned(), definition.clone()));
+    let mut held: Vec<(ConfigRecord, String, Option<StoredRecord>)> = secrets
+        .iter()
+        .map(|(name, _)| (ConfigRecord::Secret, name.clone(), None))
+        .collect();
+    held.push((ConfigRecord::Pool, key.to_owned(), current.cloned()));
+    match source.put_all_if(scope, &records, &held) {
+        Ok(Some(revision)) => Ok(Ok(revision)),
+        Ok(None) => source.revision("").map(Ok),
+        Err(error) if error.kind() == RosterErrorKind::Conflict => {
+            let now = stored_record(source, ConfigRecord::Pool, scope, key)?;
+            Ok(Err(Changed {
+                changed: token(now.as_ref()),
+            }))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -760,8 +807,15 @@ pub(crate) async fn put_record(
     // before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
     if record == ConfigRecord::Pool && crate::inline_seal::allows(&definition) {
-        match crate::inline_seal::prepare(&gateway, &person, &key, definition.clone(), false)
-            .await?
+        match crate::inline_seal::prepare(
+            &gateway,
+            &person,
+            &key,
+            definition.clone(),
+            (&source, &scope),
+            false,
+        )
+        .await?
         {
             Ok(found) => moved = found,
             Err(refused) => {
@@ -787,6 +841,10 @@ pub(crate) async fn put_record(
         ),
         None => (definition, Vec::new(), Vec::new()),
     };
+    let notes = moved
+        .as_ref()
+        .map(|found| found.notes.clone())
+        .unwrap_or_default();
     let (reverting, reverting_scope, stored_definition) =
         (source.clone(), scope.clone(), definition.clone());
     let expected = expected_revision(&headers);
@@ -801,7 +859,7 @@ pub(crate) async fn put_record(
                 &[(key.clone(), definition.clone())],
             )?;
             if !held.is_empty() {
-                return Ok(Ok((None, held, Vec::new(), None)));
+                return Ok(Ok((None, held, Vec::new())));
             }
         }
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
@@ -816,25 +874,27 @@ pub(crate) async fn put_record(
             .then(|| stored_record(source.as_ref(), record, &scope, &key))
             .transpose()?
             .flatten();
-        // The secret records go first, so the pool never names one that is not there; the pool is stored with the
-        // request's `If-Match`, as any record is, so of two writers of one account only one is kept.
-        if !secrets.is_empty() {
-            source.put_all(
+        // A move stores the pool and its secret records in one change that holds only while the pool is what was
+        // read: the request's `If-Match`, else the record read just now. Of two writers of one account one is kept.
+        let stored = if secrets.is_empty() {
+            store(
+                source.as_ref(),
+                record,
                 &scope,
-                &secrets
-                    .iter()
-                    .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), secret.clone()))
-                    .collect::<Vec<_>>(),
-            )?;
-        }
-        let revision = match store(
-            source.as_ref(),
-            record,
-            &scope,
-            &key,
-            expected.as_deref(),
-            &definition,
-        )? {
+                &key,
+                expected.as_deref(),
+                &definition,
+            )?
+        } else {
+            store_moved(
+                source.as_ref(),
+                (&scope, &key),
+                expected.as_deref(),
+                held_pool.as_ref(),
+                (&definition, &secrets),
+            )?
+        };
+        let revision = match stored {
             Ok(revision) => revision,
             Err(changed) => return Ok(Err(changed)),
         };
@@ -863,12 +923,12 @@ pub(crate) async fn put_record(
             .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
             .unwrap_or_default();
         weakened.extend(loosening.iter().cloned());
-        Ok(Ok((Some(revision), weakened, loosening, held_pool)))
+        Ok(Ok((Some(revision), weakened, loosening)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
-    let (outcome, weakened, loosening, replaced) = match outcome {
-        Ok(Ok((None, weakened, _, _))) => {
+    let (outcome, weakened, loosening) = match outcome {
+        Ok(Ok((None, weakened, _))) => {
             crate::inline_seal::revert(
                 &gateway,
                 &person,
@@ -883,9 +943,7 @@ pub(crate) async fn put_record(
             })
             .into_response());
         }
-        Ok(Ok((Some(revision), weakened, loosening, replaced))) => {
-            (Ok(Some(revision)), weakened, loosening, replaced)
-        }
+        Ok(Ok((Some(revision), weakened, loosening))) => (Ok(Some(revision)), weakened, loosening),
         Ok(Err(changed)) => {
             crate::inline_seal::revert(
                 &gateway,
@@ -906,37 +964,45 @@ pub(crate) async fn put_record(
                 &reverting_scope,
             )
             .await?;
-            (Err(error), Vec::new(), Vec::new(), None)
+            (Err(error), Vec::new(), Vec::new())
         }
     };
-    if outcome.is_ok() {
-        // The moved values are stored: say so, and take away the ones the write replaced.
-        if moved.is_some() {
-            for credential in &sealed {
-                let secret_target =
-                    target_of(ConfigRecord::Secret, &reverting_scope, &credential.secret);
-                audit(
-                    &gateway,
-                    &person,
-                    "config:secrets",
-                    "roster.update",
-                    &secret_target,
-                )
-                .await?;
-            }
-        }
-        if let Some(old) = replaced {
-            crate::inline_seal::clean_up(
+    let weakened = if outcome.is_ok() {
+        // The record is stored: nothing below may fail the answer. The moved secrets are audited, and the ones this
+        // write no longer names are retired.
+        for credential in &sealed {
+            let secret_target =
+                target_of(ConfigRecord::Secret, &reverting_scope, &credential.secret);
+            if let Err(error) = audit(
                 &gateway,
                 &person,
+                "config:secret",
+                "roster.update",
+                &secret_target,
+            )
+            .await
+            {
+                eprintln!(
+                    "universal-exports: the audit row of the moved secret {:?} could not be written: {}",
+                    credential.secret, error.message
+                );
+            }
+        }
+        if record == ConfigRecord::Pool {
+            crate::inline_seal::after_write(
                 &reverting,
                 &reverting_scope,
                 &pool_key,
-                (&old, &stored_definition),
+                Some(&stored_definition),
             )
-            .await?;
+            .await;
         }
-    }
+        let mut weakened = weakened;
+        weakened.extend(notes);
+        weakened
+    } else {
+        weakened
+    };
     // The audit row names the person who set it (its actor) and what the pool now gives up.
     let target = if record == ConfigRecord::Pool && !weakened.is_empty() {
         format!("{target}, weakened: {}", weakened.join("; "))
@@ -985,6 +1051,7 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
+    let (retiring, retiring_scope, retiring_key) = (source.clone(), scope.clone(), key.clone());
     let outcome = tokio::task::spawn_blocking(move || -> Result<Removal, RosterError> {
         if let Some(expected) = expected {
             let now = token(stored_record(source.as_ref(), record, &scope, &key)?.as_ref());
@@ -1039,6 +1106,10 @@ pub(crate) async fn remove_record(
                 .into_response())
         }
         Ok(Removal::Removed(revision, names, loosening)) => {
+            if record == ConfigRecord::Pool {
+                crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key, None)
+                    .await;
+            }
             let loosened_target = target.clone();
             let target = if names.is_empty() {
                 target
@@ -1274,42 +1345,49 @@ pub(crate) async fn apply(
     let mut would: Vec<String> = Vec::new();
     let mut sealed: Vec<crate::SealedCredential> = Vec::new();
     let mut moved_secrets: Vec<(Family, String, StoredRecord)> = Vec::new();
+    // What the stored records must still be for the move to hold: each moved pool as it was read, each secret new.
+    let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     for (family, key, definition) in &mut records {
         if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
             continue;
         }
         let ask = !dry_run;
-        let found =
-            match crate::inline_seal::prepare(&gateway, &person, key, definition.clone(), !ask)
-                .await
-            {
-                Ok(Ok(found)) => found,
-                Ok(Err(refused)) => {
-                    let target = format!("{} {key}", family.record.name());
-                    crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope)
-                        .await?;
-                    audit(
-                        &gateway,
-                        &person,
-                        &family.resource,
-                        "roster.refused",
-                        &format!("{target}: {refused}"),
-                    )
-                    .await?;
-                    return Ok((
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(Refused {
-                            refused: format!("{target}: {refused}"),
-                        }),
-                    )
-                        .into_response());
-                }
-                Err(error) => {
-                    crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope)
-                        .await?;
-                    return Err(error);
-                }
-            };
+        let found = match crate::inline_seal::prepare(
+            &gateway,
+            &person,
+            key,
+            definition.clone(),
+            (&source, &scope),
+            !ask,
+        )
+        .await
+        {
+            Ok(Ok(found)) => found,
+            Ok(Err(refused)) => {
+                let target = format!("{} {key}", family.record.name());
+                crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope).await?;
+                audit(
+                    &gateway,
+                    &person,
+                    &family.resource,
+                    "roster.refused",
+                    &format!("{target}: {refused}"),
+                )
+                .await?;
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(Refused {
+                        refused: format!("{target}: {refused}"),
+                    }),
+                )
+                    .into_response());
+            }
+            Err(error) => {
+                crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope).await?;
+                return Err(error);
+            }
+        };
         let Some(found) = found else {
             continue;
         };
@@ -1317,7 +1395,16 @@ pub(crate) async fn apply(
         if ask {
             *definition = found.definition.clone();
             sealed.extend(found.sealed.iter().cloned());
+            notes.extend(found.notes.iter().cloned());
+            expected.push((
+                ConfigRecord::Pool,
+                key.clone(),
+                olds.iter()
+                    .find(|(held, _)| held == key)
+                    .map(|(_, old)| old.clone()),
+            ));
             for (name, record) in &found.secrets {
+                expected.push((ConfigRecord::Secret, name.clone(), None));
                 moved_secrets.push((family_of("secrets")?, name.clone(), record.clone()));
             }
             moves.push(found);
@@ -1403,7 +1490,12 @@ pub(crate) async fn apply(
             .load("")
             .map(|held| lines(&held.roster))
             .unwrap_or_default();
-        let revision = source.put_all(&read_scope, &stored)?;
+        // A move holds only while each pool is what it was read as, and each secret is new.
+        let revision = if expected.is_empty() {
+            source.put_all(&read_scope, &stored)?
+        } else {
+            source.put_all_if(&read_scope, &stored, &expected)?
+        };
         let loosening = before_roster
             .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
             .unwrap_or_default();
@@ -1463,9 +1555,16 @@ pub(crate) async fn apply(
             .into_response())
         }
         Ok(Applying::Done(changes, revision, weakened, warnings, loosening)) => {
+            // The records are stored: nothing below may fail the answer.
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
-                if *change != "unchanged" {
-                    audit(&gateway, &person, resource, "roster.update", target).await?;
+                if *change != "unchanged"
+                    && let Err(error) =
+                        audit(&gateway, &person, resource, "roster.update", target).await
+                {
+                    eprintln!(
+                        "universal-exports: the audit row of {target} could not be written: {}",
+                        error.message
+                    );
                 }
             }
             let first = targets
@@ -1474,25 +1573,23 @@ pub(crate) async fn apply(
                 .find(|(_, (record, _, change, _))| {
                     *record == ConfigRecord::Operation && *change != "unchanged"
                 });
-            if let Some(((resource, target), _)) = first {
-                audit_loosened(&gateway, &person, resource, target, &loosening).await?;
+            if let Some(((resource, target), _)) = first
+                && let Err(error) =
+                    audit_loosened(&gateway, &person, resource, target, &loosening).await
+            {
+                eprintln!(
+                    "universal-exports: the audit row of {target} could not be written: {}",
+                    error.message
+                );
             }
-            for (key, old) in &olds {
-                let new = records
-                    .iter()
-                    .find(|(family, held, _)| family.record == ConfigRecord::Pool && held == key);
-                if let Some((_, _, new)) = new {
-                    crate::inline_seal::clean_up(
-                        &gateway,
-                        &person,
-                        &stored_source,
-                        &stored_scope,
-                        key,
-                        (old, new),
-                    )
-                    .await?;
+            for (family, key, new) in &records {
+                if family.record == ConfigRecord::Pool {
+                    crate::inline_seal::after_write(&stored_source, &stored_scope, key, Some(new))
+                        .await;
                 }
             }
+            let mut weakened = weakened;
+            weakened.extend(notes);
             Ok(Json(Applied {
                 applied: true,
                 revision: revision.map(|revision| revision.get().to_string()),
@@ -1531,7 +1628,9 @@ pub(crate) async fn apply(
                     )
                         .into_response())
                 }
-                RosterErrorKind::ReadOnly => Err(ApiError::from(GatewayError::Conflict)),
+                RosterErrorKind::ReadOnly | RosterErrorKind::Conflict => {
+                    Err(ApiError::from(GatewayError::Conflict))
+                }
                 _ => Err(ApiError::unavailable()),
             }
         }

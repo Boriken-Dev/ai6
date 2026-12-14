@@ -1635,6 +1635,34 @@ pub trait ConfigProvider: Send + Sync {
         Ok(revision)
     }
 
+    /// [`put_all`](ConfigProvider::put_all), only while each record of `expected` is stored as it says (`None`: there is
+    /// none). A provider with transactions checks and stores in one; the default reads and then stores, so two writers
+    /// can race.
+    ///
+    /// # Errors
+    ///
+    /// [`RosterErrorKind::Conflict`], changing nothing, when a record is not as `expected` says; otherwise as
+    /// [`put_all`](ConfigProvider::put_all).
+    fn put_all_if(
+        &self,
+        scope: &ConfigScope,
+        records: &[(ConfigRecord, String, StoredRecord)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)],
+    ) -> Result<Option<ConfigRevision>, RosterError> {
+        for (record, key, want) in expected {
+            let stored = self
+                .definitions(*record, scope)?
+                .records
+                .into_iter()
+                .find(|(stored, _)| stored == key)
+                .map(|(_, definition)| definition);
+            if stored.as_ref() != want.as_ref() {
+                return Err(conflict(*record, key));
+            }
+        }
+        self.put_all(scope, records)
+    }
+
     /// Checks that [`put_all`](ConfigProvider::put_all) of `records` would be accepted, and
     /// stores nothing.
     ///

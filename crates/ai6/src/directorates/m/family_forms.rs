@@ -340,6 +340,19 @@ pub(crate) struct SecretForm {
     /// Its key at that provider.
     #[schema(title = "Key")]
     key: Option<String>,
+    /// The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.
+    #[schema(title = "Moved from", advanced)]
+    moved_from: Option<String>,
+    /// The request that put the value: the gateway sets it.
+    #[schema(title = "Put request", advanced)]
+    put_request: Option<String>,
+    /// Replaced or orphaned, and kept until its value is removed: the gateway sets it.
+    #[schema(title = "Retired", advanced)]
+    #[map(default)]
+    retired: bool,
+    /// The request that removes the value of a retired secret: the gateway sets it.
+    #[schema(title = "Remove request", advanced)]
+    remove_request: Option<String>,
 }
 
 /// A configured secret provider: the keys of a `[secret_provider.<name>]` table, the provider and
