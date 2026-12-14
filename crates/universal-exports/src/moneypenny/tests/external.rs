@@ -495,8 +495,8 @@ async fn every_call_leaves_one_audit_record_naming_the_tool_and_the_key_and_neve
     assert_eq!(
         targets,
         [
-            format!("mission mission_id=mission-g operation_id=G key={id}"),
-            format!("missions key={id}"),
+            format!("key={id} mission mission_id=\"mission-g\" operation_id=\"G\""),
+            format!("key={id} missions"),
         ]
     );
     for record in &records {
@@ -516,7 +516,7 @@ async fn every_call_leaves_one_audit_record_naming_the_tool_and_the_key_and_neve
     let all = audits(&served, "assistant.external.mcp");
     assert_eq!(all.len(), 3);
     assert!(all.iter().any(
-        |record| record.target == format!("board session={}", session.id)
+        |record| record.target == format!("session={} board", session.id)
             && record.actor == "operator-007"
     ));
     // A name no listing carries is refused first and is not audited.
@@ -748,4 +748,42 @@ async fn a_service_accounts_key_cannot_make_a_page_token_either() {
         .await
         .unwrap();
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_argument_cannot_forge_the_credential_in_the_audit_or_push_it_out() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (id, key) = operator_key(&served).await;
+    let forged = "x session=0123456789abcdef0123456789abcdef";
+    external_tool(&served, &key, "missions", json!({"agent": forged})).await;
+    let long = "a".repeat(250);
+    external_tool(
+        &served,
+        &key,
+        "missions",
+        json!({"agent": long, "station_id": long, "operation_id": long}),
+    )
+    .await;
+    let records = audits(&served, "assistant.external.mcp");
+    assert_eq!(records.len(), 2);
+    for record in &records {
+        assert!(
+            record.target.starts_with(&format!("key={id} missions ")),
+            "{}",
+            record.target
+        );
+    }
+    let forging = records
+        .iter()
+        .find(|record| record.target.contains("session="))
+        .unwrap();
+    assert_eq!(
+        forging.target,
+        format!("key={id} missions agent=\"{forged}\""),
+        "the value is quoted, so it is not a member of the record"
+    );
+    // A call the schema refuses is refused before it is audited.
+    let refused = external_tool(&served, &key, "missions", json!({"nope": 1})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
 }

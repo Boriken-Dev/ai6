@@ -349,6 +349,20 @@ pub(crate) async fn serve(
     }
 }
 
+/// `call`'s arguments against its tool's schema.
+fn checked(call: &ToolCall) -> Result<(), String> {
+    if let Some(tool) = tools::read_tools()
+        .iter()
+        .find(|tool| tool.name == call.name)
+    {
+        return tool.validate(call);
+    }
+    match knowledge::KnowledgeArgs::from_call(call) {
+        Some(Err(why)) => Err(why),
+        _ => Ok(()),
+    }
+}
+
 /// One `tools/call`: the tool is checked, the call counted and audited, and only then run.
 async fn call_tool(
     gateway: &Gateway,
@@ -379,12 +393,17 @@ async fn call_tool(
         Err(why) => return said(id, why, true),
     };
     let name = call.name.as_str();
-    let ids = tools::identifiers(&call);
-    let mut target = name.to_owned();
-    for (key, value) in &ids {
-        target.push_str(&format!(" {key}={value}"));
+    // What is audited and run has the shape the tool's schema says: a call that has not is
+    // refused here, before it is audited.
+    if let Err(why) = checked(&call) {
+        return said(id, why, true);
     }
-    target.push_str(&format!(" {}", external.reference()));
+    // The credential comes first, so no argument pushes it out of the record, and each value is
+    // quoted, so no argument can pass for another member.
+    let mut target = format!("{} {name}", external.reference());
+    for (key, value) in &tools::identifiers(&call) {
+        target.push_str(&format!(" {key}={value:?}"));
+    }
     if let Err(reason) = super::super::audit(
         gateway,
         &external.person,
