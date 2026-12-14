@@ -15,7 +15,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(_HERE, "ai6.kinds.json"), encoding="utf-8") as document:
     _KINDS = kinds.kinds_of(document.read())
 
-Source = _KINDS["ai6_source"]
+
+
+class Source:
+    """The kind class a provider inherits: `kinds_of` answers the kind, which a class carries as `kind`."""
+
+    kind = _KINDS["ai6_source"]
 
 
 class Echo(provide.Provider, Source):
