@@ -39,12 +39,7 @@ fn an_inherited_bw_credential_is_not_passed_on() {
         std::env::set_var("BW_PASSWORD", "ambient-password-0451");
     }
 
-    let deps = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    let plugins = Plugins::scan(&[deps]);
+    let plugins = Plugins::scan(&[built("ai6-secret-bitwarden")]);
     let table: toml::Table = toml::from_str(&format!(
         "program = {:?}\npassword = \"configured-master\"",
         path.display().to_string()
@@ -73,4 +68,38 @@ fn an_inherited_bw_credential_is_not_passed_on() {
         "{log}"
     );
     assert!(log.contains("get session=[unlocked-key]"), "{log}");
+}
+
+/// The newest build of `package`'s library beside this test binary. A verified load keeps a copy
+/// of each library it maps in memory for the life of the process, so a test maps the libraries it
+/// uses and not every plugin the target directory holds.
+fn built(package: &str) -> std::path::PathBuf {
+    let deps = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let stem = package.replace('-', "_");
+    std::fs::read_dir(&deps)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
+                && path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| {
+                        name.strip_prefix(std::env::consts::DLL_PREFIX)
+                            .unwrap_or(name)
+                            .strip_prefix(stem.as_str())
+                    })
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+        .max_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("the {package} library is built beside the test binary"))
 }

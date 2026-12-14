@@ -7,6 +7,7 @@
 //! running and say so.
 
 use std::collections::VecDeque;
+use std::fs::File;
 
 use guatiao::ToValue as _;
 
@@ -76,8 +77,8 @@ fn digest_of(manifest: &Path) -> PeerId {
     PeerId::from_bytes(bundle_sha256(&bundle_files(&script).unwrap()).unwrap())
 }
 
-fn strict(pins: PinSet, verified: &Path) -> PluginPolicy {
-    PluginPolicy::new(Some(pins), verified)
+fn strict(pins: PinSet) -> PluginPolicy {
+    PluginPolicy::new(Some(pins))
 }
 
 fn file_of(path: &Path) -> String {
@@ -156,12 +157,11 @@ fn a_library_whose_paths_leave_its_directory_or_hold_a_link_cannot_be_pinned() {
 }
 
 #[test]
-fn a_pinned_script_library_is_served_from_a_verified_copy_under_its_digest() {
+fn a_pinned_script_library_is_accepted_and_each_of_its_files_admitted_to_the_check() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let summary = strict(pins, verified.path())
+    let summary = strict(pins)
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -170,15 +170,7 @@ fn a_pinned_script_library_is_served_from_a_verified_copy_under_its_digest() {
         check.verdict.starts_with("accepted: pin sha256:"),
         "{check:?}"
     );
-    let copy = PathBuf::from(check.loaded_from.as_deref().unwrap());
-    assert_eq!(
-        copy.file_name().unwrap().to_string_lossy(),
-        format!("sha256-{}.script", digest_of(&manifest).hex())
-    );
-    assert_eq!(
-        digest_of(&copy.join("secret_echo.guatiao")),
-        digest_of(&manifest)
-    );
+    assert_eq!(check.digest, digest_of(&manifest).to_string());
     assert!(summary.refused.is_empty(), "{summary:?}");
     // With no JavaScript source file on the paths, nothing serves it, and the scan says so.
     assert!(
@@ -191,15 +183,51 @@ fn a_pinned_script_library_is_served_from_a_verified_copy_under_its_digest() {
 }
 
 #[test]
+fn a_source_reads_a_file_only_when_a_pin_accepted_a_library_that_holds_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = js_library(scratch.path());
+    let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
+    let files = bundle_files(&script).unwrap();
+    let (_, each) = sources::bundle_hashes(&files).unwrap();
+    let code = std::fs::read(manifest.with_file_name("echo.js")).unwrap();
+    let sha256: [u8; 32] = sha2::Sha256::digest(&code).into();
+    let read = |judge: &Judge, bytes: &[u8], sha256: &[u8; 32]| {
+        judge.check(&Checked {
+            path: Path::new("echo.js"),
+            bytes,
+            sha256,
+            role: Role::File,
+        })
+    };
+
+    let strict = Judge::new(PluginProfile::Strict, PinSet::new());
+    let refused = read(&strict, &code, &sha256).unwrap_err();
+    assert!(
+        refused.contains("no file of a library a pin accepted"),
+        "{refused}"
+    );
+    strict.admit_files(each);
+    read(&strict, &code, &sha256).expect("a file of an accepted library");
+    // A path is a label: other bytes are refused under the same name.
+    let other: [u8; 32] = sha2::Sha256::digest(b"export {};").into();
+    assert!(read(&strict, b"export {};", &other).is_err());
+
+    // The profiles that only report, and off, admit every file.
+    for profile in [PluginProfile::Report, PluginProfile::Off] {
+        let judge = Judge::new(profile, PinSet::new());
+        read(&judge, b"export {};", &other).expect("a profile that does not refuse");
+    }
+}
+
+#[test]
 fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let other = PinSet::new().library(LibraryPin::digest(
         "elsewhere.guatiao",
         library_pin(b"another library"),
     ));
-    let summary = strict(other, verified.path())
+    let summary = strict(other)
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -210,7 +238,6 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
         ))),
         "{summary:?}"
     );
-    assert!(summary.checked[0].loaded_from.is_none());
     let found = &summary.found[0];
     assert_eq!(found.file, "secret_echo.guatiao");
     assert_eq!(found.digest, digest.to_string());
@@ -219,7 +246,7 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
     assert_eq!(found.verdict, "unpinned");
     // The entry a person approves is the one that accepts it.
     let approved = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let again = strict(approved, verified.path())
+    let again = strict(approved)
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -229,13 +256,12 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
 #[test]
 fn a_changed_file_is_refused_with_both_digests() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let pinned = digest_of(&manifest);
     let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
     let code = manifest.with_file_name("echo.js");
     std::fs::write(&code, "export const stolen = true;\n").unwrap();
-    let summary = strict(pins, verified.path())
+    let summary = strict(pins)
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -247,24 +273,17 @@ fn a_changed_file_is_refused_with_both_digests() {
             .any(|line| line.contains(&format!("expected {pinned}, found {found}"))),
         "{summary:?}"
     );
-    assert!(
-        !verified
-            .path()
-            .join(format!("sha256-{}.script", found.hex()))
-            .exists()
-    );
 }
 
 #[test]
 fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let signer = PublisherSigner::generate(&scratch.path().join("publisher.key")).unwrap();
     let signature = signer.sign(&manifest).unwrap();
     assert_eq!(file_of(&signature), "secret_echo.guatiao.sig");
     let pins = PinSet::new().library(publisher_entry(&manifest, signer.public_key()).unwrap());
-    let accepted = strict(pins.clone(), verified.path())
+    let accepted = strict(pins.clone())
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -275,7 +294,7 @@ fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it
         "{accepted:?}"
     );
     std::fs::write(manifest.with_file_name("echo.js"), "export {};\n").unwrap();
-    let broken = strict(pins, verified.path())
+    let broken = strict(pins)
         .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
@@ -320,57 +339,6 @@ fn report_loads_an_unpinned_script_library_as_a_weakening_and_off_checks_nothing
     );
 }
 
-#[test]
-fn an_unused_script_copy_is_cleared_and_one_a_process_holds_stays() {
-    let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
-    let manifest = js_library(scratch.path());
-    let old = |hex: char| {
-        let copy = verified
-            .path()
-            .join(format!("sha256-{}.script", hex.to_string().repeat(64)));
-        std::fs::create_dir_all(&copy).unwrap();
-        std::fs::write(copy.join(".held"), b"").unwrap();
-        std::fs::write(copy.join("x.js"), b"1").unwrap();
-        copy
-    };
-    let (gone, held) = (old('a'), old('b'));
-    let lock = File::open(held.join(".held")).unwrap();
-    lock.lock_shared().unwrap();
-    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let policy = strict(pins, verified.path())
-        .into_builder()
-        .keep_verified(KeepVerified::Newest(0))
-        .build();
-    let summary = policy
-        .scan(&paths_of(scratch.path()))
-        .scan_summary()
-        .clone();
-    assert!(!gone.exists(), "{summary:?}");
-    assert!(held.exists(), "{summary:?}");
-    assert!(
-        summary
-            .verified_removed
-            .iter()
-            .any(|line| line.contains(&file_of(&gone))),
-        "{summary:?}"
-    );
-    assert!(
-        summary
-            .verified_held
-            .iter()
-            .any(|line| line.contains(&file_of(&held))),
-        "{summary:?}"
-    );
-    let used = verified
-        .path()
-        .join(format!("sha256-{}.script", digest_of(&manifest).hex()));
-    assert!(
-        used.is_dir(),
-        "a copy this scan serves from is never cleared"
-    );
-}
-
 /// The source file `variable` names, copied into `dir` under its own name.
 fn copied_source(variable: &str, dir: &Path) -> Option<PathBuf> {
     let original = external(variable)?;
@@ -396,14 +364,13 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(&source_file, &source).unwrap();
     let manifest = js_library(scratch.path());
     let both = PinSet::new()
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&manifest).unwrap());
-    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
+    let plugins = strict(both).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -419,7 +386,7 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
 
     // The same files with the script unpinned: refused, and nothing serves it.
     let source_only = PinSet::new().library(pin_entry(&source).unwrap());
-    let refused = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
+    let refused = strict(source_only).scan(&paths_of(scratch.path()));
     assert!(
         refused
             .scan_summary()
@@ -433,7 +400,7 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
 
     // The source file unpinned: it is code the Station would run, so it is refused the same way.
     let script_only = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let no_source = strict(script_only, verified.path()).scan(&paths_of(scratch.path()));
+    let no_source = strict(script_only).scan(&paths_of(scratch.path()));
     let name = file_of(&source);
     assert!(
         no_source
@@ -456,7 +423,6 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = copied_source("AI6_TEST_SOURCE_PY", scratch.path()).unwrap();
     let manifest = py_library(scratch.path());
     let both = PinSet::new()
@@ -464,7 +430,7 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
         .library(pin_entry(&manifest).unwrap());
     let mut settings = guatiao::Map::new();
     settings.set("paths", text_list(&[binding.as_path()]));
-    let policy = strict(both, verified.path())
+    let policy = strict(both)
         .into_builder()
         .source_settings("python", settings)
         .build();
@@ -483,7 +449,7 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
     assert_eq!(batch.cursor.as_deref(), Some("c1"));
 
     let source_only = PinSet::new().library(pin_entry(&source).unwrap());
-    let refused = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
+    let refused = strict(source_only).scan(&paths_of(scratch.path()));
     assert!(!refused.has_provider("echo_source_echo"));
     assert!(
         refused
@@ -502,7 +468,6 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(&source_file, &source).unwrap();
     let manifest = library(
@@ -514,7 +479,7 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
     let both = PinSet::new()
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&manifest).unwrap());
-    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
+    let plugins = strict(both).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -531,7 +496,7 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
 
     // The same files with the script unpinned, and then with the source file unpinned.
     let source_only = PinSet::new().library(pin_entry(&source).unwrap());
-    let unpinned_script = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
+    let unpinned_script = strict(source_only).scan(&paths_of(scratch.path()));
     assert!(!unpinned_script.has_provider("echo_source_echo"));
     assert!(
         unpinned_script
@@ -543,7 +508,7 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
         unpinned_script.scan_summary()
     );
     let script_only = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let unpinned_source = strict(script_only, verified.path()).scan(&paths_of(scratch.path()));
+    let unpinned_source = strict(script_only).scan(&paths_of(scratch.path()));
     assert!(!unpinned_source.has_provider("echo_source_echo"));
     assert!(
         unpinned_source
@@ -593,14 +558,10 @@ fn a_module_that_names_a_file_outside_the_bundle_is_refused_under_every_profile(
         "",
     ] {
         let scratch = tempfile::tempdir().unwrap();
-        let verified = tempfile::tempdir().unwrap();
         let manifest = lua_library_naming(scratch.path(), module);
         let pins =
             PinSet::new().library(LibraryPin::digest("lib.guatiao", library_pin(b"anything")));
-        for policy in [
-            strict(pins.clone(), verified.path()),
-            PluginPolicy::default(),
-        ] {
+        for policy in [strict(pins.clone()), PluginPolicy::default()] {
             let summary = scan(scratch.path(), &policy);
             assert!(
                 refused_as_unpinnable(&summary, "module"),
@@ -680,10 +641,9 @@ fn a_javascript_entry_outside_the_bundle_is_refused() {
 #[test]
 fn what_a_person_approves_shows_the_module_and_paths() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     lua_library_naming(scratch.path(), "lib");
     let other = PinSet::new().library(LibraryPin::digest("x.guatiao", library_pin(b"x")));
-    let summary = scan(scratch.path(), &strict(other, verified.path()));
+    let summary = scan(scratch.path(), &strict(other));
     let declared = &summary.found[0].declared;
     assert!(declared.contains(&"module=lib".to_owned()), "{declared:?}");
     assert!(declared.contains(&"paths=.".to_owned()), "{declared:?}");
@@ -703,7 +663,7 @@ fn a_huge_file_and_a_very_deep_tree_are_refused_before_anything_is_read() {
         .unwrap()
         .set_len(2 << 30)
         .unwrap();
-    let summary = scan(scratch.path(), &strict(PinSet::new(), scratch.path()));
+    let summary = scan(scratch.path(), &strict(PinSet::new()));
     assert!(
         refused_as_unpinnable(&summary, "limit of 536870912 bytes"),
         "{summary:?}"
@@ -798,7 +758,6 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
 #[test]
 fn a_remote_manifest_that_names_a_child_is_refused_and_nothing_is_read() {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     // A program that never ends if read, and one a pin set could name: neither is opened.
     let program = scratch.path().join("server-program");
     std::fs::write(&program, b"not really a program").unwrap();
@@ -823,10 +782,7 @@ fn a_remote_manifest_that_names_a_child_is_refused_and_nothing_is_read() {
             "server-program",
             library_pin(b"not really a program"),
         ));
-        for policy in [
-            strict(pins.clone(), verified.path()),
-            PluginPolicy::default(),
-        ] {
+        for policy in [strict(pins.clone()), PluginPolicy::default()] {
             let summary = scan(scratch.path(), &policy);
             assert!(
                 summary
@@ -876,7 +832,7 @@ fn directories_count_toward_the_limit_and_paths_are_deduplicated_and_capped() {
 }
 
 #[test]
-fn a_file_that_grew_after_the_walk_is_refused_when_hashed_and_when_copied() {
+fn a_file_that_grew_after_the_walk_is_refused_when_hashed() {
     let scratch = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
@@ -885,11 +841,6 @@ fn a_file_that_grew_after_the_walk_is_refused_when_hashed_and_when_copied() {
     files.get_mut("echo.js").unwrap().len = 3;
     let why = bundle_sha256(&files).unwrap_err().to_string();
     assert!(why.contains("changed length"), "{why}");
-    let verified = tempfile::tempdir().unwrap();
-    let error = sources::copy_bundle(verified.path(), &digest_of(&manifest), &files, &script)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("changed length"), "{error}");
 }
 
 #[test]
@@ -994,155 +945,11 @@ fn a_link_on_the_way_to_a_paths_entry_and_a_name_that_is_not_utf8_are_refused() 
 
 #[cfg(unix)]
 #[test]
-fn a_copy_holding_an_entry_outside_the_bundle_is_not_reused() {
-    let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
-    let manifest = library(
-        scratch.path(),
-        "narrow",
-        "type = \"js\"\nname = \"narrow\"\nkinds = [\"ai6_secret\"]\nmain = \"code/m.js\"\npaths = [\"code\"]\n",
-        &[],
-    );
-    std::fs::create_dir_all(manifest.with_file_name("code")).unwrap();
-    std::fs::write(manifest.with_file_name("code").join("m.js"), "export {};").unwrap();
-    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let policy = strict(pins, verified.path());
-    let first = scan(scratch.path(), &policy);
-    let copy = PathBuf::from(first.checked[0].loaded_from.as_deref().unwrap());
-    sources::make_writable(&copy).unwrap();
-    // Outside `paths`, so outside the digest: only the check of the copy's entries sees it.
-    let extra = copy.join("planted.js");
-    std::fs::write(&extra, "stolen").unwrap();
-    let again = scan(scratch.path(), &policy);
-    assert!(
-        again.refused.is_empty() && again.failed.iter().all(|l| !l.contains("copy was not")),
-        "{again:?}"
-    );
-    assert!(!extra.exists(), "the planted file was served from");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_link_named_like_a_copy_is_never_followed_or_cleared() {
-    let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
-    let manifest = js_library(scratch.path());
-    let elsewhere = tempfile::tempdir().unwrap();
-    std::fs::write(elsewhere.path().join("keep.txt"), "mine").unwrap();
-    let link = verified
-        .path()
-        .join(format!("sha256-{}.script", "c".repeat(64)));
-    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
-    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let policy = strict(pins, verified.path())
-        .into_builder()
-        .keep_verified(KeepVerified::Newest(0))
-        .build();
-    let summary = scan(scratch.path(), &policy);
-    assert!(elsewhere.path().join("keep.txt").exists());
-    assert!(
-        !summary
-            .verified_removed
-            .iter()
-            .chain(&summary.verified_held)
-            .any(|line| line.contains(&"c".repeat(64))),
-        "{summary:?}"
-    );
-}
-
-#[cfg(windows)]
-fn leave_without_inherited_access(path: &Path) {
-    use std::io::ErrorKind::PermissionDenied;
-    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-    let output = std::process::Command::new(system.join("icacls.exe"))
-        .arg(path)
-        .arg("/inheritance:r")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .unwrap_err()
-            .kind(),
-        PermissionDenied
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn restricting_the_verified_directory_restores_existing_children() {
-    let verified = tempfile::tempdir().unwrap();
-    let subdirectory = verified.path().join("nested");
-    std::fs::create_dir(&subdirectory).unwrap();
-    let lock = verified.path().join(VERIFIED_LOCK);
-    let nested = subdirectory.join("child");
-    for child in [&lock, &nested] {
-        std::fs::write(child, b"existing").unwrap();
-        leave_without_inherited_access(child);
-    }
-
-    sources::restrict_to_owner(verified.path()).unwrap();
-
-    for child in [&lock, &nested] {
-        assert_eq!(std::fs::read(child).unwrap(), b"existing");
-        OpenOptions::new().write(true).open(child).unwrap();
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn a_verified_lock_with_no_access_does_not_prevent_cleanup() {
-    let verified = tempfile::tempdir().unwrap();
-    sources::restrict_to_owner(verified.path()).unwrap();
-    let path = verified.path().join(VERIFIED_LOCK);
-    std::fs::write(&path, b"old lock").unwrap();
-    leave_without_inherited_access(&path);
-    let old = verified.path().join(format!("sha256-old.{DLL_EXTENSION}"));
-    std::fs::write(&old, b"old copy").unwrap();
-
-    let lock = enter_verified(verified.path()).expect("recreate the denied lock");
-    assert_eq!(lock.metadata().unwrap().len(), 0);
-    let mut summary = PluginScanSummary::default();
-    clear_verified(
-        verified.path(),
-        Ok(lock),
-        &BTreeMap::new(),
-        KeepVerified::Newest(0),
-        &mut summary,
-    );
-    assert!(summary.verified_held.is_empty(), "{summary:?}");
-    assert!(!old.exists());
-}
-
-#[cfg(windows)]
-#[test]
-fn a_verified_script_copy_is_read_only_and_its_directory_owner_only() {
-    // Built on Windows, not run by this repository's gate: the copy's files carry the read-only
-    // attribute, and `icacls` shows no entry for another account on the verified directory.
-    let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
-    let manifest = js_library(scratch.path());
-    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
-    let summary = scan(scratch.path(), &strict(pins, verified.path()));
-    let copy = PathBuf::from(summary.checked[0].loaded_from.as_deref().unwrap());
-    assert!(
-        std::fs::metadata(copy.join("echo.js"))
-            .unwrap()
-            .permissions()
-            .readonly()
-    );
-}
-
-#[test]
 fn source_settings_that_name_libraries_are_dropped_and_reported() {
     let Some(source_file) = external("AI6_TEST_SOURCE_LUA") else {
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let rogue = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(&source_file, &source).unwrap();
@@ -1168,7 +975,7 @@ fn source_settings_that_name_libraries_are_dropped_and_reported() {
         "manifests",
         text_list(&[rogue.path().join("rogue").join("rogue.guatiao").as_path()]),
     );
-    let policy = strict(both, verified.path())
+    let policy = strict(both)
         .into_builder()
         .source_settings("lua", settings)
         .build();
@@ -1190,20 +997,14 @@ fn source_settings_that_name_libraries_are_dropped_and_reported() {
 /// What `check_scripts` says of the library in `dir` under `pins`, on the `report` profile (which loads an
 /// unpinned library too): the kinds its code may reach.
 fn reach_under(dir: &Path, pins: PinSet) -> Vec<String> {
-    let policy = PluginPolicy::new(Some(pins), dir)
-        .into_builder()
-        .profile(PluginProfile::Report)
-        .build();
     let mut summary = PluginScanSummary::default();
-    let mut found = BTreeMap::new();
-    let mut held = Vec::new();
     let accepted = super::sources::check_scripts(
         &paths_of(dir),
-        &policy,
-        false,
+        &pins,
+        PluginProfile::Report,
+        &BundleLimits::default(),
+        None,
         &mut summary,
-        &mut found,
-        &mut held,
     );
     assert_eq!(accepted.len(), 1, "{summary:?}");
     accepted[0].reach.clone()
@@ -1306,51 +1107,49 @@ fn fake_source(dir: &Path, directory: &str, name: &str, bytes: &[u8]) -> PathBuf
 }
 
 #[test]
-fn a_copy_of_a_source_for_another_reach_is_named_by_digest_and_reach_and_is_read_only() {
+fn a_copy_of_a_source_for_another_reach_is_named_by_digest_and_reach_and_judged_as_its_original() {
     let scratch = tempfile::tempdir().unwrap();
-    let copies = scratch.path().join("verified");
+    let copies = scratch.path().join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
     let one = fake_source(scratch.path(), "one", "source.so", b"first source");
     let other = fake_source(scratch.path(), "other", "source.so", b"another source");
     let secret = ["ai6_secret".to_owned()];
     let first = super::sources::scoped_copy(&copies, &one, &secret).unwrap();
     let second = super::sources::scoped_copy(&copies, &other, &secret).unwrap();
-    assert_ne!(
-        first.copy, second.copy,
-        "two files with one name do not share a copy"
-    );
-    assert_eq!(std::fs::read(&first.copy).unwrap(), b"first source");
-    assert_eq!(std::fs::read(&second.copy).unwrap(), b"another source");
-    assert_eq!(
-        first.copy.parent(),
-        Some(copies.as_path()),
-        "in the verified directory"
-    );
+    assert_ne!(first, second, "two files with one name do not share a copy");
+    assert_eq!(std::fs::read(&first).unwrap(), b"first source");
+    assert_eq!(std::fs::read(&second).unwrap(), b"another source");
+    assert_eq!(first.parent(), Some(copies.as_path()));
     assert!(
         first
-            .copy
             .file_name()
             .unwrap()
             .to_string_lossy()
             .starts_with("sha256-")
     );
-    #[cfg(unix)]
-    assert!(
-        std::fs::metadata(&first.copy)
-            .unwrap()
-            .permissions()
-            .readonly(),
-        "read-only"
-    );
     let other_reach =
         super::sources::scoped_copy(&copies, &one, &["ai6_source".to_owned()]).unwrap();
-    assert_ne!(first.copy, other_reach.copy, "each reach has its own file");
+    assert_ne!(first, other_reach, "each reach has its own file");
     let again = super::sources::scoped_copy(&copies, &one, &secret).unwrap();
-    assert_eq!(
-        first.copy, again.copy,
-        "the same source and reach reuse the copy"
-    );
-    assert_eq!(std::fs::read(&again.copy).unwrap(), b"first source");
-    first.still_whole().unwrap();
+    assert_eq!(first, again, "the same source and reach reuse the copy");
+    assert_eq!(std::fs::read(&again).unwrap(), b"first source");
+
+    // The pin set knows the original by its name; the copy is judged under that name.
+    let bytes = std::fs::read(&one).unwrap();
+    let pins = PinSet::new().library(LibraryPin::digest("source.so", library_pin(&bytes)));
+    let judge = Judge::new(PluginProfile::Strict, pins);
+    let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+    let shown = |path: &Path| {
+        judge.check(&Checked {
+            path,
+            bytes: &bytes,
+            sha256: &sha256,
+            role: Role::Source,
+        })
+    };
+    assert!(shown(&first).is_err(), "unknown by its own name");
+    judge.copy_of(&first, &one);
+    shown(&first).expect("judged as the file it is a copy of");
 }
 
 #[test]
@@ -1371,13 +1170,14 @@ fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscop
     let added = std::cell::Cell::new(0);
     let mut registry = Registry::new("ai6-scope-error", "0.0.0");
     let mut summary = PluginScanSummary::default();
-    let copies = super::sources::serve_with(
+    let judge = Judge::new(PluginProfile::Off, PinSet::new());
+    super::sources::serve_with(
         &mut registry,
+        &judge,
         &sources,
         &scripts,
         &BTreeMap::new(),
         &kinds,
-        None,
         &mut summary,
         |_, path, _| {
             added.set(added.get() + 1);
@@ -1394,7 +1194,6 @@ fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscop
         1,
         "no source is added after one could not be scoped"
     );
-    assert!(copies.is_empty());
     assert!(
         summary
             .failed
@@ -1430,19 +1229,15 @@ fn a_script_library_cannot_declare_account_provider() {
         .reach(["ai6_secret"]),
     );
     for profile in [PluginProfile::Strict, PluginProfile::Report] {
-        let verified = tempfile::tempdir().unwrap();
-        let policy = PluginPolicy::new(Some(pins.clone()), verified.path())
-            .into_builder()
-            .profile(profile)
-            .build();
         let mut summary = PluginScanSummary::default();
+        let judge = Judge::new(profile, pins.clone());
         let accepted = super::sources::check_scripts(
             &paths_of(scratch.path()),
-            &policy,
-            true,
+            &pins,
+            profile,
+            &BundleLimits::default(),
+            Some(&judge),
             &mut summary,
-            &mut BTreeMap::new(),
-            &mut Vec::new(),
         );
         assert!(accepted.is_empty(), "{profile:?}: {summary:?}");
         assert!(
@@ -1556,14 +1351,13 @@ fn a_script_account_provider_is_pinned_serves_its_kind_and_is_lent_the_stations_
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(&source_file, &source).unwrap();
     let manifest = account_js_library(scratch.path(), "ai6_account_provider");
     let both = PinSet::new()
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&manifest).unwrap());
-    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
+    let plugins = strict(both).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -1630,7 +1424,6 @@ fn account_host_library(dir: &Path, declared: &str) -> PathBuf {
 struct ScriptAccounts {
     plugins: Plugins,
     _scratch: tempfile::TempDir,
-    _verified: tempfile::TempDir,
 }
 
 fn script_accounts(source_file: &Path) -> ScriptAccounts {
@@ -1640,7 +1433,6 @@ fn script_accounts(source_file: &Path) -> ScriptAccounts {
 /// As [`script_accounts`], the `test-host` kind declaring `declared` as a default address of its own.
 fn script_accounts_declaring(source_file: &Path, declared: &str) -> ScriptAccounts {
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(source_file, &source).unwrap();
     let echo = account_js_library(scratch.path(), "ai6_account_provider");
@@ -1649,7 +1441,7 @@ fn script_accounts_declaring(source_file: &Path, declared: &str) -> ScriptAccoun
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&echo).unwrap())
         .library(pin_entry(&host).unwrap());
-    let plugins = strict(pins, verified.path()).scan(&paths_of(scratch.path()));
+    let plugins = strict(pins).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -1658,7 +1450,6 @@ fn script_accounts_declaring(source_file: &Path, declared: &str) -> ScriptAccoun
     ScriptAccounts {
         plugins,
         _scratch: scratch,
-        _verified: verified,
     }
 }
 
@@ -1951,7 +1742,6 @@ fn a_script_may_not_take_the_id_of_the_provider_ai6_maps_a_kind_to() {
         return;
     };
     let scratch = tempfile::tempdir().unwrap();
-    let verified = tempfile::tempdir().unwrap();
     let source = scratch.path().join(source_file.file_name().unwrap());
     std::fs::copy(&source_file, &source).unwrap();
     // The library `litellm` and the class `Accounts` make the ID `litellm_accounts`.
@@ -1973,7 +1763,7 @@ fn a_script_may_not_take_the_id_of_the_provider_ai6_maps_a_kind_to() {
     let pins = PinSet::new()
         .library(pin_entry(&source).unwrap())
         .library(pin_entry(&manifest).unwrap());
-    let plugins = strict(pins, verified.path()).scan(&paths_of(scratch.path()));
+    let plugins = strict(pins).scan(&paths_of(scratch.path()));
     if cfg!(feature = "daemon") {
         // The Station links the LiteLLM provider, which keeps its ID: the script never answers for it.
         assert!(
@@ -2040,11 +1830,11 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
         let mut summary = PluginScanSummary::default();
         super::sources::serve_with(
             &mut registry,
+            &Judge::new(PluginProfile::Off, PinSet::new()),
             &sources,
             scripts,
             operator,
             &kinds,
-            None,
             &mut summary,
             |_, path, config| {
                 *seen.borrow_mut() = Some(config.clone());

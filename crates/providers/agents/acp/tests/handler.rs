@@ -35,14 +35,8 @@ fn handler(extra: &str) -> AcpHandler {
 /// here would clash with this provider's own Guatiao entry point.
 fn terminal() -> Object<dyn AgentTerminal> {
     static PLUGINS: std::sync::OnceLock<Plugins> = std::sync::OnceLock::new();
-    let plugins = PLUGINS.get_or_init(|| {
-        let deps = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_owned();
-        Plugins::scan(&[deps])
-    });
+    let plugins = PLUGINS
+        .get_or_init(|| Plugins::scan(&[built("ai6-agent-acp"), built("ai6-terminal-pipe")]));
     // A Station that runs as root starts no harness without `allow_root`, and this test may run as root.
     let table: toml::Table = toml::from_str("allow_root = true").unwrap();
     let config = ai6::provider_settings::table_value(&table).unwrap();
@@ -351,14 +345,7 @@ fn an_agent_that_cannot_be_started_is_unknown_in_every_part() {
 /// survive the crossing.
 #[test]
 fn the_three_outcomes_cross_the_plugin_boundary() {
-    let plugins = {
-        let deps = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_owned();
-        Plugins::scan(&[deps])
-    };
+    let plugins = Plugins::scan(&[built("ai6-agent-acp"), built("ai6-terminal-pipe")]);
     let fake = env!("CARGO_BIN_EXE_ai6-acp-fake-agent");
     let settings = ai6::ChosenSettings::from_serde(&serde_json::json!({"command": fake})).unwrap();
     let built = plugins
@@ -1003,4 +990,38 @@ fn the_acp_handler_seeds_a_fake_agent_run_by_quoted_replay() {
     assert!(said.contains("found a bug"), "{said}");
     assert!(said.contains("continue from there"), "{said}");
     run.close().unwrap();
+}
+
+/// The newest build of `package`'s library beside this test binary. A verified load keeps a copy
+/// of each library it maps in memory for the life of the process, so a test maps the libraries it
+/// uses and not every plugin the target directory holds.
+fn built(package: &str) -> std::path::PathBuf {
+    let deps = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let stem = package.replace('-', "_");
+    std::fs::read_dir(&deps)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
+                && path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| {
+                        name.strip_prefix(std::env::consts::DLL_PREFIX)
+                            .unwrap_or(name)
+                            .strip_prefix(stem.as_str())
+                    })
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+        .max_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("the {package} library is built beside the test binary"))
 }

@@ -58,7 +58,6 @@ struct Cli {
 /// What the gateway reads from `ai6.cfg` with the command line over it.
 struct Settings {
     located: ai6::bootstrap::Located<ai6::bootstrap::Bootstrap>,
-    state_dir: PathBuf,
 }
 
 fn settings(cli: &Cli) -> Result<Settings, String> {
@@ -76,10 +75,10 @@ fn settings(cli: &Cli) -> Result<Settings, String> {
     unex.public_origin = cli.public_origin.clone().or(unex.public_origin.take());
     unex.plugins.paths.extend(cli.plugin_paths.iter().cloned());
     unex.plugins.profile = cli.plugin_profile.or(unex.plugins.profile);
-    let state_dir = located
+    located
         .unex_state_dir()
         .map_err(|error| error.to_string())?;
-    Ok(Settings { located, state_dir })
+    Ok(Settings { located })
 }
 
 /// What keeps the gateway from being whole while it serves: what its settings file holds that
@@ -1052,17 +1051,13 @@ fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
 }
 
 /// The provider library policy, chosen as a Station chooses its own: the provider's `plugin`
-/// records under `[unex.plugins] profile`; verified copies under the state directory's
-/// `plugins/verified`.
+/// records under `[unex.plugins] profile`.
 fn plugin_policy(
     settings: &Settings,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::builder(
-        snapshot.settings.pins.clone(),
-        settings.state_dir.join("plugins").join("verified"),
-    )
-    .keep_verified(settings.located.value.unex.plugins.keep_verified());
+    let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+        .keep_verified(settings.located.value.unex.plugins.keep_verified());
     match settings.located.value.unex.plugins.profile {
         Some(profile) => policy.profile(profile),
         None => policy,
@@ -1638,7 +1633,6 @@ mod tests {
 
         let mut settings = Settings {
             located: ai6::bootstrap::Located::default(),
-            state_dir: PathBuf::new(),
         };
         settings.located.refused.push(ai6::bootstrap::RefusedField {
             file: PathBuf::from("ai6.cfg"),

@@ -8,20 +8,19 @@ pub use sources::BundleLimits;
 mod sources_tests;
 
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env::consts::DLL_EXTENSION;
-use std::fs::{File, OpenOptions, TryLockError};
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ai6_api::account::{Ai6AccountProvider, NativeAccountProvider};
 use coqui_access_kit::{CacheOptions, Cached};
 use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
 use guatiao::library::{
-    Declared, Instance, Kind, KindMismatch, Order, Registry, SearchPath, bundle_binary, probe,
-    scan_path_with,
+    Checked, Declared, Instance, Kind, KindMismatch, LoadError, Order, Placement, Registry, Role,
+    SearchPath, Verify, bundle_binary, probe, scan_path_with,
 };
 use guatiao::schema::read::{Kind as SchemaKind, SchemaRef};
 use guatiao::{FromValue as _, Status, ToValue as _, Value};
@@ -31,9 +30,10 @@ use rustls_pki_types::pem::PemObject as _;
 use serde::Serialize;
 use sha2::Digest as _;
 
+#[cfg(test)]
+use crate::directorates::registry::bona_fides::library_pin;
 use crate::directorates::registry::bona_fides::{
-    KeepVerified, LibraryPin, PinCheck, PinSet, PluginProfile, PublisherKey, library_pin,
-    publisher_message,
+    KeepVerified, LibraryPin, PinCheck, PinSet, PluginProfile, PublisherKey, publisher_message,
 };
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{
@@ -93,11 +93,6 @@ pub struct PluginScanSummary {
     /// profile, each library that loaded unpinned or unmatched, SHA-1 pins, a publisher whose
     /// signature alone is enough.
     pub weakened: Vec<String>,
-    /// Old verified copies this scan removed.
-    pub verified_removed: Vec<String>,
-    /// Old verified copies this scan left, with why: another process holds them, or they could
-    /// not be removed. The next scan tries again.
-    pub verified_held: Vec<String>,
     /// What a source file said about itself the first time it served (`isolation`, `home`), as
     /// `FILE: subject: words`: for example that the environment reaches an interpreter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -114,23 +109,21 @@ pub struct LibraryCheck {
     /// `accepted: pin sha256:..`, `accepted: publisher ed25519:..`, `unpinned` or
     /// `refused: <why>`.
     pub verdict: String,
-    /// The verified copy it was handed to Guatiao as, under `strict`.
-    pub loaded_from: Option<String>,
 }
 
 /// How [`PluginPolicy::scan`] checks the provider libraries it finds.
 ///
-/// Under [`PluginProfile::Strict`] each library is read once, checked against the pin set,
-/// and loaded from a copy written into `verified_dir` under its digest, never from where it
-/// was found; under `Report` every library loads from where it was found and each one the
-/// pin set does not accept is a weakening; under `Off` nothing is checked. A `Strict` scan then
-/// removes the copies in `verified_dir` it did not load, as [`KeepVerified`] says: never one a
-/// scan elsewhere is about to load or a running process has loaded.
+/// Every library loads through Guatiao's verified load whatever the profile: each file is read
+/// once, hashed, shown to this policy's check, and mapped from those same bytes. Under
+/// [`PluginProfile::Strict`] the check refuses a library or source file the pin set does not
+/// accept, and a source reads no file of a script library but those a pin accepted; under
+/// `Report` every library loads and each one the pin set does not accept is a weakening; under
+/// `Off` the check accepts everything. Guatiao's own weakenings (`Unheld`, `ChangedDeclaration`)
+/// are never allowed.
 #[derive(Debug, Clone)]
 pub struct PluginPolicy {
     profile: PluginProfile,
     pins: PinSet,
-    verified_dir: Option<PathBuf>,
     keep_verified: KeepVerified,
     source_settings: BTreeMap<String, guatiao::Map>,
     bundle_limits: BundleLimits,
@@ -142,7 +135,6 @@ impl Default for PluginPolicy {
         Self {
             profile: PluginProfile::Report,
             pins: PinSet::new(),
-            verified_dir: None,
             keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
@@ -151,15 +143,13 @@ impl Default for PluginPolicy {
 }
 
 impl PluginPolicy {
-    /// The policy for `pins` (`None` when the Station has no pin set), copying verified
-    /// libraries into `verified_dir`. The profile is the pin set's own, else `strict` with
-    /// a pin set and `report` without.
-    pub fn new(pins: Option<PinSet>, verified_dir: impl Into<PathBuf>) -> Self {
+    /// The policy for `pins` (`None` when the Station has no pin set). The profile is the pin
+    /// set's own, else `strict` with a pin set and `report` without.
+    pub fn new(pins: Option<PinSet>) -> Self {
         let profile = PluginProfile::default_for(pins.is_some());
         Self {
             profile,
             pins: pins.unwrap_or_default(),
-            verified_dir: Some(verified_dir.into()),
             keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
@@ -168,7 +158,7 @@ impl PluginPolicy {
 
     /// The policy for the pin set a command was given: `pins` when it names one, which must
     /// exist, else `default_pins`, which may be absent (no pin set: `report`). `profile`
-    /// overrides the pin set's own; verified copies go to `verified_dir`.
+    /// overrides the pin set's own.
     ///
     /// # Errors
     ///
@@ -178,7 +168,6 @@ impl PluginPolicy {
         pins: Option<&Path>,
         default_pins: Option<&Path>,
         profile: Option<PluginProfile>,
-        verified_dir: impl Into<PathBuf>,
     ) -> std::io::Result<Self> {
         let named = |path: &Path, error: std::io::Error| {
             std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
@@ -200,7 +189,7 @@ impl PluginPolicy {
             (None, Some(path)) => PinSet::load(path).map_err(|error| named(path, error))?,
             (None, None) => None,
         };
-        let mut policy = Self::builder(set, verified_dir);
+        let mut policy = Self::builder(set);
         if let Some(profile) = profile {
             policy = policy.profile(profile);
         }
@@ -208,12 +197,12 @@ impl PluginPolicy {
     }
 
     /// Scans each directory or library path under this policy; see [`PluginPolicy`] for what
-    /// each profile loads and from where. A directory is not searched recursively.
+    /// each profile loads. A directory is not searched recursively.
     ///
     /// The registry stays mapped for the daemon lifetime because instances and runs may call
     /// code from the loaded libraries after construction.
     pub fn scan(&self, paths: &[PathBuf]) -> Plugins {
-        Plugins::scan_checked(paths, self, &|_| {})
+        Plugins::scan_checked(paths, self)
     }
 
     /// The profile scans run under.
@@ -221,7 +210,7 @@ impl PluginPolicy {
         self.profile
     }
 
-    /// Which old verified copies a `strict` scan keeps.
+    /// Which old verified copies a `strict` scan keeps. Nothing is copied now, so it has no effect.
     pub fn keep_verified(&self) -> KeepVerified {
         self.keep_verified
     }
@@ -238,8 +227,8 @@ pub struct PluginPolicyBuilder(PluginPolicy);
 
 impl PluginPolicy {
     /// A builder over what [`PluginPolicy::new`] makes.
-    pub fn builder(pins: Option<PinSet>, verified_dir: impl Into<PathBuf>) -> PluginPolicyBuilder {
-        PluginPolicyBuilder(Self::new(pins, verified_dir))
+    pub fn builder(pins: Option<PinSet>) -> PluginPolicyBuilder {
+        PluginPolicyBuilder(Self::new(pins))
     }
 
     /// A builder over this value, to change what it holds.
@@ -284,7 +273,7 @@ impl PluginPolicyBuilder {
         self
     }
 
-    /// Keeps old verified copies as `keep` says.
+    /// Has no effect: nothing is copied now.
     pub fn keep_verified(mut self, keep: KeepVerified) -> Self {
         self.0.keep_verified = keep;
         self
@@ -352,8 +341,6 @@ pub struct Plugins {
     summary: PluginScanSummary,
     /// The configuration each provider is built with when its caller gives none.
     defaults: BTreeMap<String, Value>,
-    /// A shared lock on each verified copy the registry mapped, kept as long as the mapping.
-    _held_copies: ManuallyDrop<Vec<File>>,
     /// The kind descriptions written for the sources of scripts, kept as long as they may read them.
     _kinds: Option<tempfile::TempDir>,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
@@ -374,13 +361,9 @@ impl Plugins {
         PluginPolicy::default().scan(paths)
     }
 
-    /// [`PluginPolicy::scan`], calling `before_load` with the verified copies after they are
-    /// written and before Guatiao opens them.
-    fn scan_checked(
-        paths: &[PathBuf],
-        policy: &PluginPolicy,
-        before_load: &dyn Fn(&[PathBuf]),
-    ) -> Self {
+    /// [`PluginPolicy::scan`]: every file the registry opens, a library, a source file or a file of
+    /// a script library, is read once and checked by a [`Judge`] before anything of it is mapped.
+    fn scan_checked(paths: &[PathBuf], policy: &PluginPolicy) -> Self {
         let mut registry = Registry::new("ai6", env!("CARGO_PKG_VERSION"));
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
@@ -393,168 +376,127 @@ impl Plugins {
                 .collect(),
             ..PluginScanSummary::default()
         };
-        let mut search = SearchPath::new();
-        let mut found_at = BTreeMap::new();
-        let verified = policy
-            .verified_dir
-            .as_deref()
-            .filter(|_| policy.profile == PluginProfile::Strict);
-        let scanning = verified.map(enter_verified);
-        let mut holds = Vec::new();
-        let mut script_holds = Vec::new();
-        let mut source_files = Vec::new();
-        let mut scripts = Vec::new();
+        let judge = Arc::new(Judge::new(policy.profile, policy.pins.clone()));
+        // Every plugin is loaded verified, whatever the profile: a Windows module answers for the
+        // path it was loaded from, so a file loaded unchecked and then replaced could answer for
+        // its successor.
+        let checking = {
+            let judge = Arc::clone(&judge);
+            registry.set_verify(Some(Verify::new(Placement::Held, move |checked| {
+                judge.check(checked)
+            })))
+        };
+        if let Err(unsupported) = checking {
+            summary.failed.push(format!(
+                "no provider library is loaded: this platform cannot hold a checked file ({unsupported})"
+            ));
+            return Self::unloaded(registry, summary);
+        }
         if policy.profile == PluginProfile::Off {
             summary
                 .weakened
                 .push("plugin profile is off: provider libraries load unchecked".to_owned());
-            for path in paths {
-                search.push(path.clone());
-            }
-            for candidate in candidates(paths, &mut summary) {
-                if let Some(serves) = sources::source_of(&candidate) {
-                    source_files.push(sources::AcceptedSource {
-                        shown: candidate.display().to_string(),
-                        path: candidate,
-                        serves,
-                    });
-                }
-            }
-            scripts.extend(sources::unchecked(
-                paths,
-                &policy.bundle_limits,
-                &mut summary,
-            ));
-        } else {
-            let mut chosen = Vec::new();
-            for candidate in candidates(paths, &mut summary) {
-                if let Some(load) =
-                    check_candidate(&candidate, policy, true, &mut summary, &mut holds)
-                {
-                    chosen.push((load, candidate));
-                }
-            }
-            before_load(
-                &chosen
-                    .iter()
-                    .map(|(load, _)| load.clone())
-                    .collect::<Vec<_>>(),
-            );
-            // Guatiao opens a library by its path: each copy is seen to be what was verified
-            // just before, and a copy that is not is left out.
-            for (load, candidate) in chosen {
-                if let Some(held) = holds.iter().find(|held| held.copy == load)
-                    && let Err(error) = held.still_whole()
-                {
-                    summary.failed.push(format!(
-                        "{}: the verified copy {error}",
-                        candidate.display()
-                    ));
-                    continue;
-                }
-                if let Some(serves) = sources::source_of(&load) {
-                    source_files.push(sources::AcceptedSource {
-                        path: load.clone(),
-                        shown: candidate.display().to_string(),
-                        serves,
-                    });
-                    found_at.insert(load, candidate);
-                    continue;
-                }
-                found_at.insert(load.clone(), candidate);
-                search.push(load);
-            }
-            scripts = sources::check_scripts(
-                paths,
-                policy,
-                true,
-                &mut summary,
-                &mut found_at,
-                &mut script_holds,
-            );
         }
+        let mut search = SearchPath::new();
+        for path in paths {
+            search.push(path.clone());
+        }
+        let mut source_files = Vec::new();
+        for candidate in candidates(paths, &mut summary) {
+            let Some(serves) = sources::source_of(&candidate) else {
+                continue;
+            };
+            // Only a source file the policy accepts is added; the registry checks its bytes again.
+            if judge.admits(&candidate, &mut summary) {
+                source_files.push(sources::AcceptedSource {
+                    shown: candidate.display().to_string(),
+                    path: candidate,
+                    serves,
+                });
+            }
+        }
+        let scripts = if policy.profile == PluginProfile::Off {
+            sources::unchecked(paths, &policy.bundle_limits, &mut summary)
+        } else {
+            sources::check_scripts(
+                paths,
+                &policy.pins,
+                policy.profile,
+                &policy.bundle_limits,
+                Some(&judge),
+                &mut summary,
+            )
+        };
         let report = scan_path_with(&mut registry, &search, Order::Ascending, declares_ai6_kind);
-        let shown = |path: &PathBuf| found_at.get(path).unwrap_or(path).display().to_string();
-        summary
-            .loaded
-            .extend(report.loaded.iter().map(|(path, _)| shown(path)));
+        summary.absorb(judge.take());
+        summary.loaded.extend(
+            report
+                .loaded
+                .iter()
+                .map(|(path, _)| path.display().to_string()),
+        );
         // A source file is added below, not mapped as a library: it is no skip.
         summary.skipped.extend(
             report
                 .skipped
                 .iter()
                 .filter(|(_, reason)| !matches!(reason, guatiao::library::Skipped::Source { .. }))
-                .map(|(path, reason)| format!("{}: {reason:?}", shown(path))),
+                .map(|(path, reason)| format!("{}: {reason:?}", path.display())),
         );
-        summary.failed.extend(
-            report
-                .failed
-                .iter()
-                .map(|(path, reason)| format!("{}: {reason}", shown(path))),
-        );
+        for (path, error) in &report.failed {
+            // A library the pin set did not accept is in `refused`, with what a person needs to
+            // approve it.
+            if let LoadError::Refused { reason, .. } = error
+                && summary.refused.iter().any(|line| line.contains(reason))
+            {
+                continue;
+            }
+            summary.failed.push(format!("{}: {error}", path.display()));
+        }
         summary.unreadable.extend(
             report
                 .unreadable
                 .iter()
-                .map(|(path, reason)| format!("{}: {reason}", shown(path))),
+                .map(|(path, reason)| format!("{}: {reason}", path.display())),
         );
         let kinds = if scripts.is_empty() {
             None
         } else {
             sources::describe_kinds(&mut summary)
         };
-        let mut reach_copies = Vec::new();
         if let Some((_, file)) = &kinds {
-            reach_copies = sources::serve(
+            // The descriptions are AI6's own, and what a source reads for each library.
+            judge.admit_files([sha2::Sha256::digest(crate::kinds::json().as_bytes()).into()]);
+            sources::serve(
                 &mut registry,
+                &judge,
                 &source_files,
                 &scripts,
                 &policy.source_settings,
                 file,
-                verified,
                 &mut summary,
             );
         }
-        let mut held_copies = script_holds;
-        for (held, from) in reach_copies {
-            if verified.is_some() {
-                found_at.insert(held.copy.clone(), from);
-            }
-            held_copies.push(held.file);
-        }
-        if let (Some(directory), Some(scanning)) = (verified, scanning) {
-            // Before the scan's own lock goes, so no clearing elsewhere can come between.
-            for source in &source_files {
-                if let Some(at) = holds.iter().position(|held| held.copy == source.path) {
-                    held_copies.push(holds.swap_remove(at).file);
-                }
-            }
-            held_copies.extend(
-                report
-                    .loaded
-                    .iter()
-                    .filter(|(path, _)| found_at.contains_key(path))
-                    .filter_map(|(path, _)| {
-                        match holds.iter().position(|held| held.copy == *path) {
-                            Some(at) => Some(holds.swap_remove(at).file),
-                            None => hold_copy(path),
-                        }
-                    }),
-            );
-            clear_verified(
-                directory,
-                scanning,
-                &found_at,
-                policy.keep_verified,
-                &mut summary,
-            );
-        }
+        summary.absorb(judge.take());
         Self {
             registry: ManuallyDrop::new(registry),
             summary,
             defaults: BTreeMap::new(),
-            _held_copies: ManuallyDrop::new(held_copies),
             _kinds: kinds.map(|(dir, _)| dir),
+            #[cfg(test)]
+            stand_ins: std::sync::Mutex::default(),
+            #[cfg(test)]
+            scripted: std::sync::Mutex::default(),
+        }
+    }
+
+    /// A host with no library of its own and `summary` to say why.
+    fn unloaded(registry: Registry, summary: PluginScanSummary) -> Self {
+        Self {
+            registry: ManuallyDrop::new(registry),
+            summary,
+            defaults: BTreeMap::new(),
+            _kinds: None,
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -601,7 +543,6 @@ impl Plugins {
             registry: ManuallyDrop::new(registry),
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
-            _held_copies: ManuallyDrop::new(Vec::new()),
             _kinds: None,
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
@@ -614,16 +555,13 @@ impl Plugins {
     /// its library declared them. Kinds are whatever the libraries serve; nothing here lists
     /// them.
     pub fn catalog(&self) -> Vec<ProviderEntry> {
+        // A script library is pinned by the digest of its bundle, a native one by its own: the
+        // pin set's reading of the file, else the digest Guatiao recorded as it was loaded.
         let digests: BTreeMap<&str, &str> = self
             .summary
             .checked
             .iter()
-            .flat_map(|check| {
-                [Some(check.path.as_str()), check.loaded_from.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .map(|path| (path, check.digest.as_str()))
-            })
+            .map(|check| (check.path.as_str(), check.digest.as_str()))
             .collect();
         self.registry
             .all_ranked()
@@ -668,7 +606,11 @@ impl Plugins {
                         .from()
                         .to_str()
                         .and_then(|path| digests.get(path))
-                        .map(|digest| (*digest).to_string()),
+                        .map(|digest| (*digest).to_string())
+                        .or_else(|| {
+                            let loaded = self.registry.library_of(provider)?;
+                            loaded.digest().ok().flatten()
+                        }),
                     unavailable: provider
                         .available()
                         .err()
@@ -1290,22 +1232,11 @@ pub fn log_scan(summary: &PluginScanSummary) {
             super::settings_status::SettingsNotice::plugin(weakened),
         );
     }
-    log_scan_copies(summary);
 }
 
 pub(super) fn log_scan_details(summary: &PluginScanSummary) {
     for refused in &summary.refused {
         tracing::info!("plugin not loaded: {refused}");
-    }
-    log_scan_copies(summary);
-}
-
-fn log_scan_copies(summary: &PluginScanSummary) {
-    for removed in &summary.verified_removed {
-        tracing::info!("removed old verified copy {removed}");
-    }
-    for held in &summary.verified_held {
-        tracing::info!("old verified copy left: {held}");
     }
 }
 
@@ -1533,17 +1464,236 @@ fn candidates(paths: &[PathBuf], summary: &mut PluginScanSummary) -> Vec<PathBuf
     found
 }
 
-/// Checks one candidate against the policy and returns the path to load it from, if it
-/// loads: the verified copy under `strict`, the file itself otherwise. Files that are not
-/// AI6 libraries are passed to Guatiao to report as it does. Without `copy` an accepted library
-/// is only recorded, and nothing is returned or written.
-fn check_candidate(
-    candidate: &Path,
-    policy: &PluginPolicy,
-    copy: bool,
+/// The registry's check of every file it opens, under a plugin profile and a pin set. It runs
+/// on whichever thread reads a file, two at once, so what it records is behind a lock.
+///
+/// A library or source file is judged by the pin set under its file name; under `strict` one the
+/// pin set does not accept is refused and nothing of it is mapped, under `report` it loads and the
+/// summary says so, under `off` everything is accepted and nothing is recorded. A file a source
+/// reads for a script library is accepted under `strict` only when its SHA-256 is one of the files
+/// of a library a pin accepted ([`Judge::admit_files`]), whatever its path says: a path is a label.
+struct Judge {
+    profile: PluginProfile,
+    pins: PinSet,
+    judged: Mutex<Judged>,
+}
+
+#[derive(Default)]
+struct Judged {
+    /// What the check recorded of the libraries and source files it was shown.
+    summary: PluginScanSummary,
+    /// The SHA-256 of each file of a script library a pin accepted, and of AI6's own kind
+    /// descriptions: what a source may read.
+    files: BTreeSet<[u8; 32]>,
+    /// A copy of a source file made for libraries of another reach, with the file it was made
+    /// from, which names it to the pin set.
+    copies: BTreeMap<PathBuf, PathBuf>,
+}
+
+impl Judge {
+    fn new(profile: PluginProfile, pins: PinSet) -> Self {
+        Self {
+            profile,
+            pins,
+            judged: Mutex::default(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Judged> {
+        self.judged.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets a source read the files whose SHA-256 are `digests`.
+    fn admit_files(&self, digests: impl IntoIterator<Item = [u8; 32]>) {
+        self.lock().files.extend(digests);
+    }
+
+    /// Says that `copy` is the file `from`, made for another reach, so the pin set judges it as
+    /// `from`.
+    fn copy_of(&self, copy: &Path, from: &Path) {
+        self.lock()
+            .copies
+            .insert(copy.to_path_buf(), from.to_path_buf());
+    }
+
+    /// What was recorded since the last call.
+    fn take(&self) -> PluginScanSummary {
+        std::mem::take(&mut self.lock().summary)
+    }
+
+    /// Whether the policy accepts the library or source file at `path`, read now: a source file
+    /// is added only when it does, and the registry checks the bytes it maps all the same. A file
+    /// that cannot be read is in `summary.failed`.
+    fn admits(&self, path: &Path, summary: &mut PluginScanSummary) -> bool {
+        if self.profile == PluginProfile::Off {
+            return true;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                summary.failed.push(format!("{}: {error}", path.display()));
+                return false;
+            }
+        };
+        let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+        judge_bytes(
+            self.profile,
+            &self.pins,
+            &mut self.lock().summary,
+            path,
+            &bytes,
+            &sha256,
+        )
+        .is_ok()
+    }
+
+    /// The registry's check: `Err` refuses the file in these words and maps nothing of it.
+    fn check(&self, checked: &Checked<'_>) -> Result<(), String> {
+        if self.profile == PluginProfile::Off {
+            return Ok(());
+        }
+        let mut judged = self.lock();
+        if checked.role == Role::File {
+            if self.profile != PluginProfile::Strict || judged.files.contains(checked.sha256) {
+                return Ok(());
+            }
+            return Err(format!(
+                "{} is no file of a library a pin accepted ({})",
+                checked.path.display(),
+                PeerId::from_bytes(*checked.sha256)
+            ));
+        }
+        let named = judged
+            .copies
+            .get(checked.path)
+            .cloned()
+            .unwrap_or_else(|| checked.path.to_path_buf());
+        judge_bytes(
+            self.profile,
+            &self.pins,
+            &mut judged.summary,
+            &named,
+            checked.bytes,
+            checked.sha256,
+        )
+    }
+}
+
+impl PluginScanSummary {
+    /// Takes what a check recorded onto this summary, leaving out what it already holds.
+    fn absorb(&mut self, judged: PluginScanSummary) {
+        for check in judged.checked {
+            if !self
+                .checked
+                .iter()
+                .any(|held| held.path == check.path && held.digest == check.digest)
+            {
+                self.checked.push(check);
+            }
+        }
+        for found in judged.found {
+            if !self
+                .found
+                .iter()
+                .any(|held| held.file == found.file && held.digest == found.digest)
+            {
+                self.found.push(found);
+            }
+        }
+        for (into, from) in [
+            (&mut self.refused, judged.refused),
+            (&mut self.weakened, judged.weakened),
+            (&mut self.failed, judged.failed),
+        ] {
+            for line in from {
+                if !into.contains(&line) {
+                    into.push(line);
+                }
+            }
+        }
+    }
+}
+
+/// What the pin set and the profile say of the library or source file `path`, which was read as
+/// `bytes` with digest `sha256`, recorded in `summary`. `Ok` when it may load: a pin accepts it,
+/// or the profile only reports.
+fn judge_bytes(
+    profile: PluginProfile,
+    pins: &PinSet,
     summary: &mut PluginScanSummary,
-    holds: &mut Vec<Held>,
-) -> Option<PathBuf> {
+    path: &Path,
+    bytes: &[u8],
+    sha256: &[u8; 32],
+) -> Result<(), String> {
+    let shown = path.display().to_string();
+    let file = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let digest = PeerId::from_bytes(*sha256);
+    let signature = std::fs::read(path.with_file_name(format!("{file}.sig"))).ok();
+    let check = pins.check_digested(&file, bytes, sha256, signature.as_deref(), &verify_ed25519);
+    let verdict = match &check {
+        PinCheck::Accepted(held) => format!("accepted: {held}"),
+        PinCheck::Unpinned => "unpinned".to_owned(),
+        PinCheck::Refused(why) => format!("refused: {why}"),
+    };
+    let entry = LibraryCheck {
+        path: shown.clone(),
+        digest: digest.to_string(),
+        verdict,
+    };
+    if !summary.checked.contains(&entry) {
+        summary.checked.push(entry);
+    }
+    let mut weakened = |line: String| {
+        if !summary.weakened.contains(&line) {
+            summary.weakened.push(line);
+        }
+    };
+    match (profile, check) {
+        (PluginProfile::Strict, PinCheck::Accepted(_)) => Ok(()),
+        (PluginProfile::Strict, PinCheck::Unpinned) => {
+            let why =
+                format!("{file} is not pinned ({digest}); `ai6 plugins pin` prints its entry");
+            let line = format!("{shown}: {why}");
+            if !summary.refused.contains(&line) {
+                summary.refused.push(line);
+            }
+            let seen = Seen::new(&file, &digest, bytes, sha256, signature.as_deref());
+            summary.found_library(&seen, "unpinned", pins);
+            Err(why)
+        }
+        (PluginProfile::Strict, PinCheck::Refused(why)) => {
+            let line = format!("{shown}: {why}");
+            if !summary.refused.contains(&line) {
+                summary.refused.push(line);
+            }
+            let seen = Seen::new(&file, &digest, bytes, sha256, signature.as_deref());
+            summary.found_library(&seen, &format!("refused: {why}"), pins);
+            Err(why)
+        }
+        (_, PinCheck::Unpinned) => {
+            weakened(format!(
+                "library {file} is not pinned ({digest}) and loads because the plugin profile is {}",
+                profile.as_str()
+            ));
+            Ok(())
+        }
+        (_, PinCheck::Refused(why)) => {
+            weakened(format!(
+                "library {file} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
+                profile.as_str()
+            ));
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Checks one candidate against the policy, reading it, as a scan would, and records what the
+/// pin set says. Nothing is mapped. A file that is not an AI6 library is skipped.
+fn check_candidate(candidate: &Path, policy: &PluginPolicy, summary: &mut PluginScanSummary) {
     let shown = candidate.display().to_string();
     let not_ai6 = match probe(candidate) {
         Err(_) => Some("not a library this build can examine".to_owned()),
@@ -1553,107 +1703,25 @@ fn check_candidate(
         Ok(probed) => declares_ai6_kind(&probed.declared).err(),
     };
     if let Some(reason) = not_ai6 {
-        // Under strict, nothing unchecked reaches the loader, even a file that looked inert:
-        // it could be replaced between this probe and Guatiao's.
-        if policy.profile == PluginProfile::Strict {
-            summary.skipped.push(format!("{shown}: {reason}"));
-            return None;
-        }
-        return Some(candidate.to_path_buf());
+        summary.skipped.push(format!("{shown}: {reason}"));
+        return;
     }
-    let file = candidate
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let bytes = match std::fs::read(candidate) {
         Ok(bytes) => bytes,
         Err(error) => {
             summary.failed.push(format!("{shown}: {error}"));
-            return None;
+            return;
         }
     };
-    // Hashed once: the pin check reuses this digest instead of hashing the bytes again.
     let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
-    let digest = PeerId::from_bytes(sha256);
-    let signature = std::fs::read(candidate.with_file_name(format!("{file}.sig"))).ok();
-    let check = policy.pins.check_digested(
-        &file,
+    let _ = judge_bytes(
+        policy.profile,
+        &policy.pins,
+        summary,
+        candidate,
         &bytes,
         &sha256,
-        signature.as_deref(),
-        &verify_ed25519,
     );
-    let verdict = match &check {
-        PinCheck::Accepted(held) => format!("accepted: {held}"),
-        PinCheck::Unpinned => "unpinned".to_owned(),
-        PinCheck::Refused(why) => format!("refused: {why}"),
-    };
-    summary.checked.push(LibraryCheck {
-        path: shown.clone(),
-        digest: digest.to_string(),
-        verdict,
-        loaded_from: None,
-    });
-    match (policy.profile, check) {
-        (PluginProfile::Strict, PinCheck::Accepted(_)) => {
-            if !copy {
-                return None;
-            }
-            let Some(directory) = &policy.verified_dir else {
-                summary
-                    .refused
-                    .push(format!("{shown}: no directory for verified copies"));
-                return None;
-            };
-            let held =
-                copy_verified(directory, &digest, &bytes).and_then(|copy| Held::new(copy, digest));
-            match held {
-                Ok(held) => {
-                    let copy = held.copy.clone();
-                    if let Some(check) = summary.checked.last_mut() {
-                        check.loaded_from = Some(copy.display().to_string());
-                    }
-                    holds.push(held);
-                    Some(copy)
-                }
-                Err(error) => {
-                    summary.failed.push(format!(
-                        "{shown}: the verified copy was not written: {error}"
-                    ));
-                    None
-                }
-            }
-        }
-        (PluginProfile::Strict, PinCheck::Unpinned) => {
-            summary.refused.push(format!(
-                "{shown}: {file} is not pinned ({digest}); `ai6 plugins pin` prints its entry"
-            ));
-            let seen = Seen::new(&file, &digest, &bytes, &sha256, signature.as_deref());
-            summary.found_library(&seen, "unpinned", policy);
-            None
-        }
-        (PluginProfile::Strict, PinCheck::Refused(why)) => {
-            summary.refused.push(format!("{shown}: {why}"));
-            let seen = Seen::new(&file, &digest, &bytes, &sha256, signature.as_deref());
-            summary.found_library(&seen, &format!("refused: {why}"), policy);
-            None
-        }
-        (_, PinCheck::Unpinned) => {
-            summary.weakened.push(format!(
-                "library {file} is not pinned ({digest}) and loads because the plugin profile is {}",
-                policy.profile.as_str()
-            ));
-            Some(candidate.to_path_buf())
-        }
-        (_, PinCheck::Refused(why)) => {
-            summary.weakened.push(format!(
-                "library {file} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
-                policy.profile.as_str()
-            ));
-            Some(candidate.to_path_buf())
-        }
-        _ => Some(candidate.to_path_buf()),
-    }
 }
 
 /// What `bytes` declare, probed from a private copy that is removed again.
@@ -1705,7 +1773,7 @@ impl<'a> Seen<'a> {
 impl PluginScanSummary {
     /// Lists a library `strict` did not load as one a person could approve, once per file and
     /// digest.
-    fn found_library(&mut self, seen: &Seen<'_>, verdict: &str, policy: &PluginPolicy) {
+    fn found_library(&mut self, seen: &Seen<'_>, verdict: &str, pins: &PinSet) {
         if self
             .found
             .iter()
@@ -1739,255 +1807,11 @@ impl PluginScanSummary {
             publisher: seen
                 .signature
                 .and_then(|signature| {
-                    policy
-                        .pins
-                        .publisher_of(seen.file, seen.sha256, signature, &verify_ed25519)
+                    pins.publisher_of(seen.file, seen.sha256, signature, &verify_ed25519)
                 })
                 .map(|key| key.to_string()),
         });
     }
-}
-
-/// A verified copy, held open and shared-locked from the moment it is written until it is loaded.
-/// Where the system allows, the handle denies other processes writing or deleting the file (on
-/// Windows a share mode of read alone), so the copy cannot be swapped between the check and the
-/// load; elsewhere [`Held::still_whole`] reads the path again right before the load.
-struct Held {
-    copy: PathBuf,
-    file: File,
-    digest: PeerId,
-}
-
-impl Held {
-    /// Opens `copy`, locks it shared and checks that it holds `digest`.
-    fn new(copy: PathBuf, digest: PeerId) -> std::io::Result<Self> {
-        use std::io::Read;
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            // FILE_SHARE_READ: nobody else may write, rename or delete it while it is held.
-            options.share_mode(1);
-        }
-        let mut file = options.open(&copy)?;
-        file.lock_shared()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        if library_pin(&bytes) != digest {
-            return Err(std::io::Error::other("changed after it was verified"));
-        }
-        Ok(Self { copy, file, digest })
-    }
-
-    /// Reads the copy by its path, as Guatiao will open it, and checks it is the file held and
-    /// still holds the digest.
-    fn still_whole(&self) -> std::io::Result<()> {
-        let changed = || std::io::Error::other("changed after it was verified");
-        if library_pin(&std::fs::read(&self.copy)?) != self.digest {
-            return Err(changed());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let (held, found) = (self.file.metadata()?, std::fs::metadata(&self.copy)?);
-            if (held.dev(), held.ino()) != (found.dev(), found.ino()) {
-                return Err(changed());
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Writes `bytes` into `directory` as `sha256-HEX.EXT`, unless a file of that name already
-/// holds them, and returns its path. On Unix the directory is the Station user's alone and the
-/// copy is read-only, so no other account can replace it.
-fn copy_verified(directory: &Path, digest: &PeerId, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    copy_verified_as(
-        directory,
-        &format!("sha256-{}", digest.hex()),
-        digest,
-        bytes,
-    )
-}
-
-/// [`copy_verified`] under the file stem `stem`, which must start with `sha256-` so that clearing finds it.
-fn copy_verified_as(
-    directory: &Path,
-    stem: &str,
-    digest: &PeerId,
-    bytes: &[u8],
-) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-    std::fs::create_dir_all(directory)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
-    }
-    #[cfg(windows)]
-    sources::restrict_to_owner(directory)?;
-    let path = directory.join(format!("{stem}.{DLL_EXTENSION}"));
-    if std::fs::read(&path).is_ok_and(|held| library_pin(&held) == *digest) {
-        return Ok(path);
-    }
-    let mut copy = tempfile::NamedTempFile::new_in(directory)?;
-    copy.write_all(bytes)?;
-    copy.as_file().sync_all()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        copy.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o500))?;
-    }
-    copy.persist(&path).map_err(|error| error.error)?;
-    Ok(path)
-}
-
-/// The lock file of a verified directory. A scan holds it shared from before its first copy until
-/// its last load; clearing holds it exclusive, so a copy cannot go between being written and
-/// being loaded.
-const VERIFIED_LOCK: &str = ".lock";
-
-/// Opens the lock of `directory`, replacing a lock it is denied permission to open, and waits
-/// for any clearing to end. The system releases the lock when the holder dies.
-fn enter_verified(directory: &Path) -> std::io::Result<File> {
-    enter_verified_with(directory, |options, path| options.open(path))
-}
-
-fn enter_verified_with(
-    directory: &Path,
-    mut open: impl FnMut(&OpenOptions, &Path) -> std::io::Result<File>,
-) -> std::io::Result<File> {
-    std::fs::create_dir_all(directory)?;
-    let path = directory.join(VERIFIED_LOCK);
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(false).read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-        // A racing recovery cannot delete an open lock.
-        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    let lock = match open(&options, &path) {
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-            open(&options, &path)?
-        }
-        result => result?,
-    };
-    lock.lock_shared()?;
-    Ok(lock)
-}
-
-/// A shared lock on a copy this process loaded: what another process's clearing asks about, since
-/// a mapped file cannot be relied on to refuse its deletion. `None` where no lock can be had.
-fn hold_copy(copy: &Path) -> Option<File> {
-    let file = File::open(copy).ok()?;
-    file.lock_shared().ok()?;
-    Some(file)
-}
-
-/// Removes the copies in `directory` this scan did not hand to Guatiao, past the newest `keep`.
-/// While another scan is under way it removes nothing: the next scan clears them. A failure here
-/// never fails the scan.
-fn clear_verified(
-    directory: &Path,
-    scanning: std::io::Result<File>,
-    used: &BTreeMap<PathBuf, PathBuf>,
-    keep: KeepVerified,
-    summary: &mut PluginScanSummary,
-) {
-    let KeepVerified::Newest(keep) = keep else {
-        return;
-    };
-    let not_cleared = |error: std::io::Error| format!("{}: {error}", directory.display());
-    let lock = match scanning {
-        Ok(lock) => lock,
-        Err(error) => {
-            summary.verified_held.push(not_cleared(error));
-            return;
-        }
-    };
-    // A shared lock does not become exclusive in place: the copies this scan loaded are held on
-    // their own, and any other scan that starts in the gap makes the attempt below fail.
-    if let Err(error) = lock.unlock() {
-        summary.verified_held.push(not_cleared(error));
-        return;
-    }
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return,
-        Err(TryLockError::Error(error)) => {
-            summary.verified_held.push(not_cleared(error));
-            return;
-        }
-    }
-    let listing = match std::fs::read_dir(directory) {
-        Ok(listing) => listing,
-        Err(error) => {
-            summary.verified_held.push(not_cleared(error));
-            return;
-        }
-    };
-    let used: Vec<&std::ffi::OsStr> = used.keys().filter_map(|copy| copy.file_name()).collect();
-    let mut unused: Vec<(std::time::SystemTime, PathBuf)> = listing
-        .filter_map(Result::ok)
-        .filter(|entry| is_verified_copy(&entry.path()) && !used.contains(&&*entry.file_name()))
-        .map(|entry| {
-            let written = entry.metadata().and_then(|metadata| metadata.modified());
-            (written.unwrap_or(std::time::UNIX_EPOCH), entry.path())
-        })
-        .collect();
-    unused.sort_unstable_by(|a, b| b.cmp(a));
-    let keep = usize::try_from(keep).unwrap_or(usize::MAX);
-    for (_, copy) in unused.into_iter().skip(keep) {
-        let shown = copy.display().to_string();
-        match remove_copy(&copy) {
-            Ok(()) => summary.verified_removed.push(shown),
-            Err(error) => summary.verified_held.push(format!("{shown}: {error}")),
-        }
-    }
-}
-
-/// Whether `path` is named as [`copy_verified`] names a copy.
-fn is_verified_copy(path: &Path) -> bool {
-    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    let expected = if is_dir {
-        sources::SCRIPT_COPY
-    } else {
-        DLL_EXTENSION
-    };
-    path.extension()
-        .is_some_and(|extension| extension == expected)
-        && path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("sha256-"))
-}
-
-/// Removes a copy unless a process holds it ([`hold_copy`]).
-fn remove_copy(copy: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(copy)?.is_dir() {
-        let held = File::open(copy.join(".held"))?;
-        held.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => std::io::Error::other("another process holds it"),
-            TryLockError::Error(error) => error,
-        })?;
-        drop(held);
-        sources::make_writable(copy)?;
-        return std::fs::remove_dir_all(copy);
-    }
-    let file = File::open(copy)?;
-    file.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => std::io::Error::other("another process holds it"),
-        TryLockError::Error(error) => error,
-    })?;
-    std::fs::remove_file(copy)
 }
 
 /// Whether `signature` is `key`'s Ed25519 signature of `message`.
@@ -2054,13 +1878,12 @@ pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> std::io::Result<
     ))
 }
 
-/// What a `strict` scan would say about the libraries on `paths` under `pins`, with nothing loaded
-/// and no copy written: `checked`, `refused`, `skipped`, `failed`, `unreadable` and `weakened`.
+/// What a `strict` scan would say about the libraries on `paths` under `pins`, with nothing loaded:
+/// `checked`, `refused`, `skipped`, `failed`, `unreadable` and `weakened`.
 pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     let policy = PluginPolicy {
         profile: PluginProfile::Strict,
         pins: pins.clone(),
-        verified_dir: None,
         keep_verified: KeepVerified::default(),
         source_settings: BTreeMap::new(),
         bundle_limits: BundleLimits::default(),
@@ -2071,15 +1894,15 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         ..PluginScanSummary::default()
     };
     for candidate in candidates(paths, &mut summary) {
-        check_candidate(&candidate, &policy, false, &mut summary, &mut Vec::new());
+        check_candidate(&candidate, &policy, &mut summary);
     }
     sources::check_scripts(
         paths,
-        &policy,
-        false,
+        &policy.pins,
+        policy.profile,
+        &policy.bundle_limits,
+        None,
         &mut summary,
-        &mut BTreeMap::new(),
-        &mut Vec::new(),
     );
     summary
 }
@@ -2526,6 +2349,14 @@ tty = false
             .to_path_buf()
     }
 
+    /// The plugins beside the test binary, scanned once for every test: a verified load keeps a
+    /// copy of each library in memory for the life of the process, so each scan would cost the
+    /// size of every library again.
+    fn shared_plugins() -> &'static Plugins {
+        static SCANNED: std::sync::OnceLock<Plugins> = std::sync::OnceLock::new();
+        SCANNED.get_or_init(|| Plugins::scan(&[plugin_directory()]))
+    }
+
     fn text(value: &str) -> Value {
         value.to_owned().to_value().unwrap()
     }
@@ -2545,7 +2376,7 @@ tty = false
 
     #[test]
     fn the_shared_access_plugins_load_under_their_ids() {
-        let plugins = Plugins::scan(&[plugin_directory()]);
+        let plugins = shared_plugins();
         let ids = |providers: Vec<ProviderInfo>| -> Vec<String> {
             providers.into_iter().map(|provider| provider.id).collect()
         };
@@ -2583,7 +2414,7 @@ tty = false
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("accounts.toml");
-        let plugins = Plugins::scan(&[plugin_directory()]);
+        let plugins = shared_plugins();
         let config = object(vec![
             (
                 "source",
@@ -2670,15 +2501,22 @@ tty = false
 
     /// A directory holding one provider library, the roles plugin, as `roles.EXT`.
     fn one_library() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
+        // The newest: a target directory that outlived a Guatiao move holds older builds, which
+        // declare another ABI.
         let original = std::fs::read_dir(plugin_directory())
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .find(|path| {
+            .filter(|path| {
                 path.extension()
                     .is_some_and(|extension| extension == DLL_EXTENSION)
                     && path
                         .file_name()
                         .is_some_and(|name| name.to_string_lossy().contains("coqui_roles_plugin"))
+            })
+            .max_by_key(|path| {
+                std::fs::metadata(path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
             })
             .expect("the roles plugin is built beside the test binary");
         let directory = scratch();
@@ -2708,11 +2546,10 @@ tty = false
     }
 
     #[test]
-    fn a_pinned_library_loads_from_its_verified_copy() {
+    fn a_pinned_library_loads_through_the_verified_load() {
         let (directory, library, bytes) = one_library();
-        let verified = scratch();
         let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
-        let policy = PluginPolicy::new(Some(pins), verified.path());
+        let policy = PluginPolicy::new(Some(pins));
         assert_eq!(
             policy.profile(),
             PluginProfile::Strict,
@@ -2732,26 +2569,31 @@ tty = false
             check.verdict.starts_with("accepted: pin sha256:"),
             "{check:?}"
         );
-        let copy = verified.path().join(format!(
-            "sha256-{}.{DLL_EXTENSION}",
-            library_pin(&bytes).hex()
-        ));
-        assert_eq!(check.loaded_from.as_deref(), copy.to_str());
-        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
         assert_eq!(summary.loaded, [library.display().to_string()]);
+        // What Guatiao says it mapped is the digest the pin accepted, under no weakening.
+        let provider = plugins.registry.providers_of("coqui_roles").next().unwrap();
+        let loaded = plugins.registry.library_of(provider).unwrap();
+        let verified = loaded.verified().expect("loaded under the verified load");
+        assert_eq!(verified.sha256, check.digest);
+        assert!(verified.weakened.is_empty(), "{verified:?}");
+        assert_eq!(loaded.digest().unwrap().as_deref(), Some(&*check.digest));
+        let catalog = plugins.catalog();
+        let roles = catalog
+            .iter()
+            .find(|entry| entry.id == "coqui_roles")
+            .expect("the roles plugin is cataloged");
+        assert_eq!(roles.library.as_deref(), Some(&*check.digest));
     }
 
     #[test]
     fn a_changed_byte_is_refused_under_strict_with_both_digests() {
         let (directory, library, bytes) = one_library();
-        let verified = scratch();
         let pin = library_pin(&bytes);
         tamper(&library);
         let found = library_pin(&std::fs::read(&library).unwrap());
         let pins = PinSet::new().library(LibraryPin::digest(file_name(), pin));
 
-        let plugins =
-            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.path().to_path_buf()]);
+        let plugins = PluginPolicy::new(Some(pins)).scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
         assert!(!has_roles(&plugins));
         assert_eq!(summary.refused.len(), 1, "{summary:?}");
@@ -2760,6 +2602,18 @@ tty = false
             "{summary:?}"
         );
         assert!(summary.loaded.is_empty());
+        // Refused, so nothing of the library was mapped: Guatiao holds no provider of it.
+        assert!(
+            plugins
+                .registry
+                .providers_of("coqui_roles")
+                .next()
+                .is_none()
+        );
+        assert!(
+            summary.failed.is_empty(),
+            "a refusal is reported once, in `refused`: {summary:?}"
+        );
     }
 
     #[test]
@@ -2790,8 +2644,7 @@ tty = false
         tamper(&changed_library);
         drop(library);
         let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
-        let verified = scratch();
-        let policy = PluginPolicy::new(Some(pins), verified.path())
+        let policy = PluginPolicy::new(Some(pins))
             .into_builder()
             .profile(PluginProfile::Report)
             .build();
@@ -2815,14 +2668,12 @@ tty = false
             "{:?}",
             plugins.scan_summary()
         );
-        assert!(std::fs::read_dir(verified.path()).unwrap().next().is_none());
     }
 
     #[test]
     fn strict_refuses_an_unpinned_library_and_off_loads_it_as_a_weakening() {
         let (directory, _library, _bytes) = one_library();
-        let verified = scratch();
-        let strict = PluginPolicy::new(Some(PinSet::new()), verified.path());
+        let strict = PluginPolicy::new(Some(PinSet::new()));
         let plugins = strict.scan(&[directory.path().to_path_buf()]);
         assert!(!has_roles(&plugins));
         assert!(plugins.scan_summary().refused[0].contains("is not pinned"));
@@ -2865,11 +2716,9 @@ tty = false
         signature.push(".sig");
         std::fs::copy(signature, slot.path().join(format!("{other}.sig"))).unwrap();
         drop(directory);
-        let verified = scratch();
-        let policy = PluginPolicy::new(
-            Some(PinSet::new().library(LibraryPin::signed_by(other, key))),
-            verified.path(),
-        );
+        let policy = PluginPolicy::new(Some(
+            PinSet::new().library(LibraryPin::signed_by(other, key)),
+        ));
         let plugins = policy.scan(&[slot.path().to_path_buf()]);
         assert!(!has_roles(&plugins), "{:?}", plugins.scan_summary());
         assert!(
@@ -2885,12 +2734,10 @@ tty = false
         let (directory, library, _bytes) = one_library();
         let (pair, key) = publisher();
         sign(&pair, &library);
-        let verified = scratch();
         let policy = |key: PublisherKey| {
-            PluginPolicy::new(
-                Some(PinSet::new().library(LibraryPin::signed_by(file_name(), key))),
-                verified.path(),
-            )
+            PluginPolicy::new(Some(
+                PinSet::new().library(LibraryPin::signed_by(file_name(), key)),
+            ))
         };
         let scan = |key| policy(key).scan(&[directory.path().to_path_buf()]);
 
@@ -2900,6 +2747,16 @@ tty = false
             plugins.scan_summary().checked[0].verdict,
             format!("accepted: publisher {key}")
         );
+        // A loaded library is held (on Windows, unwritable) for the life of the process, so the
+        // tampered one is another copy, under the first one's signature.
+        let (changed, changed_library, _) = one_library();
+        let signature = |library: &Path| {
+            let mut signature = library.as_os_str().to_owned();
+            signature.push(".sig");
+            PathBuf::from(signature)
+        };
+        std::fs::copy(signature(&library), signature(&changed_library)).unwrap();
+        tamper(&changed_library);
 
         let (_, stranger) = publisher();
         let plugins = scan(stranger);
@@ -2912,8 +2769,7 @@ tty = false
             plugins.scan_summary()
         );
 
-        tamper(&library);
-        let plugins = scan(key);
+        let plugins = policy(key).scan(&[changed.path().to_path_buf()]);
         assert!(!has_roles(&plugins));
         assert!(
             plugins.scan_summary().refused[0]
@@ -2938,396 +2794,19 @@ tty = false
         (directory, library)
     }
 
-    fn digest_policy(bytes: &[u8], verified: &Path) -> PluginPolicy {
-        PluginPolicy::new(
-            Some(PinSet::new().library(LibraryPin::digest(file_name(), library_pin(bytes)))),
-            verified,
-        )
-    }
-
-    fn copy_of(bytes: &[u8], verified: &Path) -> PathBuf {
-        verified.join(format!(
-            "sha256-{}.{DLL_EXTENSION}",
-            library_pin(bytes).hex()
+    fn digest_policy(bytes: &[u8]) -> PluginPolicy {
+        PluginPolicy::new(Some(
+            PinSet::new().library(LibraryPin::digest(file_name(), library_pin(bytes))),
         ))
-    }
-
-    /// A copy nothing loads, written `hours` ago.
-    fn old_copy(verified: &Path, name: &str, hours: u64) -> PathBuf {
-        let copy = verified.join(format!("sha256-{name}.{DLL_EXTENSION}"));
-        std::fs::write(&copy, name).unwrap();
-        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
-        OpenOptions::new()
-            .write(true)
-            .open(&copy)
-            .unwrap()
-            .set_modified(written)
-            .unwrap();
-        copy
-    }
-
-    #[test]
-    fn an_unopenable_verified_lock_is_recreated_once() {
-        let verified = scratch();
-        let path = verified.path().join(VERIFIED_LOCK);
-        std::fs::write(&path, "old lock").unwrap();
-        let mut attempts = 0;
-        let lock = enter_verified_with(verified.path(), |options, lock_path| {
-            assert_eq!(lock_path, path);
-            attempts += 1;
-            if attempts == 1 {
-                Err(std::io::ErrorKind::PermissionDenied.into())
-            } else {
-                assert!(!lock_path.exists(), "the old lock should have been removed");
-                options.open(lock_path)
-            }
-        })
-        .expect("recreate the denied lock");
-        assert_eq!(attempts, 2);
-        assert_eq!(lock.metadata().unwrap().len(), 0);
-    }
-
-    #[test]
-    fn other_open_errors_leave_the_verified_lock_in_place() {
-        let verified = scratch();
-        let path = verified.path().join(VERIFIED_LOCK);
-        std::fs::write(&path, "old lock").unwrap();
-        let mut attempts = 0;
-        let error = enter_verified_with(verified.path(), |_, _| {
-            attempts += 1;
-            Err(std::io::ErrorKind::InvalidInput.into())
-        })
-        .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
-        assert_eq!(attempts, 1);
-        assert_eq!(std::fs::read(&path).unwrap(), b"old lock");
-    }
-
-    #[test]
-    fn a_verified_lock_retry_failure_is_returned() {
-        let verified = scratch();
-        let path = verified.path().join(VERIFIED_LOCK);
-        std::fs::write(&path, "old lock").unwrap();
-        let mut attempts = 0;
-        let error = enter_verified_with(verified.path(), |_, _| {
-            attempts += 1;
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!("attempt {attempts}"),
-            ))
-        })
-        .unwrap_err();
-        assert_eq!(error.to_string(), "attempt 2");
-        assert_eq!(attempts, 2);
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn a_strict_scan_keeps_what_it_loaded_and_the_newest_and_removes_the_rest() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let oldest = old_copy(verified.path(), "oldest", 50);
-        let older = old_copy(verified.path(), "older", 40);
-        let old = old_copy(verified.path(), "old", 30);
-        let newer = old_copy(verified.path(), "newer", 20);
-        let newest = old_copy(verified.path(), "newest", 10);
-        let other_kind = verified.path().join("sha256-note.txt");
-        let not_a_copy = verified.path().join(format!("kept.{DLL_EXTENSION}"));
-        std::fs::write(&other_kind, "not a library").unwrap();
-        std::fs::write(&not_a_copy, "not named as a copy").unwrap();
-
-        let policy = digest_policy(&bytes, verified.path())
-            .into_builder()
-            .keep_verified(KeepVerified::Newest(2))
-            .build();
-        let plugins = policy.scan(&[directory.path().to_path_buf()]);
-        let summary = plugins.scan_summary();
-
-        assert!(has_roles(&plugins), "{summary:?}");
-        assert!(copy_of(&bytes, verified.path()).exists(), "what it loaded");
-        assert!(newest.exists() && newer.exists(), "{summary:?}");
-        assert!(
-            !old.exists() && !older.exists() && !oldest.exists(),
-            "{summary:?}"
-        );
-        assert!(other_kind.exists() && not_a_copy.exists(), "not its files");
-        let mut removed = summary.verified_removed.clone();
-        removed.sort();
-        let mut expected = [&old, &older, &oldest].map(|copy| copy.display().to_string());
-        expected.sort();
-        assert_eq!(removed, expected);
-        assert!(summary.verified_held.is_empty(), "{summary:?}");
-    }
-
-    #[test]
-    fn keep_zero_removes_every_unused_copy_and_none_removes_nothing() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let stale = old_copy(verified.path(), "stale", 1);
-        let scan = |keep| {
-            let policy = digest_policy(&bytes, verified.path())
-                .into_builder()
-                .keep_verified(keep)
-                .build();
-            policy.scan(&[directory.path().to_path_buf()])
-        };
-
-        let plugins = scan(KeepVerified::All);
-        assert!(has_roles(&plugins));
-        assert!(plugins.scan_summary().verified_removed.is_empty());
-        assert!(stale.exists(), "none is no limit");
-
-        let plugins = scan(KeepVerified::Newest(0));
-        assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
-        assert!(!stale.exists());
-        assert!(
-            copy_of(&bytes, verified.path()).exists(),
-            "what it loaded stays at any count"
-        );
-    }
-
-    #[test]
-    fn only_a_strict_scan_clears_the_verified_directory() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let stale = old_copy(verified.path(), "stale", 1);
-        for profile in [PluginProfile::Report, PluginProfile::Off] {
-            let policy = digest_policy(&bytes, verified.path())
-                .into_builder()
-                .keep_verified(KeepVerified::Newest(0))
-                .profile(profile)
-                .build();
-            let plugins = policy.scan(&[directory.path().to_path_buf()]);
-            assert!(has_roles(&plugins), "{profile:?}");
-            assert!(stale.exists(), "{profile:?}");
-        }
-    }
-
-    #[test]
-    fn a_copy_another_process_holds_stays_without_failing_the_scan_and_goes_later() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let held = old_copy(verified.path(), "held", 1);
-        let holder = File::open(&held).unwrap();
-        holder.lock_shared().unwrap();
-        let scan = || {
-            let policy = digest_policy(&bytes, verified.path())
-                .into_builder()
-                .keep_verified(KeepVerified::Newest(0))
-                .build();
-            policy.scan(&[directory.path().to_path_buf()])
-        };
-
-        let plugins = scan();
-        let summary = plugins.scan_summary();
-        assert!(has_roles(&plugins), "{summary:?}");
-        assert!(summary.failed.is_empty(), "{summary:?}");
-        assert!(held.exists());
-        assert_eq!(summary.verified_held.len(), 1, "{summary:?}");
-        assert!(
-            summary.verified_held[0].contains(&held.display().to_string())
-                && summary.verified_held[0].contains("another process holds it"),
-            "{summary:?}"
-        );
-
-        drop(holder);
-        let plugins = scan();
-        assert!(!held.exists(), "{:?}", plugins.scan_summary());
-    }
-
-    /// What holding a library looks like to a clearing on Windows beyond any lock: the system
-    /// refuses to open or delete a file another handle shares nothing of.
-    #[cfg(windows)]
-    #[test]
-    fn a_copy_open_without_delete_sharing_stays_without_failing_the_scan() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let held = old_copy(verified.path(), "held", 1);
-        let holder = OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&held)
-            .unwrap();
-
-        let policy = digest_policy(&bytes, verified.path())
-            .into_builder()
-            .keep_verified(KeepVerified::Newest(0))
-            .build();
-        let plugins = policy.scan(&[directory.path().to_path_buf()]);
-        let summary = plugins.scan_summary();
-        assert!(has_roles(&plugins), "{summary:?}");
-        assert!(summary.failed.is_empty(), "{summary:?}");
-        assert!(summary.verified_removed.is_empty(), "{summary:?}");
-        assert!(
-            summary.verified_held[0].contains(&held.display().to_string()),
-            "{summary:?}"
-        );
-        drop(holder);
-        assert!(held.exists());
-    }
-
-    #[test]
-    fn a_loaded_copy_stays_held_so_a_later_clearing_leaves_it() {
-        let (first, _library, bytes) = one_library();
-        let verified = scratch();
-        let plugins = digest_policy(&bytes, verified.path()).scan(&[first.path().to_path_buf()]);
-        assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
-        let loaded = copy_of(&bytes, verified.path());
-        assert!(matches!(
-            File::open(&loaded).unwrap().try_lock(),
-            Err(TryLockError::WouldBlock)
-        ));
-
-        // A new build scanned by another process, which keeps nothing it did not load.
-        let new = rebuilt(&bytes);
-        let (second, _second_library) = holding(&new);
-        let policy = digest_policy(&new, verified.path())
-            .into_builder()
-            .keep_verified(KeepVerified::Newest(0))
-            .build();
-        let later = policy.scan(&[second.path().to_path_buf()]);
-        let summary = later.scan_summary();
-        assert!(has_roles(&later), "{summary:?}");
-        assert!(loaded.exists(), "{summary:?}");
-        assert!(
-            summary.verified_held[0].contains(&loaded.display().to_string()),
-            "{summary:?}"
-        );
-        drop(plugins);
-        assert!(
-            matches!(
-                File::open(&loaded).unwrap().try_lock(),
-                Err(TryLockError::WouldBlock)
-            ),
-            "the mapping outlives the value, and so does the lock"
-        );
-    }
-
-    /// Puts other bytes where the verified copy stands, by renaming a file over it as a process
-    /// that may write the directory could. A platform that refuses the replacement while the
-    /// copy is held is as good: the copy is then untouched.
-    fn swap_copy(copy: &Path, other: &[u8]) {
-        let beside = copy.with_extension("swap");
-        std::fs::write(&beside, other).unwrap();
-        if std::fs::rename(&beside, copy).is_err() {
-            let _ = std::fs::remove_file(&beside);
-        }
-    }
-
-    #[test]
-    fn a_copy_replaced_after_it_was_verified_is_never_loaded() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let other = rebuilt(&bytes);
-        let plugins = Plugins::scan_checked(
-            &[directory.path().to_path_buf()],
-            &digest_policy(&bytes, verified.path()),
-            &|copies| copies.iter().for_each(|copy| swap_copy(copy, &other)),
-        );
-        let copy = copy_of(&bytes, verified.path());
-        let held = std::fs::read(&copy).unwrap();
-        if has_roles(&plugins) {
-            assert_eq!(held, bytes, "what loaded is what was verified");
-        } else {
-            let summary = plugins.scan_summary();
-            assert!(
-                summary
-                    .failed
-                    .iter()
-                    .any(|failure| failure.contains("changed after it was verified")),
-                "{summary:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_scan_under_way_elsewhere_stops_the_clearing_until_it_ends() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let stale = old_copy(verified.path(), "stale", 1);
-        // Holds the lock as a scan does between its first copy and its last load.
-        let elsewhere = enter_verified(verified.path()).unwrap();
-        let scan = || {
-            let policy = digest_policy(&bytes, verified.path())
-                .into_builder()
-                .keep_verified(KeepVerified::Newest(0))
-                .build();
-            policy.scan(&[directory.path().to_path_buf()])
-        };
-
-        let plugins = scan();
-        assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
-        assert!(stale.exists(), "{:?}", plugins.scan_summary());
-
-        drop(elsewhere);
-        let plugins = scan();
-        assert!(!stale.exists(), "{:?}", plugins.scan_summary());
-    }
-
-    #[test]
-    fn a_scan_waits_for_a_clearing_under_way_and_then_loads() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let clearing = enter_verified(verified.path()).unwrap();
-        clearing.unlock().unwrap();
-        clearing.try_lock().unwrap();
-
-        let (done, finished) = std::sync::mpsc::channel();
-        let policy = digest_policy(&bytes, verified.path());
-        let paths = [directory.path().to_path_buf()];
-        std::thread::spawn(move || {
-            let plugins = policy.scan(&paths);
-            done.send(has_roles(&plugins)).unwrap();
-        });
-        // It cannot finish while the lock is held, however fast the machine.
-        assert!(
-            finished
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .is_err()
-        );
-        assert!(
-            !copy_of(&bytes, verified.path()).exists(),
-            "no copy is written during a clearing"
-        );
-
-        drop(clearing);
-        assert!(
-            finished
-                .recv_timeout(std::time::Duration::from_secs(300))
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn a_lock_that_cannot_be_taken_stops_the_clearing_and_not_the_scan() {
-        let (directory, _library, bytes) = one_library();
-        let verified = scratch();
-        let stale = old_copy(verified.path(), "stale", 1);
-        std::fs::create_dir(verified.path().join(VERIFIED_LOCK)).unwrap();
-
-        let policy = digest_policy(&bytes, verified.path())
-            .into_builder()
-            .keep_verified(KeepVerified::Newest(0))
-            .build();
-        let plugins = policy.scan(&[directory.path().to_path_buf()]);
-        let summary = plugins.scan_summary();
-        assert!(has_roles(&plugins), "{summary:?}");
-        assert!(stale.exists());
-        assert!(
-            summary.verified_held[0].contains(&verified.path().display().to_string()),
-            "{summary:?}"
-        );
     }
 
     #[test]
     fn a_library_strict_does_not_load_is_found_with_what_a_person_needs_to_approve_it() {
         let (directory, library, bytes) = one_library();
-        let verified = scratch();
         let digest = library_pin(&bytes).to_string();
         let pins = |entries: Vec<LibraryPin>| {
             let policy = entries.into_iter().fold(PinSet::new(), PinSet::library);
-            PluginPolicy::new(Some(policy), verified.path())
+            PluginPolicy::new(Some(policy))
         };
         let (pair, key) = publisher();
         let elsewhere = LibraryPin::signed_by(format!("other.{DLL_EXTENSION}"), key);
@@ -3373,7 +2852,7 @@ tty = false
         );
 
         // Accepted: loaded, and not offered.
-        let summary = scan(&digest_policy(&bytes, verified.path()));
+        let summary = scan(&digest_policy(&bytes));
         assert!(summary.found.is_empty(), "{summary:?}");
 
         // Under report it loads, so there is nothing to approve.
@@ -3388,11 +2867,9 @@ tty = false
     fn a_publisher_entry_refuses_a_library_with_no_signature_under_strict() {
         let (directory, _library, _bytes) = one_library();
         let (_, key) = publisher();
-        let verified = scratch();
-        let policy = PluginPolicy::new(
-            Some(PinSet::new().library(LibraryPin::signed_by(file_name(), key))),
-            verified.path(),
-        );
+        let policy = PluginPolicy::new(Some(
+            PinSet::new().library(LibraryPin::signed_by(file_name(), key)),
+        ));
         let plugins = policy.scan(&[directory.path().to_path_buf()]);
         assert!(!has_roles(&plugins));
         assert!(
@@ -3411,10 +2888,9 @@ tty = false
         let new = rebuilt(&bytes);
         let (second, new_library) = holding(&new);
         sign(&pair, &new_library);
-        let verified = scratch();
         let scan = |directory: &Path, entry: LibraryPin| {
             let pins = PinSet::new().library(entry);
-            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.to_path_buf()])
+            PluginPolicy::new(Some(pins)).scan(&[directory.to_path_buf()])
         };
         let entry = LibraryPin::signed_by(file_name(), key);
 
@@ -3423,8 +2899,8 @@ tty = false
         let plugins = scan(second.path(), entry);
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
         assert_eq!(
-            plugins.scan_summary().checked[0].loaded_from.as_deref(),
-            copy_of(&new, verified.path()).to_str()
+            plugins.scan_summary().checked[0].digest,
+            library_pin(&new).to_string()
         );
 
         // Asked for both, the same key's signature does not stand in for the pinned bytes.
@@ -3462,7 +2938,6 @@ tty = false
         assert_eq!(summary.profile, "strict");
         assert_eq!(summary.checked.len(), 1, "{summary:?}");
         assert!(summary.checked[0].verdict.starts_with("accepted: pin "));
-        assert_eq!(summary.checked[0].loaded_from, None);
         assert!(summary.loaded.is_empty() && summary.refused.is_empty());
 
         let summary = check_libraries(&[library], &PinSet::new());
@@ -3508,10 +2983,8 @@ tty = false
         );
         assert_eq!(std::fs::read(&written).unwrap().len(), 64);
 
-        let verified = scratch();
         let pins = PinSet::new().library(LibraryPin::signed_by(file_name(), signer.public_key()));
-        let plugins =
-            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.path().to_path_buf()]);
+        let plugins = PluginPolicy::new(Some(pins)).scan(&[directory.path().to_path_buf()]);
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
 
         let not_a_library = library.with_file_name("notes.txt");
@@ -3524,24 +2997,22 @@ tty = false
     fn a_named_pin_set_must_exist_and_only_the_default_may_be_missing() {
         let directory = scratch();
         let missing = directory.path().join("plugins.toml");
-        let verified = directory.path().join("verified");
-        let error = PluginPolicy::load(Some(&missing), None, None, &verified).unwrap_err();
+        let error = PluginPolicy::load(Some(&missing), None, None).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(error.to_string().contains("plugins.toml"), "{error}");
-        let policy = PluginPolicy::load(None, Some(&missing), None, &verified).unwrap();
+        let policy = PluginPolicy::load(None, Some(&missing), None).unwrap();
         assert_eq!(policy.profile(), PluginProfile::Report);
 
         std::fs::write(&missing, "").unwrap();
-        let policy = PluginPolicy::load(Some(&missing), None, None, &verified).unwrap();
+        let policy = PluginPolicy::load(Some(&missing), None, None).unwrap();
         assert_eq!(policy.profile(), PluginProfile::Strict);
         std::fs::write(&missing, "[[library]]\nfile = \"a.so\"\n").unwrap();
-        assert!(PluginPolicy::load(None, Some(&missing), None, &verified).is_err());
+        assert!(PluginPolicy::load(None, Some(&missing), None).is_err());
     }
 
     #[test]
     fn a_pin_set_named_with_pins_may_be_json_or_yaml() {
         let directory = scratch();
-        let verified = directory.path().join("verified");
         let pin = format!("sha256:{}", "0".repeat(64));
         for (name, text) in [
             (
@@ -3555,13 +3026,13 @@ tty = false
         ] {
             let path = directory.path().join(name);
             std::fs::write(&path, text).unwrap();
-            let policy = PluginPolicy::load(Some(&path), None, None, &verified).unwrap();
+            let policy = PluginPolicy::load(Some(&path), None, None).unwrap();
             assert_eq!(policy.profile(), PluginProfile::Strict, "{name}");
             assert_eq!(policy.pins().libraries.len(), 1, "{name}");
         }
         let broken = directory.path().join("broken.json");
         std::fs::write(&broken, r#"{"library":[{"file":"a.so"}]}"#).unwrap();
-        let error = PluginPolicy::load(Some(&broken), None, None, &verified).unwrap_err();
+        let error = PluginPolicy::load(Some(&broken), None, None).unwrap_err();
         assert!(error.to_string().contains("broken.json"), "{error}");
     }
 
@@ -3590,7 +3061,7 @@ tty = false
     fn the_roles_plugin_takes_scope_kinds_from_its_config_and_refuses_others() {
         use crate::{AuthorizationRequest, Person};
 
-        let plugins = Plugins::scan(&[plugin_directory()]);
+        let plugins = shared_plugins();
         let policy = |scope: &str| {
             object(vec![
                 ("scope_kinds", list(vec![text("operation")])),

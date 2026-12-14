@@ -3,12 +3,13 @@
 //!
 //! A *source file* is a native library that declares `source=<type>` (`python`, `js`, `lua`,
 //! `rhai`, `wasm`, `remote`): it is code the Station runs, so it is pinned by the digest of its
-//! bytes, signed by a publisher, copied and refused exactly as a provider library is. A *script
+//! bytes, signed by a publisher and refused exactly as a provider library is. A *script
 //! library* is a manifest (`NAME.guatiao`, TOML) and the files under its `paths`: it is pinned,
 //! keyed by the manifest's file name, by a SHA-256 over the manifest and those files
-//! ([`bundle_sha256`]), and under `strict` it is served from a copy under that digest.
+//! ([`bundle_sha256`]). Under `strict` a pin that accepts a library admits the digest of each of its
+//! files, and the registry's check admits no other file a source reads for it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -18,17 +19,10 @@ use guatiao::{Map, ToValue as _, Value};
 use sha2::Digest as _;
 
 use super::{
-    FoundLibrary, Held, LibraryCheck, PeerId, PinCheck, PluginPolicy, PluginProfile,
-    PluginScanSummary, copy_verified_as, hold_copy, is_script_kind, library_pin, verify_ed25519,
+    FoundLibrary, Judge, LibraryCheck, PeerId, PinCheck, PinSet, PluginProfile, PluginScanSummary,
+    is_script_kind, verify_ed25519,
 };
 use crate::wire::OpaqueJson;
-
-/// The extension a verified copy of a script library's directory carries.
-pub(super) const SCRIPT_COPY: &str = "script";
-
-/// The file inside a verified script copy that a process holds a shared lock on while it serves
-/// from the copy. It is not part of the bundle.
-const HELD: &str = ".held";
 
 /// The directory an interpreter writes bytecode into next to the code it ran: never part of a
 /// library, since what it holds is code no pin covers.
@@ -419,7 +413,7 @@ impl Walk<'_> {
                         path.display()
                     ));
                 }
-                if at == self.root && (name == HELD || name == self.signature) {
+                if at == self.root && name == self.signature {
                     continue;
                 }
                 self.visit(&path, depth + 1)?;
@@ -576,12 +570,19 @@ fn validate(script: &Script, files: &Files) -> Result<(), String> {
 ///
 /// A file that cannot be read, or that changed length while it was.
 pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
+    bundle_hashes(files).map(|(bundle, _)| bundle)
+}
+
+/// [`bundle_sha256`], and with it the SHA-256 of each file's own content, in one read.
+pub(super) fn bundle_hashes(files: &Files) -> std::io::Result<([u8; 32], Vec<[u8; 32]>)> {
     let mut hash = sha2::Sha256::new();
+    let mut each = Vec::with_capacity(files.len());
     let mut buffer = vec![0u8; 64 * 1024];
     for (name, member) in files {
         // Read to the length the walk saw and one byte more, so a file that grew is noticed
         // without reading what it grew by.
         let mut file = File::open(&member.path)?.take(member.len + 1);
+        let mut own = sha2::Sha256::new();
         hash.update((name.len() as u64).to_be_bytes());
         hash.update(name.as_bytes());
         hash.update(member.len.to_be_bytes());
@@ -596,6 +597,7 @@ pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
                 break;
             }
             hash.update(&buffer[..read]);
+            own.update(&buffer[..read]);
         }
         if seen != member.len {
             return Err(std::io::Error::other(format!(
@@ -603,15 +605,9 @@ pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
                 member.path.display()
             )));
         }
+        each.push(own.finalize().into());
     }
-    Ok(hash.finalize().into())
-}
-
-/// The digest `manifest`'s library has now, read from its directory.
-pub(super) fn bundle_digest(manifest: &Path, limits: &BundleLimits) -> Result<PeerId, String> {
-    let script = read_manifest(manifest, limits)?;
-    let sha = bundle_sha256(&bundle_files(&script)?).map_err(|error| error.to_string())?;
-    Ok(PeerId::from_bytes(sha))
+    Ok((hash.finalize().into(), each))
 }
 
 /// The SHA-256 a pin names for whatever is at `path`: a library or source file's own bytes, or a
@@ -673,7 +669,7 @@ pub(super) fn manifests(paths: &[PathBuf]) -> Vec<PathBuf> {
 pub(super) struct Accepted {
     /// Whether the library serves `ai6_account_provider`.
     pub accounts: bool,
-    /// The manifest the source reads: the verified copy's under `strict`.
+    /// The manifest the source reads, where it was found.
     pub manifest: PathBuf,
     /// What the operator knows it as.
     pub shown: String,
@@ -687,7 +683,7 @@ pub(super) struct Accepted {
 /// A source file `scan` accepted.
 #[derive(Debug, Clone)]
 pub(super) struct AcceptedSource {
-    /// The file to map: the verified copy's under `strict`.
+    /// The file to map, where it was found.
     pub path: PathBuf,
     /// What the operator knows it as.
     pub shown: String,
@@ -701,25 +697,25 @@ pub(super) fn source_of(path: &Path) -> Option<String> {
     probed.declared.values("source").next().map(str::to_owned)
 }
 
-/// Checks each manifest on `paths` against `policy`, as a provider library is checked, and
-/// returns the ones to serve. Under `strict` an accepted library is copied into the verified
-/// directory (when `copy`) and served from the copy; `found_at` records copy to original for the
-/// clearing of old copies.
+/// Checks each manifest on `paths` against `pins` under `profile`, as a provider library is
+/// checked, and returns the ones to serve. Under `strict` an accepted library's files are admitted
+/// to `judge`, the registry's check, which refuses any other file a source reads; without a
+/// `judge` (a check that loads nothing) none is returned.
 ///
 /// A library that cannot be pinned (a `paths` entry that escapes, a link, a `module` outside the
 /// bundle, a limit passed) is refused under every profile that checks.
 pub(super) fn check_scripts(
     paths: &[PathBuf],
-    policy: &PluginPolicy,
-    copy: bool,
+    pins: &PinSet,
+    profile: PluginProfile,
+    limits: &BundleLimits,
+    judge: Option<&Judge>,
     summary: &mut PluginScanSummary,
-    found_at: &mut BTreeMap<PathBuf, PathBuf>,
-    holds: &mut Vec<File>,
 ) -> Vec<Accepted> {
     let mut accepted = Vec::new();
     for manifest in manifests(paths) {
         let shown = manifest.display().to_string();
-        let script = match read_manifest(&manifest, &policy.bundle_limits) {
+        let script = match read_manifest(&manifest, limits) {
             Ok(script) => script,
             Err(why) => {
                 summary.skipped.push(format!("{shown}: {why}"));
@@ -748,11 +744,9 @@ pub(super) fn check_scripts(
             continue;
         }
         let gathered = bundle_files(&script).and_then(|files| {
-            bundle_sha256(&files)
-                .map(|sha| (files, sha))
-                .map_err(|error| format!("{}: {error}", manifest.display()))
+            bundle_hashes(&files).map_err(|error| format!("{}: {error}", manifest.display()))
         });
-        let (files, sha256) = match gathered {
+        let (sha256, each) = match gathered {
             Ok(gathered) => gathered,
             Err(why) => {
                 summary
@@ -765,7 +759,7 @@ pub(super) fn check_scripts(
         let signature = std::fs::read(manifest.with_file_name(format!("{}.sig", script.file))).ok();
         // Only the SHA-256 is known to the pin check: the files are not held in one buffer, so
         // a pin by another digest cannot match.
-        let check = policy.pins.check_digested(
+        let check = pins.check_digested(
             &script.file,
             &[],
             &sha256,
@@ -773,9 +767,7 @@ pub(super) fn check_scripts(
             &verify_ed25519,
         );
         let reach = if matches!(check, PinCheck::Accepted(_)) {
-            policy
-                .pins
-                .reach_digested(&script.file, &sha256, signature.as_deref(), &verify_ed25519)
+            pins.reach_digested(&script.file, &sha256, signature.as_deref(), &verify_ed25519)
         } else {
             Vec::new()
         };
@@ -788,42 +780,23 @@ pub(super) fn check_scripts(
             path: shown.clone(),
             digest: digest.to_string(),
             verdict: verdict.clone(),
-            loaded_from: None,
         });
-        match (policy.profile, check) {
+        match (profile, check) {
             (PluginProfile::Strict, PinCheck::Accepted(_)) => {
-                if !copy {
-                    continue;
-                }
-                let Some(directory) = &policy.verified_dir else {
-                    summary
-                        .refused
-                        .push(format!("{shown}: no directory for verified copies"));
+                let Some(judge) = judge else {
                     continue;
                 };
-                match copy_bundle(directory, &digest, &files, &script) {
-                    Ok((dir, held)) => {
-                        let served = dir.join(&script.file);
-                        if let Some(check) = summary.checked.last_mut() {
-                            check.loaded_from = Some(dir.display().to_string());
-                        }
-                        found_at.insert(dir, manifest.clone());
-                        holds.extend(held);
-                        accepted.push(Accepted {
-                            manifest: served,
-                            shown,
-                            accounts: script
-                                .kinds
-                                .iter()
-                                .any(|kind| kind == "ai6_account_provider"),
-                            serves: script.serves,
-                            reach,
-                        });
-                    }
-                    Err(error) => summary.failed.push(format!(
-                        "{shown}: the verified copy was not written: {error}"
-                    )),
-                }
+                judge.admit_files(each);
+                accepted.push(Accepted {
+                    manifest,
+                    shown,
+                    accounts: script
+                        .kinds
+                        .iter()
+                        .any(|kind| kind == "ai6_account_provider"),
+                    serves: script.serves,
+                    reach,
+                });
             }
             (PluginProfile::Strict, PinCheck::Unpinned) => {
                 summary.refused.push(format!(
@@ -837,7 +810,7 @@ pub(super) fn check_scripts(
                     "unpinned",
                     signature.as_deref(),
                     &sha256,
-                    policy,
+                    pins,
                 );
             }
             (PluginProfile::Strict, PinCheck::Refused(why)) => {
@@ -849,14 +822,14 @@ pub(super) fn check_scripts(
                     &format!("refused: {why}"),
                     signature.as_deref(),
                     &sha256,
-                    policy,
+                    pins,
                 );
             }
             (_, PinCheck::Unpinned) => {
                 summary.weakened.push(format!(
                     "library {} is not pinned ({digest}) and loads because the plugin profile is {}",
                     script.file,
-                    policy.profile.as_str()
+                    profile.as_str()
                 ));
                 accepted.push(Accepted {
                     manifest,
@@ -873,7 +846,7 @@ pub(super) fn check_scripts(
                 summary.weakened.push(format!(
                     "library {} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
                     script.file,
-                    policy.profile.as_str()
+                    profile.as_str()
                 ));
                 accepted.push(Accepted {
                     manifest,
@@ -908,7 +881,7 @@ fn found_script(
     verdict: &str,
     signature: Option<&[u8]>,
     sha256: &[u8; 32],
-    policy: &PluginPolicy,
+    pins: &PinSet,
 ) {
     let digest = digest.to_string();
     if summary
@@ -935,317 +908,10 @@ fn found_script(
         signed: signature.is_some(),
         publisher: signature
             .and_then(|signature| {
-                policy
-                    .pins
-                    .publisher_of(&script.file, sha256, signature, &verify_ed25519)
+                pins.publisher_of(&script.file, sha256, signature, &verify_ed25519)
             })
             .map(|key| key.to_string()),
     });
-}
-
-/// Every entry under `dir` (files, and the directories that hold them) by `/` name; a link is an
-/// error.
-fn entries(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name().into_string().map_err(|_| {
-            std::io::Error::other("an entry of the copy has a name that is not UTF-8")
-        })?;
-        let relative = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}/{name}")
-        };
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            return Err(std::io::Error::other("the copy holds a symbolic link"));
-        }
-        out.insert(relative.clone());
-        if kind.is_dir() {
-            entries(&entry.path(), &relative, out)?;
-        }
-    }
-    Ok(())
-}
-
-/// Whether `copy` holds the bundle's files and nothing else: no entry outside it, so a copy
-/// someone added to is never reused.
-fn exactly(copy: &Path, files: &Files) -> bool {
-    let mut allowed: BTreeSet<String> = BTreeSet::from([HELD.to_owned()]);
-    for name in files.keys() {
-        let mut at = String::new();
-        for part in name.split('/') {
-            if !at.is_empty() {
-                at.push('/');
-            }
-            at.push_str(part);
-            allowed.insert(at.clone());
-        }
-    }
-    let mut found = BTreeSet::new();
-    entries(copy, "", &mut found).is_ok() && found == allowed
-}
-
-/// Writes the bundle into `directory` as `sha256-HEX.script/`, unless a copy of that name already
-/// holds exactly the bundle, and returns it with a shared lock held on it. The copy is read-only,
-/// and on Windows reachable by its owner alone.
-pub(super) fn copy_bundle(
-    directory: &Path,
-    digest: &PeerId,
-    files: &Files,
-    script: &Script,
-) -> std::io::Result<(PathBuf, Option<File>)> {
-    std::fs::create_dir_all(directory)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
-    }
-    #[cfg(windows)]
-    restrict_to_owner(directory)?;
-    let target = directory.join(format!("sha256-{}.{SCRIPT_COPY}", digest.hex()));
-    let whole = |at: &Path| {
-        exactly(at, files)
-            && bundle_digest(&at.join(&script.file), &script.limits)
-                .is_ok_and(|held| held == *digest)
-    };
-    if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) && whole(&target) {
-        return Ok((target.clone(), hold_copy(&target.join(HELD))));
-    }
-    let partial = directory.join(format!(
-        ".partial-{}-{}",
-        std::process::id(),
-        digest.hex().get(..12).unwrap_or("copy")
-    ));
-    if std::fs::symlink_metadata(&partial).is_ok() {
-        make_writable(&partial)?;
-        std::fs::remove_dir_all(&partial)?;
-    }
-    std::fs::create_dir_all(&partial)?;
-    for (name, from) in files {
-        let to = partial.join(name);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut copy = File::create(&to)?;
-        let copied = std::io::copy(&mut File::open(&from.path)?.take(from.len + 1), &mut copy)?;
-        if copied != from.len {
-            return Err(std::io::Error::other(format!(
-                "{} changed length while it was copied",
-                from.path.display()
-            )));
-        }
-        copy.sync_all()?;
-    }
-    File::create(partial.join(HELD))?;
-    if !whole(&partial) {
-        make_writable(&partial)?;
-        std::fs::remove_dir_all(&partial)?;
-        return Err(std::io::Error::other("changed after it was verified"));
-    }
-    if std::fs::symlink_metadata(&target).is_ok() {
-        make_writable(&target)?;
-        std::fs::remove_dir_all(&target)?;
-    }
-    std::fs::rename(&partial, &target)?;
-    make_read_only(&target)?;
-    if !whole(&target) {
-        return Err(std::io::Error::other("changed after it was verified"));
-    }
-    Ok((target.clone(), hold_copy(&target.join(HELD))))
-}
-
-/// Leaves `directory` and its contents reachable by the account the process runs as, named by
-/// the SID of its token (`whoami /user`). The directory grants full control to that account
-/// alone, and existing children inherit the resulting ACL.
-#[cfg(windows)]
-pub(super) fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
-    use std::process::Command;
-    let system = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .ok_or_else(|| std::io::Error::other("no SystemRoot"))?
-        .join("System32");
-    let run = |program: &str, args: &[&std::ffi::OsStr]| -> std::io::Result<String> {
-        let output = Command::new(system.join(program)).args(args).output()?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-        } else {
-            Err(std::io::Error::other(format!("{program} failed")))
-        }
-    };
-    use std::ffi::OsStr;
-    let who = run(
-        "whoami.exe",
-        &[
-            OsStr::new("/user"),
-            OsStr::new("/fo"),
-            OsStr::new("csv"),
-            OsStr::new("/nh"),
-        ],
-    )?;
-    let mut fields = who
-        .trim()
-        .split("\",\"")
-        .map(|field| field.trim_matches('"'));
-    let (account, sid) = match (fields.next(), fields.next()) {
-        (Some(account), Some(sid)) if sid.starts_with("S-1-") => {
-            (account.to_owned(), sid.to_owned())
-        }
-        _ => {
-            return Err(std::io::Error::other(
-                "the process token's SID was not read",
-            ));
-        }
-    };
-    let icacls = |args: Vec<std::ffi::OsString>| -> std::io::Result<String> {
-        let refs: Vec<&OsStr> = args.iter().map(|arg| arg.as_os_str()).collect();
-        run("icacls.exe", &refs)
-    };
-    let dir = directory.as_os_str().to_owned();
-    icacls(vec![dir.clone(), "/inheritance:r".into()])?;
-    icacls(vec![
-        dir.clone(),
-        "/grant:r".into(),
-        format!("*{sid}:(OI)(CI)F").into(),
-    ])?;
-    // Whatever else is still named is removed, then the listing must name the account alone.
-    for _ in 0..2 {
-        let listing = icacls(vec![dir.clone()])?;
-        let others: Vec<String> = acl_names(&listing, directory)
-            .into_iter()
-            .filter(|name| !name.eq_ignore_ascii_case(&account))
-            .collect();
-        if others.is_empty() {
-            return inherit_child_acls(directory, &|parent| {
-                icacls(vec![
-                    parent.join("*").into_os_string(),
-                    "/reset".into(),
-                    "/C".into(),
-                    "/L".into(),
-                ])
-                .map(|_| ())
-            });
-        }
-        for name in others {
-            icacls(vec![dir.clone(), "/remove:g".into(), name.into()])?;
-        }
-    }
-    Err(std::io::Error::other(
-        "the verified directory still grants access to an account besides its owner",
-    ))
-}
-
-/// Resets one level at a time because `icacls /T` follows directory junctions even with `/L`.
-#[cfg(windows)]
-fn inherit_child_acls(
-    directory: &Path,
-    reset: &impl Fn(&Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
-    let mut children = std::fs::read_dir(directory)?.peekable();
-    // The wildcard leaves the parent ACL in place, and an unmatched wildcard is an error.
-    if children.peek().is_some() {
-        reset(directory)?;
-    }
-    for child in children {
-        let child = child?;
-        if child.file_type()?.is_dir()
-            && child.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-        {
-            inherit_child_acls(&child.path(), reset)?;
-        }
-    }
-    Ok(())
-}
-
-/// The account names an `icacls` listing of `directory` shows access entries for.
-#[cfg(windows)]
-fn acl_names(listing: &str, directory: &Path) -> Vec<String> {
-    let shown = directory.display().to_string();
-    let mut names = Vec::new();
-    for line in listing.lines() {
-        let entry = line.strip_prefix(&shown).unwrap_or(line).trim();
-        if let Some((name, rights)) = entry.split_once(":(")
-            && !rights.is_empty()
-            && !name.is_empty()
-        {
-            names.push(name.trim().to_owned());
-        }
-    }
-    names
-}
-
-#[cfg(unix)]
-fn walk_permissions(path: &Path, dir: u32, file: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Err(std::io::Error::other("the copy holds a symbolic link"));
-    }
-    if meta.is_dir() {
-        // The directory must stay writable while its entries change.
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-        for entry in std::fs::read_dir(path)? {
-            walk_permissions(&entry?.path(), dir, file)?;
-        }
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(dir))
-    } else {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(file))
-    }
-}
-
-/// Sets the read-only attribute of every file under `path` (never following a link).
-#[cfg(windows)]
-fn walk_attributes(path: &Path, read_only: bool) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Err(std::io::Error::other("the copy holds a symbolic link"));
-    }
-    if meta.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            walk_attributes(&entry?.path(), read_only)?;
-        }
-        Ok(())
-    } else {
-        let mut permissions = meta.permissions();
-        permissions.set_readonly(read_only);
-        std::fs::set_permissions(path, permissions)
-    }
-}
-
-/// Makes `path` and everything under it writable, so it can be removed.
-pub(super) fn make_writable(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        walk_permissions(path, 0o700, 0o600)
-    }
-    #[cfg(windows)]
-    {
-        walk_attributes(path, false)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-fn make_read_only(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        walk_permissions(path, 0o500, 0o400)
-    }
-    #[cfg(windows)]
-    {
-        walk_attributes(path, true)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = path;
-        Ok(())
-    }
 }
 
 /// The source types that run every library in one interpreter of the process: guatiao's Python source keeps one
@@ -1322,25 +988,24 @@ const ACCOUNT_SCRIPT_TIME_MS: u64 = 120_000;
 
 /// Adds each accepted source file to `registry` with the manifests of the type it serves and
 /// `kinds` (the kind descriptions a provider written in a script is built against), refreshes,
-/// and reports what loaded and what did not in `summary`. `copies` is the directory a copy of a source
-/// file for another reach goes in (a private one beside `kinds` when `None`); the copies are returned
-/// with the file each was made from, still held.
+/// and reports what loaded and what did not in `summary`. A source file serving libraries of
+/// another reach is added again from a copy beside `kinds`, which `judge` is told is the file's.
 pub(super) fn serve(
     registry: &mut Registry,
+    judge: &Judge,
     sources: &[AcceptedSource],
     scripts: &[Accepted],
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
-    copies: Option<&Path>,
     summary: &mut PluginScanSummary,
-) -> Vec<(Held, PathBuf)> {
+) {
     serve_with(
         registry,
+        judge,
         sources,
         scripts,
         settings,
         kinds,
-        copies,
         summary,
         Registry::add_source_file,
         Registry::scope_source,
@@ -1354,16 +1019,15 @@ pub(super) fn serve(
 )]
 pub(super) fn serve_with(
     registry: &mut Registry,
+    judge: &Judge,
     sources: &[AcceptedSource],
     scripts: &[Accepted],
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
-    copies: Option<&Path>,
     summary: &mut PluginScanSummary,
     add: impl Fn(&mut Registry, &Path, &Map) -> Result<String, SourceError>,
     scope: impl Fn(&mut Registry, &str, &[&str]) -> Result<(), SourceError>,
-) -> Vec<(Held, PathBuf)> {
-    let mut made = Vec::new();
+) {
     for script in scripts {
         if !sources.iter().any(|source| source.serves == script.serves) {
             summary.failed.push(format!(
@@ -1428,7 +1092,7 @@ pub(super) fn serve_with(
                 config.set("isolation", "isolated");
             }
             summary.notes.push(format!(
-                "{}: PYTHONPYCACHEPREFIX cannot be set: the source ignores PYTHON* variables and takes no setting for it; under strict the verified copy is read-only, so no bytecode is written beside the code",
+                "{}: PYTHONPYCACHEPREFIX cannot be set: the source ignores PYTHON* variables and takes no setting for it",
                 source.shown
             ));
         }
@@ -1448,20 +1112,18 @@ pub(super) fn serve_with(
             let path = if number == 0 {
                 source.path.clone()
             } else {
-                let directory = copies.or_else(|| kinds.parent());
-                let copy = directory
+                let copy = kinds
+                    .parent()
                     .ok_or_else(|| {
                         std::io::Error::new(
                             std::io::ErrorKind::InvalidInput,
                             "no directory for the copy",
                         )
                     })
-                    .and_then(|directory| scoped_copy(directory, &source.path, &reach))
-                    .and_then(|held| held.still_whole().map(|()| held));
+                    .and_then(|directory| scoped_copy(directory, &source.path, &reach));
                 match copy {
-                    Ok(held) => {
-                        let path = held.copy.clone();
-                        made.push((held, source.path.clone()));
+                    Ok(path) => {
+                        judge.copy_of(&path, &source.path);
                         path
                     }
                     Err(error) => {
@@ -1483,7 +1145,7 @@ pub(super) fn serve_with(
                             "{}: its reach could not be set, so no script library is served: {error}",
                             source.shown
                         ));
-                        return made;
+                        return;
                     }
                     named.push((name, source.shown.clone()));
                     added = true;
@@ -1493,7 +1155,7 @@ pub(super) fn serve_with(
         }
     }
     if !added {
-        return made;
+        return;
     }
     let refreshed = registry.refresh();
     let shown = |name: &str, id: &str| format!("{id} (a {name} library)");
@@ -1521,29 +1183,31 @@ pub(super) fn serve_with(
             .notes
             .push(format!("{source}: {}: {}", note.subject(), note.text()));
     }
-    made
 }
 
 /// A copy of the source file `from` in `directory`, named by the file's digest and by `reach`, so a source of the same
 /// type can serve libraries of another reach (a source is named by its path, and one path is one scope) and no two
-/// source files, whatever they are called, can share a copy. It is written, read-only and held, as a verified copy is
-/// (owner-only on Windows), and checked to hold what `from` held.
+/// source files, whatever they are called, can share a copy. The registry checks the copy as it checks the file.
 pub(super) fn scoped_copy(
     directory: &Path,
     from: &Path,
     reach: &[String],
-) -> std::io::Result<Held> {
+) -> std::io::Result<PathBuf> {
     let bytes = std::fs::read(from)?;
-    let digest = library_pin(&bytes);
+    let digest = PeerId::of(&bytes);
     let tag = sha2::Sha256::digest(reach.join("\n").as_bytes());
     let tag: String = tag
         .iter()
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let stem = format!("sha256-{}-reach-{tag}", digest.hex());
-    let copy = copy_verified_as(directory, &stem, &digest, &bytes)?;
-    Held::new(copy, digest)
+    let path = directory.join(format!(
+        "sha256-{}-reach-{tag}.{}",
+        digest.hex(),
+        std::env::consts::DLL_EXTENSION
+    ));
+    std::fs::write(&path, &bytes)?;
+    Ok(path)
 }
 
 /// Why a script library may not declare `account_provider`: the kind is handed an account's credential, so only a native

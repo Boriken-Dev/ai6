@@ -980,11 +980,8 @@ where
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
         None => {
-            let policy = plugins::PluginPolicy::builder(
-                snapshot.settings.pins.clone(),
-                state_dir.join("plugins").join("verified"),
-            )
-            .keep_verified(config.keep_verified);
+            let policy = plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+                .keep_verified(config.keep_verified);
             match config.plugin_profile {
                 Some(profile) => policy.profile(profile),
                 None => policy,
