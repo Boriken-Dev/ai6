@@ -84,6 +84,7 @@ async fn served_ambient(authenticator: Arc<dyn Authenticator>) -> Served {
         own_origin: false,
         page_authenticator: Some(authenticator),
         public_origin: None,
+        keys: None,
     })
     .await
 }

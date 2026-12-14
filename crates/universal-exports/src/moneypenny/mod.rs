@@ -116,6 +116,7 @@ pub struct AssistantConfig {
     limits: AssistantLimits,
     gateway: AssistantGatewayLimits,
     own_agent: ai6::AssistantOwnAgentLimits,
+    external: ai6::AssistantExternalLimits,
     cable_body_bytes: Limit,
     cable_default_ttl: Seconds,
     route_text_bytes: usize,
@@ -130,6 +131,7 @@ impl Default for AssistantConfig {
             limits: AssistantLimits::default(),
             gateway: AssistantGatewayLimits::default(),
             own_agent: ai6::AssistantOwnAgentLimits::default(),
+            external: ai6::AssistantExternalLimits::default(),
             cable_body_bytes,
             cable_default_ttl,
             route_text_bytes: routes::DEFAULT_TEXT_BYTES,
@@ -225,6 +227,25 @@ impl AssistantConfig {
         Ok(self)
     }
 
+    /// Serves an assistant outside AI6 by `limits` (`[assistant.external]`): how long a session
+    /// token lasts, how many a person holds and how fast a key may call. Read at every call, so a
+    /// changed record reaches the next one.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::InvalidConfiguration`] for limits
+    /// [`ai6::AssistantExternalLimits::validate`] refuses.
+    pub fn external_limits(
+        mut self,
+        limits: ai6::AssistantExternalLimits,
+    ) -> Result<Self, GatewayError> {
+        limits
+            .validate()
+            .map_err(|_| GatewayError::InvalidConfiguration)?;
+        self.external = limits;
+        Ok(self)
+    }
+
     /// Refuses a Cable she proposes with a body past `body_bytes`, and tells the person a
     /// Cable that names no lifetime lasts `default_ttl`: the `cables` record's values
     /// ([`ai6::CableConfig::message_limits`]), which the relay applies.
@@ -291,6 +312,8 @@ struct Desk {
     tokens: HashMap<String, Grant>,
     /// Tool calls in the current minute, by conversation.
     calls: HashMap<String, (Instant, u32)>,
+    /// The session tokens of assistants outside AI6, by their SHA-256.
+    sessions: HashMap<String, mcp::external::Session>,
     /// Jobs that close or interrupt a harness, by the Station that runs it.
     controls: Vec<(String, AssistantJob)>,
     /// The control jobs a Station has not answered yet, by ID, with the Station given each.

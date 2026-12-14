@@ -26,6 +26,8 @@ use serde::de::IgnoredAny;
 #[cfg(test)]
 use serde_json::Value;
 
+pub(crate) mod external;
+
 use super::{actions, knowledge, page_tools, routes, tools, views};
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in};
 
@@ -758,7 +760,15 @@ pub(crate) async fn endpoint(
             let started = std::time::Instant::now();
             let outcome = if let Some(input) = knowledge::KnowledgeArgs::from_call(&call) {
                 let outcome = match input {
-                    Ok(input) => assistant.knowledge_tool(&gateway, &granted, input).await,
+                    Ok(input) => {
+                        assistant
+                            .knowledge_tool(
+                                &gateway,
+                                knowledge::Caller::Conversation(&granted),
+                                input,
+                            )
+                            .await
+                    }
                     Err(why) => tools::Outcome::invalid_input(why),
                 };
                 assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));

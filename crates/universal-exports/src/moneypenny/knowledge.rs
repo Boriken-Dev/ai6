@@ -21,6 +21,7 @@ use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
 
+use super::mcp::external::External;
 use super::mcp::{self, ToolInteger};
 use super::store::{Entry, Role};
 use super::tools::{self, Outcome};
@@ -142,6 +143,27 @@ pub(super) fn listings() -> [ToolInfo; 3] {
     ]
 }
 
+/// Who a knowledge tool runs for.
+pub(super) enum Caller<'a> {
+    /// A conversation's token, with the conversation's marks and notices.
+    Conversation(&'a Granted),
+    /// An assistant outside AI6 at `/v1/mcp`: it reads, and what it files waits for the person.
+    External(&'a External),
+}
+
+impl<'a> Caller<'a> {
+    fn conversation(&self) -> Option<&'a Granted> {
+        match self {
+            Self::Conversation(granted) => Some(granted),
+            Self::External(_) => None,
+        }
+    }
+}
+
+/// What an outside assistant is told when it names a tool that changes memory.
+const NOT_FOR_AN_OUTSIDE_ASSISTANT: &str = "An assistant outside AI6 does not change memory \
+     itself: nothing was done.";
+
 pub(super) enum KnowledgeArgs {
     Search(ReportsArgs),
     Read(ReadReportArgs),
@@ -207,24 +229,37 @@ impl Assistant {
     pub(super) async fn knowledge_tool(
         &self,
         gateway: &Gateway,
-        granted: &Granted,
+        caller: Caller<'_>,
         input: KnowledgeArgs,
     ) -> Outcome {
         let invalid = |problem: String| Outcome::invalid_input(problem);
         let name = input.name();
-        let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
-            return Outcome::error("The person's sign-in has ended; nothing was done.");
+        let granted = caller.conversation();
+        let (person, her) = match caller {
+            Caller::Conversation(granted) => {
+                let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
+                    return Outcome::error("The person's sign-in has ended; nothing was done.");
+                };
+                let marks = self
+                    .desk()
+                    .store
+                    .owned(&granted.conversation_id, &granted.person_id)
+                    .map(|conversation| conversation.memory_marks.clone())
+                    .unwrap_or_default();
+                // What a person's own agent files or forgets waits for the person, whatever the
+                // scope.
+                let her = Her::new(granted.conversation_id.clone(), marks)
+                    .proposing(super::serves_own_agent(&granted.station));
+                (person, her)
+            }
+            // An outside assistant has no conversation to carry marks, and everything it files
+            // waits for the person.
+            Caller::External(external) => (
+                external.person.clone(),
+                Her::new(external.name(), Vec::new()).proposing(true),
+            ),
         };
         let chars = super::gateway_limits(gateway).result_chars;
-        let marks = self
-            .desk()
-            .store
-            .owned(&granted.conversation_id, &granted.person_id)
-            .map(|conversation| conversation.memory_marks.clone())
-            .unwrap_or_default();
-        // What a person's own agent files or forgets waits for the person, whatever the scope.
-        let her = Her::new(granted.conversation_id.clone(), marks)
-            .proposing(super::serves_own_agent(&granted.station));
         let reader = match reader_for(gateway, person.clone(), Some(her)).await {
             Ok(reader) => reader,
             Err(refused) => return refused_outcome(&refused),
@@ -254,7 +289,9 @@ impl Assistant {
                 .await
                 {
                     Ok((reader, found)) => {
-                        self.keep_marks(granted, &reader);
+                        if let Some(granted) = granted {
+                            self.keep_marks(granted, &reader);
+                        }
                         Outcome {
                             text: tools::wrap(
                                 name,
@@ -277,7 +314,9 @@ impl Assistant {
                 .await
                 {
                     Ok((reader, report)) => {
-                        self.keep_marks(granted, &reader);
+                        if let Some(granted) = granted {
+                            self.keep_marks(granted, &reader);
+                        }
                         Outcome {
                             text: tools::wrap(name, &knowledge_view(&report), chars),
                             is_error: false,
@@ -287,6 +326,9 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::File(input) => {
+                let Some(granted) = granted else {
+                    return Outcome::error(NOT_FOR_AN_OUTSIDE_ASSISTANT);
+                };
                 let target = match (input.id, input.revision) {
                     (Some(id), Some(ToolInteger(revision))) => {
                         KnowledgeTarget::Existing { id, revision }
@@ -350,6 +392,9 @@ impl Assistant {
                 }
             }
             KnowledgeArgs::Forget(ForgetReportArgs { id, revision }) => {
+                let Some(granted) = granted else {
+                    return Outcome::error(NOT_FOR_AN_OUTSIDE_ASSISTANT);
+                };
                 let revision = revision.map(|revision| revision.0);
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::forget_report(registry, reader, &reader.rules(), &id, revision)

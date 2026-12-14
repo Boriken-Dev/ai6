@@ -155,9 +155,16 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/v1/mcp",
+        Cover::Exempt(
+            "the endpoint an assistant outside AI6 uses as the person: it serves these tools without a conversation",
+        ),
+    ),
+    (
+        "POST",
         "/v1/user/assistant/mcp-tokens",
         Cover::Exempt(
-            "the token is a credential the person's page hands an agent it speaks to itself, so it is made in the app and never passes through a conversation",
+            "the token is a credential the person's page hands an agent it speaks to itself, or an assistant outside AI6 it runs for the person, so it is made in the app and never passes through a conversation",
         ),
     ),
     (
@@ -1341,6 +1348,80 @@ fn the_extractor_reads_chained_methods_constants_and_nested_calls() {
 }
 
 /// The inventory, printed with `--nocapture`.
+/// The tools of a route's `Cover::Tool` that change something at once or belong to a
+/// conversation or a page, so an assistant outside AI6 is not given them.
+const NOT_FOR_AN_OUTSIDE_ASSISTANT: &[(&str, &str)] = &[
+    ("file_report", "changes memory at once, in a conversation"),
+    ("forget_report", "changes memory at once, in a conversation"),
+    ("pages", "the pages of a conversation's person"),
+    ("unpublish_page", "a page tool"),
+];
+
+/// Tools of hers that are no route's: views, pages, Cables and the shared change.
+const HERS_ALONE: &[&str] = &[
+    "show",
+    "ui_catalog",
+    "navigate",
+    "publish_page",
+    "unpublish_page",
+    "pages",
+    "file_report",
+    "forget_report",
+    "propose_shared_change",
+    "cable_send",
+    "cable_read",
+];
+
+#[test]
+fn an_outside_assistants_tools_are_the_covered_reads_and_the_proposals() {
+    let listed: BTreeSet<String> = super::super::mcp::external::listed()
+        .tools
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect();
+    let excluded = |name: &str| {
+        NOT_FOR_AN_OUTSIDE_ASSISTANT
+            .iter()
+            .any(|(tool, _)| *tool == name)
+    };
+    let mut covered = BTreeSet::new();
+    for (_, _, cover) in ROUTES {
+        match cover {
+            Cover::Tool(name) if !excluded(name) => {
+                covered.insert((*name).to_owned());
+            }
+            Cover::Propose(name) => {
+                covered.insert((*name).to_owned());
+            }
+            _ => {}
+        }
+    }
+    let missing: Vec<&String> = covered.difference(&listed).collect();
+    assert!(
+        missing.is_empty(),
+        "a covered read or proposal an outside assistant is not given: {missing:?}"
+    );
+    // What it is given beyond the table is a read that no route covers by name (a guide, a
+    // listing the app builds from several routes) or a proposal.
+    let more: Vec<&String> = listed
+        .difference(&covered)
+        .filter(|name| {
+            !name.starts_with("propose_")
+                && !super::super::tools::read_tools()
+                    .iter()
+                    .any(|tool| tool.name == name.as_str())
+                && name.as_str() != "read_report"
+        })
+        .collect();
+    assert!(more.is_empty(), "a tool that is neither: {more:?}");
+    for off in HERS_ALONE {
+        assert!(!listed.contains(*off), "{off} is hers alone");
+    }
+    for (tool, reason) in NOT_FOR_AN_OUTSIDE_ASSISTANT {
+        assert!(!listed.contains(*tool), "{tool}: {reason}");
+    }
+}
+
 #[test]
 fn the_inventory_counts() {
     let (mut tools, mut proposals, mut exempt) = (0, 0, 0);

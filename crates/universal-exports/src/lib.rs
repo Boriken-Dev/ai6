@@ -2944,6 +2944,7 @@ impl Gateway {
                 get(moneypenny::station_image),
             )
             .route("/v1/moneypenny/mcp", post(moneypenny::mcp::endpoint))
+            .route("/v1/mcp", post(moneypenny::mcp::external::endpoint))
             .route("/v1/user/charges", get(charges::list))
             .route("/v1/user/charges/{scope}", get(charges::show))
             .route("/v1/user/charges/{scope}/document", get(charges::document))
@@ -5887,8 +5888,8 @@ async fn user_profile(
                 ("access.read", ai6::CONFIG_ACCESS),
                 ("access.manage", ai6::CONFIG_ACCESS),
                 ("account.manage", ai6::CONFIG_ACCOUNTS),
-                ("assistant.memory.admin", "config:assistant"),
                 ("assistant.external", "config:assistant"),
+                ("assistant.memory.admin", "config:assistant"),
                 ("assistant.own_agent", "config:assistant"),
                 ("compartment.manage", "compartment:*"),
                 ("memory.write", "config:memory"),

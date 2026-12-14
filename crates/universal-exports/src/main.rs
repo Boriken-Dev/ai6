@@ -722,6 +722,7 @@ fn assistant_config(snapshot: &ai6::ConfigSnapshot) -> Result<AssistantConfig, S
         .limits(assistant_record.limits().clone())
         .and_then(|assistant| assistant.gateway_limits(assistant_record.gateway().clone()))
         .and_then(|assistant| assistant.own_agent_limits(assistant_record.own_agent().clone()))
+        .and_then(|assistant| assistant.external_limits(assistant_record.external().clone()))
         .map_err(|error| format!("assistant: {error}"))?
         .cable_limits(body_bytes, default_ttl);
     if let Some(bytes) = record.route_text_bytes {

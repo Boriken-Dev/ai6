@@ -1,0 +1,686 @@
+//! The person's MCP endpoint `/v1/mcp` and how an assistant outside AI6 authenticates: a personal
+//! key that carries `assistant.external`, or a session token a signed-in person makes.
+
+use std::sync::Mutex;
+
+use ai6::wire::mcp_tokens::{McpToken, McpTokenRequest};
+use ai6::{AccountInfo, AccountPut, Accounts, Description, PutOutcome};
+
+use super::*;
+
+/// A key provider: keys begin `ck_`; anything else is not its to judge. Each account it holds is
+/// a personal key's or a service account's.
+#[derive(Default)]
+pub(super) struct Keys(Mutex<Vec<Held>>);
+
+#[derive(Clone)]
+struct Held {
+    id: String,
+    name: String,
+    secret: String,
+}
+
+impl Authenticator for Keys {
+    fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
+        let Some(secret) = attempt.secret.filter(|secret| secret.starts_with("ck_")) else {
+            return Ok(Verdict::Unknown);
+        };
+        Ok(
+            match self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|held| held.secret == secret)
+            {
+                Some(held) => Verdict::Valid(Lookup {
+                    by: "id".to_owned(),
+                    value: held.id.clone(),
+                    ..Default::default()
+                }),
+                None => Verdict::Unknown,
+            },
+        )
+    }
+
+    fn describe(&self) -> Result<Description, ProviderError> {
+        Ok(Description {
+            takes: Some(ai6::directorates::m::access::takes::KEY.to_owned()),
+            ..Description::default()
+        })
+    }
+}
+
+impl Directory for Keys {
+    fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|held| {
+                if lookup.by == "id" {
+                    held.id == lookup.value
+                } else {
+                    held.name == lookup.value
+                }
+            })
+            .map(|held| Person {
+                id: held.id.clone(),
+                name: held.name.clone(),
+                ..Person::default()
+            }))
+    }
+}
+
+impl Accounts for Keys {
+    fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|held| AccountInfo {
+                id: held.id.clone(),
+                name: held.name.clone(),
+                ..AccountInfo::default()
+            })
+            .collect())
+    }
+
+    fn put(&self, put: AccountPut) -> Result<PutOutcome, ProviderError> {
+        let mut held = self.0.lock().unwrap();
+        let secret = format!("ck_{}", Uuid::new_v4().simple());
+        let id = format!("key-{}", held.len() + 1);
+        held.push(Held {
+            id,
+            name: put.name,
+            secret: secret.clone(),
+        });
+        Ok(PutOutcome {
+            secret: Some(secret),
+            ..Default::default()
+        })
+    }
+
+    fn remove(&self, name: String) -> Result<(), ProviderError> {
+        self.0.lock().unwrap().retain(|held| held.name != name);
+        Ok(())
+    }
+}
+
+/// A gateway whose people may hold keys.
+async fn served_with_keys(config: AssistantConfig) -> Served {
+    served_setup(Setup {
+        config,
+        roster: None,
+        own_origin: false,
+        page_authenticator: None,
+        public_origin: None,
+        keys: Some(Arc::new(Keys::default())),
+    })
+    .await
+}
+
+fn external_config(table: Value) -> AssistantConfig {
+    let limits: ai6::AssistantExternalLimits = ai6::read_definition(&table).unwrap();
+    AssistantConfig::default().external_limits(limits).unwrap()
+}
+
+/// Makes a personal key of `bearer`'s person with `scopes`; its ID and its value.
+async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> (String, String) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/user/keys", served.base))
+        .bearer_auth(bearer)
+        .json(&json!({"name": "assistant", "scopes": scopes}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let made: Value = response.json().await.unwrap();
+    (
+        made["key"]["id"].as_str().unwrap().to_owned(),
+        made["secret"].as_str().unwrap().to_owned(),
+    )
+}
+
+const EXTERNAL: &str = "assistant.external@config:assistant";
+
+/// A key of the operator that holds `assistant.external` and reads Operation G's Missions.
+async fn operator_key(served: &Served) -> (String, String) {
+    make_key(
+        served,
+        &served.operator,
+        &[EXTERNAL, "mission.read@operation:G"],
+    )
+    .await
+}
+
+async fn external(served: &Served, token: &str, method: &str, params: Value) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{}/v1/mcp", served.base))
+        .bearer_auth(token)
+        .header("accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn external_tool(served: &Served, token: &str, name: &str, arguments: Value) -> Value {
+    let response = external(
+        served,
+        token,
+        "tools/call",
+        json!({"name": name, "arguments": arguments}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json::<Value>().await.unwrap()["result"].clone()
+}
+
+async fn status_of(served: &Served, token: &str) -> StatusCode {
+    external(served, token, "tools/list", json!({}))
+        .await
+        .status()
+}
+
+async fn mint_session(served: &Served, bearer: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{}/v1/user/assistant/mcp-tokens", served.base))
+        .bearer_auth(bearer)
+        .json(&McpTokenRequest { conversation: None })
+        .send()
+        .await
+        .unwrap()
+}
+
+fn text_of(result: &Value) -> &str {
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn a_key_with_the_action_lists_the_missions_it_reads_and_is_refused_what_it_does_not() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+
+    let missions = external_tool(&served, &key, "missions", json!({"operation_id": "G"})).await;
+    assert_eq!(missions["isError"], false, "{missions}");
+    let text = text_of(&missions);
+    assert!(text.starts_with("<ai6-data tool=\"missions\">"), "{text}");
+    assert!(text.contains("mission-g"), "{text}");
+
+    // The key's scopes narrow every read: it holds no `audit.read`, though the person does.
+    let audit = external_tool(&served, &key, "audit", json!({"operation_id": "G"})).await;
+    assert_eq!(audit["isError"], true, "{audit}");
+    assert!(
+        text_of(&audit).starts_with("Refused: AI6's access policy"),
+        "{audit}"
+    );
+    // The person, through Moneypenny, holds `audit.read` there and may.
+    let (_app, job) = accepted(&served, &served.operator, "Audit G.").await;
+    let as_person = call_tool(
+        &served,
+        &job.mcp_token,
+        "audit",
+        json!({"operation_id": "G"}),
+    )
+    .await;
+    assert_eq!(as_person["isError"], false, "{as_person}");
+}
+
+#[tokio::test]
+async fn data_in_a_result_cannot_close_its_fence() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    let brief = external_tool(
+        &served,
+        &key,
+        "document",
+        json!({"of": "brief", "operation_id": "G", "mission_id": "mission-g"}),
+    )
+    .await;
+    assert_eq!(brief["isError"], false, "{brief}");
+    let text = text_of(&brief);
+    // Mission G's brief carries a closing tag; the fence still closes once, at the end.
+    assert!(text.contains("\\u003c/ai6-data>"), "{text}");
+    assert_eq!(text.matches("</ai6-data>").count(), 1, "{text}");
+    assert!(text.ends_with("</ai6-data>"), "{text}");
+}
+
+#[tokio::test]
+async fn a_key_without_the_action_a_service_accounts_key_and_a_sign_in_are_refused_with_403() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, without) = make_key(&served, &served.operator, &["mission.read@operation:G"]).await;
+    assert_eq!(status_of(&served, &without).await, StatusCode::FORBIDDEN);
+
+    // A service account holding the action itself is still no person to act for.
+    let keys = served.setup.keys.clone().unwrap();
+    let robot = keys
+        .put(AccountPut {
+            name: "robot".to_owned(),
+            ..AccountPut::default()
+        })
+        .unwrap()
+        .secret
+        .unwrap();
+    assert_eq!(status_of(&served, &robot).await, StatusCode::FORBIDDEN);
+
+    // A sign-in sent directly has its own routes, and none of this.
+    assert_eq!(
+        status_of(&served, &served.operator).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status_of(&served, "not-a-credential").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(audits(&served, "assistant.external.mcp").is_empty());
+}
+
+#[tokio::test]
+async fn the_key_sent_to_moneypennys_endpoint_is_refused_with_401() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    for method in ["tools/list", "initialize"] {
+        let refused = mcp(&served, &key, method, json!({})).await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{method}");
+    }
+    // And Moneypenny's own token opens nothing here.
+    let (_app, job) = accepted(&served, &served.operator, "Hello.").await;
+    assert_eq!(
+        status_of(&served, &job.mcp_token).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_key_is_refused_at_the_next_call() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (id, key) = operator_key(&served).await;
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    let revoked = reqwest::Client::new()
+        .delete(format!("{}/v1/user/keys/{id}", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    assert_eq!(status_of(&served, &key).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_key_is_judged_again_when_the_person_loses_the_action() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    served
+        .denied
+        .lock()
+        .unwrap()
+        .push("assistant.external@operator-007".to_owned());
+    assert_eq!(status_of(&served, &key).await, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_session_token_serves_a_person_for_session_token_ttl_and_not_longer() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    served.assistant.set_mcp_origin("https://unex.example");
+    let response = mint_session(&served, &served.operator).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let minted: McpToken = response.json().await.unwrap();
+    assert_ne!(minted.token, served.operator, "never the sign-in bearer");
+    assert_eq!(minted.url, "https://unex.example/v1/mcp");
+    let lasts = minted.expires_at - now();
+    assert!((895.0..=901.0).contains(&lasts), "{lasts}");
+    assert_eq!(audits(&served, "assistant.external.token_minted").len(), 1);
+
+    assert_eq!(status_of(&served, &minted.token).await, StatusCode::OK);
+    let board = external_tool(&served, &minted.token, "board", json!({})).await;
+    assert_eq!(board["isError"], false, "{board}");
+    // It is no Moneypenny token either.
+    assert_eq!(
+        mcp(&served, &minted.token, "tools/list", json!({}))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Past its life it is refused, and the person's sign-in is untouched.
+    {
+        let mut desk = served.assistant.desk();
+        for session in desk.sessions.values_mut() {
+            session.expires_at = now() - 1.0;
+        }
+    }
+    assert_eq!(
+        status_of(&served, &minted.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mint_session(&served, &served.operator).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn only_a_signed_in_person_holding_the_action_makes_a_session_token() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    // A key cannot make one, and a viewer, who lacks the action, cannot either.
+    assert_eq!(
+        mint_session(&served, &key).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        mint_session(&served, &served.viewer).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        mint_session(&served, "not-a-sign-in").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(audits(&served, "assistant.external.token_minted").is_empty());
+}
+
+#[tokio::test]
+async fn a_session_token_ends_with_the_sign_in_it_was_made_with_and_can_be_withdrawn() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let first: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let withdraw = |id: String, bearer: String| {
+        let base = served.base.clone();
+        async move {
+            reqwest::Client::new()
+                .delete(format!("{base}/v1/user/assistant/mcp-tokens/{id}"))
+                .bearer_auth(bearer)
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    // Another person cannot withdraw it; its owner can, once.
+    assert_eq!(
+        withdraw(first.id.clone(), served.admin.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        withdraw(first.id.clone(), served.operator.clone()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        withdraw(first.id.clone(), served.operator.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status_of(&served, &first.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(audits(&served, "assistant.external.token_revoked").len(), 1);
+
+    // The other stops with the sign-in it was made with.
+    assert_eq!(status_of(&served, &second.token).await, StatusCode::OK);
+    served
+        .registry
+        .revoke_person_logins("operator-007", &[])
+        .unwrap();
+    assert_eq!(
+        status_of(&served, &second.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_person_holds_session_tokens_up_to_the_cap_and_the_oldest_goes() {
+    let served = served_with_keys(external_config(json!({"session_tokens": 2}))).await;
+    let mut tokens = Vec::new();
+    for _ in 0..3 {
+        let minted: McpToken = mint_session(&served, &served.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        // Each has a later expiry than the one before it.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokens.push(minted);
+    }
+    assert_eq!(
+        status_of(&served, &tokens[0].token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(status_of(&served, &tokens[1].token).await, StatusCode::OK);
+    assert_eq!(status_of(&served, &tokens[2].token).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn every_call_leaves_one_audit_record_naming_the_tool_and_the_key_and_never_a_body() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (id, key) = operator_key(&served).await;
+    // Listing is no tool call.
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    assert!(audits(&served, "assistant.external.mcp").is_empty());
+
+    external_tool(
+        &served,
+        &key,
+        "mission",
+        json!({"operation_id": "G", "mission_id": "mission-g"}),
+    )
+    .await;
+    external_tool(
+        &served,
+        &key,
+        "missions",
+        json!({"text": "a secret search"}),
+    )
+    .await;
+    let records = audits(&served, "assistant.external.mcp");
+    assert_eq!(records.len(), 2, "{records:?}");
+    let mut targets: Vec<&str> = records
+        .iter()
+        .map(|record| record.target.as_str())
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        [
+            format!("mission mission_id=mission-g operation_id=G key={id}"),
+            format!("missions key={id}"),
+        ]
+    );
+    for record in &records {
+        assert_eq!(record.actor, format!("operator-007 via key {id}"));
+        assert_eq!(record.resource.as_deref(), Some("config:assistant"));
+        assert!(!record.target.contains("a secret search"));
+        assert!(!record.target.contains(&key));
+    }
+
+    // A session token's calls name the session.
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    external_tool(&served, &session.token, "board", json!({})).await;
+    let all = audits(&served, "assistant.external.mcp");
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().any(
+        |record| record.target == format!("board session={}", session.id)
+            && record.actor == "operator-007"
+    ));
+    // A name no listing carries is refused first and is not audited.
+    let unknown = external_tool(&served, &key, "shell", json!({})).await;
+    assert_eq!(unknown["isError"], true);
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 3);
+}
+
+#[tokio::test]
+async fn a_call_whose_audit_cannot_be_written_is_refused_and_runs_nothing() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    let working = external_tool(&served, &key, "board", json!({})).await;
+    assert_eq!(working["isError"], false, "{working}");
+
+    // The audit log's directory becomes a file, so nothing more can be written to it.
+    let audit = served._directory.path().join("audit");
+    std::fs::remove_dir_all(&audit).unwrap();
+    std::fs::write(&audit, b"").unwrap();
+    let refused = external_tool(&served, &key, "board", json!({})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = text_of(&refused);
+    assert!(text.contains("could not be audited"), "{text}");
+    assert!(!text.contains("ai6-data"), "a refused call returns no data");
+}
+
+#[tokio::test]
+async fn a_key_is_rate_limited_alone() {
+    let served = served_with_keys(external_config(json!({"tool_calls_per_minute": 2}))).await;
+    let (_, first) = operator_key(&served).await;
+    let (_, second) = operator_key(&served).await;
+    for _ in 0..2 {
+        let result = external_tool(&served, &first, "board", json!({})).await;
+        assert_eq!(result["isError"], false, "{result}");
+    }
+    let limited = external_tool(&served, &first, "board", json!({})).await;
+    assert_eq!(limited["isError"], true);
+    assert!(text_of(&limited).starts_with("Too many tool calls"));
+    // The refused call was counted and not audited: two records, not three.
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
+    // Another key has its own allowance.
+    let other = external_tool(&served, &second, "board", json!({})).await;
+    assert_eq!(other["isError"], false, "{other}");
+}
+
+#[tokio::test]
+async fn the_proposal_tools_are_listed_and_change_nothing_while_proposals_are_not_recorded() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    let listed: Value = external(&served, &key, "tools/list", json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"propose_mission"));
+    let refused = external_tool(&served, &key, "propose_mission", json!({})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(text_of(&refused).contains("nothing was proposed"));
+    // The call was audited as any other.
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 1);
+}
+
+#[tokio::test]
+async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    let initialized: Value = external(
+        &served,
+        &key,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "ai6");
+    assert!(
+        initialized["result"]["capabilities"]["tools"].is_object(),
+        "{initialized}"
+    );
+    let pong: Value = external(&served, &key, "ping", json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pong["result"], json!({}));
+    let unknown: Value = external(&served, &key, "resources/list", json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unknown["error"]["code"], -32601);
+    let notice = reqwest::Client::new()
+        .post(format!("{}/v1/mcp", served.base))
+        .bearer_auth(&key)
+        .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notice.status(), StatusCode::ACCEPTED);
+    let listed: Value = external(&served, &key, "tools/list", json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted);
+    for kept in ["missions", "read_report", "reports", "board", "attention"] {
+        assert!(names.contains(&kept), "{kept}");
+    }
+    for off in [
+        "show",
+        "navigate",
+        "ui_catalog",
+        "publish_page",
+        "unpublish_page",
+        "pages",
+        "file_report",
+        "forget_report",
+        "propose_shared_change",
+        "cable_send",
+    ] {
+        assert!(!names.contains(&off), "{off}");
+    }
+}
+
+#[tokio::test]
+async fn the_memory_reads_run_for_the_key_and_the_memory_writes_are_not_offered() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = operator_key(&served).await;
+    let search = external_tool(&served, &key, "reports", json!({"words": "preferences"})).await;
+    assert_eq!(search["isError"], false, "{search}");
+    assert!(
+        text_of(&search).starts_with("<ai6-data tool=\"reports\">"),
+        "{search}"
+    );
+    let missing = external_tool(&served, &key, "read_report", json!({"id": "nope"})).await;
+    assert_eq!(missing["isError"], true, "{missing}");
+    assert!(text_of(&missing).starts_with("Not found"), "{missing}");
+    // A tool that changes memory at once is not one of its tools, listed or not.
+    let filed = external_tool(
+        &served,
+        &key,
+        "file_report",
+        json!({"title": "t", "text": "x"}),
+    )
+    .await;
+    assert_eq!(filed["isError"], true, "{filed}");
+    assert!(text_of(&filed).starts_with("There is no tool named"));
+    // Only the two calls to tools that exist are audited.
+    assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
+}

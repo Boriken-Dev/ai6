@@ -183,8 +183,8 @@ const ROLES: &str = r#"
     [role.admin]
     actions = [
         "mission.read", "mission.control", "audit.read", "roster.read", "roster.manage",
-        "assistant.memory.admin", "assistant.own_agent", "run.context", "mission.delete",
-        "run.delete", "account.manage",
+        "assistant.memory.admin", "assistant.own_agent", "assistant.external", "run.context",
+        "mission.delete", "run.delete", "account.manage",
     ]
 
     [[rule]]
@@ -206,7 +206,10 @@ const ROLES: &str = r#"
     actions = ["roster.read", "roster.manage"]
 
     [role.memory-admin]
-    actions = ["assistant.memory.admin", "assistant.own_agent"]
+    actions = ["assistant.memory.admin", "assistant.own_agent", "assistant.external"]
+
+    [role.outside]
+    actions = ["assistant.external"]
 
     [role.compartments]
     actions = ["compartment.manage", "compartment.read"]
@@ -259,6 +262,11 @@ const ROLES: &str = r#"
     subject = "person:operator-007"
     scope = "config:assistant"
     role = "memory-admin"
+
+    [[rule]]
+    subject = "account:robot"
+    scope = "config:assistant"
+    role = "outside"
 "#;
 
 struct Served {
@@ -296,6 +304,8 @@ struct Setup {
     page_authenticator: Option<Arc<dyn Authenticator>>,
     /// The public origin; `https://localhost` when `None`.
     public_origin: Option<String>,
+    /// A key provider, when the gateway's people may hold API keys.
+    keys: Option<Arc<external::Keys>>,
 }
 
 /// A test gateway over `registry`, keeping pages in `pages_dir`; with `pages_origin` its pages
@@ -307,6 +317,29 @@ fn test_gateway(
     setup: &Setup,
     pages_origin: Option<(&str, SocketAddr)>,
 ) -> Gateway {
+    let mut access = AccessProviders::new(
+        Arc::new(People),
+        Arc::new(People),
+        Arc::new(Revocable {
+            inner: Arc::new(
+                access_from_text(
+                    ai6::bootstrap::format::Format::Toml,
+                    ROLES,
+                    ai6::Limit::UNBOUNDED,
+                )
+                .unwrap(),
+            ),
+            denied: denied.clone(),
+        }),
+    )
+    .with_page_authenticator_if(setup.page_authenticator.clone());
+    if let Some(keys) = &setup.keys {
+        access = access.keys(crate::KeyProvider::new(
+            keys.clone(),
+            keys.clone(),
+            keys.clone(),
+        ));
+    }
     let gateway = Gateway::with_registry(
         GatewayConfig::new(
             setup
@@ -321,24 +354,7 @@ fn test_gateway(
         .unwrap(),
         Arc::new(registry.clone()),
     )
-    .access_providers(
-        AccessProviders::new(
-            Arc::new(People),
-            Arc::new(People),
-            Arc::new(Revocable {
-                inner: Arc::new(
-                    access_from_text(
-                        ai6::bootstrap::format::Format::Toml,
-                        ROLES,
-                        ai6::Limit::UNBOUNDED,
-                    )
-                    .unwrap(),
-                ),
-                denied: denied.clone(),
-            }),
-        )
-        .with_page_authenticator_if(setup.page_authenticator.clone()),
-    )
+    .access_providers(access)
     .assistant_config(setup.config.clone());
     let pages = match pages_origin {
         Some((origin, listen)) => crate::PagesConfig::new(pages_dir).origin(origin, listen),
@@ -499,6 +515,7 @@ async fn served_full(
         own_origin,
         page_authenticator: own_origin.then(|| Arc::new(TestViewer) as Arc<dyn Authenticator>),
         public_origin: None,
+        keys: None,
     })
     .await
 }
@@ -6979,6 +6996,7 @@ async fn reading_what_agents_asked_to_create_marks_nothing_on_her_conversation()
 mod ambient;
 mod browser;
 mod coverage;
+mod external;
 mod guides;
 mod handoff;
 mod images;

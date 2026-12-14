@@ -1,4 +1,5 @@
-//! The tool token a page gives an agent it speaks to itself.
+//! The tool token a page gives an agent it speaks to itself, and the session token a person makes
+//! for an assistant outside AI6.
 //!
 //! A person's browser may reach an agent that no relay links to the gateway (one a browser
 //! provider offers). The page speaks to it and hands it Moneypenny's MCP as an `http` server with
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use super::links::{filed, permitted, signed_in};
 use super::{Assistant, Grant, PAGE_STATION, digest, is_page_grant, now};
-use crate::{ApiError, Gateway};
+use crate::{ApiError, Gateway, authorize_resource_action, bearer};
 
 /// Hex characters of a token's digest that name it.
 const ID_LEN: usize = 32;
@@ -87,23 +88,27 @@ impl Assistant {
     }
 }
 
-/// `POST /v1/user/assistant/mcp-tokens`: a token for one of the caller's conversations. Needs
-/// `assistant.own_agent` on `config:assistant`, and is audited.
+/// `POST /v1/user/assistant/mcp-tokens`: a token for one of the caller's conversations, which
+/// needs `assistant.own_agent` on `config:assistant`; with no conversation, a session token for
+/// `/v1/mcp`, which needs `assistant.external` there. Both are audited.
 pub(crate) async fn mint(
     State(gateway): State<Gateway>,
     headers: axum::http::HeaderMap,
     Json(request): Json<McpTokenRequest>,
 ) -> Result<Response, ApiError> {
+    let Some(conversation) = request.conversation else {
+        return mint_session(&gateway, &headers).await;
+    };
     let person = permitted(&gateway, &headers).await?;
     let assistant = gateway.assistant().ok_or_else(ApiError::unavailable)?;
     let minted = assistant
-        .mint_page_token(&gateway, &request.conversation, &person.id)
+        .mint_page_token(&gateway, &conversation, &person.id)
         .ok_or_else(ApiError::not_found)?;
     if filed(
         &gateway,
         &person,
         "moneypenny.own_agent.token_minted",
-        &format!("{} {}", request.conversation, minted.id),
+        &format!("{conversation} {}", minted.id),
     )
     .await
     .is_err()
@@ -114,7 +119,39 @@ pub(crate) async fn mint(
     Ok(([(CACHE_CONTROL, "no-store")], Json(minted)).into_response())
 }
 
-/// `DELETE /v1/user/assistant/mcp-tokens/{id}`: withdraws one of the caller's page tokens.
+/// A session token for the signed-in caller, who holds `assistant.external`. A key cannot make
+/// one: it already is a credential for `/v1/mcp`.
+async fn mint_session(
+    gateway: &Gateway,
+    headers: &axum::http::HeaderMap,
+) -> Result<Response, ApiError> {
+    let person = signed_in(gateway, headers).await?;
+    authorize_resource_action(
+        gateway,
+        person.clone(),
+        super::links::RESOURCE.to_owned(),
+        super::mcp::external::ACTION,
+    )
+    .await?;
+    let assistant = gateway.assistant().ok_or_else(ApiError::unavailable)?;
+    let minted = assistant.mint_session_token(gateway, &person.id, bearer(headers)?);
+    if filed(
+        gateway,
+        &person,
+        "assistant.external.token_minted",
+        &minted.id,
+    )
+    .await
+    .is_err()
+    {
+        assistant.revoke_session_token(&person.id, &minted.id);
+        return Err(ApiError::internal());
+    }
+    Ok(([(CACHE_CONTROL, "no-store")], Json(minted)).into_response())
+}
+
+/// `DELETE /v1/user/assistant/mcp-tokens/{id}`: withdraws one of the caller's page tokens or
+/// session tokens.
 pub(crate) async fn revoke(
     State(gateway): State<Gateway>,
     headers: axum::http::HeaderMap,
@@ -122,12 +159,14 @@ pub(crate) async fn revoke(
 ) -> Result<Response, ApiError> {
     let person = signed_in(&gateway, &headers).await?;
     let assistant = gateway.assistant().ok_or_else(ApiError::unavailable)?;
-    if !assistant.revoke_page_token(&person.id, &id) {
+    let action = if assistant.revoke_page_token(&person.id, &id) {
+        "moneypenny.own_agent.token_revoked"
+    } else if assistant.revoke_session_token(&person.id, &id) {
+        "assistant.external.token_revoked"
+    } else {
         return Err(ApiError::not_found());
-    }
-    let audited = filed(&gateway, &person, "moneypenny.own_agent.token_revoked", &id)
-        .await
-        .is_ok();
+    };
+    let audited = filed(&gateway, &person, action, &id).await.is_ok();
     if !audited {
         tracing::error!("the revoke of page token {id} could not be audited; it stands");
     }
