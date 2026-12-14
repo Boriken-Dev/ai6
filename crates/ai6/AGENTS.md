@@ -3142,7 +3142,7 @@ pub enum ReportScope { Operation(String), Station(String), M, Person(String), Gl
 impl ReportScope { pub fn operation(&self) -> Option<&str>; }
 #[non_exhaustive] pub enum ReportState { Open, Assessed, Closed, Standing } // snake_case; as_str, FromStr;
     // Standing: a known kind, current, which no verdict closes
-#[non_exhaustive] pub enum ReportFiler { Source { source, item }, Agent { agent, run /* provider
+#[non_exhaustive] pub enum ReportFiler { Source { source, item }, Outside { person, origin } /* an assistant outside AI6 through a key or session token; source key `outside:ORIGIN` */, Agent { agent, run /* provider
     Run, or the Mission's ID until known */, mission }, Person { person }, Probe { probe },
     Review { mission }, Watchdog, Assistant { person } /* Moneypenny for a person: untrusted */,
     BuiltIn /* a guide the build ships (`m::guides`): never stored, its text not untrusted */ }

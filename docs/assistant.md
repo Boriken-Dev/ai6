@@ -1855,23 +1855,42 @@ minute (120, the gateway's), the next being refused until the minute is over; a 
 
 A `propose_*` tool called at `/v1/mcp` changes nothing. It checks the input, checks that the person, narrowed to the key's scopes, may make the
 change, reads what confirming would do as the person, and keeps a proposal in the Registry (the document `assistant-proposal/<id>`: the person,
-the key or session token that made it, the tool and its arguments, the card shown, a digest of what the preview read, and when it was made and
-when it ends). Because the Registry holds it, every gateway on that Registry lists it and confirms it, and it outlasts a restart. At most
-`[assistant.external] proposals` (16) wait for one person; past that the tool answers the limit until one is confirmed, cancelled or ended.
-`file_report` and `forget_report` are proposals in every scope, as on an own agent, and carry the key or session as the exposure that marked
-them: an outside caller has no exposure marks of its own, so everything it writes counts as exposed.
+the key or session token that made it, the tool and its arguments, the card shown, a digest of the card and one of the records it acts on, and
+when it was made and when it ends). Because the Registry holds it, every gateway on that Registry lists it and confirms it, and it outlasts a
+restart. A summary holding a line break or another control character is refused, and each proposal is audited `assistant.external.proposed`
+(its ID, tool, key or session and the SHA-256 of its body) before it is kept. A key may not propose what only a sign-in may do, whatever it is
+scoped to: `propose_key_revoke`, `propose_agent_link_revoke`, `propose_agent_link_accept` and `propose_oo_preferences` refuse a key; a session
+token, which acts with the sign-in it was made with, may.
+
+`file_report` and `forget_report` are Report proposals, as on an own agent, filed under the key or session token (the filer
+`outside:<id>`, shown by the Reports page as `assistant:<id>`, not as Moneypenny) and marked exposed with `external:<id>`, since an outside
+caller has no exposure marks of its own. They may name the person's own scope only: an Operation or the global scope is refused with a reason,
+so a stolen key cannot fill a shared scope or put text before other people. They count with the other proposals against
+`[assistant.external] proposals`, and they are closed when the key is revoked or the session token ends.
 
 | Route | What it does |
 | --- | --- |
-| `GET /v1/user/assistant/proposals` | What waits for the signed-in person, oldest first: the proposal, its origin (`key` or `session` and its ID), the card (what it does, what it needs, where it opens), `exposed`, and `pending` or `expired`. The attention summary also lists each as an item of kind `assistant_proposal`, for the person and never for a key. |
-| `POST /v1/user/assistant/proposals/{id}/confirm` | The person's Confirm. It reads the preview again as the person. If it is not what the card showed, nothing runs and the answer is `changed` with the new card; a second Confirm applies it. Otherwise `assistant.external.confirmed` is audited, and only then does the request run, once, with the person's own sign-in. The answer is `done`, `held` (the route applied nothing) or `failed`, with what AI6 answered. A proposal past its time is `409`. |
-| `DELETE /v1/user/assistant/proposals/{id}` | The person turns it down. |
+| `GET /v1/user/assistant/proposals` | What waits for the signed-in person, oldest first: the proposal, its origin (`key` or `session` and its ID), the card (what it does, what it needs, where it opens), `exposed`, `digest`, `rechecked` and `pending` or `expired`. An expired proposal is shown once and removed. The attention summary also lists each as an item of kind `assistant_proposal`, for the person's own request and never for a key, Moneypenny's tools or an outside assistant's. |
+| `POST /v1/user/assistant/proposals/{id}/confirm` | The person's Confirm, with the body `{"digest": ...}` of the card they were shown. A card that is not that one, or a preview that read again as the person differs from the card, answers `changed` with the current card and runs nothing; the next Confirm names the new digest. Otherwise `assistant.external.confirmed` is audited, and only then does the request run, once, with the person's own sign-in. The answer is `done`, `held` (the route applied nothing) or `failed`, with what AI6 answered, and is never cached: a new password a confirmed change makes is in `secret`, shown once, and is in no document, audit record or result an assistant can read. A proposal past its time is `409`. |
+| `DELETE /v1/user/assistant/proposals/{id}` | The person turns it down; audited `assistant.external.cancelled`. |
 
-Only the proposal's person decides it, signed in with a sign-in token: a key or a session token is `403` on all three routes, and another
-person's proposal is `404`. A service account has no person to act for, so it cannot reach `/v1/mcp` and cannot propose. A proposal goes with the key or
-session token that made it: revoking the key (`DELETE /v1/user/keys/{id}`), a session token that expires, is withdrawn or loses its sign-in, or
-the key itself ending, removes what it proposed. An expired proposal shows as expired until the next proposal makes room, and cannot be confirmed.
-A session token's proposals are withdrawn on the gateway that made the token; on another gateway they are withdrawn when the token expires.
+Only the proposal's person decides it, signed in with a sign-in token: a key or a session token is `403` on all three routes, a conversation's
+or a page's token `401`, and another person's proposal `404`. A service account has no person to act for, so it cannot reach `/v1/mcp` and
+cannot propose. Confirm also asks again whether the key that proposed it is still scoped for what it comes to.
+
+**What ends a proposal.** It goes with the key or session token that made it: revoking the key (`DELETE /v1/user/keys/{id}`), the key
+ending, a session token that expires or is withdrawn, or the sign-in it was made with ending, which every gateway asks the Registry about. It
+also goes when the person no longer holds `assistant.external` (at the next list or confirm), and when its time runs out. A key or sign-in the
+Registry cannot answer for is treated as ended. Each withdrawal is audited `assistant.external.withdrawn` (the key or session, and how many),
+and each expiry `assistant.external.expired`.
+
+**What Confirm re-checks.** Besides the card, Confirm reads the records a request acts on, as the person, and compares them with what the
+person was shown: each Mission of a request on Missions (a bulk delete included), the Run, the issue of a comment, update or link, the
+account, the charge, the pool, a Station's settings, the Agent or its role, the sleeper, a class authorization, a held brief and a Mission or
+issue proposal. Clocks and counters are left out of the comparison, so only the record changing reads as a change. A green ink request has its
+own digest. These kinds have no read, so the card says it is **not re-checked at Confirm** (`rechecked: false`) and only its own text is
+compared: access and roster edits, Agent changes by other routes, compartments, Report assessments, library approvals, MCP tool lists, Station
+pairing and the key, link and preference changes. A new Mission or issue and `propose_mission_backfill` act on no existing record.
 
 ## In the app
 

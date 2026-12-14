@@ -896,9 +896,10 @@ read when a socket opens from the config the gateway already holds.
 - `moneypenny/proposals.rs`: the proposals of an assistant outside AI6, Registry documents `assistant-proposal/<id>`
   (`FactorStore`), bound to their key or session token (`withdraw` on revoke, `withdraw_ended` for session tokens,
   `standing` drops those whose origin ended); `list`, `confirm` and `cancel` are the three routes under
-  `/v1/user/assistant/proposals` (a sign-in token only). `confirm` plans the tool again as the person, answers
-  `changed` when the card or the Mission it acts on moved, audits `assistant.external.confirmed`, then runs
-  `Assistant::run_confirmed` once.
+  `/v1/user/assistant/proposals` (a sign-in token only). `confirm` takes `{digest}`, plans the tool again as the person, answers
+  `changed` when the card, the records it acts on (`moneypenny/stand.rs`: `reads_of` names them, `stand` digests them) or the
+  digest moved, asks again whether the proposing key is scoped for it, audits `assistant.external.confirmed`, then runs
+  `Assistant::run_confirmed` once. `SIGN_IN_ONLY` lists the tools a key may not propose.
 - `moneypenny/mcp_tokens.rs`: `POST` and `DELETE /v1/user/assistant/mcp-tokens` mint and withdraw a token whose
   Station is `page:ID` for a browser page that speaks to an agent itself (the conversation stays a Pool one at the
   gateway: no message of it reaches the gateway). It serves like `link:` (`serves_own_agent`): every call is audited
@@ -1314,7 +1315,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/user/assistant/mcp-tokens` | User bearer holding `assistant.own_agent`; body `{conversation}` (`ai6::wire::mcp_tokens`). A token for that conversation of the person's own (`404` another's or unknown), `{id, token, expires_at, url}`, lasting `[assistant.own_agent] page_token_ttl`; its Station is `page:ID`, which serves like `link:` (own-agent tools, proposals, audited calls). |
 | `POST /v1/user/assistant/mcp-tokens` with `"kind": "session"` and no `conversation` (neither, both or a null one is `422`) | A person's own sign-in (a key of any kind is `403`) holding `assistant.external`: a session token for `/v1/mcp`, `{id, token, expires_at, url}`, lasting `[assistant.external] session_token_ttl`, at most `session_tokens` a person (the oldest is withdrawn), never renewed and ended with the sign-in it was made with; audited `assistant.external.token_minted`. |
 | `GET /v1/user/assistant/proposals` | A person's own sign-in token (a key or session token is `403`): what an outside assistant proposed and is waiting, oldest first, as `ai6::wire::assistant_proposals::AssistantProposal` (origin, card, `exposed`, `pending` or `expired`). |
-| `POST /v1/user/assistant/proposals/{id}/confirm` | The proposal's person, signed in (`403` a key or session token, `404` another's or none, `409` expired). Plans the tool again as the person: a card or Mission that differs answers `changed` with the new card and runs nothing; otherwise audits `assistant.external.confirmed`, then runs the request once with the person's sign-in. `ProposalConfirmed { status: done, held, failed or changed, proposal, result, secret }`. |
+| `POST /v1/user/assistant/proposals/{id}/confirm` | The proposal's person, signed in (`403` a key or session token, `401` a conversation's or page's token, `404` another's or none, `409` expired); body `ProposalConfirm { digest }`, the digest of the card shown. Plans the tool again as the person: a digest, card or record that differs answers `changed` with the current card and runs nothing; otherwise audits `assistant.external.confirmed`, then runs the request once with the person's sign-in. `ProposalConfirmed { status: done, held, failed or changed, proposal, result, secret }`. |
 | `DELETE /v1/user/assistant/proposals/{id}` | The proposal's person, signed in; `ProposalCancelled { id }`; `404` another's. |
 | `DELETE /v1/user/assistant/mcp-tokens/{id}` | User bearer; the person's own page token or session token (`404` otherwise); audited `moneypenny.own_agent.token_revoked` or `assistant.external.token_revoked`. |
 | `DELETE /v1/user/assistant/agent-links/{id}` | The person's own link, or any with `account.manage`; revokes it, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn, audited}`, then audits. |
