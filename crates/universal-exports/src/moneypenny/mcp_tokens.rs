@@ -8,7 +8,7 @@
 //! its tools are limited to the person's rights, its changes stay proposals, and each call is
 //! audited.
 
-use ai6::wire::mcp_tokens::{McpToken, McpTokenRequest, McpTokenRevoked};
+use ai6::wire::mcp_tokens::{McpToken, McpTokenKind, McpTokenRequest, McpTokenRevoked};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -96,8 +96,15 @@ pub(crate) async fn mint(
     headers: axum::http::HeaderMap,
     Json(request): Json<McpTokenRequest>,
 ) -> Result<Response, ApiError> {
-    let Some(conversation) = request.conversation else {
-        return mint_session(&gateway, &headers).await;
+    let conversation = match (request.conversation, request.kind) {
+        (Some(conversation), None) => conversation,
+        (None, Some(McpTokenKind::Session)) => return mint_session(&gateway, &headers).await,
+        _ => {
+            return Err(ApiError::refused(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "name a conversation, or kind \"session\" with none".to_owned(),
+            ));
+        }
     };
     let person = permitted(&gateway, &headers).await?;
     let assistant = gateway.assistant().ok_or_else(ApiError::unavailable)?;

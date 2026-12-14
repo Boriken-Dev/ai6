@@ -4,16 +4,28 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Asks for a token bound to one conversation of the caller's, or with no conversation a
-/// session token for an assistant outside AI6.
+/// What a token with no conversation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum McpTokenKind {
+    /// A session token for `/v1/mcp`, which needs `assistant.external` and serves no
+    /// conversation.
+    Session,
+}
+
+/// Asks for a token bound to one conversation of the caller's (`conversation`), or for a
+/// session token for an assistant outside AI6 (`kind` `session`, no conversation). Naming both,
+/// or neither, is refused with 422.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpTokenRequest {
-    /// The conversation the token serves. It must be the caller's own. Left out, the token is
-    /// a session token for `/v1/mcp`, which needs `assistant.external` and serves no
-    /// conversation.
+    /// The conversation the token serves. It must be the caller's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// Asks for a token that serves no conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<McpTokenKind>,
 }
 
 /// An MCP token, shown once: a conversation's, or a session token for `/v1/mcp`.

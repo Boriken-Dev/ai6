@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use ai6::wire::mcp_tokens::{McpToken, McpTokenRequest};
+use ai6::wire::mcp_tokens::{McpToken, McpTokenKind, McpTokenRequest};
 use ai6::{AccountInfo, AccountPut, Accounts, Description, PutOutcome};
 
 use super::*;
@@ -189,7 +189,10 @@ async fn mint_session(served: &Served, bearer: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{}/v1/user/assistant/mcp-tokens", served.base))
         .bearer_auth(bearer)
-        .json(&McpTokenRequest { conversation: None })
+        .json(&McpTokenRequest {
+            conversation: None,
+            kind: Some(McpTokenKind::Session),
+        })
         .send()
         .await
         .unwrap()
@@ -743,6 +746,7 @@ async fn a_service_accounts_key_cannot_make_a_page_token_either() {
         .bearer_auth(&robot)
         .json(&McpTokenRequest {
             conversation: Some(conversation),
+            kind: None,
         })
         .send()
         .await
@@ -807,4 +811,39 @@ async fn each_tool_says_in_its_description_that_what_it_returns_is_data() {
             tool["name"]
         );
     }
+}
+
+#[tokio::test]
+async fn a_session_token_needs_the_kind_named_and_a_null_conversation_makes_none() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let post = |body: Value| {
+        let base = served.base.clone();
+        let bearer = served.operator.clone();
+        async move {
+            reqwest::Client::new()
+                .post(format!("{base}/v1/user/assistant/mcp-tokens"))
+                .bearer_auth(bearer)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    for body in [
+        json!({}),
+        json!({"conversation": null}),
+        json!({"kind": "session", "conversation": "c-1"}),
+    ] {
+        let refused = post(body.clone()).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(refused.text().await.unwrap().contains("kind"), "{body}");
+    }
+    assert_eq!(
+        post(json!({"kind": "other"})).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert!(audits(&served, "assistant.external.token_minted").is_empty());
+    let made = post(json!({"kind": "session"})).await;
+    assert_eq!(made.status(), StatusCode::OK);
+    assert_eq!(audits(&served, "assistant.external.token_minted").len(), 1);
 }

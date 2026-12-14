@@ -13,6 +13,7 @@ async fn mint(served: &Served, bearer: &str, conversation: &str) -> reqwest::Res
         .bearer_auth(bearer)
         .json(&McpTokenRequest {
             conversation: Some(conversation.to_owned()),
+            kind: None,
         })
         .send()
         .await
