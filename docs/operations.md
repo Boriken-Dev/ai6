@@ -583,6 +583,11 @@ path = "~/projects/fortitude-south"
   dropped from `locked`, a locked value raised, an Operation removed while it held a cap or a
   lock) is stored, told in the answer's `weakened` lines, one per change, and audited as
   `roster.loosened`; moving an Operation to another parent is not a loosening.
+  `GET /v1/user/roster/operation/ID/effective` also carries `locks_below`: for each locked key, the
+  ceiling that binds an Operation placed under `ID` (the tightest among `ID` and its ancestors, the
+  nearest on a tie) with the Operation that holds it. Outer Office's record form reads it for the
+  parent a record names: it lists each ceiling above the form, marks the choices a ceiling rules
+  out (a clearance above it), and refuses a looser value on its field before anything is sent.
 - **A parent that is not registered, or a cycle, refuses the roster**; the message names the
   chain (`A -> C -> B -> A`). Removing an Operation that still has subordinates is refused
   the same way; moving one is an edit of `parent`.
