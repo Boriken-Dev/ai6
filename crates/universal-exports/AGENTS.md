@@ -96,9 +96,20 @@ every clone. `DELETE /v1/user/stations/{id}/link` (`config.manage` on the Statio
 enrolment (audited `station.link.remove`; `404` when there is none). `Gateway::record_link_key()`
 records this gateway's link key under its host and answers the other hosts' gateways that recorded a
 different one (`main` reports a `gateway-link-key` degradation). Still per process: Run
-registrations, viewer connections, the agent-input queue. `Gateway::register_run_for(token, op,
-mission, run, Some(station))` ties a Run to its Station: `receive_agent_input_for(station, wait)` takes
-only that Station's input (`receive_agent_input*` without a Station take any).
+registrations and viewer connections. `Gateway::register_run_for(token, op, mission, run,
+Some(station))` ties a Run to its Station, and the input typed into it is mail (`MailBody::AgentInput`)
+to `station:<id>` (`station:` for a Run no Station holds), sealed under the relay key: the Station's
+link or poll takes it at whichever gateway it is, once and in the order typed.
+`receive_agent_input_for(station, wait)` takes that Station's input and that of the Runs no Station
+holds; `receive_agent_input` and `_within` take only the latter. `[unex.gateway] input_queue` bounds
+what waits for one Station; input waits at most `[unex.relay] mail_ttl`. A Station that holds the
+shared token names itself in `RunRegistration.station` (as it does in `?station=` of the input and
+control polls), and a certified one is its certificate's and may name no other (`403`). While a Station's
+link is up the gateway holding it keeps `station-link-up/<station>` (`{gateway, since}`) in the Registry.
+Controls are copied from the Registry by one read of the newer ones per `[unex.relay] poll`, so a
+control asked at one gateway is offered by another: each change of a control is a compare-and-swap on
+its record (`queued` to `delivered` to `applied` / `rejected` / `expired`, back to `queued` only when
+a restarted Station asks again).
 
 `Gateway::relay()` is this gateway's end of the relay between the gateways that share its Registry
 (`relay::Relay`; none without a Registry), started by `with_registry`; `Gateway::relay_key(RelayKey)` sets
@@ -125,9 +136,7 @@ Registry's frames of a stream nothing wrote to for four `watch_ttl` are swept at
 gateway's own copy. `check_key()` compares the gateway's key with `gateway-relay/key-check`, a text
 sealed under the key that the first gateway to look writes: a gateway whose key differs reports
 `key_fault()` (the command adds a `gateway-relay-key` degradation), keeps running and relays nothing.
-`MailBody` is one tagged enum with no variant yet outside this crate's own cases (`Probe`, `Echo`, test
-only); a phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`. Per gateway the Registry is asked at the defaults for the new mail four times a
-second and for who else is up every 5 s, and is written to every 5 s; nothing else while idle.
+`MailBody` is one tagged enum; its kinds are `agent_input` (a person's terminal input for a Station: mail to `station:<id>`, or `station:` when no Station holds the Run) and, in this crate's own cases only, `Probe` and `Echo`. A phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`. Per gateway the Registry is asked at the defaults for the new mail and for the newer controls four times a second each (eight reads a second) and for who else is up every 5 s, and is written to every 5 s; nothing else while idle. Each input is one write where it was typed and, where it was taken, one read, one write that deletes it and one that records the take.
 `GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
 `key_fingerprint`, `this`); it needs `config.read` on `config:unex`.
 
@@ -1032,6 +1041,7 @@ impl Gateway {
     );
     pub async fn receive_agent_input(&self) -> Option<AgentInput>;
     pub async fn receive_agent_input_within(&self, wait: Duration) -> Option<AgentInput>;
+    pub async fn receive_agent_input_for(&self, station: &str, wait: Duration) -> Option<AgentInput>;
     pub fn public_origin(&self) -> &str;
     pub fn router(self) -> Router;
     pub async fn serve_loopback<F>(
@@ -1087,8 +1097,9 @@ bytes for terminal output; both remain bearer-authenticated as M.
 
 `submit_input` accepts a guatiao terminal input or resize value for the same provider
 Run, with a newer sequence and an unexpired write lease. It enforces per-connection
-rate and queue limits. `receive_agent_input` waits for the next bounded frame for M;
-there is one receiver for the gateway instance.
+rate and queue limits, and mails the frame to the Station that holds the Run (`station:<id>` in the
+Registry, so it needs one). `receive_agent_input` waits for the next bounded frame of a Run no
+Station holds; `receive_agent_input_for` of a Station's own. Any gateway may take it.
 
 ## Attachments and input
 

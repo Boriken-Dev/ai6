@@ -776,7 +776,9 @@ gateway's trust has read it, which `[secret_trust]`'s refresh interval paces. Th
 link (`station_link_heartbeat`, `station_link_heartbeat_misses`) so a link that went quiet ends.
 
 **What is still per process.** Run registrations (a Station registers its Runs again at the gateway it
-publishes to), viewer connections and the agent-input queue are kept by the gateway that holds them.
+publishes to) and viewer connections are kept by the gateway that holds them. The input typed into a
+Run is mail in the Registry (`station:<id>`), taken at whichever gateway the Station is linked or
+polling at, and the controls are read from the Registry by every gateway.
 The input typed into a Run goes to the Station that registered the Run, whichever route that Station
 polls (`GET /v1/station/inputs/next` names the Station: a certified one by its certificate, one that
 holds the shared token by `station=`).
