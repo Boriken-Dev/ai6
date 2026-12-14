@@ -2107,7 +2107,21 @@ ai6 config schema                          # every section of ai6.cfg and of the
 ai6 config schema record.station.scheduler # one section's JSON Schema: titles, defaults, units
 ai6 config path                            # the ai6.cfg in use
 ai6 config public --output web/ai6.cfg     # the public file a web page reads
+ai6 config check                           # what this build cannot read of the stored records
 ```
+
+`ai6 config check` loads the stored records as a Station starting on this build would and changes
+nothing. A record this build cannot read is left out of the start and named, with the reason (the
+key or position it fails at, never a value): an Operation, Agent, role, charge, access, theater,
+cover, review, compartment, loadout, sandbox, MCP server, overlay, secret, secret provider, pool,
+cable, cache or `unex` record, and whatever names a record that is left out. An Agent whose
+loadout is left out goes with it, since with no loadout it would run with no sandbox or secrets
+policy. A record whose absence would loosen a check is never left out: the TLS policy, the
+access policy, the provider pins, the Station's runtime settings, the Registry's and the roster's
+settings, and an `unex` record that sets an `authorizer`, a `sign_in_policy` or a
+`proxy_user_header`. The whole configuration is refused instead, and the answer says which record
+and why. The command exits non-zero when it names anything or refuses, so a deployment can run
+it before it activates a build.
 
 Records are managed with `ai6ctl`, through Universal Exports and under the person's actions, as
 `kubectl` manages a cluster through its API server. A kind is a family's name (`charge`, `agent`,

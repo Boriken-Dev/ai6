@@ -3755,11 +3755,22 @@ impl ClassAuthorization {
     pub fn allows_proposed_role(&self, request: &ApprovalRequest, role: Option<&str>) -> bool;
     pub fn validate(&self, limits: &ApprovalLimits) -> io::Result<()>;   // needs a kind, an Agent or role, a glob, an expiry after the grant
 }
+/// The rows a read decoded and the keys of the stored records it could not.
+pub struct Reading<T> { pub rows: Vec<T>, pub unreadable: Vec<String> }
+impl<T> Reading<T> { pub fn notice(&self) -> Option<String>; }   // "N records unreadable: key, key"
+pub fn unreadable_notice(keys: &[String]) -> Option<String>;
+/// The gateway's header on a green ink list that left records out (`ai6::wire::green_ink::UNREADABLE_HEADER`, `x-ai6-unreadable`).
 pub trait ApprovalStore {
     fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus>;   // same ID returns the record
     fn approval(&self, operation, id, now: f64) -> io::Result<Option<ApprovalStatus>>;
     fn pending_approvals(&self, operation, now: f64) -> io::Result<Vec<ApprovalRequest>>;   // oldest first
     fn mission_approvals(&self, operation, mission, now: f64) -> io::Result<Vec<ApprovalStatus>>;
+        // InvalidData naming "N records unreadable: ids" when a stored record does not decode: a decision never passes over one
+    fn mission_approvals_reading(&self, operation, mission, now: f64) -> io::Result<Reading<ApprovalStatus>>;
+    fn pending_approvals_reading(&self, operation, now: f64) -> io::Result<Reading<ApprovalRequest>>;
+    fn expired_approvals_reading(&self, operation, since: f64, now: f64) -> io::Result<Reading<Approval>>;
+    fn rejected_approvals_reading(&self, operation, since: f64) -> io::Result<Reading<Approval>>;
+        // the four views: the rows that decode and `unreadable`, the keys that did not (never their text)
     fn live_approval(&self, operation, mission, scope: &ActionScope, now: f64) -> io::Result<Option<Approval>>;   // one that covers scope
     fn decide_approval(&self, operation, id, ruling: &Ruling) -> io::Result<Approval>;
     fn amend_approval(&self, operation, id, amendment: &Amendment, now: f64) -> io::Result<ApprovalRequest>;
@@ -7327,6 +7338,11 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   show and approve an Operation's standing orders. It reads the roster from the
   configuration provider and the Registry the bootstrap file names, like the Station.
 - `ai6 config path [--config PATH]` prints the bootstrap file in use, or `none (defaults)`.
+- `ai6 config check [--station ID] [--config PATH]` loads the stored records as `load_degraded` does and prints
+  each `unreadable FAMILY "KEY": reason` and `N records unreadable: ...` (exit 1), or `every record reads`; it
+  changes nothing. A record whose absence would loosen a check (`tls`, `access`, `plugin`, `station`, `registry`,
+  `roster`, and an `unex` record that sets `authorizer`, `sign_in_policy` or `proxy_user_header`) is never left
+  out: the load fails and says `the FAMILY record is not left out: why`. A loadout that is left out takes its Agent.
 - `ai6 config public [--output PATH] [--config PATH]` writes the public `ai6.cfg` a web page reads
   (`bootstrap::public`): an allow list of the gateway's address, written as `[unex] url` (the host's
   `[unex] public_origin`, else its `[unex] url`) and, of `[oo]`, its tables' numbers and booleans
