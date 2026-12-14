@@ -68,6 +68,9 @@ pub const SETTINGS_FILE: &str = "settings.json";
 
 /// The kind of the event that tells a connection another one took its Run over.
 pub(crate) const DETACHED_EVENT: &str = "detached";
+/// The ACP metadata member in which a Station names itself to a runner when it launches or
+/// attaches to a Run, so the runner can tell which Station a Run is bound to.
+pub(crate) const STATION_META_KEY: &str = "dev.coqui.ai6/station";
 /// The exit status of `ai6 runner connect` when no runner answers it.
 pub const CONNECT_NOT_RUNNING: u8 = 3;
 

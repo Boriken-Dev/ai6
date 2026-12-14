@@ -3400,7 +3400,8 @@ fn runner_link(state: &DaemonState, theater_id: &str) -> Result<Option<Arc<Runne
         .station
         .state_dir()
         .map_err(|error| error.to_string())?;
-    let link = RunnerLink::for_theater(&theater, transport, &station_state)?;
+    let link = RunnerLink::for_theater(&theater, transport, &station_state)?
+        .map(|link| link.station(state.station_id.clone()));
     let limits = state.station.limits();
     let settings =
         crate::station::runner::RunnerHandoff::new(limits.runner.clone(), limits.providers.clone());

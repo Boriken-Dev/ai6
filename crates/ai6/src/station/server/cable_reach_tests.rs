@@ -829,6 +829,30 @@ async fn a_runner_runs_gate_is_checked_through_its_relay_and_a_detached_tunnel_i
     assert_eq!(attached, Ok(()), "the Station attached to the Run answers");
     assert_eq!(events("gate-checked"), 1);
 
+    // The runner answers only the Station the Run is bound to: another Station, or one that does
+    // not name itself, is told the Run is not bound to it.
+    use crate::station::runner::client::RunnerLink;
+    let other = RunnerLink::local(
+        root.path().join("runner"),
+        std::path::PathBuf::from("unused"),
+    );
+    for (who, link) in [
+        ("a Station that does not name itself", other),
+        (
+            "another Station",
+            RunnerLink::local(
+                root.path().join("runner"),
+                std::path::PathBuf::from("unused"),
+            )
+            .station("someone-else"),
+        ),
+    ] {
+        let told = link
+            .probe_cable(&key, Duration::from_secs(5))
+            .expect_err(who);
+        assert!(told.contains("not bound to this Station"), "{who}: {told}");
+    }
+
     detach_from_runner(&state, "mission-1").await;
     // The runner lets the Station's connection go when it ends.
     let mut refused = Ok(());

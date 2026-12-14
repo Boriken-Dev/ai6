@@ -44,6 +44,9 @@ enum RunnerReply {
 struct CableProbeRequest {
     #[serde(alias = "sessionId")]
     key: String,
+    /// The Station asking, which the Run must be bound to.
+    #[serde(default)]
+    station: Option<String>,
     /// Milliseconds the round trip may take.
     timeout_ms: u64,
 }
@@ -111,6 +114,8 @@ pub(super) struct Binding {
     cx: ConnectionTo<Client>,
     /// The harness's Cable requests this connection carries to its Station.
     cables: cable::Pending,
+    /// The Station that launched or attached to the Run on this connection, as it named itself.
+    station: Option<String>,
 }
 
 impl Binding {
@@ -120,9 +125,11 @@ impl Binding {
         hosted: Option<Arc<Hosted>>,
         stream: TcpStream,
         cx: ConnectionTo<Client>,
+        station: Option<String>,
     ) -> Self {
         Self {
             key,
+            station,
             launch: Mutex::new(launch),
             hosted: Mutex::new(hosted),
             pending: Mutex::new(Vec::new()),
@@ -253,6 +260,14 @@ fn unbind(connection: &Connection, binding: &Arc<Binding>) {
     }
 }
 
+/// The Station that named itself in a request's metadata.
+fn station_of(meta: Option<&agent_client_protocol::schema::v1::Meta>) -> Option<String> {
+    meta?
+        .get(super::STATION_META_KEY)?
+        .as_str()
+        .map(str::to_owned)
+}
+
 fn not_found(key: &str) -> Error {
     Error::resource_not_found(Some(key.to_owned()))
 }
@@ -313,6 +328,16 @@ fn dispatch(
             let hosted = runner
                 .hosted(&request.key)
                 .ok_or_else(|| not_found(&request.key))?;
+            // Only the Station the Run is bound to may have the runner send through its relay.
+            let bound = lock_of(&runner.inner.bindings)
+                .get(&request.key)
+                .and_then(|binding| binding.station.clone());
+            if request.station.is_none() || bound != request.station {
+                return Ok(RunnerReply::Probe(CableProbed {
+                    reached: false,
+                    reason: Some("the Run is not bound to this Station".to_owned()),
+                }));
+            }
             let probed =
                 match hosted.probe_cable(std::time::Duration::from_millis(request.timeout_ms)) {
                     Ok(()) => CableProbed {
@@ -329,6 +354,7 @@ fn dispatch(
         "session/new" => (|| {
             let params: NewSessionRequest = read_params(message)?;
             let launch: LaunchMeta = launch_of(params.meta.as_ref())?;
+            let station = station_of(params.meta.as_ref());
             let key = launch
                 .key
                 .clone()
@@ -345,6 +371,7 @@ fn dispatch(
                         .try_clone()
                         .map_err(|error| Error::internal_error().data(error.to_string()))?,
                     cx.clone(),
+                    station,
                 )),
             );
             Ok(RunnerReply::Open(NewSessionResponse::new(key)))
@@ -356,6 +383,7 @@ fn dispatch(
         "session/resume" => (|| {
             let params: ResumeSessionRequest = read_params(message)?;
             let meta: ResumeMeta = launch_of(params.meta.as_ref())?;
+            let station = station_of(params.meta.as_ref());
             let key = meta
                 .key
                 .clone()
@@ -377,6 +405,7 @@ fn dispatch(
                     .try_clone()
                     .map_err(|error| Error::internal_error().data(error.to_string()))?,
                 cx.clone(),
+                station,
             ));
             bind(connection, binding.clone());
             let hosted = match connection.handle.block_on(runner.launch(
@@ -402,6 +431,11 @@ fn dispatch(
                 meta,
             } = read_params(message)?;
             let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
+            let station = meta.as_ref().and_then(|meta| {
+                meta.extras
+                    .get(super::STATION_META_KEY)
+                    .and_then(|value| value.read::<String>())
+            });
             let after = meta
                 .and_then(|meta| meta.after)
                 .unwrap_or_else(|| lock_of(&hosted.spool).cursor());
@@ -414,6 +448,7 @@ fn dispatch(
                     .try_clone()
                     .map_err(|error| Error::internal_error().data(error.to_string()))?,
                 cx.clone(),
+                station,
             ));
             bind(connection, binding.clone());
             feed(connection, &binding, &hosted, after);

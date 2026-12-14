@@ -87,6 +87,8 @@ pub(crate) struct RunnerLink {
     /// The `[runner]` and `[providers.<id>]` tables, which the link runs by and hands a runner
     /// it starts.
     settings: RunnerHandoff,
+    /// This Station's ID, which it names to the runner at each launch and attach.
+    station: Option<String>,
 }
 
 /// Why a request got no answer from the runner: the link is down, or no runner serves.
@@ -173,6 +175,26 @@ impl RunnerLink {
             timeouts: Timeouts::of(settings),
             pins: None,
             settings: RunnerHandoff::default(),
+            station: None,
+        }
+    }
+
+    /// Names this Station to the runner, which binds each Run to the Station that launched or
+    /// attached to it and answers a gate probe only for that one.
+    #[must_use]
+    pub(crate) fn station(mut self, station: impl Into<String>) -> Self {
+        self.station = Some(station.into());
+        self
+    }
+
+    fn name_station(&self, options: &mut AcpOptions) {
+        if let Some(station) = &self.station
+            && let Ok(value) = crate::wire::OpaqueJson::capture(station)
+        {
+            options
+                .meta
+                .extras
+                .insert(super::STATION_META_KEY.to_owned(), value);
         }
     }
 
@@ -426,6 +448,7 @@ impl RunnerLink {
             extensions: cables,
             ..AcpOptions::default()
         };
+        self.name_station(&mut options);
         match launch {
             Launch::Start(start) => {
                 options.cwd = start.working_directory.clone();
@@ -476,7 +499,7 @@ impl RunnerLink {
         let connection = self
             .connect()
             .map_err(|Unreachable(why)| AttachError::Unreachable(why))?;
-        let options = AcpOptions {
+        let mut options = AcpOptions {
             cwd: ".".to_owned(),
             resume: Some(key.to_owned()),
             reattach: Some(after),
@@ -490,6 +513,7 @@ impl RunnerLink {
             extensions: cables,
             ..AcpOptions::default()
         };
+        self.name_station(&mut options);
         AcpRun::connect(connection.lines, options, connection.on_close).map_err(|error| {
             let why = error.to_string();
             if why.to_lowercase().contains("not found") {
@@ -518,6 +542,7 @@ impl RunnerLink {
     pub(crate) fn probe_cable(&self, key: &str, timeout: Duration) -> Result<(), String> {
         let request = CableProbeParams {
             key,
+            station: self.station.as_deref(),
             timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
         };
         let answer = self
@@ -883,6 +908,7 @@ struct RunKey<'a> {
 #[derive(serde::Serialize)]
 struct CableProbeParams<'a> {
     key: &'a str,
+    station: Option<&'a str>,
     timeout_ms: u64,
 }
 
