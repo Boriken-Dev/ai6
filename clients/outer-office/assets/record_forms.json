@@ -574,6 +574,15 @@
               "title": "Reroute Missions",
               "description": "Move a Mission whose Agent is quarantined to the next qualified Agent for its role; off holds it until an operator lifts the quarantine.",
               "default": true
+            },
+            "reset_on_lift": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "title": "Reset the count on lift",
+              "description": "A lift that does not choose drops the incidents before it from the count; off keeps them, so a lifted Agent with a full count trips again at its next incident.",
+              "default": false
             }
           },
           "additionalProperties": false,
