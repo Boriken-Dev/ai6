@@ -1603,6 +1603,10 @@ pub(super) mod testing {
         ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)
     }
 
+    /// Models the pooled mock answers a one-line question about with "not loaded".
+    pub(in crate::station::server) static MISSING: Mutex<BTreeSet<String>> =
+        Mutex::new(BTreeSet::new());
+
     /// The environment of each look at the models, in order.
     pub(in crate::station::server) static LISTED: Mutex<Vec<BTreeMap<String, String>>> =
         Mutex::new(Vec::new());
@@ -1634,6 +1638,28 @@ pub(super) mod testing {
                 }]),
                 ..StartOptions::unknown("the mock describes only its models")
             })
+        }
+
+        /// Answers a one-line question: the model is there unless a test put it in [`MISSING`];
+        /// `leaky` refuses with the credential it was given in its words.
+        fn check_model(
+            &self,
+            environment: BTreeMap<String, String>,
+            model: Option<String>,
+        ) -> Result<Option<String>, ProviderError> {
+            let model = model.unwrap_or_default();
+            if model == "leaky" {
+                let key = environment
+                    .get("ANTHROPIC_AUTH_TOKEN")
+                    .cloned()
+                    .unwrap_or_default();
+                return Ok(Some(format!("refused, and it said {key}")));
+            }
+            Ok(MISSING
+                .lock()
+                .unwrap()
+                .contains(&model)
+                .then(|| format!("{model} is not loaded")))
         }
 
         /// Stands for a handler that cannot hold a `desk` Run, as `acp` cannot.

@@ -196,6 +196,9 @@ fn standing_of(
             _ => return Err(format!("secret {name:?} is not configured on this Station")),
         }
     }
+    if let Some(reason) = super::model_checks::refusal(state, agent, route) {
+        return Err(format!("its model is not available: {reason}"));
+    }
     let routed = agent.on_route(route);
     let now = state.clock.now() as f64;
     let unknown_use = state.station.limits().accounts.unknown_use_permille;

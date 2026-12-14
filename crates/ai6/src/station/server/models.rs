@@ -32,6 +32,8 @@ pub(super) struct ModelBoard {
     looked_at: Mutex<Option<f64>>,
     /// Set while a look runs, so the beat never starts a second one beside it.
     looking: AtomicBool,
+    /// What the last check of each route's model found.
+    pub(super) checks: super::model_checks::Checks,
 }
 
 impl ModelBoard {
@@ -247,7 +249,10 @@ fn ask_all(
 }
 
 /// The probe's answer, or `None` when it takes longer than `timeout`; it then runs on, unread.
-fn within(probe: Box<dyn FnOnce() -> Found + Send>, timeout: TimeLimit) -> Option<Found> {
+pub(super) fn within<T: Send + 'static>(
+    probe: Box<dyn FnOnce() -> T + Send>,
+    timeout: TimeLimit,
+) -> Option<T> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("ai6-models-probe".to_owned())
@@ -359,21 +364,41 @@ fn of_account(
     }
 }
 
-fn of_route(state: &DaemonState, agent: &Agent, route: &AgentRoute, now: f64) -> Found {
-    let reference = route.reference();
-    let holder = format!("models-{}-{}", agent.id, route.handler);
+/// Runs `question` with the environment a Run on `route` would start with: its own `env` and
+/// the secrets it names, leased for the question alone and revoked after it. No account is
+/// claimed. The question also gets the values the leases put there, so what it reports can be
+/// kept free of them.
+pub(super) fn with_route<T>(
+    state: &DaemonState,
+    agent: &Agent,
+    route: &AgentRoute,
+    holder: &str,
+    question: impl FnOnce(BTreeMap<String, String>, &[String]) -> T,
+) -> Result<T, String> {
     let routed = agent.on_route(route);
     let mut environment = base(state);
     environment.extend(routed.env.clone());
-    let options =
-        match credentials::issue_for_listing(state, &holder, &routed, route, &mut environment) {
-            Ok(()) => {
-                let options = ask(state, &route.handler, &route.handler_settings, environment);
-                credentials::release(state, &holder);
-                options
-            }
-            Err(reason) => StartOptions::unknown(reason),
-        };
+    let before = environment.clone();
+    credentials::issue_for_listing(state, holder, &routed, route, &mut environment)?;
+    let leased: Vec<String> = environment
+        .iter()
+        .filter(|(name, value)| before.get(*name) != Some(*value))
+        .map(|(_, value)| value.clone())
+        .collect();
+    let answer = question(environment, &leased);
+    credentials::release(state, holder);
+    Ok(answer)
+}
+
+fn of_route(state: &DaemonState, agent: &Agent, route: &AgentRoute, now: f64) -> Found {
+    let reference = route.reference();
+    let holder = format!("models-{}-{}", agent.id, route.handler);
+    let options = match with_route(state, agent, route, &holder, |environment, _| {
+        ask(state, &route.handler, &route.handler_settings, environment)
+    }) {
+        Ok(options) => options,
+        Err(reason) => StartOptions::unknown(reason),
+    };
     Found {
         source: route_source(agent, route),
         pool: None,

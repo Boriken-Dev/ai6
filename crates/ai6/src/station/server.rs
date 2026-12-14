@@ -42,6 +42,7 @@ mod loadout_run;
 mod logins;
 mod mcp_tools;
 mod medical;
+mod model_checks;
 mod models;
 mod observations;
 mod overlay_desk;
