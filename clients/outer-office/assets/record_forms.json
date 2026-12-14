@@ -11183,6 +11183,14 @@
               "title": "Longest look at a Theater",
               "description": "Seconds the look at whether a Run's Theater still answers may take.",
               "default": 30.0
+            },
+            "gate_check_tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Tries to check a re-attached Run's gate",
+              "description": "Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which weakens it and is reported on the Mission's timeline at each re-attach.",
+              "default": 3
             }
           },
           "additionalProperties": false,
@@ -11193,7 +11201,8 @@
             "max_reattach_delay": 60.0,
             "give_up_tries": 10,
             "notes_every": 15.0,
-            "probe_timeout": 30.0
+            "probe_timeout": 30.0,
+            "gate_check_tries": 3
           }
         },
         "vetting": {

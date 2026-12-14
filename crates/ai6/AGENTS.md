@@ -2794,6 +2794,8 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub recent: Vec<String>,                 // last events seen, oldest first, bounded as above
     pub checkpoint: Option<SafeHouseCheckpoint>, pub checkpointed_at: Option<f64>,
     pub lost: Option<String>,                // why, with RunStatus::Lost
+    pub ended_by: Option<RunEnd>,            // how the harness was seen to end, with `lost`; a Run lost with its Station says StationGone
+    pub last_activity_at: Option<f64>,       // Unix seconds, with `lost`, when the holder knew it
     pub account: Option<AccountRef>,         // the pool account it runs on, when pooled
     pub opened_at: Option<f64>,              // Unix seconds
     pub closed_at: Option<f64>,              // set when it becomes Ended or Lost
@@ -2817,6 +2819,10 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
     pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
 #[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase; as_str(). Missing: the directory is gone
+#[non_exhaustive] pub struct RunEnd { pub by: RunEndKind, pub code: Option<i64>, pub signal: Option<i64> }
+    // new(RunEndKind), exit_code(i64), signal(i64), from_reason(&str, fallback) (reads "exited with code N"); Display
+#[non_exhaustive] pub enum RunEndKind { ExitCode, Signal, StreamClosed, StationGone, Stopped, Unknown }   // kebab-case on the wire
+    // RunUpdate::ended(RunEnd, Option<f64>) writes both fields while the holder's lease is live, before the Run is marked lost.
 #[non_exhaustive] pub enum RunHistory { Fresh, Resumed { provider_id: String }, HandOff { run: String } }
     // serde snake_case: where the conversation came from. HandOff: a new conversation briefed on an earlier Run's work.
 #[non_exhaustive] pub struct PromptRecord { pub excerpt: String, pub chars: u64, pub sha256: String }

@@ -1528,6 +1528,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `give_up_tries` | 10 | **Tries to give a lease up.** Tries at a Registry step a concurrent renewal can refuse, when the Station gives a lease up. |
 | `notes_every` | 15 | **Write a Run's recent events every.** Seconds between writes of a Run's recent events to its record. |
 | `probe_timeout` | 30 | **Longest look at a Theater.** Seconds the look at whether a Run's Theater still answers may take. |
+| `gate_check_tries` | 3 | **Tries to check a re-attached Run's gate.** Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which weakens it and is reported on the Mission's timeline at each re-attach. |
 <!-- schema:record.station.recovery:end -->
 
 `[vetting]`

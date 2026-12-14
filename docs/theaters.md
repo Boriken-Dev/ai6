@@ -354,7 +354,13 @@ loopback, with its own URL and token. The runner carries each request over the c
 the Station attached to the Run, and that Station answers from its own Cable endpoint for
 the Run: the endpoint's bearer never leaves the Station, and the Theater needs no
 `forward`. A Station that re-attaches, or adopts the Run, answers from then on; while none
-is attached the relay answers `503`, saying so. The `[runner]` keys `cable_request_bytes`,
+is attached the relay answers `503`, saying so. Before a re-attached Run goes on, the Station makes one
+`check_approval` round trip with no steps on the Run's endpoint (the gate that carries green ink and
+approvals): a `run` event `gate-checked` on the Mission's timeline says it answered, and one that does not
+(`gate-unavailable`) ends the Run's resume, gives the Run up and says why. `[recovery] gate_check_tries`
+(3, a wait of `first_reattach_delay` between tries) sets the tries; `0` skips the check, a weakening that
+each re-attach reports as `gate-check-skipped`. A wrapped harness whose forward cannot be opened again
+is logged as a warning, and its gate calls fail closed. The `[runner]` keys `cable_request_bytes`,
 `cable_connect_timeout` and `cable_streams` bound it
 ([Station runtime limits](configuration.md#station-runtime-limits)).
 

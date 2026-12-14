@@ -370,7 +370,10 @@ Headquarters Station. A Station that has gone dark is passed over. That Station 
 authority: it checks that the Mission is in its book under that Operation, that it still
 holds the Run's lease with its fencing token and, when the request named a
 `run_id`, that the Run is still the Mission's current one, then applies the
-control and reports `applied` or `rejected` with the Mission's state and a reason. A cancel of a
+control and reports `applied` or `rejected` with the Mission's state and a reason. A cancel of a Run a
+[field runner](theaters.md#the-field-runner) supervises is `applied` only once the runner says it no
+longer has the Run; a runner that cannot be asked, or still has the Run after `[recovery] probe_timeout`, makes
+it `rejected` with a reason that says the process is not confirmed gone. A cancel of a
 Mission no book holds, whose brief has ended, is `applied` with the brief's state; with no Station to
 ask, Universal Exports answers that itself. Follow
 the control with `GET .../actions/{control_id}`: it reports `expires_at` (when it expires unacted,
@@ -967,8 +970,12 @@ A Station acts on a Run only while it holds the record's **lease**, and every wr
 presents the **fencing token** the lease was granted with. The token comes from the
 Headquarters election term and always grows past the previous holder's, so a Station that
 was paused, lost its lease and woke up again is refused: it closes its harness, abandons
-the Mission and leaves the safe house for the new holder. A live lease held by another
-Station also refuses a resume. The daemon renews its leases with each Station check-in
+the Mission and leaves the safe house for the new holder. It says why on the Mission's
+timeline (a `run` event `fenced`: the operation the Registry refused, the fence the Station held and
+the Station and fence that hold the Run now), whichever write was refused: a lease renewal, a
+status update, a start, a hand-off or a retry. A live lease held by another
+Station also refuses a resume. A start the Registry refuses while the harness comes up is a `run` event `start-refused` with the
+Registry's reason. The daemon renews its leases with each Station check-in
 (15 seconds; a lease lasts 60). A Mission started before records were shared gets a record
 the next time it resumes.
 
@@ -988,7 +995,12 @@ Mission (a brief whose Mission never started is simply queued again):
 - **Lost.** The harness ran on the dark Station's own host (Theater `local`), or with no
   runner, so it ended with the Station. Its record is marked `lost` with the reason, its
   fencing token moves on so the Station is refused if it comes back, and the brief is
-  queued again for a [new run](#lost-runs-a-new-run-with-a-hand-off). An
+  queued again for a [new run](#lost-runs-a-new-run-with-a-hand-off). The record also keeps
+  how the harness was seen to end (`ended_by`: `exit-code` with `code`, `signal`, `stream-closed`,
+  `station-gone`, `stopped` when a Station gave the Run up itself, or `unknown`) and when it was last
+  seen active (`last_activity_at`); a Run lost with its Station says `station-gone`. `ai6ctl mission` and the gateway's Mission
+  detail show them beside the reason, and a Station that gave a Run up writes a `run` event `lost` to
+  the Mission's timeline. An
   Operation with `on_lost = "fail"` files the brief as lost instead. A brief that has
   already been tried three times is filed as lost either way.
 

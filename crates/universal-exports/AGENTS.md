@@ -293,6 +293,8 @@ pub struct MissionRun {
     pub station: String, pub theater: Option<String>,
     pub status: String,                      // "active" | "parked" | "ended" | "lost"
     pub lost: Option<String>,                // why, when lost
+    pub ended_by: Option<ai6::RunEnd>,       // how its harness was seen to end, when lost; omitted otherwise
+    pub last_activity_at: Option<f64>,       // when it was last seen active (Unix seconds), when lost; omitted otherwise
     pub checkpoint_branch: Option<String>,   // where its work was last checkpointed
     pub route: Option<ai6::RouteRef>,        // the handler, model and pool it ran on, once launched
     pub account: Option<ai6::AccountRef>,    // the account it drew from, a route's own included
