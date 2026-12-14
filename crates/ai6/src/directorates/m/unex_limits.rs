@@ -71,7 +71,7 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Browser input frames a second")]
     #[map(default = UnexGatewayLimits::default().input_frames_per_second)]
     pub input_frames_per_second: Limit,
-    /// Capacity of the queue between the gateway and its Stations, at least 1.
+    /// Input waiting at once for each Station (and for the Runs no Station holds), at least 1; `[unex.relay] mail_per_addressee` bounds it as well.
     #[schema(title = "Queue to the Stations")]
     #[map(default = UnexGatewayLimits::default().input_queue)]
     pub input_queue: u64,

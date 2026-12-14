@@ -8397,7 +8397,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Queue to the Stations",
-              "description": "Capacity of the queue between the gateway and its Stations, at least 1.",
+              "description": "Input waiting at once for each Station (and for the Runs no Station holds), at least 1; `[unex.relay] mail_per_addressee` bounds it as well.",
               "default": 64
             },
             "fanout": {

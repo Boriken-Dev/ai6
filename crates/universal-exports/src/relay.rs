@@ -286,14 +286,45 @@ impl RelayKey {
     }
 }
 
+/// A frame in mail is base64 text, not an array of numbers.
+mod frame_text {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(frame: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(frame))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        STANDARD.decode(text).map_err(serde::de::Error::custom)
+    }
+}
+
 /// What a gateway mails another. One tagged enum the gateway owns: a phase that moves more state
-/// through mail adds its variants here. It has none yet; the cases of this crate use two of their
-/// own. The whole body is sealed under the relay key when it is sent, and its kind is left in the
+/// through mail adds its variants here; the cases of this crate use two more of their own. The
+/// whole body is sealed under the relay key when it is sent, and its kind is left in the
 /// clear beside it so a taker can pick the kinds it knows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MailBody {
+    /// A terminal input a person typed at a Run, for the Station that holds it: mailed to
+    /// `station:<id>`, or to `station:` when no Station is known to hold the Run.
+    AgentInput {
+        /// The Operation that owns the Mission.
+        operation: String,
+        /// The Mission.
+        mission: String,
+        /// The Run the input is for.
+        run: String,
+        /// The guatiao channel frame, as the viewer sent it.
+        #[serde(with = "frame_text")]
+        frame: Vec<u8>,
+    },
     /// A note a case sends.
     #[cfg(test)]
     Probe {
@@ -312,16 +343,17 @@ impl MailBody {
     /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
     /// that does.
     #[cfg(test)]
-    pub const KINDS: &'static [&'static str] = &["probe", "echo"];
+    pub const KINDS: &'static [&'static str] = &["agent_input", "probe", "echo"];
     /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
     /// that does.
     #[cfg(not(test))]
-    pub const KINDS: &'static [&'static str] = &[];
+    pub const KINDS: &'static [&'static str] = &["agent_input"];
 
     /// The word the mail is filed under.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match *self {
+            Self::AgentInput { .. } => "agent_input",
             #[cfg(test)]
             Self::Probe { .. } => "probe",
             #[cfg(test)]
@@ -922,7 +954,24 @@ impl Relay {
     /// [`RelayError::Registry`] otherwise.
     pub async fn send(self: &Arc<Self>, to: &str, body: &MailBody) -> Result<String, RelayError> {
         let id = uuid::Uuid::new_v4().to_string();
-        self.send_as(&id, to, body).await?;
+        self.send_as(&id, to, body, usize::MAX).await?;
+        Ok(id)
+    }
+
+    /// As [`send`](Self::send), with at most `most` pieces left waiting for `to` when the limit
+    /// `[unex.relay] mail_per_addressee` is higher: for a post a setting of its own bounds.
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
+    pub async fn send_bounded(
+        self: &Arc<Self>,
+        to: &str,
+        body: &MailBody,
+        most: usize,
+    ) -> Result<String, RelayError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.send_as(&id, to, body, most).await?;
         Ok(id)
     }
 
@@ -931,10 +980,14 @@ impl Relay {
         id: &str,
         to: &str,
         body: &MailBody,
+        most: usize,
     ) -> Result<(), RelayError> {
         self.ready().await?;
         let key = self.sealing_key()?;
         let limits = self.limits().relay.clone();
+        let bound = usize::try_from(limits.mail_per_addressee)
+            .unwrap_or(usize::MAX)
+            .min(most);
         let text = serde_json::to_string(body).map_err(|error| {
             RelayError::Registry(io::Error::new(io::ErrorKind::InvalidData, error))
         })?;
@@ -946,7 +999,9 @@ impl Relay {
         let relay = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             relay.stats.write();
-            relay.registry.mail_put(&mail, limits.mail_per_addressee)
+            relay
+                .registry
+                .mail_put(&mail, u64::try_from(bound).unwrap_or(u64::MAX))
         })
         .await
         .map_err(|error| RelayError::Registry(io::Error::other(error)))??;
@@ -966,41 +1021,85 @@ impl Relay {
         to: &str,
         wait: Duration,
     ) -> Result<Option<Delivered>, RelayError> {
+        self.take_any(&[to], MailBody::KINDS, wait).await
+    }
+
+    /// As [`take`](Self::take) for several posts and some of the kinds of mail: the oldest piece of
+    /// one of `kinds` in the first of `to` that has any, so the posts are served in the order they
+    /// are named and each in revision order. Mail of any other kind stays where it is, for a taker
+    /// that reads it.
+    ///
+    /// [`take`](Self::take) takes every kind this gateway knows (`MailBody::KINDS`).
+    ///
+    /// # Errors
+    ///
+    /// As [`take`](Self::take).
+    pub async fn take_any(
+        self: &Arc<Self>,
+        to: &[&str],
+        kinds: &[&str],
+        wait: Duration,
+    ) -> Result<Option<Delivered>, RelayError> {
         self.ready().await?;
         let deadline = tokio::time::Instant::now() + wait;
-        let notify = self.notifier(to);
+        let notifiers: Vec<Arc<Notify>> = to
+            .iter()
+            .map(|addressee| self.notifier(addressee))
+            .collect();
         loop {
-            // Listening starts before the post is looked at, so mail that comes between is not
+            // Listening starts before the posts are looked at, so mail that comes between is not
             // missed.
-            let notified = notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Some(delivered) = self.take_now(to).await? {
-                return Ok(Some(delivered));
+            let mut waiting: Vec<_> = notifiers
+                .iter()
+                .map(|notify| Box::pin(notify.notified()))
+                .collect();
+            for notified in &mut waiting {
+                notified.as_mut().enable();
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            for addressee in to {
+                if let Some(delivered) = self.take_now(addressee, kinds).await? {
+                    return Ok(Some(delivered));
+                }
+            }
+            let woken = std::future::poll_fn(|context| {
+                for notified in &mut waiting {
+                    if std::future::Future::poll(notified.as_mut(), context).is_ready() {
+                        return std::task::Poll::Ready(());
+                    }
+                }
+                std::task::Poll::Pending
+            });
+            if tokio::time::timeout_at(deadline, woken).await.is_err() {
                 return Ok(None);
             }
         }
     }
 
     /// The oldest mail in the post now, if any is fit to deliver.
-    async fn take_now(self: &Arc<Self>, to: &str) -> Result<Option<Delivered>, RelayError> {
+    async fn take_now(
+        self: &Arc<Self>,
+        to: &str,
+        kinds: &[&str],
+    ) -> Result<Option<Delivered>, RelayError> {
         let (relay, addressee) = (Arc::clone(self), to.to_owned());
-        tokio::task::spawn_blocking(move || relay.take_one(&addressee))
-            .await
-            .map_err(|error| RelayError::Registry(io::Error::other(error)))?
+        let kinds: Vec<String> = kinds.iter().map(|kind| (*kind).to_owned()).collect();
+        tokio::task::spawn_blocking(move || {
+            let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+            relay.take_one(&addressee, &kinds)
+        })
+        .await
+        .map_err(|error| RelayError::Registry(io::Error::other(error)))?
     }
 
     /// Takes mail until one piece is fit to deliver. What is not is dropped, and said (a few times a
     /// minute): mail that expired, that was not sealed under this key for this very mail (written
     /// by whoever has the Registry but not the key, or lifted from another mail), that was taken
     /// before (put back), or that no known body reads as. What is behind it is still in order.
-    fn take_one(&self, to: &str) -> Result<Option<Delivered>, RelayError> {
+    fn take_one(&self, to: &str, kinds: &[&str]) -> Result<Option<Delivered>, RelayError> {
         let key = self.sealing_key()?;
         loop {
             self.stats.read();
-            let Some(mail) = self.registry.mail_take_next(to, MailBody::KINDS)? else {
+            let Some(mail) = self.registry.mail_take_next(to, kinds)? else {
                 return Ok(None);
             };
             if mail.expires < unix_now() {
@@ -1085,7 +1184,7 @@ impl Relay {
         wait: Duration,
     ) -> Result<MailBody, RelayError> {
         let id = uuid::Uuid::new_v4().to_string();
-        self.send_as(&id, to, body).await?;
+        self.send_as(&id, to, body, usize::MAX).await?;
         self.take(&answer_address(&id), wait)
             .await?
             .map(|delivered| delivered.body)

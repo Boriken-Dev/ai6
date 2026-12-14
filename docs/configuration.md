@@ -1206,7 +1206,7 @@ pending_per_station = 8
 | `scrollback_events` | 64 | **Frames kept for a late client.** Value frames kept per Run for a client that joins late. |
 | `frame_bytes` | 256 KiB | **Largest frame.** Bytes of one WebSocket or ingress frame. A Station is told at registration how much terminal output that leaves room for, and splits longer output to fit. |
 | `input_frames_per_second` | 40 | **Browser input frames a second.** Browser input frames accepted per connection per second. |
-| `input_queue` | 64 | **Queue to the Stations.** Capacity of the queue between the gateway and its Stations, at least 1. |
+| `input_queue` | 64 | **Queue to the Stations.** Input waiting at once for each Station (and for the Runs no Station holds), at least 1; `[unex.relay] mail_per_addressee` bounds it as well. |
 | `fanout` | 8 | **Queue per Run viewer.** Capacity of each per-Run viewer queue, at least 1. |
 | `buffer_budget_bytes` | 512 MiB | **All the gateway's buffers.** Bytes the gateway may hold in buffers across every Run and connection; the configuration is refused when its limits could exceed it. |
 | `client_slots` | 100,000 | **Browser connection slots.** Browser connections the gateway keeps slots for; the configuration is refused when its Runs times connections per Run could exceed it. |

@@ -1185,6 +1185,15 @@ pub(crate) mod tests {
         }
     }
 
+    /// The relay key the gateways of these cases share.
+    pub(crate) fn test_relay_key() -> crate::relay::RelayKey {
+        crate::relay::RelayKey::parse(&base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            [7u8; 32],
+        ))
+        .unwrap()
+    }
+
     /// Operator 007 may read, control and audit Operation G, and audit Station `worker`;
     /// viewer 007 may read and audit G.
     pub(crate) const ROLES: &str = r#"
@@ -1289,7 +1298,8 @@ pub(crate) mod tests {
             Arc::new(People),
             Arc::new(People),
             Arc::new(authorizer),
-        ));
+        ))
+        .relay_key(test_relay_key());
         let gateway = match roster {
             Some(roster) => gateway.roster(roster),
             None => gateway,
@@ -1398,7 +1408,8 @@ pub(crate) mod tests {
             Arc::new(People),
             Arc::new(People),
             Arc::new(authorizer),
-        ));
+        ))
+        .relay_key(test_relay_key());
         let gateway = configure(gateway);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

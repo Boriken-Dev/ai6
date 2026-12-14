@@ -34,7 +34,6 @@ mod green_ink;
 #[cfg(all(test, feature = "cli"))]
 mod ha_tests;
 mod held;
-mod input_queue;
 mod issues;
 mod key_files;
 mod keys;
@@ -140,6 +139,15 @@ use ai6::{
 
 /// How a brief's provenance names the gateway as the place it was accepted.
 const GATEWAY_RECEIVER: &str = "universal-exports";
+
+/// The mail post of the terminal input for a Run, followed by the Station that holds it (nothing,
+/// for a Run no Station is known to hold).
+const INPUT_POST: &str = "station:";
+
+/// The kind of mail a person's terminal input is: what the Station's input taker asks the post for,
+/// leaving every other kind in a Station's post for the takers that read it.
+const INPUT_KIND: &str = "agent_input";
+
 use ai6_diptel::{
     FrameReceiver, IncomingFrame, LifecycleEvent, MissionId, OperationId, RunId, RunState,
     TerminalData, TerminalDirection, TerminalResize, lifecycle_frames, resize_frames,
@@ -852,8 +860,6 @@ impl std::error::Error for GatewayError {}
 pub struct Gateway {
     config: std::sync::Arc<GatewayConfig>,
     inner: std::sync::Arc<Mutex<Inner>>,
-    /// Terminal input waiting for the Station that holds its Run.
-    inputs: std::sync::Arc<input_queue::InputQueue>,
     registry: Option<Arc<dyn RegistryBackend>>,
     /// How a Station proves itself on `/v1/station/*` (see [`station_auth`]).
     station_auth: std::sync::Arc<station_auth::StationAuth>,
@@ -1055,11 +1061,8 @@ impl Gateway {
         }
     }
 
-    /// Creates the bounded gateway state and the one authenticated Station input queue.
+    /// Creates the bounded gateway state.
     pub fn new(config: GatewayConfig) -> Self {
-        let inputs = std::sync::Arc::new(input_queue::InputQueue::new(
-            config.limits.input_queue_capacity,
-        ));
         let login_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
             LoginGuard::new(&config.login),
         )));
@@ -1070,7 +1073,6 @@ impl Gateway {
         Self {
             config: std::sync::Arc::new(config),
             inner: std::sync::Arc::new(Mutex::new(Inner::default())),
-            inputs,
             registry: None,
             station_auth: std::sync::Arc::default(),
             #[cfg(feature = "cli")]
@@ -1176,10 +1178,8 @@ impl Gateway {
     /// Creates a gateway backed by the shared Registry for user access tokens.
     pub fn with_registry(config: GatewayConfig, registry: Arc<dyn RegistryBackend>) -> Self {
         let mut gateway = Self::new(config);
-        gateway.relay = Some(relay::Relay::start(
-            Arc::clone(&registry),
-            Arc::clone(&gateway.config),
-        ));
+        let relay = relay::Relay::start(Arc::clone(&registry), Arc::clone(&gateway.config));
+        gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         gateway
     }
@@ -1552,20 +1552,6 @@ impl Gateway {
             },
         );
         Ok(())
-    }
-
-    /// The Station the Registry says holds the Run the provider calls `run_id`, when it says.
-    async fn registry_station_of(&self, run_id: &str) -> Option<String> {
-        let registry = self.registry.clone()?;
-        let run_id = run_id.to_owned();
-        tokio::task::spawn_blocking(move || {
-            registry.runs().ok()?.into_iter().find_map(|record| {
-                (record.provider_id.as_deref() == Some(run_id.as_str())).then_some(record.station)
-            })
-        })
-        .await
-        .ok()
-        .flatten()
     }
 
     /// Returns the next event cursor for an authenticated registered Run.
@@ -2179,16 +2165,35 @@ impl Gateway {
         connection.input_window_count += 1;
         connection.last_input_sequence = input_sequence;
         let run = inner.runs.get(run_id).ok_or(GatewayError::NotFound)?;
-        let input = AgentInput {
-            operation_id: run.operation_id.clone(),
-            mission_id: run.mission_id.clone(),
-            run_id: run_id.clone(),
+        let body = relay::MailBody::AgentInput {
+            operation: run.operation_id.to_string(),
+            mission: run.mission_id.to_string(),
+            run: run_id.to_string(),
             frame,
         };
-        if self.inputs.push(run.station.clone(), input) {
-            Ok(())
-        } else {
-            Err(GatewayError::Backpressure)
+        let post = format!("{INPUT_POST}{}", run.station.as_deref().unwrap_or_default());
+        drop(inner);
+        let relay = self.relay.as_ref().ok_or_else(|| {
+            tracing::warn!("terminal input needs a Registry to be mailed through");
+            GatewayError::InvalidConfiguration
+        })?;
+        // The Station that holds the Run takes it, at whichever gateway its link or poll is.
+        let most = self.config.limits.input_queue_capacity;
+        match relay.send_bounded(&post, &body, most).await {
+            Ok(_) => Ok(()),
+            Err(relay::RelayError::Full) => Err(GatewayError::Backpressure),
+            Err(
+                error @ (relay::RelayError::NoKey
+                | relay::RelayError::KeyMismatch(_)
+                | relay::RelayError::Unavailable(_)),
+            ) => {
+                tracing::warn!("terminal input cannot be mailed: {error}");
+                Err(GatewayError::InvalidConfiguration)
+            }
+            Err(error) => {
+                tracing::warn!("terminal input cannot be mailed: {error}");
+                Err(GatewayError::Backpressure)
+            }
         }
     }
 
@@ -2216,7 +2221,8 @@ impl Gateway {
         }
     }
 
-    /// Waits for the next terminal input, of any Station's Run: for a caller that serves them all.
+    /// Waits for the next terminal input of a Run no Station is known to hold: for a caller that
+    /// serves those.
     pub async fn receive_agent_input(&self) -> Option<AgentInput> {
         loop {
             if let Some(input) = self
@@ -2228,21 +2234,88 @@ impl Gateway {
         }
     }
 
-    /// Waits at most `wait` for the next input of any Station's Run; `None` when none came.
+    /// Waits at most `wait` for the next input of a Run no Station is known to hold; `None` when
+    /// none came.
     pub async fn receive_agent_input_within(&self, wait: Duration) -> Option<AgentInput> {
-        self.inputs.next(input_queue::Taker::Anyone, wait).await
+        self.receive_agent_input_from(None, wait).await
     }
 
-    /// Waits at most `wait` for the next input of a Run `station` registered; `None` when none
-    /// came. Input typed into another Station's Run is left for that Station.
+    /// Waits at most `wait` for the next input of a Run `station` registered, or of one no Station
+    /// is known to hold; `None` when none came. Input typed into another Station's Run is left for
+    /// that Station, on whichever gateway it is taken.
     pub async fn receive_agent_input_for(
         &self,
         station: &str,
         wait: Duration,
     ) -> Option<AgentInput> {
-        self.inputs
-            .next(input_queue::Taker::Station(station), wait)
-            .await
+        self.receive_agent_input_from(Some(station), wait).await
+    }
+
+    async fn receive_agent_input_from(
+        &self,
+        station: Option<&str>,
+        wait: Duration,
+    ) -> Option<AgentInput> {
+        match self.take_agent_input(station, wait).await {
+            Ok(input) => input,
+            Err(error) => {
+                // A caller that loops must not spin on a relay that cannot answer.
+                tracing::warn!("terminal input cannot be taken: {error}");
+                tokio::time::sleep(wait.min(Duration::from_secs(1))).await;
+                None
+            }
+        }
+    }
+
+    /// The next input for `station` (`None`: for the Runs no Station holds), waiting at most `wait`.
+    /// Whichever gateway the input was typed at, it is taken here once and in the order it was typed.
+    pub(crate) async fn take_agent_input(
+        &self,
+        station: Option<&str>,
+        wait: Duration,
+    ) -> Result<Option<AgentInput>, relay::RelayError> {
+        let relay = self.relay.as_ref().ok_or_else(|| {
+            relay::RelayError::Unavailable("the gateway has no Registry".to_owned())
+        })?;
+        let own = station.map(|station| format!("{INPUT_POST}{station}"));
+        let posts: Vec<&str> = own.iter().map(String::as_str).chain([INPUT_POST]).collect();
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Some(delivered) = relay.take_any(&posts, &[INPUT_KIND], left).await? else {
+                return Ok(None);
+            };
+            // Only input is asked for, so no other kind comes back; the compiler also sees the
+            // kinds a case adds.
+            #[allow(irrefutable_let_patterns)]
+            let relay::MailBody::AgentInput {
+                operation,
+                mission,
+                run,
+                frame,
+            } = delivered.body
+            else {
+                continue;
+            };
+            match (
+                OperationId::new(operation),
+                MissionId::new(mission),
+                RunId::new(run),
+            ) {
+                (Ok(operation_id), Ok(mission_id), Ok(run_id)) => {
+                    return Ok(Some(AgentInput {
+                        operation_id,
+                        mission_id,
+                        run_id,
+                        frame,
+                    }));
+                }
+                _ => tracing::warn!(
+                    "input mail {} names an invalid Run and is dropped",
+                    delivered.id
+                ),
+            }
+        }
     }
 
     /// Returns the configured public HTTPS origin for same-origin checks.
@@ -6605,14 +6678,21 @@ async fn register_run(
     Extension(caller): Extension<crate::station_auth::StationCaller>,
     Json(request): Json<ai6::wire::RunRegistration>,
 ) -> Result<(StatusCode, Json<ai6_diptel::station::RunRegistered>), ApiError> {
-    // A certified Station is its certificate's; the shared token names none, so the Registry says
-    // which Station the Run belongs to.
-    let station = match caller {
-        crate::station_auth::StationCaller::Station { id, .. } => Some(id),
-        crate::station_auth::StationCaller::Shared => {
-            gateway.registry_station_of(&request.run_id).await
+    // A certified Station is its certificate's; one holding the shared token names itself in the
+    // registration (and a certified one may name only itself), or names none and holds a Run whose
+    // input any Station that names itself may take.
+    let station = match (&caller, request.station.clone()) {
+        (crate::station_auth::StationCaller::Station { id, .. }, named) => {
+            if let Some(named) = &named {
+                caller.admits(named)?;
+            }
+            Some(id.clone())
         }
+        (crate::station_auth::StationCaller::Shared, named) => named,
     };
+    if let Some(station) = &station {
+        ai6::StationSettings::try_new(station.clone(), 1).map_err(|_| ApiError::bad_request())?;
+    }
     let registered = register_for_station(&gateway, bearer(&headers)?, request, station).await?;
     Ok((StatusCode::CREATED, Json(registered)))
 }
@@ -6812,6 +6892,8 @@ async fn next_agent_input(
     };
     if let Some(named) = &named {
         caller.admits(named)?;
+        // The name is part of a mail address, so only one a Station can have is taken.
+        ai6::StationSettings::try_new(named.clone(), 1).map_err(|_| ApiError::bad_request())?;
     }
     let table = &gateway.config.unex().controls;
     let wait = poll
@@ -6821,11 +6903,14 @@ async fn next_agent_input(
         .max_poll_wait
         .get()
         .map_or(wait, |most| wait.min(most));
-    let taker = match named.as_deref() {
-        Some(station) => input_queue::Taker::Station(station),
-        None => input_queue::Taker::Unowned,
+    let input = match gateway.take_agent_input(named.as_deref(), wait).await {
+        Ok(input) => input,
+        Err(error) => {
+            tracing::warn!("terminal input cannot be taken: {error}");
+            return Err(ApiError::unavailable());
+        }
     };
-    let Some(input) = gateway.inputs.next(taker, wait).await else {
+    let Some(input) = input else {
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
             .body(Body::empty())
@@ -7472,6 +7557,31 @@ mod tests {
         )
     }
 
+    /// A gateway over a file Registry in a directory of its own, with a relay key: input is mailed
+    /// through the Registry.
+    fn relayed(limits: GatewayLimits) -> (Gateway, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let gateway = Gateway::with_registry(
+            GatewayConfig::new(
+                "https://localhost",
+                "m-token-that-is-long-enough-for-testing",
+                limits,
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            )
+            .unwrap(),
+            Arc::new(FileRegistry::open(directory.path())),
+        )
+        .relay_key(
+            crate::relay::RelayKey::parse(&base64::Engine::encode(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                [9u8; 32],
+            ))
+            .unwrap(),
+        );
+        (gateway, directory)
+    }
+
     async fn register(gateway: &Gateway) -> (OperationId, MissionId, RunId) {
         let station = OperationId::new("station-a").unwrap();
         let mission = MissionId::new("mission-a").unwrap();
@@ -7993,7 +8103,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_write_lease_can_submit_valid_input_to_m() {
-        let gateway = gateway();
+        let (gateway, _directory) = relayed(test_limits());
         let (_, _, run) = register(&gateway).await;
         let reader_token = grant(&gateway, AttachMode::Read).await;
         let reader_ticket = gateway.exchange_attach_token(&reader_token).await.unwrap();
@@ -11430,16 +11540,7 @@ mod tests {
     async fn full_agent_input_queue_rejects_new_input_without_growing() {
         let mut limits = test_limits();
         limits.input_queue_capacity = 1;
-        let gateway = Gateway::new(
-            GatewayConfig::new(
-                "https://localhost",
-                "m-token-that-is-long-enough-for-testing",
-                limits,
-                Duration::from_secs(30),
-                Duration::from_secs(30),
-            )
-            .unwrap(),
-        );
+        let (gateway, _directory) = relayed(limits);
         let (_, _, run) = register(&gateway).await;
         let token = grant(&gateway, AttachMode::Write).await;
         let ticket = gateway.exchange_attach_token(&token).await.unwrap();

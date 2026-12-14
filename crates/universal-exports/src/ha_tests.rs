@@ -124,7 +124,10 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
         GatewayConfig::new(
             "https://localhost",
             crate::controls::tests::STATION_TOKEN,
-            GatewayLimits::default(),
+            GatewayLimits {
+                max_input_frames_per_second: 1_000,
+                ..GatewayLimits::default()
+            },
             Duration::from_secs(30),
             Duration::from_secs(30),
         )
@@ -315,6 +318,7 @@ fn note(text: &str) -> MailBody {
 fn said(delivered: &crate::relay::Delivered) -> &str {
     match &delivered.body {
         MailBody::Probe { note, .. } | MailBody::Echo { note } => note,
+        other => panic!("a case sent no {}", other.kind()),
     }
 }
 
@@ -1434,5 +1438,281 @@ async fn ha_relay_a_watcher_that_comes_late_is_given_the_frames_of_a_stream_gone
             given.push(frame.seq);
         }
         assert_eq!(given, [1, 2, 3], "{name}");
+    }
+}
+
+// Station inputs and controls: asked where the person is, taken where the Station is.
+
+use ai6_diptel::{TerminalData, TerminalDirection, terminal_frames};
+
+use crate::{AttachGrant, AttachMode, Attachment};
+
+/// The Run of Operation G, Mission `mission-g` the cases register at a gateway.
+fn grant_of(run: &str) -> AttachGrant {
+    AttachGrant {
+        operation_id: ai6_diptel::OperationId::new("G").unwrap(),
+        mission_id: ai6_diptel::MissionId::new("mission-g").unwrap(),
+        run_id: ai6_diptel::RunId::new(run).unwrap(),
+        mode: AttachMode::Write,
+    }
+}
+
+/// Registers `run` over HTTP at `node`, as a Station holding the shared token does, naming
+/// `station` when it has one.
+async fn register_run(node: &Node, run: &str, station: Option<&str>) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{}/v1/station/runs", node.base))
+        .bearer_auth(crate::controls::tests::STATION_TOKEN)
+        .json(&serde_json::json!({
+            "operation_id": "G",
+            "mission_id": "mission-g",
+            "run_id": run,
+            "station": station,
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// A person attached to `run` at `node` with the write lease.
+async fn writer_at(node: &Node, run: &str) -> Attachment {
+    let gateway = &node.gateway;
+    let token = gateway
+        .issue_attach_token(crate::controls::tests::STATION_TOKEN, grant_of(run))
+        .await
+        .unwrap();
+    let ticket = gateway.exchange_attach_token(&token).await.unwrap();
+    gateway
+        .attach(&ai6_diptel::RunId::new(run).unwrap(), &ticket, 0)
+        .await
+        .unwrap()
+}
+
+/// What the person's `sequence`th keystroke makes.
+fn keystroke(run: &str, sequence: u64) -> Vec<u8> {
+    let typed = TerminalData::new(
+        ai6_diptel::RunId::new(run).unwrap(),
+        sequence,
+        TerminalDirection::Input,
+        vec![sequence as u8],
+    )
+    .unwrap();
+    terminal_frames(&typed).unwrap().1
+}
+
+/// The input a Station asks `node` for: the Run it is for and the frame, or nothing within
+/// `wait_ms`.
+async fn next_input(node: &Node, station: Option<&str>, wait_ms: u64) -> Option<(String, Vec<u8>)> {
+    let named = station.map_or_else(String::new, |station| format!("&station={station}"));
+    let response = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/station/inputs/next?wait_ms={wait_ms}{named}",
+            node.base
+        ))
+        .bearer_auth(crate::controls::tests::STATION_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    if response.status() == 204 {
+        return None;
+    }
+    assert_eq!(response.status(), 200);
+    let run = response.headers()["x-ai6-run-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    Some((run, response.bytes().await.unwrap().to_vec()))
+}
+
+/// How long a case lets the gateways take to agree: what they leave each other is read by the poll,
+/// and a PostgreSQL server shared with other cases is slower.
+fn patience(pair: &Pair) -> Duration {
+    if pair.backing == Backing::Postgres {
+        Duration::from_secs(20)
+    } else {
+        Duration::from_secs(5)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_input_typed_at_a_reaches_the_station_polling_at_b_once_and_in_order() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
+        assert_eq!(register_run(a, "run-y", Some("y")).await.status(), 201);
+        let (writer_x, writer_y) = (writer_at(a, "run-x").await, writer_at(a, "run-y").await);
+        // Y's is typed first, so it would be taken first by a Station that took whatever came.
+        let for_y = keystroke("run-y", 1);
+        a.gateway
+            .submit_input(
+                &ai6_diptel::RunId::new("run-y").unwrap(),
+                &writer_y.connection_id,
+                for_y.clone(),
+            )
+            .await
+            .unwrap();
+        let typed: Vec<Vec<u8>> = (1..=50)
+            .map(|sequence| keystroke("run-x", sequence))
+            .collect();
+        for frame in &typed {
+            a.gateway
+                .submit_input(
+                    &ai6_diptel::RunId::new("run-x").unwrap(),
+                    &writer_x.connection_id,
+                    frame.clone(),
+                )
+                .await
+                .unwrap();
+        }
+        // X polls at the other gateway and is given its own Run's keystrokes, in order.
+        let mut taken = Vec::new();
+        let started = Instant::now();
+        while taken.len() < typed.len() {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: X was given {} of {}",
+                taken.len(),
+                typed.len()
+            );
+            if let Some((run, frame)) = next_input(b, Some("x"), 500).await {
+                assert_eq!(run, "run-x", "{name}: X is given no other Station's Run");
+                taken.push(frame);
+            }
+        }
+        assert_eq!(taken, typed, "{name}: all fifty, in the order typed");
+        // Once: nothing is left for X at either gateway, and a caller that names no Station is
+        // given nothing either.
+        for node in [a, b] {
+            assert!(next_input(node, Some("x"), 200).await.is_none(), "{name}");
+            assert!(next_input(node, None, 100).await.is_none(), "{name}");
+        }
+        // Y's is Y's, and was waiting all along.
+        let (run, frame) = next_input(b, Some("y"), 2_000).await.expect(name);
+        assert_eq!((run.as_str(), frame), ("run-y", for_y), "{name}");
+        assert!(next_input(a, Some("y"), 100).await.is_none(), "{name}");
+        let left: Vec<_> = pair.registry.mail_since(0, 100).unwrap();
+        assert!(
+            left.iter()
+                .all(|head| !head.addressee.starts_with("station:")),
+            "{name}: input still waiting: {left:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_input_for_a_run_no_station_holds_is_taken_by_a_station_that_names_itself() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        assert_eq!(register_run(&pair.a, "run-u", None).await.status(), 201);
+        let writer = writer_at(&pair.a, "run-u").await;
+        let frame = keystroke("run-u", 1);
+        pair.a
+            .gateway
+            .submit_input(
+                &ai6_diptel::RunId::new("run-u").unwrap(),
+                &writer.connection_id,
+                frame.clone(),
+            )
+            .await
+            .unwrap();
+        let (run, taken) = next_input(&pair.b, Some("z"), 3_000).await.expect(name);
+        assert_eq!((run.as_str(), taken), ("run-u", frame), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_registration_names_its_station_and_no_run_record_is_read_for_it() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        // The Registry holds a Run record that names Station `worker` for the provider id
+        // registered below: a gateway that looked it up would give the Run to `worker` alone.
+        pair.registry
+            .open_run(
+                ai6::NewRun::builder("record-g", "mission-g", "worker")
+                    .operation("G")
+                    .provider_id("run-named")
+                    .build(),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        // Registered naming no Station, the Run is no Station's, and any Station that names itself
+        // takes what is typed into it.
+        assert_eq!(register_run(&pair.a, "run-named", None).await.status(), 201);
+        let writer = writer_at(&pair.a, "run-named").await;
+        let frame = keystroke("run-named", 1);
+        pair.a
+            .gateway
+            .submit_input(
+                &ai6_diptel::RunId::new("run-named").unwrap(),
+                &writer.connection_id,
+                frame.clone(),
+            )
+            .await
+            .unwrap();
+        let (run, taken) = next_input(&pair.b, Some("other"), 3_000).await.expect(name);
+        assert_eq!((run.as_str(), taken), ("run-named", frame), "{name}");
+        // Naming a Station gives the Run to it, and another Station may not register it.
+        assert_eq!(
+            register_run(&pair.a, "run-owned", Some("hq"))
+                .await
+                .status(),
+            201
+        );
+        assert_eq!(
+            register_run(&pair.a, "run-owned", Some("other"))
+                .await
+                .status(),
+            409,
+            "{name}: a Run is one Station's"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_station_takes_the_input_in_its_post_and_leaves_the_mail_of_other_kinds_in_place() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        // Mail a later phase will have a taker for, and mail of a kind no gateway reads, in the
+        // post input comes to.
+        a.relay()
+            .send("station:x", &note("not input"))
+            .await
+            .unwrap();
+        pair.registry
+            .mail_put(
+                &ai6::GatewayMail::new("odd", "station:x", "frobnicate", "x", 1.0e12),
+                8,
+            )
+            .unwrap();
+        assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
+        let writer = writer_at(a, "run-x").await;
+        let frame = keystroke("run-x", 1);
+        a.gateway
+            .submit_input(
+                &ai6_diptel::RunId::new("run-x").unwrap(),
+                &writer.connection_id,
+                frame.clone(),
+            )
+            .await
+            .unwrap();
+        let (run, taken) = next_input(b, Some("x"), 3_000).await.expect(name);
+        assert_eq!((run.as_str(), taken), ("run-x", frame), "{name}");
+        assert!(next_input(b, Some("x"), 200).await.is_none(), "{name}");
+        let left: Vec<String> = pair
+            .registry
+            .mail_since(0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|head| format!("{} {}", head.addressee, head.kind))
+            .collect();
+        let mut left = left;
+        left.sort();
+        assert_eq!(
+            left,
+            ["station:x frobnicate", "station:x probe"],
+            "{name}: what the input taker does not read is where it was"
+        );
     }
 }

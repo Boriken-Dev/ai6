@@ -34,6 +34,7 @@ use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ai6::directorates::registry::backend::{AuditStore, StationLinkStore};
+use ai6::directorates::registry::factors::FactorStore as _;
 
 use crate::controls::tests::{
     ROLES, Restarted, STATION_TOKEN, Served, ask, restarted_configured, served_configured,
@@ -801,6 +802,29 @@ mod certified {
         response.json().await.unwrap()
     }
 
+    /// Registers `run` over HTTP with the proof of `credential`, naming `station` when given.
+    pub(super) async fn register(
+        base: &str,
+        credential: &StationCredential,
+        run: &str,
+        station: Option<&str>,
+    ) -> reqwest::Response {
+        let target = "/v1/station/runs";
+        let proof = credential.header_value("POST", target, now()).unwrap();
+        reqwest::Client::new()
+            .post(format!("{base}{target}"))
+            .header(STATION_PROOF_HEADER, proof)
+            .json(&json!({
+                "operation_id": "G",
+                "mission_id": "mission-g",
+                "run_id": run,
+                "station": station,
+            }))
+            .send()
+            .await
+            .unwrap()
+    }
+
     /// Reads one Station's input from `base` with the proof of `credential`.
     pub(super) async fn next_input(
         base: &str,
@@ -1393,4 +1417,165 @@ async fn a_certified_station_takes_the_input_of_its_own_runs_alone_over_http() {
     let theirs = certified::next_input(&rig.served.base, &hq).await;
     assert_eq!(theirs.status(), StatusCode::OK);
     assert_eq!(theirs.headers()["x-ai6-run-id"].to_str().unwrap(), "run-hq");
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_station_registers_a_run_as_itself_and_never_names_another_station() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let worker = certified::credential(&root, "worker", 1);
+    let base = &rig.served.base;
+    assert_eq!(
+        certified::register(base, &worker, "run-a", Some("hq"))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN,
+        "a Run is not registered for another Station"
+    );
+    for (run, station) in [("run-b", Some("worker")), ("run-c", None)] {
+        assert_eq!(
+            certified::register(base, &worker, run, station)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+    }
+    // Whatever it names, its Run is its own: the input typed into it is its alone.
+    type_into(&rig, "run-c", b"for worker\r").await;
+    let hq = certified::credential(&root, "hq", 2);
+    assert_eq!(
+        certified::next_input(base, &hq).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let mine = certified::next_input(base, &worker).await;
+    assert_eq!(mine.status(), StatusCode::OK);
+    assert_eq!(mine.headers()["x-ai6-run-id"].to_str().unwrap(), "run-c");
+}
+
+/// Types `count` keystrokes into `run` as one person attached with the write lease, and returns
+/// their frames in the order typed.
+async fn type_many(rig: &Rig, run: &str, count: u64) -> Vec<Vec<u8>> {
+    let run = RunId::new(run).unwrap();
+    let token = rig
+        .gateway
+        .issue_attach_token(
+            STATION_TOKEN,
+            AttachGrant {
+                operation_id: OperationId::new("G").unwrap(),
+                mission_id: MissionId::new("mission-g").unwrap(),
+                run_id: run.clone(),
+                mode: AttachMode::Write,
+            },
+        )
+        .await
+        .unwrap();
+    let ticket = rig.gateway.exchange_attach_token(&token).await.unwrap();
+    let writer = rig.gateway.attach(&run, &ticket, 0).await.unwrap();
+    let mut frames = Vec::new();
+    for sequence in 1..=count {
+        let typed = TerminalData::new(
+            run.clone(),
+            sequence,
+            TerminalDirection::Input,
+            vec![b'a' + sequence as u8],
+        )
+        .unwrap();
+        let (_, input) = terminal_frames(&typed).unwrap();
+        rig.gateway
+            .submit_input(&run, &writer.connection_id, input.clone())
+            .await
+            .unwrap();
+        frames.push(input);
+    }
+    frames
+}
+
+/// Types the Run's keystrokes at the gateway of `rig` and the Station is linked at the other one.
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_input_typed_at_a_reaches_the_station_linked_at_b_in_order_and_the_link_is_noted() {
+    let rig = rig().await;
+    let second = second_gateway(&rig).await;
+    register_for(&rig, "run-hq", "hq").await;
+    register_for(&rig, "run-worker", "worker").await;
+    let station = identity();
+    let base = second.base.clone();
+    let offer = offer(&base, "worker", &station).await;
+    let (orders, taken) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let linked = {
+        let (stop, offer) = (Arc::clone(&stop), offer.clone());
+        tokio::task::spawn_blocking(move || {
+            connect(&base, &offer, &station, "worker", |sealed| {
+                let watching = Arc::clone(&stop);
+                serve(sealed, &offer, Script { orders }, |mux| {
+                    hold(mux, &watching)
+                });
+            })
+        })
+    };
+    // Typed first, so it would be taken first if the link took whatever came.
+    type_into(&rig, "run-hq", b"for hq\r").await;
+    let typed = type_many(&rig, "run-worker", 20).await;
+    let received = tokio::task::spawn_blocking(move || {
+        let mut got = Vec::new();
+        for _ in 0..20 {
+            got.push(taken.recv_timeout(WAIT).unwrap());
+        }
+        let more = taken.recv_timeout(Duration::from_millis(1_000)).ok();
+        (got, more)
+    })
+    .await
+    .unwrap();
+    let (got, more) = received;
+    assert!(more.is_none(), "nothing else reached the Station: {more:?}");
+    for (order, _) in &got {
+        assert_eq!(
+            *order,
+            Order::Input {
+                operation_id: "G".to_owned(),
+                mission_id: "mission-g".to_owned(),
+                run_id: "run-worker".to_owned(),
+            },
+            "the Station's own Run's input, and not hq's"
+        );
+    }
+    let frames: Vec<Vec<u8>> = got.into_iter().map(|(_, frame)| frame).collect();
+    assert_eq!(frames, typed, "each once, in the order typed");
+    // The Registry says where the Station is linked while it is.
+    let at = rig
+        .served
+        .registry
+        .factor_get("station-link-up", "worker")
+        .unwrap()
+        .expect("the link is noted");
+    let at: serde_json::Value = serde_json::from_str(&at).unwrap();
+    assert_eq!(
+        at["gateway"].as_str().unwrap(),
+        second.gateway.relay().unwrap().instance()
+    );
+    stop.store(true, Ordering::SeqCst);
+    linked.await.unwrap();
+    let started = std::time::Instant::now();
+    while rig
+        .served
+        .registry
+        .factor_get("station-link-up", "worker")
+        .unwrap()
+        .is_some()
+    {
+        assert!(
+            started.elapsed() < WAIT,
+            "the note of a link that ended is taken away"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // hq's input still waits for hq, wherever hq asks.
+    let for_hq = second
+        .gateway
+        .receive_agent_input_for("hq", Duration::from_secs(3))
+        .await
+        .expect("hq's input waited for hq");
+    assert_eq!(for_hq.run_id.as_str(), "run-hq");
 }
