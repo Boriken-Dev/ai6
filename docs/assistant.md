@@ -1831,11 +1831,10 @@ refused at the next call (`401` for a credential that no longer exists, `403` fo
 service account's key and a sign-in token sent to `/v1/mcp` are all `403`.
 
 **What it may call.** `tools/list` answers every read tool of [her tools](#her-tools) that does not belong to a conversation or a page, and
-`read_report`, and the `propose_*` tools. It has no `show`, `navigate`, page, Cable or memory-writing tool, and no `propose_shared_change`.
+the memory tools, and the `propose_*` tools. It has no `show`, `navigate`, page or Cable tool, and no `propose_shared_change`.
 A result is data inside `<ai6-data>`, as on her endpoint, and each tool's description says so. A key's scopes narrow the routes the read
 tools call, but not the memory reads (`reports` with words, `read_report`): they run as the person and read what the person may read. An assistant never changes AI6 itself: a change is a proposal the person
-confirms in Outer Office. Until proposals from an assistant are kept for the person to confirm, a `propose_*` call is audited and
-answers that nothing was proposed.
+confirms in Outer Office ([below](#proposals-from-an-assistant-outside-ai6)).
 
 **Every call is audited** before it runs, as `assistant.external.mcp` on `config:assistant`: the tool, the identifiers it names and the key
 (`key=ID`) or session (`session=ID`), never a body or a credential, with the actor `PERSON via key KEYID` for a key. The record starts with the key or session and quotes each identifier, so no argument can
@@ -1849,6 +1848,30 @@ minute (120, the gateway's), the next being refused until the minute is over; a 
 | `[assistant.external] session_token_ttl` | 900 seconds | any longer |
 | `[assistant.external] session_tokens` | 4 a person | any more, or `none` |
 | `[assistant.external] tool_calls_per_minute` | 120 | any more, or `none` |
+| `[assistant.external] proposals` | 16 waiting a person | any more, or `none` |
+| `[assistant.external] proposal_ttl` | 86,400 seconds | any longer |
+
+### Proposals from an assistant outside AI6
+
+A `propose_*` tool called at `/v1/mcp` changes nothing. It checks the input, checks that the person, narrowed to the key's scopes, may make the
+change, reads what confirming would do as the person, and keeps a proposal in the Registry (the document `assistant-proposal/<id>`: the person,
+the key or session token that made it, the tool and its arguments, the card shown, a digest of what the preview read, and when it was made and
+when it ends). Because the Registry holds it, every gateway on that Registry lists it and confirms it, and it outlasts a restart. At most
+`[assistant.external] proposals` (16) wait for one person; past that the tool answers the limit until one is confirmed, cancelled or ended.
+`file_report` and `forget_report` are proposals in every scope, as on an own agent, and carry the key or session as the exposure that marked
+them: an outside caller has no exposure marks of its own, so everything it writes counts as exposed.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/user/assistant/proposals` | What waits for the signed-in person, oldest first: the proposal, its origin (`key` or `session` and its ID), the card (what it does, what it needs, where it opens), `exposed`, and `pending` or `expired`. The attention summary also lists each as an item of kind `assistant_proposal`, for the person and never for a key. |
+| `POST /v1/user/assistant/proposals/{id}/confirm` | The person's Confirm. It reads the preview again as the person. If it is not what the card showed, nothing runs and the answer is `changed` with the new card; a second Confirm applies it. Otherwise `assistant.external.confirmed` is audited, and only then does the request run, once, with the person's own sign-in. The answer is `done`, `held` (the route applied nothing) or `failed`, with what AI6 answered. A proposal past its time is `409`. |
+| `DELETE /v1/user/assistant/proposals/{id}` | The person turns it down. |
+
+Only the proposal's person decides it, signed in with a sign-in token: a key or a session token is `403` on all three routes, and another
+person's proposal is `404`. A service account has no person to act for, so it cannot reach `/v1/mcp` and cannot propose. A proposal goes with the key or
+session token that made it: revoking the key (`DELETE /v1/user/keys/{id}`), a session token that expires, is withdrawn or loses its sign-in, or
+the key itself ending, removes what it proposed. An expired proposal shows as expired until the next proposal makes room, and cannot be confirmed.
+A session token's proposals are withdrawn on the gateway that made the token; on another gateway they are withdrawn when the token expires.
 
 ## In the app
 
