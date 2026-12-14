@@ -458,7 +458,10 @@ fn fire_event_sleepers(
                 tell("fired", None);
             }
             Ok(Fire::AlreadyFired) => {}
-            Ok(Fire::InFlight) => tell("skipped", Some(IN_FLIGHT)),
+            Ok(Fire::InFlight) => tell(
+                "skipped",
+                Some(&in_flight_why(registry, operation, order.name)),
+            ),
             Err(error) => {
                 tracing::warn!("sleeper {} of Operation {operation}: {error}", order.name)
             }
@@ -1898,7 +1901,7 @@ fn fire_window(
                     in_flight_note(registry, operation, name)
                 );
             }
-            mark.why = Some(IN_FLIGHT.to_owned());
+            mark.why = Some(in_flight_why(registry, operation, name));
             if pin_changed {
                 let pin = sleeper
                     .agent
@@ -1925,14 +1928,13 @@ fn fire_window(
 }
 
 /// What the standing Mission of a Sleeper is doing while its next window cannot fire: a run
-/// queued and never claimed reads differently from one that is going.
+/// queued and never claimed reads differently from one that is going, and one whose outcome is
+/// being verified differs from both.
 fn in_flight_note(registry: &dyn RegistryBackend, operation: &str, name: &str) -> String {
-    let state = registry
-        .entered_mission_id(&MissionEntry::standing(operation, name))
-        .ok()
-        .flatten()
-        .and_then(|id| registry.filed_brief(&id).ok().flatten())
-        .map(|filed| filed.state);
+    if let Some(verifying) = verifying_run(registry, operation, name) {
+        return format!("its standing Mission's last run is {verifying}");
+    }
+    let state = standing_brief(registry, operation, name).map(|filed| filed.state);
     match state.as_deref() {
         Some("new") => {
             "its standing Mission's last run is queued and no Station has claimed it".to_owned()
@@ -1946,6 +1948,43 @@ fn in_flight_note(registry: &dyn RegistryBackend, operation: &str, name: &str) -
         }
         None => "its standing Mission's last run is still in flight".to_owned(),
     }
+}
+
+/// Why a window passed while the standing Mission's last run was in flight: it names a
+/// verifying run, which waits on its outcome rather than on work.
+fn in_flight_why(registry: &dyn RegistryBackend, operation: &str, name: &str) -> String {
+    verifying_run(registry, operation, name).map_or_else(
+        || IN_FLIGHT.to_owned(),
+        |verifying| format!("the last run is {verifying}"),
+    )
+}
+
+/// `verifying since T` when the latest Run of the standing Mission on the board reports its
+/// Mission verifying: T is when the Run ended, or `verifying; its run opened T` while it is
+/// still open (the Registry dates no other moment).
+fn verifying_run(registry: &dyn RegistryBackend, operation: &str, name: &str) -> Option<String> {
+    let id = registry
+        .entered_mission_id(&MissionEntry::standing(operation, name))
+        .ok()??;
+    let run = registry.latest_run(&id).ok()??;
+    if run.result.as_ref()?.state != "verifying" {
+        return None;
+    }
+    let at = |seconds: f64| {
+        time::OffsetDateTime::from_unix_timestamp(seconds as i64)
+            .ok()
+            .and_then(|at| {
+                at.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+    };
+    Some(
+        match (run.closed_at.and_then(at), run.opened_at.and_then(at)) {
+            (Some(ended), _) => format!("verifying since {ended}"),
+            (None, Some(opened)) => format!("verifying; its run opened {opened}"),
+            (None, None) => "verifying".to_owned(),
+        },
+    )
 }
 
 /// Why the Agent a sleeper is pinned to cannot take its brief, when it cannot: the same words
@@ -2658,6 +2697,7 @@ mod tests {
     use crate::directorates::registry::mission_issues::{
         OutboxEntry, OutboxKind, OutboxSettle, OutboxState, ReplyState,
     };
+    use crate::directorates::registry::runs::{NewRun, RunResult, RunStatus, RunUpdate};
     use crate::directorates::registry::sources::{SourceBatch, SourceItem};
     use crate::directorates::registry::store::FileRegistry;
     use crate::wire::OpaqueJson;
@@ -3998,6 +4038,82 @@ title = \"Update dependencies\"
                 window_label(MARK + DAY),
                 "the last run was in flight".to_owned()
             )]
+        );
+    }
+
+    /// Fires the first window of a standing `deps`, then puts its Mission's Run on the board as
+    /// `verifying` (ended at `MARK` + 90 s when `closed`), which holds the windows after it.
+    fn verifying_standing(registry: &FileRegistry, roster: &Roster, closed: bool) {
+        let mut warned = BTreeSet::new();
+        assert_eq!(
+            fire_due_sleepers(registry, roster, "station-a", MARK + 60, &mut warned),
+            1
+        );
+        let mission = registry.list_new().unwrap()[0].key().to_owned();
+        let new = NewRun::builder("run-1", &mission, "station-a")
+            .operation("G")
+            .number(1, None)
+            .build();
+        let opened = registry
+            .open_run_at(new, Duration::from_secs(600), (MARK + 30) as f64)
+            .unwrap();
+        let mut update = RunUpdate::default().result(RunResult::new("verifying"));
+        if closed {
+            update = update.status(RunStatus::Ended);
+        }
+        registry
+            .write_fenced(
+                &opened.id,
+                "station-a",
+                opened.fence,
+                (MARK + 90) as f64,
+                None,
+                update,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_window_held_by_a_verifying_run_says_so_and_since_when() {
+        let (_dir, roster, sleeper) = order("0 3 * * *", "standing = true\n");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
+            .unwrap();
+        verifying_standing(&registry, &roster, true);
+        let mut warned = BTreeSet::new();
+        for tick in [MARK + DAY + 60, MARK + 2 * DAY + 60] {
+            assert_eq!(
+                fire_due_sleepers(&registry, &roster, "station-a", tick, &mut warned),
+                0
+            );
+        }
+        assert_eq!(
+            skipped(&registry),
+            [(
+                window_label(MARK + DAY),
+                "the last run is verifying since 2026-10-25T03:01:30Z".to_owned()
+            )]
+        );
+        assert_eq!(
+            in_flight_note(&registry, "G", "deps"),
+            "its standing Mission's last run is verifying since 2026-10-25T03:01:30Z"
+        );
+    }
+
+    #[test]
+    fn a_verifying_run_still_open_names_when_it_opened() {
+        let (_dir, roster, sleeper) = order("0 3 * * *", "standing = true\n");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
+            .unwrap();
+        verifying_standing(&registry, &roster, false);
+        assert_eq!(
+            in_flight_note(&registry, "G", "deps"),
+            "its standing Mission's last run is verifying; its run opened 2026-10-25T03:00:30Z"
         );
     }
 
