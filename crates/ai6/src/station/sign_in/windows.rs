@@ -14,7 +14,7 @@ use super::Hidden;
 pub(super) fn hide_echo() -> Hidden {
     // SAFETY: the handle is the process's own standard input, which `GetConsoleMode` and `SetConsoleMode` only read and
     // set the mode of; neither keeps the handle or a pointer past the call.
-    unsafe {
+    let (saved, mode) = unsafe {
         let handle = GetStdHandle(STD_INPUT_HANDLE);
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return Hidden::shown();
@@ -27,12 +27,12 @@ pub(super) fn hide_echo() -> Hidden {
             return Hidden::shown();
         }
         // A handle is a pointer, which is no `Send`; the standard input handle outlives this guard.
-        let saved = handle as usize;
-        Hidden::restoring(Box::new(move || {
-            // SAFETY: as above; the mode is the one read before it was changed.
-            unsafe {
-                SetConsoleMode(saved as HANDLE, mode);
-            }
-        }))
-    }
+        (handle as usize, mode)
+    };
+    Hidden::restoring(Box::new(move || {
+        // SAFETY: as above; the mode is the one read before it was changed.
+        unsafe {
+            SetConsoleMode(saved as HANDLE, mode);
+        }
+    }))
 }
