@@ -529,6 +529,58 @@ impl Gateway {
         })
     }
 
+    /// Writes the control `id` the book holds to the Registry, only when the Registry holds none: the
+    /// id comes from the idempotency key, so the same key asked at two gateways at once is one
+    /// control, whichever writes first. When one is held already, this gateway's copy gives way to
+    /// it, and the answer is that control's status (the same ask) or a conflict (another ask).
+    /// `None` when this control is the new one.
+    fn store_new(&self, id: &str) -> Result<Option<ControlStatus>, ApiError> {
+        let Some(registry) = &self.registry else {
+            return Ok(None);
+        };
+        let (record, asked) = self.with_controls(|book| {
+            (
+                book.record(id),
+                book.entries.get(id).map(|entry| entry.asked.clone()),
+            )
+        })?;
+        let (Some(record), Some(asked)) = (record, asked) else {
+            return Ok(None);
+        };
+        let mut created = false;
+        let held = registry
+            .update_control(id, &mut |held| {
+                Ok(match held {
+                    None => {
+                        created = true;
+                        ControlChange::Put(Box::new(record.clone()))
+                    }
+                    Some(_) => ControlChange::Keep,
+                })
+            })
+            .map_err(|error| {
+                tracing::error!("control {id} could not be stored in the Registry: {error}");
+                store_unavailable()
+            })?;
+        let Some((held, revision)) = held.filter(|_| !created) else {
+            return Ok(None);
+        };
+        let wall = unix_timestamp()?;
+        let same = asked_of(&held).is_some_and(|held| held == asked);
+        let status = status_of(held.clone(), self.config.unex().controls.ttl.0);
+        self.with_controls(|book| {
+            book.remove(id);
+            if let Err(error) = book.apply(held, revision, wall) {
+                tracing::warn!(%error, "control {id} in the Registry could not be read");
+            }
+        })?;
+        if same {
+            Ok(Some(status))
+        } else {
+            Err(ApiError::from(GatewayError::Conflict))
+        }
+    }
+
     /// As `store_control`, for a change the next read repeats if it is lost.
     fn keep_control(&self, record: &ControlRecord) {
         if let Some(registry) = &self.registry
@@ -654,6 +706,33 @@ impl Gateway {
             }
         }
     }
+}
+
+/// The id of the control an idempotency key asks for: the same person's same key for the same
+/// Mission is the same control at every gateway, which is how a request sent to two gateways at once
+/// makes one control.
+fn control_id_of(key: &IdempotencyKey) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for part in [&key.actor, &key.operation, &key.mission, &key.key] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize()
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// What a control's record says was asked of it.
+fn asked_of(record: &ControlRecord) -> Option<Asked> {
+    Some(Asked {
+        action: ControlAction::parse(&record.action)?,
+        agent: record.agent.clone(),
+        message: record.message.clone(),
+        run: record.asked_run.clone(),
+    })
 }
 
 /// Where a control goes: the Station holding the Mission, and its current Run.
@@ -801,6 +880,18 @@ fn valid_key(key: &str, limit: ai6::Limit) -> bool {
     !key.trim().is_empty() && limit.allows(key.len()) && !key.contains(char::is_control)
 }
 
+/// What a request for a new control found in this gateway's copy.
+enum Inserted {
+    /// Nothing: the control was put in the copy.
+    New(Box<ControlStatus>),
+    /// The same ask is held already (a request that came in twice).
+    Replay(Box<ControlStatus>),
+    /// Another ask under the same key is held.
+    Other,
+    /// The copy refused it.
+    Refused(GatewayError),
+}
+
 pub(crate) async fn request_control(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -862,8 +953,7 @@ pub(crate) async fn request_control(
             crate::held::withdraw_queued(&gateway, &person, &operation, mission.as_str(), None)
                 .await?
     {
-        let control_id =
-            ControlId::new(Uuid::new_v4().to_string()).map_err(|_| ApiError::internal())?;
+        let control_id = ControlId::new(control_id_of(&key)).map_err(|_| ApiError::internal())?;
         let status = ControlStatus {
             control_id: control_id.to_string(),
             operation_id: operation.to_string(),
@@ -892,8 +982,8 @@ pub(crate) async fn request_control(
         };
         let id = status_id(&entry);
         gateway.with_controls(|book| book.settled(entry))?;
-        if let Some(record) = gateway.with_controls(|book| book.record(&id))? {
-            gateway.keep_control(&record);
+        if let Some(replayed) = gateway.store_new(&id)? {
+            return Ok((StatusCode::OK, Json(replayed)));
         }
         return Ok((StatusCode::ACCEPTED, Json(status)));
     }
@@ -946,7 +1036,7 @@ pub(crate) async fn request_control(
         Routing::Ended(ended) if action == ControlAction::Cancel => {
             let at = unix_timestamp()?;
             let control_id =
-                ControlId::new(Uuid::new_v4().to_string()).map_err(|_| ApiError::internal())?;
+                ControlId::new(control_id_of(&key)).map_err(|_| ApiError::internal())?;
             let audit = AuditRecord {
                 id: Uuid::new_v4().to_string(),
                 actor: crate::actor_of(&person),
@@ -993,8 +1083,8 @@ pub(crate) async fn request_control(
             };
             let id = status_id(&entry);
             gateway.with_controls(|book| book.settled(entry))?;
-            if let Some(record) = gateway.with_controls(|book| book.record(&id))? {
-                gateway.keep_control(&record);
+            if let Some(replayed) = gateway.store_new(&id)? {
+                return Ok((StatusCode::OK, Json(replayed)));
             }
             crate::timeline::record_control(&gateway, &status).await;
             return Ok((StatusCode::ACCEPTED, Json(status)));
@@ -1009,8 +1099,7 @@ pub(crate) async fn request_control(
         (None, Some(current)) => RunId::new(current.clone()).ok(),
         (None, None) => None,
     };
-    let control_id =
-        ControlId::new(Uuid::new_v4().to_string()).map_err(|_| ApiError::internal())?;
+    let control_id = ControlId::new(control_id_of(&key)).map_err(|_| ApiError::internal())?;
     let mut control = MissionControl::builder(
         control_id.clone(),
         operation.clone(),
@@ -1081,13 +1170,29 @@ pub(crate) async fn request_control(
         revision: 0,
     };
     let id = status_id(&entry);
-    let status = gateway
-        .with_controls(|book| book.insert(entry))?
-        .map_err(ApiError::from)?;
-    let record = gateway.with_controls(|book| book.record(&id))?;
-    if let Err(error) = gateway.store_control(record) {
-        gateway.with_controls(|book| book.remove(&id))?;
-        return Err(error);
+    // A request that came in twice at this gateway meets itself here; one that came in at another
+    // meets it in the Registry, below.
+    let inserted = gateway.with_controls(|book| match book.entries.get(&id) {
+        Some(held) if held.asked == entry.asked => Inserted::Replay(Box::new(held.status.clone())),
+        Some(_) => Inserted::Other,
+        None => match book.insert(entry) {
+            Ok(status) => Inserted::New(Box::new(status)),
+            Err(error) => Inserted::Refused(error),
+        },
+    })?;
+    let status = match inserted {
+        Inserted::New(status) => *status,
+        Inserted::Replay(status) => return Ok((StatusCode::OK, Json(*status))),
+        Inserted::Other => return Err(ApiError::from(GatewayError::Conflict)),
+        Inserted::Refused(error) => return Err(ApiError::from(error)),
+    };
+    match gateway.store_new(&id) {
+        Ok(Some(replayed)) => return Ok((StatusCode::OK, Json(replayed))),
+        Ok(None) => {}
+        Err(error) => {
+            gateway.with_controls(|book| book.remove(&id))?;
+            return Err(error);
+        }
     }
     gateway.control_ready.notify_waiters();
     Ok((StatusCode::ACCEPTED, Json(gateway.describe(status).await?)))

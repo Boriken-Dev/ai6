@@ -1977,3 +1977,49 @@ async fn ha_a_station_takes_the_input_in_its_post_and_leaves_the_mail_of_other_k
         );
     }
 }
+
+async fn ask_as(pair: &Pair, node: &Node, key: &str, action: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!(
+            "{}/v1/user/operations/G/missions/mission-g/actions",
+            node.base
+        ))
+        .bearer_auth(&pair.operator)
+        .json(&serde_json::json!({"action": action, "station": "x", "idempotency_key": key}))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_the_same_idempotency_key_sent_to_both_gateways_at_once_makes_one_control() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        for round in 0..5 {
+            let key = format!("same-{round}");
+            let (first, second) = tokio::join!(
+                ask_as(&pair, &pair.a, &key, "drop"),
+                ask_as(&pair, &pair.b, &key, "drop")
+            );
+            let statuses = [first.status().as_u16(), second.status().as_u16()];
+            assert!(
+                statuses.iter().all(|status| [200, 202].contains(status)),
+                "{name}: {statuses:?}"
+            );
+            let first: Value = first.json().await.unwrap();
+            let second: Value = second.json().await.unwrap();
+            assert_eq!(first["control_id"], second["control_id"], "{name}: {key}");
+        }
+        let held = pair.registry.controls_since(0, 100).unwrap();
+        assert_eq!(held.len(), 5, "{name}: one control for each key");
+        // Another ask under a key already used is a conflict, at either gateway.
+        for node in [&pair.a, &pair.b] {
+            let other = ask_as(&pair, node, "same-0", "reload").await;
+            assert_eq!(other.status(), 409, "{name}");
+        }
+        // And the same ask again, later, is answered with the control it made.
+        let again = ask_as(&pair, &pair.b, "same-1", "drop").await;
+        assert_eq!(again.status(), 200, "{name}");
+    }
+}
