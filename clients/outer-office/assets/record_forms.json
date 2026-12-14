@@ -5854,6 +5854,69 @@
             "connections_per_person": 4,
             "refusal_window": 60.0
           }
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "session_token_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A session token lasts",
+              "description": "Seconds a session token, which a signed-in person makes for an assistant they run interactively, is accepted. It is not renewed: the person makes another.",
+              "default": 900.0
+            },
+            "session_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Session tokens per person",
+              "description": "Session tokens one person holds at once; the oldest is withdrawn to make room.",
+              "default": 4
+            },
+            "tool_calls_per_minute": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Tool calls a minute, per key",
+              "description": "Tool calls one key or session token may make in a minute; the next is refused until the minute is over.",
+              "default": 120
+            }
+          },
+          "additionalProperties": false,
+          "title": "Assistants outside AI6",
+          "description": "How an assistant outside AI6 uses the person's MCP endpoint.",
+          "x-section": "limits",
+          "x-advanced": true,
+          "default": {
+            "session_token_ttl": 900.0,
+            "session_tokens": 4,
+            "tool_calls_per_minute": 120
+          }
         }
       },
       "additionalProperties": false
@@ -5927,6 +5990,9 @@
           "form": {}
         },
         "own_agent": {
+          "form": {}
+        },
+        "external": {
           "form": {}
         }
       }
