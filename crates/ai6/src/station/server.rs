@@ -16456,6 +16456,52 @@ handler = \"mock-agent\"
         assert_eq!(placed_agent(&state), "007");
     }
 
+    #[tokio::test]
+    async fn a_lifted_quarantine_trips_again_at_one_incident_unless_the_lift_resets_the_count() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, clock) = limited_state(root.path(), "", QUARANTINE_AGENTS, 1_000_000);
+        start_mission_one(&state).await;
+        let tick = || clock.fetch_add(10, Ordering::SeqCst);
+        let incident = || {
+            tick();
+            medical::report_incident(&state, "mission-1", IncidentKind::Stall);
+        };
+        let quarantined = || state.intake.is_quarantined("007", Some("G")).unwrap();
+        for _ in 0..3 {
+            incident();
+        }
+        assert!(quarantined());
+
+        // A lift that does not choose keeps the incidents (the strict default): the next one
+        // quarantines again at once.
+        tick();
+        let at = state.clock.now() as f64;
+        assert!(
+            state
+                .intake
+                .lift_quarantine("007", Some("G"), None, at)
+                .unwrap()
+        );
+        assert!(!quarantined());
+        incident();
+        assert!(quarantined());
+
+        // A lift that resets starts the count again: two incidents are not enough.
+        tick();
+        let at = state.clock.now() as f64;
+        assert!(
+            state
+                .intake
+                .lift_quarantine("007", Some("G"), Some(true), at)
+                .unwrap()
+        );
+        incident();
+        incident();
+        assert!(!quarantined());
+        incident();
+        assert!(quarantined());
+    }
+
     /// A Mission of `case-officer` pinned to 007 and working, as a claimed standing lane is.
     fn working_lane(state: &DaemonState) {
         let mut missions = state.missions.lock().unwrap();

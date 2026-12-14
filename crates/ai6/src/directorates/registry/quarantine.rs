@@ -118,6 +118,36 @@ pub trait QuarantineStore {
     ///
     /// Returns an error when the history cannot be read or written.
     fn record_incident(&self, agent: &str, incident: Incident) -> io::Result<Vec<Incident>>;
+
+    /// An Agent's kept incidents, oldest first, lift marks included.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the history cannot be read.
+    fn incidents(&self, agent: &str) -> io::Result<Vec<Incident>>;
+
+    /// Lifts a quarantine and leaves the mark of the lift in the Agent's history, so the
+    /// count of incidents that caused it can be kept or reset deliberately: `reset` is the
+    /// lifter's choice, and `None` leaves it to the Operation's `reset_on_lift` setting.
+    /// `false` when there was no quarantine, and no mark is left.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be written.
+    fn lift_quarantine(
+        &self,
+        agent: &str,
+        operation: Option<&str>,
+        reset: Option<bool>,
+        at: f64,
+    ) -> io::Result<bool> {
+        if !self.release_quarantine(agent, operation)? {
+            return Ok(false);
+        }
+        let mark = Incident::lift(operation.map(str::to_owned), reset, at);
+        self.record_incident(agent, mark)?;
+        Ok(true)
+    }
 }
 
 impl QuarantineStore for FileRegistry {
@@ -190,20 +220,44 @@ impl QuarantineStore for FileRegistry {
             .join("incidents")
             .join(format!("{}.json", safe_component(agent)));
         let limits = &self.current_limits().quarantine;
-        let mut history: Vec<Incident> = match fs::read(&path) {
-            Ok(bytes) if limits.history_bytes().allows(bytes.len()) => {
-                serde_json::from_slice(&bytes)
-                    .map_err(|error| invalid_data(format!("invalid incident history: {error}")))?
-            }
-            Ok(_) => return Err(invalid_data("incident history exceeds the size limit")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let mut history = read_history(&path, limits)?;
         add_incident(&mut history, incident, limits);
         let bytes = serde_json::to_vec(&history).map_err(io::Error::other)?;
         self.write_atomic(&path, &bytes)?;
         Ok(history)
     }
+
+    fn incidents(&self, agent: &str) -> io::Result<Vec<Incident>> {
+        let path = self
+            .quarantine_dir()
+            .join("incidents")
+            .join(format!("{}.json", safe_component(agent)));
+        read_history(&path, &self.current_limits().quarantine)
+    }
+}
+
+fn read_history(path: &std::path::Path, limits: &QuarantineLimits) -> io::Result<Vec<Incident>> {
+    match fs::read(path) {
+        Ok(bytes) if limits.history_bytes().allows(bytes.len()) => serde_json::from_slice(&bytes)
+            .map_err(|error| invalid_data(format!("invalid incident history: {error}"))),
+        Ok(_) => Err(invalid_data("incident history exceeds the size limit")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// The audit target of a lift: the Agent, the lifter's choice about the incident count
+/// (`[reset]`, `[kept]`, or `[default]` when the Operation's setting decides) and the reason.
+pub fn lift_audit_target(agent: &str, reset: Option<bool>, reason: &str) -> String {
+    let choice = match reset {
+        Some(true) => "reset",
+        Some(false) => "kept",
+        None => "default",
+    };
+    format!("{agent} [{choice}]: {reason}")
+        .chars()
+        .take(512)
+        .collect()
 }
 
 /// Adds `incident` to an Agent's history, dropping incidents older than
@@ -272,6 +326,7 @@ mod tests {
     backend_tests!(
         a_quarantine_covers_its_operation_or_all_and_release_lifts_it,
         incidents_accumulate_per_agent_and_old_ones_are_dropped,
+        a_lift_leaves_its_mark_in_the_incident_history_and_only_when_it_lifted_something,
     );
 
     fn a_quarantine_covers_its_operation_or_all_and_release_lifts_it(store: &dyn Store) {
@@ -363,5 +418,43 @@ mod tests {
             .record_incident("007", incident(2_000.0 + 7.0 * 24.0 * 3600.0 + 1.0))
             .unwrap();
         assert_eq!(history.len(), 1, "incidents past the retention are dropped");
+    }
+
+    fn a_lift_leaves_its_mark_in_the_incident_history_and_only_when_it_lifted_something(
+        store: &dyn Store,
+    ) {
+        use crate::directorates::medical::quarantine::IncidentCounts;
+        let registry = store.handle();
+        assert!(registry.incidents("007").unwrap().is_empty());
+        let stall = |at| Incident {
+            kind: IncidentKind::Stall,
+            at,
+            operation: Some("G".to_owned()),
+            mission: "m".to_owned(),
+        };
+        registry.record_incident("007", stall(100.0)).unwrap();
+        assert!(
+            !registry
+                .lift_quarantine("007", Some("G"), Some(true), 150.0)
+                .unwrap()
+        );
+        assert_eq!(registry.incidents("007").unwrap().len(), 1, "no mark");
+        registry
+            .quarantine_agent(&Quarantine::new("007", Some("G".into()), "r", "ops", 120.0))
+            .unwrap();
+        assert!(
+            registry
+                .lift_quarantine("007", Some("G"), Some(true), 200.0)
+                .unwrap()
+        );
+        assert!(!registry.is_quarantined("007", Some("G")).unwrap());
+        let history = registry.incidents("007").unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].kind, IncidentKind::LiftedReset);
+        assert_eq!(history[1].operation.as_deref(), Some("G"));
+        assert_eq!(IncidentCounts::of(&history, Some("G")).stalls_and_loops, 0);
+        registry.record_incident("007", stall(210.0)).unwrap();
+        let history = registry.incidents("007").unwrap();
+        assert_eq!(IncidentCounts::of(&history, Some("G")).stalls_and_loops, 1);
     }
 }

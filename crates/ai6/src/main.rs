@@ -623,6 +623,14 @@ enum QuarantineCommand {
         /// Why it is lifted, 1 to 512 characters; kept with the lifter in the audit history.
         #[arg(long)]
         reason: String,
+        /// Stop counting the incidents that caused the quarantine, so one more does not
+        /// quarantine the Agent again at once. Without `--reset` or `--keep` the Operation's
+        /// `reset_on_lift` setting decides (off keeps them).
+        #[arg(long, conflicts_with = "keep")]
+        reset: bool,
+        /// Keep counting those incidents, whatever the Operation's `reset_on_lift` says.
+        #[arg(long)]
+        keep: bool,
     },
 }
 
@@ -2986,8 +2994,17 @@ fn quarantine_command(
             operation,
             all,
             reason,
+            reset,
+            keep,
         } => {
             let scope = scope(operation, all)?;
+            let choice = if reset {
+                Some(true)
+            } else if keep {
+                Some(false)
+            } else {
+                None
+            };
             let reason = reason.trim().to_owned();
             if reason.is_empty()
                 || reason.chars().count() > 512
@@ -2995,8 +3012,11 @@ fn quarantine_command(
             {
                 return Err("--reason is 1 to 512 characters without control characters".to_owned());
             }
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1.0, |elapsed| elapsed.as_secs_f64());
             let had = registry
-                .release_quarantine(&agent, scope.as_deref())
+                .lift_quarantine(&agent, scope.as_deref(), choice, at)
                 .map_err(|e| e.to_string())?;
             if had {
                 let by = std::env::var("USER")
@@ -3008,10 +3028,10 @@ fn quarantine_command(
                     action: "agent.quarantine.release".to_owned(),
                     operation: scope.clone().unwrap_or_default(),
                     resource: scope.is_none().then(|| "config:agent".to_owned()),
-                    target: format!("{agent}: {reason}").chars().take(512).collect(),
-                    at: std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(1.0, |elapsed| elapsed.as_secs_f64()),
+                    target: ai6::directorates::registry::quarantine::lift_audit_target(
+                        &agent, choice, &reason,
+                    ),
+                    at,
                 };
                 registry.record_audit(&audit).map_err(|e| e.to_string())?;
             }

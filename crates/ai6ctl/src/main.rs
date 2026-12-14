@@ -1326,6 +1326,14 @@ enum QuarantineCommand {
         /// Lift the record that covers every Operation.
         #[arg(long)]
         all: bool,
+        /// Stop counting the incidents that caused the quarantine, so one more does not
+        /// quarantine the Agent again at once. Without `--reset` or `--keep` the Operation's
+        /// `reset_on_lift` setting decides (off keeps them). The counts are printed.
+        #[arg(long, conflicts_with = "keep")]
+        reset: bool,
+        /// Keep counting those incidents, whatever the Operation's `reset_on_lift` says.
+        #[arg(long)]
+        keep: bool,
     },
 }
 
@@ -4484,6 +4492,17 @@ async fn finish_response<T: DeserializeOwned>(
 
 /// Posts `verb` (`acknowledge`, `wake` or `restart`) to the charge `scope` on Universal Exports and reads its
 /// answer, naming what each refusal means.
+/// The lifter's choice about the incident count: `None` leaves it to the Operation's setting.
+fn lift_choice(reset: bool, keep: bool) -> Option<bool> {
+    if reset {
+        Some(true)
+    } else if keep {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// `ai6ctl quarantine`: lists the records with the Missions they hold, or lifts one with a reason.
 async fn quarantine(
     client: &Client,
@@ -4536,11 +4555,15 @@ async fn quarantine(
     }
     let request = match &command {
         QuarantineCommand::List { .. } => client.get(url),
-        QuarantineCommand::Lift { reason, .. } => {
-            client.post(url).json(&ai6::wire::notes::Reason {
-                reason: reason.clone(),
-            })
-        }
+        QuarantineCommand::Lift {
+            reason,
+            reset,
+            keep,
+            ..
+        } => client.post(url).json(&ai6::wire::quarantine::Lift {
+            reason: reason.clone(),
+            reset: lift_choice(*reset, *keep),
+        }),
     };
     let response = request
         .bearer_auth(access_token)
@@ -4565,11 +4588,11 @@ async fn quarantine(
     match command {
         QuarantineCommand::List { .. } => {
             let records: Vec<HeldQuarantine> = response.json().await.map_err(|_| invalid())?;
-            println!("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS");
+            println!("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN");
             for held in &records {
                 let record = &held.record;
                 println!(
-                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     plain(&record.agent),
                     record
                         .operation
@@ -4582,14 +4605,29 @@ async fn quarantine(
                         .iter()
                         .map(|id| plain(id))
                         .collect::<Vec<_>>()
-                        .join(",")
+                        .join(","),
+                    held.counts.stalls_and_loops,
+                    held.counts.budget_stops,
+                    held.counts.blown,
                 );
             }
         }
         QuarantineCommand::Lift { agent, .. } => {
             let lifted: Lifted = response.json().await.map_err(|_| invalid())?;
-            println!("AGENT\tLIFTED\tMISSIONS");
-            println!("{}\tyes\t{}", plain(&agent), lifted.missions);
+            println!("AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT");
+            println!(
+                "{}\tyes\t{}\t{}\t{}\t{}\t{}",
+                plain(&agent),
+                lifted.missions,
+                lifted.counts.stalls_and_loops,
+                lifted.counts.budget_stops,
+                lifted.counts.blown,
+                match lifted.reset {
+                    Some(true) => "reset",
+                    Some(false) => "kept",
+                    None => "default",
+                }
+            );
         }
     }
     Ok(())

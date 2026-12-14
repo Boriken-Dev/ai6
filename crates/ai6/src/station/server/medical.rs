@@ -559,8 +559,12 @@ pub(super) fn report_incident(state: &DaemonState, mission_id: &str, kind: Incid
             return;
         }
     };
-    // An Operation's policy judges what happened in that Operation.
-    history.retain(|known| known.operation == mission.operation_id);
+    // An Operation's policy judges what happened in that Operation; the mark of a lift of the
+    // Agent in every Operation applies to it too.
+    history.retain(|known| {
+        known.operation == mission.operation_id
+            || (known.kind.is_lift() && known.operation.is_none())
+    });
     if let Some(reason) = policy.reason(&history, now) {
         quarantine_agent(
             state,

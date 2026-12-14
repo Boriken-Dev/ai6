@@ -30,7 +30,12 @@ async fn stand_in(
         axum::Json(json!({"mission_id": "M1", "state": "failed", "reason": "withdrawn"}))
             .into_response()
     } else if path.ends_with("/release") {
-        axum::Json(json!({"missions": 2})).into_response()
+        axum::Json(json!({
+            "missions": 2,
+            "counts": {"stalls_and_loops": 3, "budget_stops": 1, "blown": 0},
+            "reset": null,
+        }))
+        .into_response()
     } else {
         (StatusCode::FORBIDDEN, axum::Json(json!({"error": "no"}))).into_response()
     }
@@ -116,6 +121,24 @@ async fn each_command_sends_and_prints_what_the_fixture_records() {
             "G",
         ],
         &["quarantine", "lift", "007", "--reason", "fixed", "--all"],
+        &[
+            "quarantine",
+            "lift",
+            "007",
+            "--reason",
+            "fixed",
+            "--all",
+            "--reset",
+        ],
+        &[
+            "quarantine",
+            "lift",
+            "007",
+            "--reason",
+            "fixed",
+            "--all",
+            "--keep",
+        ],
     ] {
         let (ok, out, err) = run(&server, args).await;
         let sent = seen.lock().unwrap().drain(..).collect::<Vec<_>>().join("|");

@@ -894,6 +894,19 @@ impl QuarantineStore for SqlRegistry {
             Ok(history)
         })
     }
+
+    fn incidents(&self, agent: &str) -> io::Result<Vec<Incident>> {
+        let row = self.read(|tx| {
+            tx.query_opt(
+                "SELECT history FROM ai6_incidents WHERE agent = $1",
+                &[agent.into()],
+            )
+        })?;
+        match row {
+            Some(row) => from_json(&row.text(0)?, "incident history"),
+            None => Ok(Vec::new()),
+        }
+    }
 }
 
 impl SleeperStore for SqlRegistry {

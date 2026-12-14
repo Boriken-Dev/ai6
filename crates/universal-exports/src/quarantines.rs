@@ -10,9 +10,10 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use uuid::Uuid;
 
-use ai6::directorates::registry::quarantine::Quarantine;
+use ai6::directorates::medical::quarantine::IncidentCounts;
+use ai6::directorates::registry::quarantine::{Quarantine, lift_audit_target};
 use ai6::directorates::registry::store::AuditRecord;
-use ai6::wire::quarantine::{HeldQuarantine as Held, Lifted};
+use ai6::wire::quarantine::{HeldQuarantine as Held, Lift, Lifted};
 
 use crate::{
     ApiError, BoardRun, Gateway, OperationId, authorize_operation_action,
@@ -32,9 +33,6 @@ fn stored_reason(lift: &Lift) -> Result<String, ApiError> {
     Ok(reason)
 }
 
-/// The body of a lift.
-type Lift = ai6::wire::notes::Reason;
-
 fn held_by(record: &Quarantine, runs: &[BoardRun]) -> Vec<String> {
     let mut held: Vec<String> = runs
         .iter()
@@ -52,6 +50,21 @@ fn held_by(record: &Quarantine, runs: &[BoardRun]) -> Vec<String> {
     held
 }
 
+/// The incidents the Registry holds for `agent` in `operation` after the last reset.
+async fn counts_for(
+    gateway: &Gateway,
+    agent: &str,
+    operation: Option<&str>,
+) -> Result<IncidentCounts, ApiError> {
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (agent, operation) = (agent.to_owned(), operation.map(str::to_owned));
+    let history = tokio::task::spawn_blocking(move || registry.incidents(&agent))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    Ok(IncidentCounts::of(&history, operation.as_deref()))
+}
+
 /// `GET /v1/user/quarantine`: every quarantine, each with the Missions it holds.
 pub(crate) async fn list_all(
     State(gateway): State<Gateway>,
@@ -65,15 +78,16 @@ pub(crate) async fn list_all(
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
     let runs = authorized_board_runs(&gateway, &headers).await?;
-    Ok(Json(
-        records
-            .into_iter()
-            .map(|record| Held {
-                missions: held_by(&record, &runs),
-                record,
-            })
-            .collect(),
-    ))
+    let mut held = Vec::new();
+    for record in records {
+        let counts = counts_for(&gateway, &record.agent, record.operation.as_deref()).await?;
+        held.push(Held {
+            missions: held_by(&record, &runs),
+            counts,
+            record,
+        });
+    }
+    Ok(Json(held))
 }
 
 /// `POST /v1/user/operations/{operation_id}/quarantine/{agent_id}/release` with `{"reason"}`.
@@ -97,7 +111,7 @@ pub(crate) async fn release_operation(
         &headers,
         &person,
         (&agent_id, Some(operation_id.as_str())),
-        &reason,
+        (&reason, request.reset),
     )
     .await
 }
@@ -116,7 +130,14 @@ pub(crate) async fn release_all(
     }
     let reason = stored_reason(&request)?;
     authorize_resource_action(&gateway, person.clone(), ROOT.to_owned(), "agent.configure").await?;
-    lift(&gateway, &headers, &person, (&agent_id, None), &reason).await
+    lift(
+        &gateway,
+        &headers,
+        &person,
+        (&agent_id, None),
+        (&reason, request.reset),
+    )
+    .await
 }
 
 async fn lift(
@@ -124,20 +145,24 @@ async fn lift(
     headers: &HeaderMap,
     person: &ai6::Person,
     (agent, operation): (&str, Option<&str>),
-    reason: &str,
+    (reason, reset): (&str, Option<bool>),
 ) -> Result<Json<Lifted>, ApiError> {
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let held = {
         let record = Quarantine::new(agent, operation.map(str::to_owned), "", "", 1.0);
         held_by(&record, &authorized_board_runs(gateway, headers).await?).len()
     };
+    let counts = counts_for(gateway, agent, operation).await?;
     let (target, scope) = (agent.to_owned(), operation.map(str::to_owned));
+    let at = unix_timestamp()?;
     let released = {
         let registry = registry.clone();
-        tokio::task::spawn_blocking(move || registry.release_quarantine(&target, scope.as_deref()))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::internal())?
+        tokio::task::spawn_blocking(move || {
+            registry.lift_quarantine(&target, scope.as_deref(), reset, at)
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?
     };
     if !released {
         return Err(ApiError::from(crate::GatewayError::NotFound));
@@ -148,14 +173,18 @@ async fn lift(
         action: "agent.quarantine.release".to_owned(),
         operation: operation.unwrap_or_default().to_owned(),
         resource: operation.is_none().then(|| ROOT.to_owned()),
-        target: format!("{agent}: {reason}").chars().take(512).collect(),
-        at: unix_timestamp()?,
+        target: lift_audit_target(agent, reset, reason),
+        at,
     };
     tokio::task::spawn_blocking(move || registry.record_audit(&audit))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
-    Ok(Json(Lifted { missions: held }))
+    Ok(Json(Lifted {
+        missions: held,
+        counts,
+        reset,
+    }))
 }
 
 #[cfg(test)]
@@ -225,7 +254,9 @@ mod tests {
         )
         .await;
         assert_eq!(lifted.status(), 200);
-        assert_eq!(lifted.json::<Value>().await.unwrap()["missions"], 0);
+        let lifted: Value = lifted.json().await.unwrap();
+        assert_eq!(lifted["missions"], 0);
+        assert_eq!(lifted["reset"], Value::Null, "the lift did not choose");
         assert!(!served.registry.is_quarantined("007", Some("G")).unwrap());
         let audit: Vec<_> = served
             .registry
@@ -235,7 +266,7 @@ mod tests {
             .filter(|entry| entry.action == "agent.quarantine.release")
             .collect();
         assert_eq!(audit.len(), 1);
-        assert_eq!(audit[0].target, "007: cleared after review");
+        assert_eq!(audit[0].target, "007 [default]: cleared after review");
         assert_eq!(audit[0].resource.as_deref(), Some("config:agent"));
         assert!(
             audit[0].actor.contains("operator-007"),
@@ -251,5 +282,70 @@ mod tests {
         )
         .await;
         assert_eq!(again.status(), 404);
+    }
+
+    #[tokio::test]
+    async fn a_lift_shows_the_incident_counts_and_records_and_audits_whether_it_resets_them() {
+        use ai6::directorates::medical::quarantine::{Incident, IncidentCounts, IncidentKind};
+
+        let roles = format!(
+            "{ROLES}
+[role.agent-admin]
+actions = [\"agent.configure\"]
+
+[[rule]]
+             subject = \"person:operator-007\"
+scope = \"config:agent\"
+role = \"agent-admin\"
+"
+        );
+        let served = served_with(&roles).await;
+        let stall = |at: f64| Incident {
+            kind: IncidentKind::Stall,
+            at,
+            operation: None,
+            mission: "m".to_owned(),
+        };
+        for at in [1.0, 2.0, 3.0] {
+            served.registry.record_incident("007", stall(at)).unwrap();
+        }
+        served
+            .registry
+            .quarantine_agent(&Quarantine::new("007", None, "looping", "operator", 4.0))
+            .unwrap();
+
+        let listed: Value = reqwest::Client::new()
+            .get(format!("{}/v1/user/quarantine", served.base))
+            .bearer_auth(&served.operator)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed[0]["counts"]["stalls_and_loops"], 3);
+
+        let lifted = post(
+            &served.base,
+            &served.operator,
+            "/v1/user/quarantine/007/release",
+            json!({"reason": "fixed the prompt", "reset": true}),
+        )
+        .await;
+        assert_eq!(lifted.status(), 200);
+        let lifted: Value = lifted.json().await.unwrap();
+        assert_eq!(lifted["counts"]["stalls_and_loops"], 3, "{lifted}");
+        assert_eq!(lifted["reset"], true);
+        let history = served.registry.incidents("007").unwrap();
+        assert_eq!(history.last().unwrap().kind, IncidentKind::LiftedReset);
+        assert_eq!(IncidentCounts::of(&history, None).stalls_and_loops, 0);
+        let audit = served
+            .registry
+            .list_audit(20)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.action == "agent.quarantine.release")
+            .unwrap();
+        assert_eq!(audit.target, "007 [reset]: fixed the prompt");
     }
 }

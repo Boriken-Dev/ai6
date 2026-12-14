@@ -542,9 +542,12 @@ const SLEEPER_FIRED: &str =
     r#"{"operation_id":"G","name":"deps","state":"fired","window":"manual-1"}"#;
 const QUARANTINES: &str = r#"[
   {"agent":"007","operation":"G","reason":"loop\u0007","by":"operator-007","at":10.5,
-   "missions":["uid-1","uid-2"]},
-  {"agent":"008","operation":null,"reason":"all","by":"station:hq","at":11.0,"missions":[]}]"#;
-const LIFTED: &str = r#"{"missions":2}"#;
+   "missions":["uid-1","uid-2"],
+   "counts":{"stalls_and_loops":3,"budget_stops":0,"blown":0}},
+  {"agent":"008","operation":null,"reason":"all","by":"station:hq","at":11.0,"missions":[],
+   "counts":{"stalls_and_loops":0,"budget_stops":0,"blown":0}}]"#;
+const LIFTED: &str = r#"{"missions":2,
+  "counts":{"stalls_and_loops":3,"budget_stops":1,"blown":0},"reset":null}"#;
 const WAKE: &str = r#"{"scope":"operation:G","state":"requested","control":"c1","held":true}"#;
 const CHARGE_VIEW: &str = r#"{"scope":"operation:G","kind":"operation"}"#;
 

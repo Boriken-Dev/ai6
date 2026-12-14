@@ -27,6 +27,20 @@ pub enum IncidentKind {
     Blown,
     /// A budget limit stopped the Run.
     Budget,
+    /// A quarantine was lifted without saying whether the incidents before it still count; the
+    /// Operation's `reset_on_lift` setting decides.
+    Lifted,
+    /// A quarantine was lifted and the incidents before it no longer count.
+    LiftedReset,
+    /// A quarantine was lifted and the incidents before it still count.
+    LiftedKept,
+}
+
+impl IncidentKind {
+    /// Whether this is the mark of a lift rather than something that happened to an Agent.
+    pub fn is_lift(self) -> bool {
+        matches!(self, Self::Lifted | Self::LiftedReset | Self::LiftedKept)
+    }
 }
 
 /// One incident in an Agent's recent history.
@@ -40,6 +54,65 @@ pub struct Incident {
     pub operation: Option<String>,
     /// The Mission it happened in.
     pub mission: String,
+}
+
+impl Incident {
+    /// The mark a lift leaves in the Agent's history: `reset` is the lifter's choice (`None`
+    /// leaves it to the Operation's `reset_on_lift`), `operation` the lifted record's scope.
+    pub fn lift(operation: Option<String>, reset: Option<bool>, at: f64) -> Self {
+        Self {
+            kind: match reset {
+                None => IncidentKind::Lifted,
+                Some(true) => IncidentKind::LiftedReset,
+                Some(false) => IncidentKind::LiftedKept,
+            },
+            at,
+            operation,
+            mission: String::new(),
+        }
+    }
+}
+
+/// How many incidents of each trigger an Agent has in the history the Registry keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncidentCounts {
+    /// Stalls and loops.
+    pub stalls_and_loops: u32,
+    /// Budget hard stops.
+    pub budget_stops: u32,
+    /// Blown covers.
+    pub blown: u32,
+}
+
+impl IncidentCounts {
+    /// The incidents of `operation` (every Operation's when `None`) after the last lift that
+    /// reset the count. Unlike [`QuarantinePolicy::reason`] this ignores the window and the
+    /// Operation's default: it shows what the Registry holds.
+    pub fn of(incidents: &[Incident], operation: Option<&str>) -> Self {
+        let scoped = |incident: &&Incident| {
+            operation.is_none() || incident.operation.as_deref() == operation
+        };
+        let reset = incidents
+            .iter()
+            .filter(scoped)
+            .filter(|incident| incident.kind == IncidentKind::LiftedReset)
+            .map(|incident| incident.at)
+            .fold(f64::MIN, f64::max);
+        let mut counts = Self::default();
+        for incident in incidents
+            .iter()
+            .filter(scoped)
+            .filter(|incident| incident.at > reset)
+        {
+            match incident.kind {
+                IncidentKind::Stall | IncidentKind::Loop => counts.stalls_and_loops += 1,
+                IncidentKind::Budget => counts.budget_stops += 1,
+                IncidentKind::Blown => counts.blown += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
 }
 
 /// When an Operation quarantines an Agent.
@@ -56,6 +129,10 @@ pub struct QuarantinePolicy {
     /// Whether a Mission whose Agent is quarantined moves to the next qualified Agent for its
     /// role instead of waiting for the quarantine to be lifted.
     pub reroute: bool,
+    /// Whether a lift that does not choose drops the incidents before it from the count. Off
+    /// (the default) keeps them, so an Agent lifted with a full count trips again at the next
+    /// incident; a lift may still choose either way.
+    pub reset_on_lift: bool,
 }
 
 impl Default for QuarantinePolicy {
@@ -66,6 +143,7 @@ impl Default for QuarantinePolicy {
             budget_stops: DEFAULT_BUDGET_STOPS,
             blown: true,
             reroute: true,
+            reset_on_lift: false,
         }
     }
 }
@@ -73,10 +151,27 @@ impl Default for QuarantinePolicy {
 impl QuarantinePolicy {
     /// Why the Agent should be quarantined given its incidents, or `None`.
     ///
-    /// `incidents` may include old ones; only those within the window before `now` count.
+    /// `incidents` may include old ones; only those within the window before `now` count, and
+    /// only those after the last lift that reset the count: a lift that chose `reset`, or one
+    /// that did not choose while this policy's `reset_on_lift` is on. Lift marks themselves
+    /// never count.
     pub fn reason(&self, incidents: &[Incident], now: f64) -> Option<String> {
+        let reset = incidents
+            .iter()
+            .filter(|incident| match incident.kind {
+                IncidentKind::LiftedReset => true,
+                IncidentKind::Lifted => self.reset_on_lift,
+                _ => false,
+            })
+            .map(|incident| incident.at)
+            .fold(f64::MIN, f64::max);
         let since = now - self.window_secs as f64;
-        let recent = || incidents.iter().filter(|incident| incident.at >= since);
+        let recent = || {
+            incidents
+                .iter()
+                .filter(|incident| !incident.kind.is_lift())
+                .filter(|incident| incident.at >= since && incident.at > reset)
+        };
         let count = |kinds: &[IncidentKind]| {
             recent()
                 .filter(|incident| kinds.contains(&incident.kind))
@@ -127,6 +222,10 @@ pub struct QuarantineDefinition {
     /// holds it until an operator lifts the quarantine.
     #[schema(title = "Reroute Missions", default = Some(QuarantinePolicy::default().reroute))]
     reroute: Option<bool>,
+    /// A lift that does not choose drops the incidents before it from the count; off keeps
+    /// them, so a lifted Agent with a full count trips again at its next incident.
+    #[schema(title = "Reset the count on lift", default = Some(QuarantinePolicy::default().reset_on_lift))]
+    reset_on_lift: Option<bool>,
 }
 
 impl QuarantineDefinition {
@@ -147,6 +246,7 @@ impl QuarantineDefinition {
         policy.budget_stops = self.budget_stops.unwrap_or(policy.budget_stops);
         policy.blown = self.blown.unwrap_or(policy.blown);
         policy.reroute = self.reroute.unwrap_or(policy.reroute);
+        policy.reset_on_lift = self.reset_on_lift.unwrap_or(policy.reset_on_lift);
         Ok(policy)
     }
 }
@@ -203,6 +303,38 @@ mod tests {
                 .unwrap()
                 .contains("budget hard stops")
         );
+    }
+
+    #[test]
+    fn a_lift_resets_the_count_by_choice_or_by_the_operations_default() {
+        let now = 200_000.0;
+        let mut history = vec![
+            incident(IncidentKind::Stall, now - 30.0),
+            incident(IncidentKind::Loop, now - 20.0),
+            incident(IncidentKind::Stall, now - 10.0),
+        ];
+        let keep = QuarantinePolicy::default();
+        let reset = QuarantinePolicy {
+            reset_on_lift: true,
+            ..keep
+        };
+        assert!(keep.reason(&history, now).is_some());
+        let mark = |reset: Option<bool>| Incident::lift(Some("G".to_owned()), reset, now - 5.0);
+        // Not choosing follows the Operation's default: strict keeps the incidents.
+        history.push(mark(None));
+        assert!(keep.reason(&history, now).is_some(), "kept by default");
+        assert_eq!(reset.reason(&history, now), None, "reset by the setting");
+        // An explicit choice wins over the setting, both ways.
+        history[3] = mark(Some(true));
+        assert_eq!(keep.reason(&history, now), None);
+        history[3] = mark(Some(false));
+        assert!(reset.reason(&history, now).is_some());
+        // Incidents after a reset count on their own.
+        history[3] = mark(Some(true));
+        history.push(incident(IncidentKind::Stall, now - 2.0));
+        assert_eq!(keep.reason(&history, now), None);
+        assert_eq!(IncidentCounts::of(&history, Some("G")).stalls_and_loops, 1);
+        assert_eq!(IncidentCounts::of(&history[..3], None).stalls_and_loops, 3);
     }
 
     #[test]

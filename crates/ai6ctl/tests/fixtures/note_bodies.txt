@@ -31,12 +31,24 @@ stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden (approval.decide 
 $ quarantine lift 007 --reason fixed --operation G
 sent: POST /v1/user/operations/G/quarantine/007/release {"reason":"fixed"}
 ok: true
-stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stdout: "AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT\n007\tyes\t2\t3\t1\t0\tdefault\n"
 stderr: ""
 
 $ quarantine lift 007 --reason fixed --all
 sent: POST /v1/user/quarantine/007/release {"reason":"fixed"}
 ok: true
-stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stdout: "AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT\n007\tyes\t2\t3\t1\t0\tdefault\n"
+stderr: ""
+
+$ quarantine lift 007 --reason fixed --all --reset
+sent: POST /v1/user/quarantine/007/release {"reason":"fixed","reset":true}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT\n007\tyes\t2\t3\t1\t0\tdefault\n"
+stderr: ""
+
+$ quarantine lift 007 --reason fixed --all --keep
+sent: POST /v1/user/quarantine/007/release {"reason":"fixed","reset":false}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT\n007\tyes\t2\t3\t1\t0\tdefault\n"
 stderr: ""
 

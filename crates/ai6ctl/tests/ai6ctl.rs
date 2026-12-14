@@ -2888,7 +2888,7 @@ async fn quarantine_list_prints_the_reason_and_lift_needs_one() {
     );
     let text = String::from_utf8(listed.stdout).unwrap();
     assert!(
-        text.starts_with("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\n")
+        text.starts_with("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\n")
             && text.contains("007\t(all)\toperator\t1000\tturned by a hostile page\t"),
         "{text}"
     );
@@ -2912,7 +2912,7 @@ async fn quarantine_list_prints_the_reason_and_lift_needs_one() {
     );
     assert_eq!(
         String::from_utf8(lifted.stdout).unwrap(),
-        "AGENT\tLIFTED\tMISSIONS\n007\tyes\t0\n"
+        "AGENT\tLIFTED\tMISSIONS\tSTALLS\tBUDGET_STOPS\tBLOWN\tCOUNT\n007\tyes\t0\t0\t0\t0\tdefault\n"
     );
     assert!(!registry.is_quarantined("007", Some("G")).unwrap());
     let _ = shutdown.send(());
