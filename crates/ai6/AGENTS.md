@@ -7149,9 +7149,14 @@ impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
     pub fn profile(self, profile: PluginProfile) -> Self;
     pub fn bundle_limits(self, limits: BundleLimits) -> Self;
     pub fn source_settings(self, serves: impl Into<String>, settings: guatiao::Map) -> Self;
+    // checked against the source file's own declared schema before the source is added; a setting the schema marks
+    // x-weakens is dropped and listed in `failed` under strict, listed in `weakened` otherwise
 }
 pub struct PluginScanSummary { pub profile: String, pub loaded, skipped, failed, unreadable: Vec<String>,
-    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String> }
+    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String>,
+    pub notes: Vec<String>, pub source_settings: Vec<SourceSettingsEntry> }
+pub struct SourceSettingsEntry { pub serves: String, pub file: String,
+    pub schema: SerdeValue /* the source file's settings schema */, pub form: Option<SerdeValue> }
 pub struct LibraryCheck { pub path: String, pub digest: String /* sha256:HEX */,
     pub verdict: String /* accepted: ... | unpinned | refused: ... */ }
 pub fn pin_entry(path: &Path) -> io::Result<LibraryPin>;  // the digest entry for an AI6 provider library

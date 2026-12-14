@@ -2021,9 +2021,10 @@ fn stray_libraries(dir: &Path, pins: &PinSet) -> Vec<PathBuf> {
 /// and says in `failed` which one.
 ///
 /// A library resolves its own imports beside itself (Windows beside the file, Linux through
-/// `$ORIGIN`), and Guatiao checks only what it is told to load, so such a file would run unchecked
-/// beside a pinned plugin. Guatiao will check these imports itself: remove this function and its
-/// call when it does.
+/// `$ORIGIN`). Guatiao checks the import-table imports and `$ORIGIN` imports of a library it loads
+/// under a check, but not a delay-loaded import or a library the plugin loads itself at run time
+/// (`LoadLibrary`, `dlopen`), so such a file beside a pinned plugin would still run unchecked.
+/// Keep this until Guatiao covers those two.
 fn refuse_strays(
     paths: &[PathBuf],
     policy: &PluginPolicy,

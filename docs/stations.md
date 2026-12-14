@@ -1016,10 +1016,13 @@ messages and the same approval from Outer Office:
   anonymous copy of the bytes that were checked), whatever the profile: nothing is copied, and no
   process mixes verified and unverified loads. A Python source refuses extension modules and zips
   while a check is set, so a Python library holds source files only.
-- **Libraries beside a plugin.** A library resolves its own imports beside itself, which Guatiao
-  does not check. Under `strict` a plugin directory that holds a shared library (`.so`, `.dylib`,
-  `.dll`) no pin accepts is not loaded, and `failed` names the file. A source file's `paths` and
-  `home` setting are refused under `strict` and a weakening under another profile. What a scan
+- **Libraries beside a plugin.** A library resolves its own imports beside itself. Guatiao checks
+  the imports in its import table and, on Linux, those found through `$ORIGIN`; it does not check a
+  delay-loaded import or a library the plugin loads itself at run time (`LoadLibrary`, `dlopen`).
+  Under `strict` a plugin directory that holds a shared library (`.so`, `.dylib`, `.dll`) no pin
+  accepts is not loaded, and `failed` names the file. A source file's setting that its schema marks
+  as giving something up (Python's `paths`, `home` and `isolation = "inherit"`, a lifted limit) is
+  refused under `strict` and a weakening under another profile. What a scan
   writes for its sources (the kind descriptions, copies of a source file for another reach) goes
   under `plugins/` in the state directory, which only the Station's account may change.
 - **An upgrade needs a stop.** On Windows a loaded plugin stays held open and unwritable until
@@ -1032,9 +1035,16 @@ messages and the same approval from Outer Office:
 The sources are handed the kind descriptions of every AI6 kind (`crates/ai6/kinds.json`, kept
 current by a test and written by the Station for the scan), which a provider written in another
 language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScript
-`kindsOf(document)`. A source's own settings (`isolation`, `paths`, `home`, `limits`) come from
-`PluginPolicy::source_settings`; a source tells what it was given that weakens its isolation in
-`notes` of the scan summary.
+`kindsOf(document)`. A source file declares its own settings as a JSON Schema
+(`guatiao_source_settings`), which the scan reads without running the file and reports in
+`source_settings` of the scan summary with the form over it (a file that declares none is not
+served, and `failed` says so). The settings (`isolation`, `paths`, `home`, `limits`, ...) come from
+`PluginPolicy::source_settings`; a key the schema does not declare, or a value of the wrong kind,
+keeps the source from being added. Each setting the schema marks `x-weakens` is dropped and
+reported in `failed` under `strict` (a nested one, such as a lifted limit, keeps the source from
+being served) and listed in `weakened` under another profile; a source tells what it was given that
+weakens its isolation in `notes` of the scan summary, and the remote source's TLS policy loosenings
+reach `notes` only, when it first serves.
 
 **Scripts run with the Station's own powers.** A Python, JavaScript, Lua, Rhai or WebAssembly
 provider is no more confined than a native one: it runs in the Station's process as the Station's
