@@ -207,6 +207,7 @@ impl StationLimits {
             .chain(self.accounts.weakenings())
             .chain(self.secret_prompts.weakenings())
             .chain(self.peers.weakenings())
+            .chain(self.recovery.weakenings())
             .collect()
     }
 }
@@ -655,6 +656,21 @@ pub struct RecoveryLimits {
     #[schema(title = "Tries to check a re-attached Run's gate")]
     #[map(default = RecoveryLimits::default().gate_check_tries)]
     pub gate_check_tries: u32,
+}
+
+impl RecoveryLimits {
+    /// One line per setting looser than its default.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.gate_check_tries == 0 {
+            lines.push(
+                "station.recovery.gate_check_tries = 0: a Run re-attached to is continued without                  checking that its gate (green ink and approvals) answers"
+                    .to_owned(),
+            );
+        }
+        lines
+    }
 }
 
 impl Default for RecoveryLimits {
@@ -2593,6 +2609,32 @@ mod tests {
             PeerLimits::default().weakenings(),
         );
         crate::golden::check("station_limits_weakenings.txt", &text);
+    }
+}
+
+#[cfg(test)]
+mod recovery_limit_tests {
+    use super::*;
+
+    #[test]
+    fn skipping_the_gate_check_after_a_re_attach_is_a_reported_weakening() {
+        assert!(RecoveryLimits::default().weakenings().is_empty());
+        let skipped = RecoveryLimits {
+            gate_check_tries: 0,
+            ..RecoveryLimits::default()
+        };
+        let lines = skipped.weakenings();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("station.recovery.gate_check_tries = 0"));
+        let station = StationLimits {
+            recovery: skipped,
+            ..StationLimits::default()
+        };
+        assert_eq!(
+            station.weakenings(),
+            lines,
+            "the Station's report carries it"
+        );
     }
 }
 
