@@ -847,7 +847,8 @@ policy, grant `station.enroll` to the roles and Station scopes responsible for e
 The seeded roles hold `assistant.own_agent` and `assistant.external` on new installations too, which let a person [link their own
 agent](assistant.md#your-own-agent) and let an [assistant outside AI6](assistant.md#an-assistant-outside-ai6) act for them. An
 existing access policy is never rewritten, so a deployment that wants either grants it to the roles that should have it, at
-`config:assistant`; removing `assistant.external` from every role turns `/v1/mcp` off.
+`config:assistant`. The built-in `chief` holds every action, so removing `assistant.external` from every other role leaves it with the chief
+only (and a key that carries it only if the chief made it); it does not turn `/v1/mcp` off.
 
 The first start of Universal Exports with user access and no `access` record writes the last
 three (audited `access.seeded`); a record that exists, even without roles, is never seeded

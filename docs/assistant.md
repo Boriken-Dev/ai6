@@ -1820,7 +1820,8 @@ what is described here nor any key.
   Operation G's Missions and is refused the audit log, though the person may read it. The key lasts `key_ttl` (90 days) and is
   revoked from the app or with `DELETE /v1/user/keys/{id}`.
 - A **session token**, for an assistant the person runs while they are signed in: `POST /v1/user/assistant/mcp-tokens` with a body that
-  names no `conversation` (`{}`) answers `{id, token, expires_at, url}`. It needs a person's own sign-in (a key cannot make one) holding
+  that names `"kind": "session"` and no `conversation` answers `{id, token, expires_at, url}` (a request naming neither, both, or a null
+  `conversation` is `422`). It needs a person's own sign-in, never a key of any kind, a service account's included (`403`), holding
   `assistant.external`, lasts `[assistant.external] session_token_ttl` (900 seconds), is not renewed, ends with the sign-in it was made
   with, and is withdrawn with `DELETE /v1/user/assistant/mcp-tokens/{id}`. A person holds at most `session_tokens` (4); the oldest is
   withdrawn to make room.
@@ -1831,18 +1832,20 @@ service account's key and a sign-in token sent to `/v1/mcp` are all `403`.
 
 **What it may call.** `tools/list` answers every read tool of [her tools](#her-tools) that does not belong to a conversation or a page, and
 `read_report`, and the `propose_*` tools. It has no `show`, `navigate`, page, Cable or memory-writing tool, and no `propose_shared_change`.
-A result is data inside `<ai6-data>`, as on her endpoint. An assistant never changes AI6 itself: a change is a proposal the person
+A result is data inside `<ai6-data>`, as on her endpoint, and each tool's description says so. A key's scopes narrow the routes the read
+tools call, but not the memory reads (`reports` with words, `read_report`): they run as the person and read what the person may read. An assistant never changes AI6 itself: a change is a proposal the person
 confirms in Outer Office. Until proposals from an assistant are kept for the person to confirm, a `propose_*` call is audited and
 answers that nothing was proposed.
 
 **Every call is audited** before it runs, as `assistant.external.mcp` on `config:assistant`: the tool, the identifiers it names and the key
-(`key=ID`) or session (`session=ID`), never a body or a credential, with the actor `PERSON via key KEYID` for a key. A call whose audit
+(`key=ID`) or session (`session=ID`), never a body or a credential, with the actor `PERSON via key KEYID` for a key. The record starts with the key or session and quotes each identifier, so no argument can
+forge or push out the credential; arguments are checked against the tool's schema before the call is audited. A call whose audit
 cannot be written is refused and runs nothing. Each key or session token may make `[assistant.external] tool_calls_per_minute` calls a
 minute (120, the gateway's), the next being refused until the minute is over; a refused call is not audited.
 
 | Setting | Default | A value reported as a weakening |
 | --- | --- | --- |
-| `assistant.external` on `config:assistant` | held by every seeded role | none: removing it from every role turns `/v1/mcp` off |
+| `assistant.external` on `config:assistant` | held by every seeded role | none: the built-in `chief` holds every action, so removing it from every other role leaves it with the chief only and does not turn `/v1/mcp` off |
 | `[assistant.external] session_token_ttl` | 900 seconds | any longer |
 | `[assistant.external] session_tokens` | 4 a person | any more, or `none` |
 | `[assistant.external] tool_calls_per_minute` | 120 | any more, or `none` |
