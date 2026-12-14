@@ -257,16 +257,15 @@ fn require_non_null(property: &mut SchemaDoc) {
         property
             .set_extra(vocab::TYPE, kind.clone())
             .expect("type is an editable keyword");
-    } else if let Some([choice, null]) = list(vocab::ANY_OF)
-        && let (Ok(choice), Ok(null)) = (<&HeldMap>::try_from(choice), <&HeldMap>::try_from(null))
+    } else if let Some([choice, null]) = property.any_of()
         && null
-            .get(vocab::TYPE)
+            .extra(vocab::TYPE)
             .and_then(|kind| <&str>::try_from(kind).ok())
             == Some(vocab::TYPE_NULL)
-        && let (Some(kind), Some(values)) = (choice.get(vocab::TYPE), choice.get(vocab::ENUM))
+        && let (Some(kind), Some(values)) = (choice.extra(vocab::TYPE), choice.extra(vocab::ENUM))
     {
         let (kind, values) = (kind.clone(), values.clone());
-        property.remove_extra(vocab::ANY_OF);
+        property.remove_any_of();
         property
             .set_extra(vocab::TYPE, kind)
             .expect("type is editable");
@@ -826,6 +825,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_optional_choice_that_may_be_null_is_one_plain_choice_for_mcp() {
+        let mut choice = SchemaDoc::new();
+        choice.set_extra(vocab::TYPE, "string").unwrap();
+        choice
+            .set_extra(vocab::ENUM, guatiao::List::from_iter(["a", "b"]))
+            .unwrap();
+        let mut null = SchemaDoc::new();
+        null.set_extra(vocab::TYPE, vocab::TYPE_NULL).unwrap();
+        let mut property = SchemaDoc::new();
+        property.set_any_of(vec![choice, null]);
+        require_non_null(&mut property);
+        assert!(property.any_of().is_none(), "the union is gone");
+        assert_eq!(
+            property
+                .extra(vocab::TYPE)
+                .and_then(|k| <&str>::try_from(k).ok()),
+            Some("string")
+        );
+        assert!(property.extra(vocab::ENUM).is_some(), "the choices stay");
+    }
 
     #[test]
     fn green_ink_stays_a_persons_she_reads_it_and_only_proposes_the_decision() {

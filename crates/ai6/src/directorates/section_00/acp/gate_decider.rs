@@ -136,7 +136,8 @@ fn optional(schema: &mut SchemaDoc, key: &str, value: Option<impl Into<Value>>) 
     }
 }
 
-fn choices(options: &[super::ElicitationChoice]) -> Option<List> {
+/// One schema per option: its value as a `const`, and the words a person reads.
+fn choice_docs(options: &[super::ElicitationChoice]) -> Vec<SchemaDoc> {
     options
         .iter()
         .map(|option| {
@@ -144,8 +145,15 @@ fn choices(options: &[super::ElicitationChoice]) -> Option<List> {
             keyword(&mut choice, vocab::CONST, option.value.as_str());
             choice.set_title(Some(&option.title));
             choice.set_description(option.description.as_deref());
-            choice.to_value().ok()
+            choice
         })
+        .collect()
+}
+
+fn choices(options: &[super::ElicitationChoice]) -> Option<List> {
+    choice_docs(options)
+        .iter()
+        .map(|choice| choice.to_value().ok())
         .collect()
 }
 
@@ -178,7 +186,7 @@ fn field_schema(kind: &ElicitationFieldKind) -> Option<SchemaDoc> {
         } => {
             let mut schema = typed_schema("array");
             let mut items = typed_schema("string");
-            keyword(&mut items, vocab::ANY_OF, choices(options)?);
+            items.set_any_of(choice_docs(options));
             schema.set_items(items);
             optional(&mut schema, vocab::MIN_ITEMS, *min_items);
             optional(&mut schema, vocab::MAX_ITEMS, *max_items);
@@ -333,4 +341,30 @@ fn typed_boundary_gate_reply_fixture() {
             Some(ElicitationAnswer::Cancel),
         ]
     );
+}
+
+#[test]
+fn a_choices_field_lists_its_options_as_the_arms_of_its_items() {
+    let options = ["a", "b"].map(|value| super::ElicitationChoice {
+        value: value.to_owned(),
+        title: value.to_uppercase(),
+        description: None,
+    });
+    let schema = field_schema(&ElicitationFieldKind::Choices {
+        options: options.to_vec(),
+        min_items: None,
+        max_items: None,
+        default: None,
+    })
+    .expect("a list of text options is a field");
+    let items = schema.items().expect("the field is a list");
+    let arms = items
+        .any_of()
+        .expect("its items are a union of the options");
+    let values: Vec<_> = arms
+        .iter()
+        .filter_map(|arm| arm.extra(vocab::CONST))
+        .filter_map(|value| <&str>::try_from(value).ok())
+        .collect();
+    assert_eq!(values, ["a", "b"]);
 }

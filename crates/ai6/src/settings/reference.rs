@@ -75,20 +75,16 @@ fn seconds(count: f64) -> String {
 }
 
 /// The `format` a schema declares on its own.
-fn own_format(schema: &Value) -> Option<String> {
-    let doc = SchemaDoc::from_value(schema).ok()?;
+fn own_format(doc: &SchemaDoc) -> Option<String> {
     doc.extra("format")
         .and_then(|format| <&str>::try_from(format).ok())
         .map(str::to_owned)
 }
 
-/// The format a field declares, its own or its kind's.
+/// The format a field declares, its own or one of its union's arms'.
 fn format_of(field: &FieldRef<'_>) -> Option<String> {
-    own_format(field.as_value()).or_else(|| {
-        let doc = SchemaDoc::from_value(field.as_value()).ok()?;
-        let arms = <&[Value]>::try_from(doc.extra("anyOf")?).ok()?;
-        arms.iter().find_map(own_format)
-    })
+    let doc = SchemaDoc::from_value(field.as_value()).ok()?;
+    own_format(&doc).or_else(|| doc.any_of()?.iter().find_map(own_format))
 }
 
 /// The text of a value that is a number, as it was written.
@@ -590,5 +586,31 @@ mod tests {
         assert_eq!(bytes(2 * GIB), "2 GiB");
         assert_eq!(bytes(1_500), "1,500");
         assert_eq!(bytes(32), "32");
+    }
+
+    /// A table whose one field, `limit`, is a union (`anyOf`) of a byte count and the word `none`,
+    /// the unit being declared on the byte count's arm alone.
+    fn union_table() -> Value {
+        let mut count = SchemaDoc::new();
+        count.set_extra("type", "integer").unwrap();
+        count.set_extra("format", "bytes").unwrap();
+        let mut none = SchemaDoc::new();
+        none.set_extra("const", "none").unwrap();
+        let mut limit = SchemaDoc::new();
+        limit.set_any_of(vec![count, none]);
+        limit.set_extra("default", 262_144_u64).unwrap();
+        let mut root = SchemaDoc::new();
+        root.set_extra("type", "object").unwrap();
+        root.insert_property("limit", limit, false);
+        root.to_value().unwrap()
+    }
+
+    #[test]
+    fn a_setting_whose_unit_is_on_a_union_arm_still_renders_with_it() {
+        let table = union_table();
+        let members = fields(&table).expect("a table with one field");
+        let limit = &members[0];
+        assert_eq!(format_of(limit).as_deref(), Some("bytes"));
+        assert_eq!(default_and_meaning(limit, "A limit.").0, "256 KiB");
     }
 }
