@@ -736,32 +736,37 @@ fn up<C: Channel>(mux: &Mux<'_, C>, place: &Place) -> bool {
 }
 
 /// The family that says, for each Station, which gateway holds its link.
-const LINK_UP_FAMILY: &str = "station-link-up";
+pub(crate) const LINK_UP_FAMILY: &str = "station-link-up";
 
 /// Which gateway a Station's link is up at.
-#[derive(Debug, Serialize, Deserialize)]
-struct LinkUp {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct LinkUp {
     /// The gateway process: its `instance` in the presence documents.
-    gateway: String,
+    pub(crate) gateway: String,
+    /// This link alone: a Station that links again, even to the same gateway, has a new one, so the
+    /// end of the old link does not take the note of the new.
+    pub(crate) link: String,
     /// When the link came up, as Unix seconds.
-    since: f64,
+    pub(crate) since: f64,
 }
 
 impl Gateway {
     /// Says the link of `station` is up at this gateway, so another gateway can tell where the
-    /// Station is. A gateway that dies leaves its document behind; its presence says whether it
-    /// is still up.
-    fn note_link_up(&self, station: &str) {
+    /// Station is, and returns the id of this link. A gateway that dies leaves its document behind;
+    /// its presence says whether it is still up.
+    pub(crate) fn note_link_up(&self, station: &str) -> String {
+        let link = Uuid::new_v4().to_string();
         let (Some(registry), Some(relay), Ok(since)) =
             (&self.registry, &self.relay, unix_timestamp())
         else {
-            return;
+            return link;
         };
         let Ok(text) = serde_json::to_string(&LinkUp {
             gateway: relay.instance().to_owned(),
+            link: link.clone(),
             since,
         }) else {
-            return;
+            return link;
         };
         if let Err(error) = registry.factor_update(LINK_UP_FAMILY, station, &mut |_| {
             Ok(ai6::directorates::registry::factors::FactorChange::Put(
@@ -772,19 +777,19 @@ impl Gateway {
                 "the link of Station {station} could not be noted in the Registry: {error}"
             );
         }
+        link
     }
 
-    /// Takes the note of `station`'s link away when it still names this gateway: the Station may
-    /// have linked to another since.
-    fn note_link_down(&self, station: &str) {
-        let (Some(registry), Some(relay)) = (&self.registry, &self.relay) else {
+    /// Takes the note of `station`'s link away when it is still the note of the link `link`: the
+    /// Station may have linked again since, here or at another gateway.
+    pub(crate) fn note_link_down(&self, station: &str, link: &str) {
+        let Some(registry) = &self.registry else {
             return;
         };
-        let instance = relay.instance().to_owned();
         if let Err(error) = registry.factor_update(LINK_UP_FAMILY, station, &mut |held| {
             let ours = held
                 .and_then(|text| serde_json::from_str::<LinkUp>(text).ok())
-                .is_some_and(|up| up.gateway == instance);
+                .is_some_and(|up| up.link == link);
             Ok(if ours {
                 ai6::directorates::registry::factors::FactorChange::Remove
             } else {
@@ -808,12 +813,12 @@ fn orders<C: Channel>(
     fresh: bool,
     place: &Place,
 ) {
-    gateway.note_link_up(station);
+    let link = gateway.note_link_up(station);
     std::thread::scope(|scope| {
         scope.spawn(|| controls(mux, gateway, runtime, station, fresh, place));
         scope.spawn(|| inputs(mux, gateway, runtime, station, place));
     });
-    gateway.note_link_down(station);
+    gateway.note_link_down(station, &link);
 }
 
 fn client<'m, 'c, C: Channel>(mux: &'m Mux<'c, C>, gateway: &Gateway) -> Client<'m, 'c, C> {

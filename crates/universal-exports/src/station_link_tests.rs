@@ -1579,3 +1579,29 @@ async fn ha_input_typed_at_a_reaches_the_station_linked_at_b_in_order_and_the_li
         .expect("hq's input waited for hq");
     assert_eq!(for_hq.run_id.as_str(), "run-hq");
 }
+
+/// What the Registry holds as the note of `station`'s link.
+fn link_note(rig: &Rig, station: &str) -> Option<serde_json::Value> {
+    rig.served
+        .registry
+        .factor_get("station-link-up", station)
+        .unwrap()
+        .map(|text| serde_json::from_str(&text).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_an_old_link_does_not_take_away_the_note_of_a_new_one_at_the_same_gateway() {
+    let rig = rig().await;
+    let first = rig.gateway.note_link_up("worker");
+    // The Station links again, to the same gateway, before the old link is seen to have ended.
+    let second = rig.gateway.note_link_up("worker");
+    assert_ne!(first, second, "each link has an id of its own");
+    rig.gateway.note_link_down("worker", &first);
+    assert_eq!(
+        link_note(&rig, "worker").expect("still noted")["link"],
+        second.as_str(),
+        "the old link's end leaves the new link's note"
+    );
+    rig.gateway.note_link_down("worker", &second);
+    assert!(link_note(&rig, "worker").is_none());
+}
