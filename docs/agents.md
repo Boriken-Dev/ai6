@@ -1726,25 +1726,43 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
   address, so the browser must be on this host), and a form it asks is answered a line per field on standard input. A
   secret field (an Open WebUI password) is read with the terminal's echo off where the platform lets it, and travels as
   a secret of the answer, never as a value; pipe it on standard input to keep it off any screen. `--input NAME=VALUE`
-  sets what the method asks first (the account's own settings fill the rest). The person closing the input, or
+  sets what the method asks first (the account's own settings fill the rest); it takes only the names the method lists
+  and never a secret, both refused before anything runs, and **the value shows in shell history and in the process
+  list**, so a secret is typed at the prompt and nowhere else. The person closing the input, or
   `[accounts] login_timeout` passing, ends it as cancelled.
+- **Plain `http`.** An address that is `http` and not this computer's is refused before the sign-in runs: what is typed
+  and made there would cross the network in the clear. `--allow-plain-http` lets it through, says so on the terminal
+  and is audited (`pool.sign_in.plain_http`) before the sign-in starts.
+- **A script is never asked.** An account provider a source serves (a script) is handed no sign-in and no sealed
+  credential: `ai6 pools sign-in` and the renewal refuse it. A provider this program links in, or a library the host
+  loaded, is the only kind that is.
 - **The address.** `base_url` is what a harness is given, as written. LiteLLM's is the proxy's root
   (`https://llm.example`). Open WebUI serves both APIs under `/api`, so write `https://chat.example/api`: the provider
   accepts the server's bare address too and keeps it as its `/api`, and when it keeps an address another way than the
   record writes it the command says what to write.
 - **What the Registry holds.** What the sign-in made (LiteLLM's key with the refresh token and client that renew it, an Open WebUI
   key or session) is one sealed file, `sign-in.json`, of the account's login: sealed to the Stations named (default:
-  this one), added to and removed from like a harness login, audited before it is made (`pool.sign_in.add`,
-  `pool.sign_in.replace`), and never printed, logged or shown by any read of the account. A Run is given only the one
+  this one; with `--replace`, the Stations that hold it now), added to and removed from like a harness login, audited
+  before it is made with the Stations it seals to (`pool.sign_in.add`, `pool.sign_in.replace`), and never printed,
+  logged or shown by any read of the account. Without `--replace` it is sealed only where nothing is, so a sign-in made
+  since is never overwritten; `ai6 pools add-login` refuses such an account and names `sign-in`. It is sealed with the
+  address the provider kept at sign-in, and **the credentials go to that origin and to no other**: a Run, a usage or models
+  read and a renewal all refuse, naming `ai6 pools sign-in POOL ACCOUNT --replace`, when the record's `base_url` is
+  another scheme, host or port than the sealed one (the path is the provider's to complete), so a changed record
+  cannot make a key or a refresh token travel to a server that never signed anyone in. A Run is given only the one
   credential its harness's slot takes (the key, as `ANTHROPIC_API_KEY` or an OpenAI key); the refresh token and client
   go to nothing but the provider.
 - **Renewal.** The Headquarters Station's round leases each account's renewal to a Station that holds it, as for a
   harness login, and that Station asks the account's provider to renew (LiteLLM: the refresh grant, which rotates the
-  refresh token). The new credentials are sealed under a revision check: a renewal made from a revision another Station has
-  since replaced never overwrites it, and one that lost or blanked what the old copy had, or ends sooner, is not kept. A
-  provider that cannot renew its kind (Open WebUI's session, which ends in the time the server says) is told to a person
-  as a login that may lapse; sign in again with `--replace`. A Run that started on a key the renewal since replaced keeps
-  its own until it ends.
+  refresh token). The new credentials are sealed under a revision check, and a conflict is settled by the credentials, never
+  by when they end: when the credentials now held are the ones the renewal started from, only who may hold them changed
+  (a Station added or removed), and its answer replaces them at the revision they are at, so the rotated refresh token is
+  kept; otherwise someone signed in anew, and the renewal is dropped. One that lost or blanked what the old copy had, or
+  ends sooner, is not kept either. The provider is asked on a thread of its own and its answer is dropped when it comes
+  after the lease. A refresh token the provider refuses (it says the login is gone), or an address that changed, marks the
+  account as needing a person at once. A provider that cannot renew its kind (Open WebUI's session, which ends in the time the
+  server says) is told to a person as a login that may lapse; sign in again with `--replace`. A Run that started on a key
+  the renewal since replaced keeps its own until it ends.
 - **A Station that cannot open it** (it holds no sealing key, or the credentials are not sealed to it) refuses the Run
   with a reason that names the account and the command, and no value.
 
