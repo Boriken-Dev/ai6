@@ -1549,13 +1549,14 @@ unavailable.
   **A Python or Lua library serving `ai6_account_provider` runs with the Station's privileges**: it is allowed, and
   reported as a weakening at check-in (`<library> (python) serves ai6_account_provider and runs with the Station's
   privileges`). Every script source that serves one runs its calls under limits (5 000 000 operations and 120 000 ms)
-  unless the source's own settings give `limits`.
+  for each of `operations` and `time_ms` the source's own settings (`limits`) do not give.
 - **No credential in the grant.** A script is handed the account's settings and no credential. It reaches a secret only
   through `host.secret`, which is audited. Native providers keep their grant as before. A script gets only secrets the
   account names as `{ secret = "<name>" }`: a credential written in the record (`allow_inline_credentials`) is not lent
   to a script.
-- **What the Station keeps of a provider's error.** Every credential the call was granted or leased is removed from it
-  and it is cut to 512 bytes before it is stored, logged or shown.
+- **What the Station keeps of a provider's error and report.** Every credential the call was granted or leased is removed
+  from the error (which is cut to 512 bytes) and from every string of a usage report (the account, the reason, the
+  sources and each bucket's id, label, group, models, unit and evidence) before it is stored, logged or shown.
 
 A Rust provider of `account_provider` is wrapped as it is and is lent nothing, and keeps the Station's process-wide HTTP
 client, so the lookups below are for scripts only.
@@ -1566,8 +1567,9 @@ The host answers three things:
   `account` (`pool/account`), `run` and `agent`. A plan usage read is made for the Station: it names the pool and the
   account, and the Operation only when the pool is open to exactly one by its ID (a pool open to every Operation, to
   several, or to a pattern is read for none of them). It names no Run. `egress` is absent.
-- **`host.egress("")`** is the call's own place to send requests from, and no other: the Station's own client (with the
-  environment's proxies). Any other id is `not_found`: an Operation cannot lend its egress to another Operation's
+- **`host.egress("")`** is the call's own place to send requests from, and no other: the Station's own client, straight
+  from the Station: an environment proxy (`HTTP_PROXY` and the like) is never used, since it would resolve the target
+  itself, past the check of the address a request connects to. Any other id is `not_found`: an Operation cannot lend its egress to another Operation's
   accounts. A request through a Run's Theater is not offered: a fetch is made from the Station, whatever the Run.
 - **`host.secret(name)`** answers a loadout secret the call's own account record references, by the secret's name or by
   the credential key of its kind that reads it (`api_key`), from the lease the Station holds for that call. **Any other
@@ -1580,11 +1582,13 @@ The host answers three things:
 headers and a body, and answers the status, headers and body as they came. A redirect is handed back and never
 followed.
 
-- **Where it may go.** Only to the scheme, host and port of the account's own address settings (every URL-valued
-  setting, such as `base_url`) and of its kind's endpoint defaults, so an account's key goes only to the address the
-  account names. `station.accounts.host_fetch_origins = "any"` lets it go to any other address and is a weakening.
+- **Where it may go.** Only to the scheme, host and port of the values the account's own record gives to the
+  settings its kind marks as an address (`endpoints[].key`, or `format: uri`), so an account's key goes only to the
+  address the account names. A kind's endpoint defaults are the provider's own words and count only for a native
+  provider of a kind AI6 itself maps to it (the table above): a script's declared default is no origin. `station.accounts.host_fetch_origins = "any"` lets it go to any other address and is a weakening.
 - **What it never reaches.** Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`,
-  `169.254.169.254`, `fd00:ec2::254` and the other clouds' metadata services), whoever asks and even when the account
+  `169.254.169.254`, `fd00:ec2::254`, `fd20:ce::254`, `0.0.0.0/8`, the other clouds' metadata services and the NAT64
+  forms of these), whoever asks and even when the account
   names one; and, unless it is the account's own origin, loopback and private networks. The address is checked as the
   connection is made, whatever the name resolves to then, and an IPv4-mapped address counts as its IPv4 address.
 - **How much.** A request body and an answer are each held to `host_fetch_bytes` and a request to
