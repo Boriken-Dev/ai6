@@ -98,15 +98,20 @@ records this gateway's link key under its host and answers the other hosts' gate
 different one (`main` reports a `gateway-link-key` degradation). Still per process: Run
 registrations and viewer connections. `Gateway::register_run_for(token, op, mission, run,
 Some(station))` ties a Run to its Station, and the input typed into it is mail (`MailBody::AgentInput`)
-to `station:<id>` (`station:` for a Run no Station holds), sealed under the relay key: the Station's
-link or poll takes it at whichever gateway it is, once and in the order typed.
-`receive_agent_input_for(station, wait)` takes that Station's input and that of the Runs no Station
-holds; `receive_agent_input` and `_within` take only the latter. `[unex.gateway] input_queue` bounds
-what waits for one Station; input waits at most `[unex.relay] mail_ttl`. A Station that holds the
+to `station:<id>`, sealed under the relay key: the Station's link or poll takes it at whichever gateway
+it is, once and in the order typed. Input for a Run no Station holds is refused (`GatewayError::NoStation`,
+`409`), and so is input for a Station that is away, with no link up at a gateway that is up and no
+check-in within `[stations] gone_dark_after` (`GatewayError::StationAway`, `503`, "Station away"; a
+viewer's socket closes `1013` with that reason). `receive_agent_input_for(station, wait)` takes that
+Station's own post; a certified Station takes only its own, and only a caller of the shared token also
+drains `station:`, where older gateways left input of Runs no Station held (`receive_agent_input` and
+`_within` take only that). `[unex.gateway] input_queue` bounds what waits for one Station, counting
+mail not yet past its expiry; input waits at most `[unex.relay] mail_ttl`, and what expires unread is
+counted in `RelayStats::expired`. A Station that holds the
 shared token names itself in `RunRegistration.station` (as it does in `?station=` of the input and
 control polls), and a certified one is its certificate's and may name no other (`403`). While a Station's
-link is up the gateway holding it keeps `station-link-up/<station>` (`{gateway, since}`) in the Registry.
-Controls are copied from the Registry by one read of the newer ones per `[unex.relay] poll`, so a
+link is up the gateway holding it keeps `station-link-up/<station>` (`{gateway, link, since}`; the link id keeps the end of an old link from taking away the note of a new one) in the Registry.
+Controls are copied from the Registry by one read of the newer ones, made when one is newer, so a
 control asked at one gateway is offered by another: each change of a control is a compare-and-swap on
 its record (`queued` to `delivered` to `applied` / `rejected` / `expired`, back to `queued` only when
 a restarted Station asks again).
@@ -136,7 +141,7 @@ Registry's frames of a stream nothing wrote to for four `watch_ttl` are swept at
 gateway's own copy. `check_key()` compares the gateway's key with `gateway-relay/key-check`, a text
 sealed under the key that the first gateway to look writes: a gateway whose key differs reports
 `key_fault()` (the command adds a `gateway-relay-key` degradation), keeps running and relays nothing.
-`MailBody` is one tagged enum; its kinds are `agent_input` (a person's terminal input for a Station: mail to `station:<id>`, or `station:` when no Station holds the Run) and, in this crate's own cases only, `Probe` and `Echo`. A phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`. Per gateway the Registry is asked at the defaults for the new mail and for the newer controls four times a second each (eight reads a second) and for who else is up every 5 s, and is written to every 5 s; nothing else while idle. Each input is one write where it was typed and, where it was taken, one read, one write that deletes it and one that records the take.
+`MailBody` is one tagged enum; its kinds are `agent_input` (a person's terminal input for a Station: mail to `station:<id>`) and, in this crate's own cases only, `Probe` and `Echo`. A phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`; a taker names the kinds it reads (`Relay::take(to, kinds, wait)`), and mail of other kinds stays in the post. Per gateway the Registry is asked at the defaults, four times a second, for the newest revision of the mail and of the controls (`GatewayRelayStore::relay_heads`: one statement over two indexes), and for the new mail or controls themselves only when one is newer than what the gateway has read; for who else is up every 5 s, and is written to every 5 s; nothing else while idle (about 4.6 reads a second). Each input is one write where it was typed and, where it was taken, one read, one write that deletes it and one that records the take. A control's id comes from its idempotency key (the actor, Operation, Mission and key), and a control is created only when the Registry holds none under it: the same key at two gateways at once is one control (`200` for the same ask, `409` for another).
 `GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
 `key_fingerprint`, `this`); it needs `config.read` on `config:unex`.
 
