@@ -1,4 +1,4 @@
-# guatiao/crates/guatiao-intake at b672601a33984605a4a213fdfe3432bdd248ec9b, with what it inherits written out.
+# guatiao/crates/guatiao-intake at 8b0bee8e0c9f76741deab1b45ec8a36b7940ee79, with what it inherits written out.
 [package]
 name = "guatiao-intake"
 links = "guatiao-intake"
@@ -32,6 +32,7 @@ version = "=0.0.0-alpha.1"
 optional = true
 features = ["form"]
 [dev-dependencies]
+serde_json = "1"
 [dev-dependencies.guatiao]
 path = "../guatiao"
 features = ["provider", "load"]

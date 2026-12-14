@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-wsl at d8732d5cd309a34abc27c2cf07e4c27027528c86, with what it inherits written out.
+# agentic-host/crates/agentic-host-wsl at 531be629279be175fbf729c7aff95a2fd667d046, with what it inherits written out.
 [package]
 name = "agentic-host-wsl"
 description = "A WSL distribution reached with wsl.exe, as host_exec and host_files sources (Windows only)"
@@ -29,7 +29,7 @@ path = "crates/agentic-host"
 features = ["contract", "emulate", "spawner"]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "b672601a33984605a4a213fdfe3432bdd248ec9b"
+rev = "8b0bee8e0c9f76741deab1b45ec8a36b7940ee79"
 default-features = false
 features = ["provider", "load"]
 [dev-dependencies.tempfile]

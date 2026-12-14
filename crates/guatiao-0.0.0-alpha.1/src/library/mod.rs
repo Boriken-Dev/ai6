@@ -109,6 +109,15 @@ mod serving;
 // never a `///`.
 #[cfg(feature = "loader")]
 pub mod source;
+// Verified loading: the host's check over exactly the bytes a registry
+// maps. Behind `load` with the registry. A `//` comment, never a `///`.
+#[cfg(feature = "loader")]
+pub mod verify;
+// The copies verified loading keeps by digest, listed and removed on the
+// host's word. Behind `load` with the registry. A `//` comment, never a
+// `///`.
+#[cfg(feature = "loader")]
+pub mod verified;
 
 pub use desc::{
     ABI_VERSION, HostInfo, HostServices, KindTable, KindTables, Kinds, LibraryInfo, ProviderInfo,
@@ -140,3 +149,5 @@ pub use scan::{
 pub use serving::{Candidate, Note, Source};
 #[cfg(feature = "loader")]
 pub use source::{Refreshed, Refused, Served, SourceError};
+#[cfg(feature = "loader")]
+pub use verify::{Checked, Placement, Role, Unsupported, Verified, Verify, Weakening};

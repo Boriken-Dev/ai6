@@ -1,4 +1,4 @@
-# guatiao/crates/guatiao at b672601a33984605a4a213fdfe3432bdd248ec9b, with what it inherits written out.
+# guatiao/crates/guatiao at 8b0bee8e0c9f76741deab1b45ec8a36b7940ee79, with what it inherits written out.
 test = [{ name = "import_search", harness = false, required-features = ["load"] }]
 [package]
 name = "guatiao"
@@ -70,6 +70,9 @@ optional = true
 [dev-dependencies]
 libloading = "0.8"
 serde_json = "1"
+[dev-dependencies.sha2]
+version = "0.10"
+default-features = false
 [dev-dependencies.greeter_kind]
 path = "../../examples/greeter_kind"
 [dev-dependencies.guatiao-channel]

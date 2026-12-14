@@ -94,6 +94,27 @@ pub(crate) fn futex_wait(word: &AtomicU32, expected: u32) {
     };
 }
 
+/// [`futex_wait`] for at most `nanos`; answers whether the time ran out.
+pub(crate) fn futex_wait_for(word: &AtomicU32, expected: u32, nanos: u64) -> bool {
+    let spec = [
+        (nanos / 1_000_000_000) as i64,
+        (nanos % 1_000_000_000) as i64,
+    ];
+    // SAFETY: the word is a live atomic; the timespec outlives the call.
+    let r = unsafe {
+        syscall4(
+            nr::FUTEX,
+            word.as_ptr() as usize,
+            FUTEX_WAIT_PRIVATE,
+            expected as usize,
+            spec.as_ptr() as usize,
+        )
+    };
+    r == -ETIMEDOUT
+}
+
+const ETIMEDOUT: isize = 110;
+
 /// Wakes every thread sleeping on `word`.
 pub(crate) fn futex_wake(word: &AtomicU32) {
     // SAFETY: the word is a live atomic.
@@ -146,6 +167,9 @@ pub(crate) const DONE: u32 = 2;
 pub(crate) const CALL: u32 = 3;
 /// The host ran the request.
 pub(crate) const BACK: u32 = 4;
+/// The worker ended its thread for want of work; the mailbox is free to be
+/// given a new one.
+pub(crate) const GONE: u32 = 5;
 
 /// What one side asks the host to run: a function of the host's and its
 /// argument.
@@ -245,6 +269,47 @@ impl Slot {
         self.job.store(job, Ordering::Relaxed);
         self.argument.store(argument as usize, Ordering::Relaxed);
         self.set(JOB, &self.foreign_sleeps);
+        self.finish(spin, serve);
+    }
+
+    /// [`Slot::host_run`] on a worker that may end its thread meanwhile:
+    /// posts the job only if the worker has not, and answers `false`, having
+    /// run nothing, when it has.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slot::host_run`], and no call is in flight on this slot.
+    pub(crate) unsafe fn host_run_unless_gone(
+        &self,
+        job: usize,
+        argument: *mut c_void,
+        spin: u32,
+        serve: &dyn Fn(&Slot, *mut Request),
+    ) -> bool {
+        self.job.store(job, Ordering::Relaxed);
+        self.argument.store(argument as usize, Ordering::Relaxed);
+        let mut seen = self.state.load(Ordering::SeqCst);
+        loop {
+            if seen == GONE {
+                return false;
+            }
+            match self
+                .state
+                .compare_exchange(seen, JOB, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break,
+                Err(now) => seen = now,
+            }
+        }
+        if self.foreign_sleeps.load(Ordering::SeqCst) != 0 {
+            futex_wake(&self.state);
+        }
+        self.finish(spin, serve);
+        true
+    }
+
+    /// Waits for the posted job, running the foreign side's requests.
+    fn finish(&self, spin: u32, serve: &dyn Fn(&Slot, *mut Request)) {
         loop {
             if self.wait_for(DONE, CALL, spin, &self.host_sleeps) == DONE {
                 return;
@@ -255,6 +320,23 @@ impl Slot {
         }
     }
 
+    /// Whether the worker of this mailbox ended its thread. Only
+    /// meaningful to the caller holding the slot's lock.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == GONE
+    }
+
+    /// Readies the mailbox of a worker that ended, for the one the caller
+    /// starts next.
+    pub(crate) fn renew(&self) {
+        self.state.store(IDLE, Ordering::SeqCst);
+    }
+
+    /// Marks the mailbox of a worker that could not be started gone again.
+    pub(crate) fn retire(&self) {
+        self.state.store(GONE, Ordering::SeqCst);
+    }
+
     /// Runs the posted job on this (foreign) thread and answers it.
     ///
     /// # Safety
@@ -263,11 +345,39 @@ impl Slot {
     unsafe fn run_posted(&self) {
         let job = self.job.load(Ordering::Acquire);
         let argument = self.argument.load(Ordering::Acquire) as *mut c_void;
+        // The job was exposed where `host_run`'s caller made it an integer.
+        let job = core::ptr::with_exposed_provenance::<()>(job);
         // SAFETY: `host_run`'s caller vouched for the job and its argument.
-        let job: unsafe extern "C" fn(*mut c_void) = unsafe { core::mem::transmute(job) };
+        let job =
+            unsafe { core::mem::transmute::<*const (), unsafe extern "C" fn(*mut c_void)>(job) };
         // SAFETY: as above.
         unsafe { job(argument) };
         self.set(DONE, &self.host_sleeps);
+    }
+
+    /// Marks this worker's mailbox gone if no job is posted. A job posted
+    /// first wins, and the worker stays. The thread's identity is cleared
+    /// before the mark so nothing matches a thread that reuses its memory,
+    /// and put back when the worker stays.
+    fn try_leave(&self) -> bool {
+        let seen = self.state.load(Ordering::SeqCst);
+        if seen != IDLE && seen != DONE {
+            return false;
+        }
+        let (tp, tid) = (
+            self.foreign_tp.swap(0, Ordering::SeqCst),
+            self.tid.swap(0, Ordering::SeqCst),
+        );
+        if self
+            .state
+            .compare_exchange(seen, GONE, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return true;
+        }
+        self.foreign_tp.store(tp, Ordering::SeqCst);
+        self.tid.store(tid, Ordering::SeqCst);
+        false
     }
 
     /// The foreign side's half of a request: posts it and waits for the
@@ -317,12 +427,15 @@ impl Slot {
         slot
     }
 
-    /// A worker's loop: runs each job posted, for ever.
+    /// A worker's loop: runs each job posted. Never returns when `leave` is
+    /// `None`; with `Some(nanos)` it returns once it has waited that long
+    /// for a job and the mailbox is marked gone, and the caller ends the
+    /// thread.
     ///
     /// # Safety
     ///
     /// The caller is this slot's worker.
-    unsafe fn serve(&self, spin: u32) -> ! {
+    unsafe fn serve(&self, spin: u32, leave: Option<u64>) {
         loop {
             let mut left = spin;
             loop {
@@ -337,10 +450,17 @@ impl Slot {
                 }
                 self.foreign_sleeps.store(1, Ordering::SeqCst);
                 let seen = self.state.load(Ordering::SeqCst);
+                let mut idle = false;
                 if seen != JOB {
-                    futex_wait(&self.state, seen);
+                    match leave {
+                        Some(nanos) => idle = futex_wait_for(&self.state, seen, nanos),
+                        None => futex_wait(&self.state, seen),
+                    }
                 }
                 self.foreign_sleeps.store(0, Ordering::SeqCst);
+                if idle && self.try_leave() {
+                    return;
+                }
             }
             // SAFETY: the state is JOB.
             unsafe { self.run_posted() };
@@ -457,8 +577,11 @@ unsafe extern "C" fn boot(sp: *mut usize, rtld_fini: usize) -> ! {
         control.fail(FAIL_LAYOUT);
         park();
     }
-    // SAFETY: `__libc_start_main` of the C library ld.so just started.
-    let start: StartMain = unsafe { core::mem::transmute(start) };
+    // SAFETY: `__libc_start_main` of the C library ld.so just started, in
+    // its image, which no Rust allocation holds.
+    let start = unsafe {
+        core::mem::transmute::<*const (), StartMain>(core::ptr::with_exposed_provenance(start))
+    };
     // SAFETY: what a program's own start passes; `main` never returns.
     unsafe { start(main, argc as c_int, argv, 0, 0, rtld_fini, sp.cast()) };
     park()
@@ -472,6 +595,7 @@ type PthreadCreate = unsafe extern "C" fn(
 ) -> c_int;
 type AttrInit = unsafe extern "C" fn(*mut c_void) -> c_int;
 type AttrStack = unsafe extern "C" fn(*mut c_void, usize) -> c_int;
+type AttrDetach = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type SigMask = unsafe extern "C" fn(c_int, *const c_void, *mut c_void) -> c_int;
 
 /// The program's `main`, on the thread ld.so started on, with the C library
@@ -495,11 +619,15 @@ unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char, _env: *mut *mut c
     // the static area, a few words from the thread pointer on either
     // architecture.
     let mut step: isize = 0;
-    while step <= 512 {
+    while step <= control.mark_search {
         for offset in [-step, step] {
             let at = tp.wrapping_add_signed(offset) as *const u64;
-            // SAFETY: between the thread pointer and the program's block,
-            // inside the C library's thread block for this thread.
+            // SAFETY: before the mark is found, between the thread pointer
+            // and the program's block, inside the C library's thread block
+            // for this thread. With the mark missing the search reads on to
+            // `mark_search` (at most 4096, checked): the default stays in
+            // glibc's block, and a wider window is the host's choice, its
+            // risk stated on the setting.
             let words = unsafe { [at.read(), at.add(1).read()] };
             if words == control.mark {
                 found = Some(offset);
@@ -521,7 +649,9 @@ unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char, _env: *mut *mut c
     let mut set = [0u64; 16];
     set[0] = control.blocked;
     // SAFETY: the C library's pthread_sigmask on a sigset_t (128 bytes).
-    let mask: SigMask = unsafe { core::mem::transmute(control.function(Import::PthreadSigmask)) };
+    let mask = unsafe {
+        core::mem::transmute::<*const (), SigMask>(control.function(Import::PthreadSigmask))
+    };
     // SAFETY: as above.
     unsafe { mask(2, set.as_ptr().cast(), core::ptr::null_mut()) };
 
@@ -551,8 +681,9 @@ unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char, _env: *mut *mut c
     futex_wake(&control.ready);
     // This thread runs no library code: it starts workers when the host
     // asks for more.
-    // SAFETY: this thread is the first slot's.
-    unsafe { first.serve(control.spin) }
+    // SAFETY: this thread is the first slot's, which never leaves.
+    unsafe { first.serve(control.spin, None) };
+    park()
 }
 
 /// Starts the worker of slot `index`; answers the C library's error number.
@@ -567,12 +698,23 @@ unsafe fn spawn(control: &Control, index: usize) -> c_int {
     // SAFETY: the C library's own functions, through their pinned symbols.
     let (create, init, stack, destroy): (PthreadCreate, AttrInit, AttrStack, AttrInit) = unsafe {
         (
-            core::mem::transmute::<usize, PthreadCreate>(control.function(Import::PthreadCreate)),
-            core::mem::transmute::<usize, AttrInit>(control.function(Import::PthreadAttrInit)),
-            core::mem::transmute::<usize, AttrStack>(
+            core::mem::transmute::<*const (), PthreadCreate>(
+                control.function(Import::PthreadCreate),
+            ),
+            core::mem::transmute::<*const (), AttrInit>(control.function(Import::PthreadAttrInit)),
+            core::mem::transmute::<*const (), AttrStack>(
                 control.function(Import::PthreadAttrSetstacksize),
             ),
-            core::mem::transmute::<usize, AttrInit>(control.function(Import::PthreadAttrDestroy)),
+            core::mem::transmute::<*const (), AttrInit>(
+                control.function(Import::PthreadAttrDestroy),
+            ),
+        )
+    };
+    // A worker that may end is detached, so its stack goes when it does.
+    // SAFETY: as above.
+    let detach: AttrDetach = unsafe {
+        core::mem::transmute::<*const (), AttrDetach>(
+            control.function(Import::PthreadAttrSetdetachstate),
         )
     };
     // pthread_attr_t is 56 bytes on x86_64 and 64 on aarch64.
@@ -584,6 +726,11 @@ unsafe fn spawn(control: &Control, index: usize) -> c_int {
     if err == 0 && control.worker_stack != 0 {
         // SAFETY: as above.
         err = unsafe { stack(attr_at, control.worker_stack as usize) };
+    }
+    if err == 0 && control.idle_ns != 0 && index > control.initial as usize {
+        // PTHREAD_CREATE_DETACHED
+        // SAFETY: as above.
+        err = unsafe { detach(attr_at, 1) };
     }
     if err == 0 {
         // SAFETY: the slot outlives the process; `worker` is TLS-free.
@@ -639,8 +786,15 @@ unsafe extern "C" fn worker(argument: *mut c_void) -> *mut c_void {
     let control = unsafe { &*slot_control(slot) };
     control.started.fetch_add(1, Ordering::SeqCst);
     futex_wake(&control.started);
+    let index = (core::ptr::from_ref(slot) as usize - control.slots().as_ptr() as usize)
+        / size_of::<Slot>();
+    let leave =
+        (control.idle_ns != 0 && index > control.initial as usize).then_some(control.idle_ns);
     // SAFETY: this thread is the slot's worker.
-    unsafe { slot.serve(control.spin) }
+    unsafe { slot.serve(control.spin, leave) };
+    // The mailbox is marked gone and is not touched again: the thread ends
+    // as the C library ends any thread that returns.
+    core::ptr::null_mut()
 }
 
 /// The control block a worker's slot belongs to: kept in the slot's `next`
@@ -695,11 +849,11 @@ pub(crate) unsafe extern "C" fn dl_job(argument: *mut c_void) {
     // SAFETY: the C library's functions, filled by ld.so.
     let (open, sym, error, close, addr1): (DlOpen, DlSym, DlError, DlClose, DlAddr1) = unsafe {
         (
-            core::mem::transmute::<usize, DlOpen>(control.function(Import::Dlopen)),
-            core::mem::transmute::<usize, DlSym>(control.function(Import::Dlsym)),
-            core::mem::transmute::<usize, DlError>(control.function(Import::Dlerror)),
-            core::mem::transmute::<usize, DlClose>(control.function(Import::Dlclose)),
-            core::mem::transmute::<usize, DlAddr1>(control.function(Import::Dladdr1)),
+            core::mem::transmute::<*const (), DlOpen>(control.function(Import::Dlopen)),
+            core::mem::transmute::<*const (), DlSym>(control.function(Import::Dlsym)),
+            core::mem::transmute::<*const (), DlError>(control.function(Import::Dlerror)),
+            core::mem::transmute::<*const (), DlClose>(control.function(Import::Dlclose)),
+            core::mem::transmute::<*const (), DlAddr1>(control.function(Import::Dladdr1)),
         )
     };
     // SAFETY: each call is the C library's, with the request's arguments.
@@ -770,8 +924,9 @@ pub(crate) unsafe extern "C" fn phdr_job(argument: *mut c_void) {
     r.found = 0;
     r.objects = 0;
     // SAFETY: as in `dl_job`.
-    let iterate: Iterate =
-        unsafe { core::mem::transmute((*r.control).function(Import::DlIteratePhdr)) };
+    let iterate = unsafe {
+        core::mem::transmute::<*const (), Iterate>((*r.control).function(Import::DlIteratePhdr))
+    };
     // SAFETY: the C library's walk, with this module's callback.
     unsafe { iterate(each_object, argument) };
 }

@@ -72,7 +72,7 @@ use crate::value::types::{List, Map, MaybeNull, Str, Value};
 /// The envelope's own version. A descriptor naming another is refused.
 ///
 /// Bumped only for a change appending a field cannot express.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// What the host tells a library about itself, on the way in.
 ///
@@ -211,6 +211,35 @@ pub struct HostServices {
     /// Gives back one hold on a pinned descriptor; the caller does not
     /// read it again unless it holds another.
     pub unpin: Option<unsafe extern "C" fn(ctx: *mut c_void, desc: *const ProviderInfo)>,
+    /// Reads one of a library's own files (a script, a module, a manifest)
+    /// whole and writes its bytes through `out` as a buffer built in
+    /// `alloc`; a source interprets those bytes and never opens the path
+    /// itself. Under the registry's verified loading the bytes are first
+    /// shown to the host's check as a file (`GUATIAO_ROLE_FILE`), and a
+    /// refusal is `GUATIAO_ERR_REFUSED` with the check's words in `err`.
+    /// The check may be called on the thread calling this slot, whichever
+    /// it is; a check the host bound to its own thread refuses any other
+    /// (`GUATIAO_ERR_REFUSED`, saying so) without being called. A relative
+    /// `path` is the current directory's, made absolute before it is read
+    /// and shown. `GUATIAO_ERR_NOT_FOUND` when the file cannot be read or is
+    /// not a regular file (the system's words in `err`),
+    /// `GUATIAO_ERR_BAD_VALUE` for a path that is not UTF-8,
+    /// `GUATIAO_ERR_ALLOC` for a null or incomplete `alloc`,
+    /// `GUATIAO_ERR_GONE` once the host's registry is gone. `out` is written
+    /// ABSENT first. With `out` null nothing is read and the slot answers
+    /// whether the host checks the files it reads: `GUATIAO_OK` when it
+    /// does, `GUATIAO_ERR_NOT_FOUND` when it does not; a source with a file
+    /// it cannot serve from bytes (a compiled module mapped by path) asks
+    /// this and refuses that file while the answer is yes.
+    pub read_file: Option<
+        unsafe extern "C" fn(
+            ctx: *mut c_void,
+            path: Str,
+            alloc: *const Allocator,
+            out: *mut Value,
+            err: *mut ProviderError,
+        ) -> Status,
+    >,
 }
 
 impl HostServices {
@@ -681,12 +710,14 @@ pub struct SourceInfo {
     /// `out` arrives holding a carrier, an empty list whose `alloc` names
     /// the allocator to build in, as a kind slot's out slot does; write the
     /// list over it without freeing it. A non-OK status is the source
-    /// failing to list at all, reported by the refresh that asked.
+    /// failing to list at all, reported by the refresh that asked, with the
+    /// source's words in `err`, filled as `open`'s is.
     pub list: Option<
         unsafe extern "C" fn(
             ctx: *mut c_void,
             host: *const HostInfo<'static>,
             out: *mut List,
+            err: *mut ProviderError,
         ) -> Status,
     >,
     /// Opens the candidate listed as `id`: writes its library descriptor
@@ -723,9 +754,11 @@ pub struct SourceInfo {
     /// subject, text and detail, so keep them stable (no counters or times):
     /// one that changes is told again. `out` arrives holding a carrier, as
     /// `list`'s does. A non-OK status is reported by the refresh as a
-    /// refusal and leaves the notes told standing. Null for a source with
-    /// nothing to say.
-    pub notes: Option<unsafe extern "C" fn(ctx: *mut c_void, out: *mut List) -> Status>,
+    /// refusal, with the source's words in `err` (filled as `open`'s is), and
+    /// leaves the notes told standing. Null for a source with nothing to say.
+    pub notes: Option<
+        unsafe extern "C" fn(ctx: *mut c_void, out: *mut List, err: *mut ProviderError) -> Status,
+    >,
 }
 
 impl SourceInfo {

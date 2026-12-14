@@ -56,9 +56,9 @@ use std::path::Path;
 use super::{guard, guard_with, out};
 use crate::library::ProviderError;
 use crate::library::{
-    EntryFn, HostInfo, ImportSearch, LibraryInfo, LoadReport, Loading, Order, Provider, Refreshed,
-    Registry, ScanRules, SearchPath, Served, Skipped, SourceError, SourceInfo, UnloadError, WhyNot,
-    scan_dir_rules, scan_path,
+    Checked, EntryFn, HostInfo, ImportSearch, LibraryInfo, LoadError, LoadReport, Loading, Order,
+    Placement, Provider, Refreshed, Registry, Role, ScanRules, SearchPath, Served, Skipped,
+    SourceError, SourceInfo, UnloadError, Verify, Weakening, WhyNot, scan_dir_rules, scan_path,
 };
 use crate::schema::read::SchemaRef;
 use crate::schema::validate::validate_map;
@@ -73,17 +73,19 @@ use crate::value::types::{List, Map, Str, Text, Value};
 /// [`guatiao_registry_free`]. Every other function here takes the pointer
 /// that gave you.
 ///
-/// **Not thread-safe.** One registry is one host's table; a host sharing
-/// one across threads guards it itself, as it would any other mutable
-/// object it owns. What a library reaches through its host's `services`
-/// is a snapshot the registry publishes after every change, guarded on
-/// its own, so a library asking from any thread never contends with the
-/// host's own calls — but a library's entry point must not call these
-/// functions on the handle that is loading it, which is held exclusively
-/// for the whole call.
+/// **One call at a time changes it.** A call that changes the registry
+/// (a load, a scan, a refresh, a setting) holds it for the whole call, and
+/// any other call on the same handle meanwhile answers
+/// `GUATIAO_ERR_BUSY` (a pointer or count answers as for a null handle),
+/// whether it comes from another thread or from code the call runs: a
+/// library's entry point, the host's check (`guatiao_verify`) or its
+/// `release`. Calls that only read run side by side. What a library
+/// reaches through its host's `services` is a snapshot the registry
+/// publishes after every change, guarded on its own, so a library asking
+/// from any thread never contends with the host's own calls.
 #[derive(Debug)]
 pub struct HostRegistry {
-    inner: Registry,
+    inner: std::sync::RwLock<Registry>,
     /// Every instance `guatiao_registry_provider_create` built and
     /// `guatiao_registry_provider_destroy` has not released, by address,
     /// with the view of the provider that built it: its `destroy` slot,
@@ -92,30 +94,69 @@ pub struct HostRegistry {
     instances: std::sync::Mutex<BTreeMap<usize, crate::library::ProviderView>>,
 }
 
+/// A registry held for one call: read-only through a read guard, changing
+/// through a write guard. Never more than shared references to the handle
+/// exist, so a call reaching the handle again (a check calling its own
+/// registry) meets the lock, not an aliased `&mut`.
+struct Holding<'a, G> {
+    inner: G,
+    instances: &'a std::sync::Mutex<BTreeMap<usize, crate::library::ProviderView>>,
+}
+
+/// Held for reading.
+type Reading<'a> = Holding<'a, std::sync::RwLockReadGuard<'a, Registry>>;
+/// Held for changing.
+type Changing<'a> = Holding<'a, std::sync::RwLockWriteGuard<'a, Registry>>;
+
 // --- the work, in safe Rust --------------------------------------------
 
 impl HostRegistry {
-    /// Borrows a handle, or `None` for null.
+    /// Holds a handle for reading: `GUATIAO_ERR_NULL` for null,
+    /// `GUATIAO_ERR_BUSY` while a call changing it runs.
     ///
     /// # Safety
     ///
     /// `reg` is null, or a live handle from [`guatiao_registry_new`] that
-    /// has not been freed and that nothing else is mutating.
-    unsafe fn get<'a>(reg: *const HostRegistry) -> Option<&'a HostRegistry> {
-        // SAFETY: the caller's contract, stated above.
-        unsafe { reg.as_ref() }
+    /// has not been freed.
+    unsafe fn get<'a>(reg: *const HostRegistry) -> Result<Reading<'a>, Status> {
+        // SAFETY: the caller's contract, stated above; only shared
+        // references to the handle are ever made.
+        let host = unsafe { reg.as_ref() }.ok_or(Status::GUATIAO_ERR_NULL)?;
+        let inner = match host.inner.try_read() {
+            Ok(inner) => inner,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(Status::GUATIAO_ERR_BUSY),
+        };
+        inner.verify_answers_here();
+        Ok(Holding {
+            inner,
+            instances: &host.instances,
+        })
     }
 
-    /// Borrows a handle mutably, or `None` for null.
+    /// Holds a handle for changing: `GUATIAO_ERR_NULL` for null,
+    /// `GUATIAO_ERR_BUSY` while any other call on it runs.
     ///
     /// # Safety
     ///
-    /// As [`HostRegistry::get`], and nothing else is using it at all.
-    unsafe fn get_mut<'a>(reg: *mut HostRegistry) -> Option<&'a mut HostRegistry> {
+    /// As [`HostRegistry::get`].
+    unsafe fn get_mut<'a>(reg: *mut HostRegistry) -> Result<Changing<'a>, Status> {
         // SAFETY: the caller's contract, stated above.
-        unsafe { reg.as_mut() }
+        let host = unsafe { reg.cast_const().as_ref() }.ok_or(Status::GUATIAO_ERR_NULL)?;
+        let inner = match host.inner.try_write() {
+            Ok(inner) => inner,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(Status::GUATIAO_ERR_BUSY),
+        };
+        inner.verify_answers_here();
+        Ok(Holding {
+            inner,
+            instances: &host.instances,
+        })
     }
+}
 
+impl<G: core::ops::DerefMut<Target = Registry>> Holding<'_, G> {
     /// Re-keys, leaving the registry unchanged on a refusal.
     fn rekey(&mut self, template: &str, libraries: bool) -> Status {
         let done = if libraries {
@@ -144,7 +185,12 @@ impl HostRegistry {
                 map.try_set("loaded", described)?;
             }
             Ok(Loading::Skipped(why)) => return Ok(skip_value(alloc, &why)?),
-            Err(e) => map.try_set("failed", e.to_string().as_str())?,
+            Err(e) => {
+                map.try_set("failed", e.to_string().as_str())?;
+                if let LoadError::Refused { sha256, .. } = &e {
+                    map.try_set("digest", Text::new_in(alloc, sha256).map(Value::from)?)?;
+                }
+            }
         }
         Ok(map.into())
     }
@@ -192,6 +238,27 @@ impl HostRegistry {
         report_value(alloc, &report)
     }
 
+    /// Ranks every provider with this id.
+    fn set_priority(&mut self, id: &str, priority: i32) {
+        self.inner.set_priority(id, priority);
+    }
+
+    /// Closes the retired libraries nothing uses, as a list of their keys.
+    fn collect(&mut self, alloc: Alloc) -> Result<Value, ValueError> {
+        let mut list = List::new_in(alloc);
+        for key in self.inner.collect() {
+            list.try_push(Text::new_in(alloc, &key).map(Value::from)?)?;
+        }
+        Ok(list.into())
+    }
+
+    /// Refreshes every source and describes what changed.
+    fn refresh(&mut self, alloc: Alloc) -> Result<Value, ValueError> {
+        refreshed_value(alloc, &self.inner.refresh())
+    }
+}
+
+impl<G: core::ops::Deref<Target = Registry>> Holding<'_, G> {
     /// Every library loaded, as a list of maps.
     fn libraries(&self, alloc: Alloc) -> Result<Value, ValueError> {
         let mut list = List::new_in(alloc);
@@ -297,11 +364,6 @@ impl HostRegistry {
         self.inner.provider(key).map(Provider::available)
     }
 
-    /// Ranks every provider with this id.
-    fn set_priority(&mut self, id: &str, priority: i32) {
-        self.inner.set_priority(id, priority);
-    }
-
     /// What this host ranked that id.
     fn priority(&self, id: &str) -> i32 {
         self.inner.priority(id)
@@ -325,15 +387,6 @@ impl HostRegistry {
     /// One provider's context pointer.
     fn ctx(&self, key: &str) -> Option<*mut c_void> {
         self.inner.provider(key).map(Provider::ctx)
-    }
-
-    /// Closes the retired libraries nothing uses, as a list of their keys.
-    fn collect(&mut self, alloc: Alloc) -> Result<Value, ValueError> {
-        let mut list = List::new_in(alloc);
-        for key in self.inner.collect() {
-            list.try_push(Text::new_in(alloc, &key).map(Value::from)?)?;
-        }
-        Ok(list.into())
     }
 
     /// One provider's configuration schema, the copy this registry owns.
@@ -363,11 +416,6 @@ impl HostRegistry {
                 .map(|text| crate::library::kind::KindDescription::document_value(text, alloc))
                 .transpose(),
         )
-    }
-
-    /// Refreshes every source and describes what changed.
-    fn refresh(&mut self, alloc: Alloc) -> Result<Value, ValueError> {
-        refreshed_value(alloc, &self.inner.refresh())
     }
 }
 
@@ -444,7 +492,7 @@ pub unsafe extern "C" fn guatiao_registry_new(
             }
         };
         Box::into_raw(Box::new(HostRegistry {
-            inner: Registry::with_alloc(id, version, alloc),
+            inner: std::sync::RwLock::new(Registry::with_alloc(id, version, alloc)),
             instances: std::sync::Mutex::new(BTreeMap::new()),
         }))
     })
@@ -495,8 +543,9 @@ pub unsafe extern "C" fn guatiao_registry_provider_create(
     }
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -569,7 +618,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_destroy(
             return;
         }
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
+        let Some(registry) = unsafe { HostRegistry::get(reg) }.ok() else {
             return;
         };
         let built = registry
@@ -619,8 +668,8 @@ pub unsafe extern "C" fn guatiao_registry_host(reg: *mut HostRegistry) -> *const
     guard_with(core::ptr::null(), || {
         // SAFETY: the caller's contract.
         match unsafe { HostRegistry::get_mut(reg) } {
-            Some(registry) => registry.inner.host().as_raw(),
-            None => core::ptr::null(),
+            Ok(mut registry) => registry.inner.host().as_raw(),
+            Err(_) => core::ptr::null(),
         }
     })
 }
@@ -645,7 +694,7 @@ pub unsafe extern "C" fn guatiao_registry_host_scoped(
 ) -> *const HostInfo<'static> {
     guard_with(core::ptr::null(), || {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
+        let Some(mut registry) = unsafe { HostRegistry::get_mut(reg) }.ok() else {
             return core::ptr::null();
         };
         // SAFETY: the caller's contract.
@@ -676,8 +725,9 @@ pub unsafe extern "C" fn guatiao_registry_scope_source(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let name = match core::str::from_utf8(name.into()) {
             Ok(t) => t,
@@ -741,8 +791,9 @@ unsafe fn texts<'a>(at: *const Str<'a>, n: usize) -> Option<Vec<&'a str>> {
 pub unsafe extern "C" fn guatiao_registry_retire(reg: *mut HostRegistry, key: Str) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -782,8 +833,9 @@ pub unsafe extern "C" fn guatiao_registry_retire(reg: *mut HostRegistry, key: St
 pub unsafe extern "C" fn guatiao_registry_unload(reg: *mut HostRegistry, key: Str) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -813,8 +865,9 @@ pub unsafe extern "C" fn guatiao_registry_unload_unchecked(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -852,8 +905,9 @@ pub unsafe extern "C" fn guatiao_registry_collect(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         // SAFETY: null or valid by the caller's contract.
         let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
@@ -876,17 +930,30 @@ pub unsafe extern "C" fn guatiao_registry_collect(
 /// `guatiao_registry_host` handed out stays too, and answers
 /// `GUATIAO_ERR_GONE` from then on.
 ///
+/// The verified-loading setting is let go first, with the handle still
+/// held, so a `release` reaching back into it is answered
+/// `GUATIAO_ERR_BUSY`. A free while another call on the handle runs (a
+/// check freeing its own registry) does nothing.
+///
 /// # Safety
 ///
 /// `reg` is null or a handle from [`guatiao_registry_new`] that has not
-/// already been freed, and nothing else is using it.
+/// already been freed, and no other thread is using it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn guatiao_registry_free(reg: *mut HostRegistry) {
     if reg.is_null() {
         return;
     }
     guard_with((), || {
-        // SAFETY: the caller's contract.
+        {
+            // SAFETY: the caller's contract.
+            let Ok(mut registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
+                return;
+            };
+            // Clearing cannot be refused.
+            let _ = registry.inner.set_verify(None);
+        }
+        // SAFETY: the caller's contract; the guard above is gone.
         drop(unsafe { Box::from_raw(reg) });
     });
 }
@@ -913,8 +980,9 @@ pub unsafe extern "C" fn guatiao_registry_keyed_by(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let template = match core::str::from_utf8(template.into()) {
             Ok(t) => t,
@@ -938,8 +1006,9 @@ pub unsafe extern "C" fn guatiao_registry_libraries_keyed_by(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let template = match core::str::from_utf8(template.into()) {
             Ok(t) => t,
@@ -959,6 +1028,11 @@ pub unsafe extern "C" fn guatiao_registry_libraries_keyed_by(
 /// version (`unsupported-abi`), or this registry already has it
 /// (`already-loaded`). A failure is a file the loader could not map or a
 /// descriptor this build cannot read.
+///
+/// Under the registry's check (`guatiao_registry_set_verify`) a refusal's
+/// map carries `"digest": "sha256:..."` as well, and a loaded library's
+/// map `"verified": {"digest", "reused", "weakened": ["unheld", ...]}`,
+/// with `"copy"` when it was mapped from one.
 ///
 /// `GUATIAO_ERR_BAD_VALUE` when `path` is not UTF-8, and
 /// `GUATIAO_ERR_ALLOC` when `alloc` is null or incomplete; `out` is
@@ -983,8 +1057,9 @@ pub unsafe extern "C" fn guatiao_registry_load_file(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let path = match core::str::from_utf8(path.into()) {
             Ok(t) => t,
@@ -1028,8 +1103,9 @@ pub unsafe extern "C" fn guatiao_registry_register_entry(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let name = match core::str::from_utf8(name.into()) {
             Ok(t) => t,
@@ -1078,8 +1154,9 @@ pub unsafe extern "C" fn guatiao_registry_add_source(
     }
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let name = match core::str::from_utf8(name.into()) {
             Ok(t) => t,
@@ -1118,6 +1195,11 @@ pub unsafe extern "C" fn guatiao_registry_add_source(
 /// a source already added, and the source's own status when it refuses the
 /// configuration.
 ///
+/// Under the registry's check (`guatiao_registry_set_verify`) the file is
+/// read, checked and mapped from the bytes read: `GUATIAO_ERR_BAD_VALUE`
+/// when the check refuses it, `GUATIAO_ERR_UNSUPPORTED` when it cannot be
+/// verified, and nothing of it is mapped.
+///
 /// **Mapping a file runs its static initialisers**, which may do
 /// anything. Name files you are willing to run.
 ///
@@ -1139,8 +1221,9 @@ pub unsafe extern "C" fn guatiao_registry_add_source_file(
     }
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let path = match core::str::from_utf8(path.into()) {
             Ok(t) => t,
@@ -1181,8 +1264,9 @@ pub unsafe extern "C" fn guatiao_registry_watch_dir(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let (Ok(dir), Ok(rules)) = (
             core::str::from_utf8(dir.into()),
@@ -1236,8 +1320,9 @@ pub unsafe extern "C" fn guatiao_registry_refresh(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         // SAFETY: null or valid by the caller's contract.
         let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
@@ -1285,8 +1370,9 @@ pub unsafe extern "C" fn guatiao_registry_scan_dir(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let dir = match core::str::from_utf8(dir.into()) {
             Ok(t) => t,
@@ -1335,8 +1421,9 @@ pub unsafe extern "C" fn guatiao_registry_scan_dir_rules(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let dir = match core::str::from_utf8(dir.into()) {
             Ok(t) => t,
@@ -1394,8 +1481,9 @@ pub unsafe extern "C" fn guatiao_registry_scan_path(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let spec = match core::str::from_utf8(spec.into()) {
             Ok(t) => t,
@@ -1450,8 +1538,9 @@ pub unsafe extern "C" fn guatiao_registry_libraries(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         // SAFETY: null or valid by the caller's contract.
         let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
@@ -1485,8 +1574,9 @@ pub unsafe extern "C" fn guatiao_registry_providers(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let kind = match core::str::from_utf8(kind.into()) {
             Ok(t) => t,
@@ -1556,8 +1646,9 @@ pub unsafe extern "C" fn guatiao_registry_catalog(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         // SAFETY: null or valid by the caller's contract.
         let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
@@ -1589,8 +1680,9 @@ pub unsafe extern "C" fn guatiao_registry_provider(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -1633,8 +1725,9 @@ pub unsafe extern "C" fn guatiao_registry_available(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let kind = match core::str::from_utf8(kind.into()) {
             Ok(t) => t,
@@ -1677,8 +1770,9 @@ pub unsafe extern "C" fn guatiao_registry_why_not(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let kind = match core::str::from_utf8(kind.into()) {
             Ok(t) => t,
@@ -1720,7 +1814,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_available(
     guard_with(true, || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(key)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(key.into()),
         ) else {
             return true;
@@ -1728,8 +1822,10 @@ pub unsafe extern "C" fn guatiao_registry_provider_available(
         match registry.provider_available(key) {
             Some(Err(why)) => {
                 if !reason.is_null() {
-                    // SAFETY: the caller's contract says it is writable.
-                    unsafe { reason.write(Str::new(why)) };
+                    // SAFETY: the caller's contract says it is writable; the
+                    // text is the library's, which outlives this call's hold
+                    // on the registry.
+                    unsafe { reason.write(Str::from_raw_parts(why.as_ptr(), why.len())) };
                 }
                 false
             }
@@ -1764,8 +1860,9 @@ pub unsafe extern "C" fn guatiao_registry_set_priority(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let id = match core::str::from_utf8(id.into()) {
             Ok(t) => t,
@@ -1788,7 +1885,7 @@ pub unsafe extern "C" fn guatiao_registry_priority(reg: *const HostRegistry, id:
     guard_with(0, || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(id)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(id.into()),
         ) else {
             return 0;
@@ -1833,8 +1930,9 @@ pub unsafe extern "C" fn guatiao_registry_set_import_search(
 ) -> Status {
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get_mut(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let search = match search {
             GUATIAO_IMPORT_SEARCH_LIBRARY => ImportSearch::Library,
@@ -1857,11 +1955,498 @@ pub unsafe extern "C" fn guatiao_registry_set_import_search(
 pub unsafe extern "C" fn guatiao_registry_import_search(reg: *const HostRegistry) -> u32 {
     guard_with(GUATIAO_IMPORT_SEARCH_LIBRARY, || {
         // SAFETY: the caller's contract.
-        match unsafe { HostRegistry::get(reg) }.map(|r| r.inner.import_search()) {
+        match unsafe { HostRegistry::get(reg) }
+            .ok()
+            .map(|r| r.inner.import_search())
+        {
             Some(ImportSearch::Path) => GUATIAO_IMPORT_SEARCH_PATH,
             Some(ImportSearch::Library) | None => GUATIAO_IMPORT_SEARCH_LIBRARY,
         }
     })
+}
+
+/// `guatiao_verify`'s `placement`: map the file itself,
+/// held so it cannot change between the read and the mapping (Windows and
+/// Linux).
+pub const GUATIAO_PLACEMENT_HELD: u32 = 0;
+/// `guatiao_verify`'s `placement`: map a copy of the
+/// checked bytes kept in `dir` at `<dir>/<hex>/<name>`, reused by a later
+/// load of the same bytes and removed only by the host
+/// (`guatiao_verified_remove`). Offered everywhere.
+pub const GUATIAO_PLACEMENT_COPY: u32 = 1;
+/// `guatiao_checked`'s `role`: a library.
+pub const GUATIAO_ROLE_LIBRARY: u32 = 0;
+/// `guatiao_checked`'s `role`: a source file.
+pub const GUATIAO_ROLE_SOURCE: u32 = 1;
+/// `guatiao_checked`'s `role`: a library a file imports that the registry
+/// maps first on Windows, from a source file's `import_dirs` or, under
+/// `GUATIAO_IMPORT_SEARCH_PATH`, the wider search; held in place, never
+/// copied. What the loader finds itself is not shown to the check.
+pub const GUATIAO_ROLE_IMPORT: u32 = 2;
+/// `guatiao_checked`'s `role`: one of a library's own files a source reads
+/// through its host's `read_file` (a script, a module, wasm bytes, a
+/// manifest); the bytes shown are the bytes the source interprets.
+pub const GUATIAO_ROLE_FILE: u32 = 3;
+/// A bit of `guatiao_verify`'s `allow`: a copy directory
+/// another account can write (`shared-copy-dir`).
+pub const GUATIAO_VERIFY_ALLOW_SHARED_COPY_DIR: u32 = 1;
+/// A bit of `guatiao_verify`'s `allow`: a file that
+/// cannot be held is read, checked and mapped by its path with no hold
+/// (`unheld`); on Windows, one another handle has open for writing.
+pub const GUATIAO_VERIFY_ALLOW_UNHELD: u32 = 2;
+/// A bit of `guatiao_verify`'s `allow`: a copy reopened
+/// by its path (`copy-by-path`).
+pub const GUATIAO_VERIFY_ALLOW_COPY_BY_PATH: u32 = 4;
+/// A bit of `guatiao_verify`'s `allow`: a scanned file
+/// whose bytes declare otherwise than its probe showed is admitted again by
+/// what the bytes declare (`changed-declaration`).
+pub const GUATIAO_VERIFY_ALLOW_CHANGED_DECLARATION: u32 = 8;
+/// A bit of `guatiao_verify`'s `flags`: call `check` on one thread only,
+/// the thread of the host's latest call into this registry. A file read
+/// on any other thread (a source reading on a thread of its own, such as a
+/// script engine's) is refused with `GUATIAO_ERR_REFUSED`, saying so,
+/// without `check` being called, and that thread never holds the setting,
+/// so `release` runs on the host's thread too. For a check that cannot be
+/// called from another thread.
+pub const GUATIAO_VERIFY_SAME_THREAD: u32 = 1;
+
+/// What a check is shown: every byte of the file, exactly the bytes that
+/// will be mapped, and their SHA-256. Valid only for the call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VerifyChecked<'a> {
+    /// `sizeof(guatiao_checked)` as this build wrote it.
+    pub struct_size: u32,
+    /// `GUATIAO_ROLE_LIBRARY`, `GUATIAO_ROLE_SOURCE`, `GUATIAO_ROLE_IMPORT`
+    /// or `GUATIAO_ROLE_FILE`.
+    pub role: u32,
+    /// The file, as the host named it (UTF-8; lossy where the name is not).
+    pub path: Str<'a>,
+    /// The file's bytes.
+    pub bytes: *const u8,
+    /// How many.
+    pub len: usize,
+    /// 32 bytes: the SHA-256 of `bytes`.
+    pub sha256: *const u8,
+}
+
+/// A registry's verified loading, as `guatiao_registry_set_verify` takes
+/// it: where the checked bytes are mapped from, the weakenings allowed,
+/// and the host's check.
+///
+/// `check` answers `GUATIAO_OK` to map the file, or any other status, with
+/// its words in `err` (written as a provider writes one), to refuse it.
+///
+/// **Threads.** `check` runs on whichever thread reads a file: the
+/// thread calling the registry, for a library, a scan or a source file;
+/// for a source's own files (`GUATIAO_ROLE_FILE`), the thread the source
+/// reads on, which may be a thread of its own (a script engine's) or the
+/// thread calling a provider (a module imported at call time), so after
+/// the call that loaded the library has returned. Calls may come from two
+/// threads at once. A call into this registry from `check` or `release`
+/// answers `GUATIAO_ERR_BUSY` while another call holds it.
+///
+/// **`release`**, when not null, is called once with `ctx` after the last
+/// call to `check`: when the setting is replaced, cleared or the registry
+/// freed, or, when a source's read was still running then, when that read
+/// ends, on its thread and after `guatiao_registry_set_verify` or
+/// `guatiao_registry_free` has returned. Keep `ctx` until `release`.
+///
+/// `GUATIAO_VERIFY_SAME_THREAD` in `flags` keeps every call to `check`, and
+/// `release`, on the host's own thread instead (the thread of its latest
+/// call into this registry): a file read on another thread is refused.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VerifySettings<'a> {
+    /// `sizeof(guatiao_verify)`; a smaller one is refused.
+    pub struct_size: u32,
+    /// `GUATIAO_PLACEMENT_HELD` or `GUATIAO_PLACEMENT_COPY`.
+    pub placement: u32,
+    /// `GUATIAO_VERIFY_ALLOW_*` bits; 0 keeps every check strict.
+    pub allow: u32,
+    /// The copy directory, for `GUATIAO_PLACEMENT_COPY`; ignored otherwise.
+    pub dir: Str<'a>,
+    /// Handed to `check` and `release`.
+    pub ctx: *mut c_void,
+    /// The host's check.
+    pub check: Option<
+        unsafe extern "C" fn(
+            ctx: *mut c_void,
+            checked: *const VerifyChecked<'static>,
+            err: *mut ProviderError,
+        ) -> Status,
+    >,
+    /// Frees `ctx`, or null.
+    pub release: Option<unsafe extern "C" fn(ctx: *mut c_void)>,
+    /// `GUATIAO_VERIFY_*` bits that are not weakenings
+    /// (`GUATIAO_VERIFY_SAME_THREAD`); 0 for none.
+    pub flags: u32,
+}
+
+/// A C host's check, as the registry's [`Verify`] calls it; `release` runs
+/// once, when the last copy of the setting goes.
+struct CCheck {
+    ctx: *mut c_void,
+    check: unsafe extern "C" fn(
+        *mut c_void,
+        *const VerifyChecked<'static>,
+        *mut ProviderError,
+    ) -> Status,
+    release: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+// SAFETY: `guatiao_verify` tells the host `check` may be called from any
+// thread, two at once, and `release` once from whichever thread lets the
+// setting go last; a host whose check cannot take that sets
+// `GUATIAO_VERIFY_SAME_THREAD`, and the setting then refuses every other
+// thread before it is copied there.
+unsafe impl Send for CCheck {}
+// SAFETY: as above; nothing here is touched but through the C calls.
+unsafe impl Sync for CCheck {}
+
+impl CCheck {
+    fn call(&self, checked: &Checked<'_>) -> Result<(), String> {
+        let path = checked.path.to_string_lossy();
+        let raw = VerifyChecked {
+            struct_size: size_of::<VerifyChecked<'_>>() as u32,
+            role: match checked.role {
+                Role::Library => GUATIAO_ROLE_LIBRARY,
+                Role::Source => GUATIAO_ROLE_SOURCE,
+                Role::Import => GUATIAO_ROLE_IMPORT,
+                Role::File => GUATIAO_ROLE_FILE,
+            },
+            path: Str::new(&path),
+            bytes: checked.bytes.as_ptr(),
+            len: checked.bytes.len(),
+            sha256: checked.sha256.as_ptr(),
+        };
+        let mut err = ProviderError::none();
+        let status = guard_with(Status::GUATIAO_ERR_INTERNAL, || {
+            // SAFETY: the host's check, handed what it was promised: a
+            // `guatiao_checked` valid for the call and a writable error.
+            unsafe {
+                (self.check)(
+                    self.ctx,
+                    (&raw as *const VerifyChecked<'_>).cast(),
+                    &mut err,
+                )
+            }
+        });
+        if status == Status::GUATIAO_OK {
+            return Ok(());
+        }
+        let e = crate::library::kind::take_err(err, status);
+        Err(if e.message().is_empty() {
+            format!("the check answered {status:?}")
+        } else {
+            e.message().to_string()
+        })
+    }
+}
+
+impl Drop for CCheck {
+    fn drop(&mut self) {
+        if let Some(release) = self.release {
+            let ctx = self.ctx;
+            // SAFETY: the host's own release, once, with its own `ctx`.
+            guard_with((), || unsafe { release(ctx) });
+        }
+    }
+}
+
+/// Every `GUATIAO_VERIFY_ALLOW_*` bit.
+const ALLOW_ALL: u32 = GUATIAO_VERIFY_ALLOW_SHARED_COPY_DIR
+    | GUATIAO_VERIFY_ALLOW_UNHELD
+    | GUATIAO_VERIFY_ALLOW_COPY_BY_PATH
+    | GUATIAO_VERIFY_ALLOW_CHANGED_DECLARATION;
+
+/// Checks every file this registry opens from now on with the host's
+/// `check`, or stops checking when `verify` is null (the default):
+/// `guatiao_registry_load_file`, a scan, a watched directory,
+/// `guatiao_registry_add_source_file` and the files a source reads
+/// through its host. Each file is read once, hashed, shown to `check` as a
+/// `guatiao_checked`, and mapped or interpreted from those same bytes; a
+/// refusal maps nothing and none of its initialisers run. What is already
+/// open stays as it was opened. The setting being replaced is let go here,
+/// with the handle held (its `release` may come later: see
+/// `guatiao_verify`). A relative `dir` is made absolute here.
+///
+/// `GUATIAO_ERR_NULL` for a null registry or a null `check`;
+/// `GUATIAO_ERR_BAD_VALUE` for a `struct_size` below this build's, an
+/// unknown `placement`, an unknown `allow` or `flags` bit, or
+/// `GUATIAO_PLACEMENT_COPY` with an empty or non-UTF-8 `dir`;
+/// `GUATIAO_ERR_UNSUPPORTED` for a placement this platform does not offer
+/// (`GUATIAO_PLACEMENT_HELD` outside Windows and Linux);
+/// `GUATIAO_ERR_BUSY` while another call holds the registry. On an error
+/// nothing changes and `release` is not called: `ctx` is still the
+/// caller's.
+///
+/// # Safety
+///
+/// `reg` is a live handle; `verify` is null or readable for its
+/// `struct_size`; `check` and `release` behave as `guatiao_verify` says
+/// for as long as the registry keeps the setting.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn guatiao_registry_set_verify(
+    reg: *mut HostRegistry,
+    verify: *const VerifySettings<'_>,
+) -> Status {
+    guard(|| {
+        // SAFETY: the caller's contract.
+        let mut registry = match unsafe { HostRegistry::get_mut(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
+        };
+        if verify.is_null() {
+            // Clearing cannot be refused.
+            let _ = registry.inner.set_verify(None);
+            return Status::GUATIAO_OK;
+        }
+        // SAFETY: non-null and readable for at least its first field.
+        let declared = unsafe { verify.cast::<u32>().read_unaligned() } as usize;
+        if declared < size_of::<VerifySettings<'_>>() {
+            return Status::GUATIAO_ERR_BAD_VALUE;
+        }
+        // SAFETY: readable for `declared` bytes, at least this build's
+        // struct; the fields past it are not read.
+        let settings = unsafe { verify.read_unaligned() };
+        let Some(check) = settings.check else {
+            return Status::GUATIAO_ERR_NULL;
+        };
+        if settings.allow & !ALLOW_ALL != 0 || settings.flags & !GUATIAO_VERIFY_SAME_THREAD != 0 {
+            return Status::GUATIAO_ERR_BAD_VALUE;
+        }
+        let placement = match settings.placement {
+            GUATIAO_PLACEMENT_HELD => Placement::Held,
+            GUATIAO_PLACEMENT_COPY => match core::str::from_utf8(settings.dir.into()) {
+                Ok(dir) if !dir.is_empty() => Placement::Copy(dir.into()),
+                _ => return Status::GUATIAO_ERR_BAD_VALUE,
+            },
+            _ => return Status::GUATIAO_ERR_BAD_VALUE,
+        };
+        // Asked before the host's check is taken, so a refusal leaves
+        // `ctx` the caller's and `release` uncalled.
+        if Verify::new(placement.clone(), |_| Ok(()))
+            .offered()
+            .is_err()
+        {
+            return Status::GUATIAO_ERR_UNSUPPORTED;
+        }
+        let host = CCheck {
+            ctx: settings.ctx,
+            check,
+            release: settings.release,
+        };
+        let mut setting = Verify::new(placement, move |checked| host.call(checked));
+        for weakening in Weakening::ALL {
+            if settings.allow & weakening.bit() != 0 {
+                setting = setting.allow(weakening);
+            }
+        }
+        if settings.flags & GUATIAO_VERIFY_SAME_THREAD != 0 {
+            setting = setting.on_this_thread();
+        }
+        match registry.inner.set_verify(Some(setting)) {
+            Ok(()) => Status::GUATIAO_OK,
+            Err(_) => Status::GUATIAO_ERR_INTERNAL,
+        }
+    })
+}
+
+/// Every copy verified loading keeps in `dir` (`GUATIAO_PLACEMENT_COPY`),
+/// as a list of maps `{"path", "digest": "sha256:...", "name",
+/// "modified": "<RFC 3339 instant>"}` in no particular order; no registry
+/// is needed. A file being written, and anything that is not a copy, is
+/// passed over.
+///
+/// `GUATIAO_ERR_BAD_VALUE` when `dir` is empty or not UTF-8,
+/// `GUATIAO_ERR_NOT_FOUND` when it cannot be read, `GUATIAO_ERR_ALLOC`
+/// when `alloc` is null or incomplete; `out` is written ABSENT first.
+///
+/// # Safety
+///
+/// `dir` is readable for the call; `alloc` is null or a complete
+/// allocator; `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn guatiao_verified_copies(
+    dir: Str,
+    alloc: *const Allocator,
+    out: *mut Value,
+) -> Status {
+    out!(out);
+    guard(|| {
+        let dir = match core::str::from_utf8(dir.into()) {
+            Ok(d) if !d.is_empty() => Path::new(d),
+            _ => return Status::GUATIAO_ERR_BAD_VALUE,
+        };
+        // SAFETY: null or valid by the caller's contract.
+        let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
+            return Status::GUATIAO_ERR_ALLOC;
+        };
+        let Ok(found) = crate::library::verified::copies(dir) else {
+            return Status::GUATIAO_ERR_NOT_FOUND;
+        };
+        let answer = (|| {
+            let mut list = List::new_in(alloc);
+            for copy in &found {
+                list.try_push(copy_value(alloc, copy)?)?;
+            }
+            Ok::<Value, ValueError>(list.into())
+        })();
+        match answer {
+            // SAFETY: `out` is null or the caller's slot, written ABSENT on
+            // entry; `alloc` is the caller's own allocator.
+            Ok(answer) => unsafe { answer.write_to(out, alloc.as_raw()) },
+            Err(e) => e.into(),
+        }
+    })
+}
+
+/// Removes every copy in `dir` that `keep` answers false for, and writes
+/// `{"removed": ["<path>", ...], "held": [{"path", "reason"}, ...]}`:
+/// `held` lists the copies that could not be removed with the system's
+/// reason (on Windows, one a process holds or maps). `keep(ctx, copy)` is
+/// called once per copy with its map as `guatiao_verified_copies` writes
+/// it, valid for the call; nothing else is removed, and no load ever
+/// removes a copy. A `keep` that unwinds keeps that copy.
+///
+/// `GUATIAO_ERR_NULL` for a null `keep`; `GUATIAO_ERR_BAD_VALUE` when
+/// `dir` is empty or not UTF-8; `GUATIAO_ERR_NOT_FOUND` when it cannot be
+/// read (nothing was removed); `GUATIAO_ERR_ALLOC` when `alloc` is null or
+/// incomplete; `out` is written ABSENT first.
+///
+/// # Safety
+///
+/// As [`guatiao_verified_copies`]; `keep` is callable with `ctx` for the
+/// call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn guatiao_verified_remove(
+    dir: Str,
+    keep: Option<unsafe extern "C" fn(ctx: *mut c_void, copy: *const Value) -> bool>,
+    ctx: *mut c_void,
+    alloc: *const Allocator,
+    out: *mut Value,
+) -> Status {
+    out!(out);
+    guard(|| {
+        let Some(keep) = keep else {
+            return Status::GUATIAO_ERR_NULL;
+        };
+        let dir = match core::str::from_utf8(dir.into()) {
+            Ok(d) if !d.is_empty() => Path::new(d),
+            _ => return Status::GUATIAO_ERR_BAD_VALUE,
+        };
+        // SAFETY: null or valid by the caller's contract.
+        let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
+            return Status::GUATIAO_ERR_ALLOC;
+        };
+        let removal = crate::library::verified::remove_copies(dir, |copy| {
+            // A copy that cannot be shown to `keep` is kept.
+            let Ok(shown) = copy_value(Alloc::rust(), copy) else {
+                return true;
+            };
+            // SAFETY: the caller's `keep` and `ctx`, handed a value valid
+            // for the call.
+            guard_with(true, || unsafe { keep(ctx, &shown) })
+        });
+        let Ok(removal) = removal else {
+            return Status::GUATIAO_ERR_NOT_FOUND;
+        };
+        match removal_value(alloc, &removal) {
+            // SAFETY: `out` is null or the caller's slot, written ABSENT on
+            // entry; `alloc` is the caller's own allocator.
+            Ok(answer) => unsafe { answer.write_to(out, alloc.as_raw()) },
+            Err(e) => e.into(),
+        }
+    })
+}
+
+/// `{"removed": [...], "held": [{"path", "reason"}, ...]}`.
+fn removal_value(
+    alloc: Alloc,
+    removal: &crate::library::verified::Removal,
+) -> Result<Value, ValueError> {
+    let mut removed = List::new_in(alloc);
+    for path in &removal.removed {
+        removed.try_push(Text::new_in(alloc, &path.to_string_lossy()).map(Value::from)?)?;
+    }
+    let mut held = List::new_in(alloc);
+    for (path, reason) in &removal.held {
+        let mut one = Map::new_in(alloc);
+        one.try_set(
+            "path",
+            Text::new_in(alloc, &path.to_string_lossy()).map(Value::from)?,
+        )?;
+        one.try_set("reason", Text::new_in(alloc, reason).map(Value::from)?)?;
+        held.try_push(Value::from(one))?;
+    }
+    let mut map = Map::new_in(alloc);
+    map.try_set("removed", removed)?;
+    map.try_set("held", held)?;
+    Ok(map.into())
+}
+
+/// Removes the files writers left half written in `dir` (a writer that
+/// died before renaming its copy into place) last changed at least
+/// `older_than_secs` seconds ago, and each `<hex>` directory that leaves
+/// empty; writes the same `{"removed", "held"}` map as
+/// `guatiao_verified_remove`. No copy is touched.
+///
+/// `GUATIAO_ERR_BAD_VALUE` when `dir` is empty or not UTF-8;
+/// `GUATIAO_ERR_NOT_FOUND` when it cannot be read (nothing was removed);
+/// `GUATIAO_ERR_ALLOC` when `alloc` is null or incomplete; `out` is
+/// written ABSENT first.
+///
+/// # Safety
+///
+/// As [`guatiao_verified_copies`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn guatiao_verified_remove_unfinished(
+    dir: Str,
+    older_than_secs: u64,
+    alloc: *const Allocator,
+    out: *mut Value,
+) -> Status {
+    out!(out);
+    guard(|| {
+        let dir = match core::str::from_utf8(dir.into()) {
+            Ok(d) if !d.is_empty() => Path::new(d),
+            _ => return Status::GUATIAO_ERR_BAD_VALUE,
+        };
+        // SAFETY: null or valid by the caller's contract.
+        let Ok(alloc) = (unsafe { Alloc::from_raw(alloc) }) else {
+            return Status::GUATIAO_ERR_ALLOC;
+        };
+        let older_than = core::time::Duration::from_secs(older_than_secs);
+        let Ok(removal) = crate::library::verified::remove_unfinished(dir, older_than) else {
+            return Status::GUATIAO_ERR_NOT_FOUND;
+        };
+        match removal_value(alloc, &removal) {
+            // SAFETY: as `guatiao_verified_remove`.
+            Ok(answer) => unsafe { answer.write_to(out, alloc.as_raw()) },
+            Err(e) => e.into(),
+        }
+    })
+}
+
+/// One kept copy, as a map.
+fn copy_value(
+    alloc: Alloc,
+    copy: &crate::library::verified::KeptCopy,
+) -> Result<Value, ValueError> {
+    use crate::value::convert::ToValue as _;
+    let mut map = Map::new_in(alloc);
+    map.try_set(
+        "path",
+        Text::new_in(alloc, &copy.path.to_string_lossy()).map(Value::from)?,
+    )?;
+    map.try_set(
+        "digest",
+        Text::new_in(alloc, &copy.sha256).map(Value::from)?,
+    )?;
+    map.try_set("name", Text::new_in(alloc, &copy.name).map(Value::from)?)?;
+    map.try_set("modified", copy.modified.to_value_in(alloc)?)?;
+    Ok(map.into())
 }
 
 /// The best provider serving `kind` that can actually run here, as a map.
@@ -1883,8 +2468,9 @@ pub unsafe extern "C" fn guatiao_registry_best(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let kind = match core::str::from_utf8(kind.into()) {
             Ok(t) => t,
@@ -1932,7 +2518,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_vtable(
     guard_with(core::ptr::null(), || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(key)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(key.into()),
         ) else {
             return core::ptr::null();
@@ -1973,7 +2559,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_table(
     guard_with(core::ptr::null(), || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(key), Ok(kind)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(key.into()),
             core::str::from_utf8(kind.into()),
         ) else {
@@ -2004,7 +2590,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_ctx(
     guard_with(core::ptr::null_mut(), || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(key)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(key.into()),
         ) else {
             return core::ptr::null_mut();
@@ -2032,7 +2618,7 @@ pub unsafe extern "C" fn guatiao_registry_provider_config(
     guard_with(core::ptr::null(), || {
         // SAFETY: the caller's contract.
         let (Some(registry), Ok(key)) = (
-            unsafe { HostRegistry::get(reg) },
+            unsafe { HostRegistry::get(reg) }.ok(),
             core::str::from_utf8(key.into()),
         ) else {
             return core::ptr::null();
@@ -2066,8 +2652,9 @@ pub unsafe extern "C" fn guatiao_registry_provider_meta(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -2116,8 +2703,9 @@ pub unsafe extern "C" fn guatiao_registry_kind_descriptions(
     out!(out);
     guard(|| {
         // SAFETY: the caller's contract.
-        let Some(registry) = (unsafe { HostRegistry::get(reg) }) else {
-            return Status::GUATIAO_ERR_NULL;
+        let registry = match unsafe { HostRegistry::get(reg) } {
+            Ok(registry) => registry,
+            Err(status) => return status,
         };
         let key = match core::str::from_utf8(key.into()) {
             Ok(t) => t,
@@ -2166,6 +2754,26 @@ fn library_value(alloc: Alloc, one: &crate::library::Loaded) -> Result<Value, Va
         skipped.try_push(skip_value(alloc, why)?)?;
     }
     map.try_set("skipped", skipped)?;
+    if let Some(verified) = one.verified() {
+        let mut v = Map::new_in(alloc);
+        v.try_set(
+            "digest",
+            Text::new_in(alloc, &verified.sha256).map(Value::from)?,
+        )?;
+        if let Some(copy) = &verified.copy {
+            v.try_set(
+                "copy",
+                Text::new_in(alloc, &copy.to_string_lossy()).map(Value::from)?,
+            )?;
+        }
+        v.try_set("reused", Value::from(verified.reused))?;
+        let mut weakened = List::new_in(alloc);
+        for w in &verified.weakened {
+            weakened.try_push(Text::new_in(alloc, &w.to_string()).map(Value::from)?)?;
+        }
+        v.try_set("weakened", weakened)?;
+        map.try_set("verified", v)?;
+    }
     Ok(map.into())
 }
 
@@ -2284,6 +2892,9 @@ fn report_value(alloc: Alloc, report: &LoadReport) -> Result<Value, ValueError> 
             "error",
             Text::new_in(alloc, &error.to_string()).map(Value::from)?,
         )?;
+        if let LoadError::Refused { sha256, .. } = error {
+            one.try_set("digest", Text::new_in(alloc, sha256).map(Value::from)?)?;
+        }
         failed.try_push(one)?;
     }
     map.try_set("failed", failed)?;

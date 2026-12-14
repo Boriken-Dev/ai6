@@ -155,8 +155,8 @@ extern "C" {
  Reads a JSON document into a value, built through `alloc`.
 
  `out` is written ABSENT on entry, so a failed call leaves it ABSENT.
- A document that does not parse is `GUATIAO_ERR_BAD_VALUE`; the `_ex`
- twin says where.
+ A document that does not parse, or holds a key twice in one object, is
+ `GUATIAO_ERR_BAD_VALUE`; the `_ex` twin says where.
 
  # Safety
 
@@ -201,6 +201,17 @@ guatiao_status guatiao_json_parse_ex(guatiao_str text,
 
  `GUATIAO_PRETTY` in `how` indents the output, which is the same thing
  `guatiao_json_emit_pretty` does.
+
+ **A secret leaves no copy of its own.** When `alloc` is the wiping
+ allocator (`guatiao_alloc_wiping`) or the tree holds anything that lives
+ there (`guatiao_value_is_sensitive`), the document is written into a
+ block of exactly its length that is overwritten once the answer holds it.
+ The same holds for every emit, wire and walker writer of this library;
+ for TOML and YAML the document is then written by this library rather than
+ by the format's own crate (TOML as `key = value` lines holding inline
+ tables, YAML in flow style), and reads back as the same value. Readers
+ building into the wiping allocator overwrite the strings, keys and
+ decoded bytes they hold.
 
  # Safety
 
@@ -326,9 +337,9 @@ guatiao_status guatiao_yaml_emit(const guatiao_value *value,
  no value built.
 
  A callback's status stops the read and is returned. A document that
- does not parse is `GUATIAO_ERR_BAD_VALUE`, and `out_error`, when not
- null, receives where, as `guatiao_json_parse_ex` writes it, its
- message built through `alloc`. A visitor table smaller than this
+ does not parse, or holds a key twice in one object, is
+ `GUATIAO_ERR_BAD_VALUE`, and `out_error`, when not null, receives where,
+ as `guatiao_json_parse_ex` writes it, its message built through `alloc`. A visitor table smaller than this
  build's is `GUATIAO_ERR_BAD_VALUE`.
 
  # Safety
@@ -350,9 +361,9 @@ guatiao_status guatiao_json_visit(guatiao_str text,
  one crossing and no value built. The bytes are those
  `guatiao_wire_encode` writes for the value `guatiao_json_parse` reads.
 
- `out` is written ABSENT on entry. A document that does not parse is
- `GUATIAO_ERR_BAD_VALUE`, with where through `out_error`, which may be
- null.
+ `out` is written ABSENT on entry. A document that does not parse, or
+ holds a key twice in one object, is `GUATIAO_ERR_BAD_VALUE`, with where
+ through `out_error`, which may be null.
 
  # Safety
 

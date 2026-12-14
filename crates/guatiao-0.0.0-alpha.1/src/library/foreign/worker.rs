@@ -10,6 +10,7 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 
 use super::bare::{Slot, futex_wake};
+use super::settings::Settings;
 
 pub(crate) const STARTING: u32 = 0;
 pub(crate) const READY: u32 = 1;
@@ -35,12 +36,13 @@ pub(crate) enum Import {
     PthreadCreate,
     PthreadAttrInit,
     PthreadAttrSetstacksize,
+    PthreadAttrSetdetachstate,
     PthreadAttrDestroy,
     PthreadSigmask,
 }
 
 impl Import {
-    pub(crate) const ALL: [Import; 12] = [
+    pub(crate) const ALL: [Import; 13] = [
         Import::LibcStartMain,
         Import::Dlopen,
         Import::Dlsym,
@@ -51,6 +53,7 @@ impl Import {
         Import::PthreadCreate,
         Import::PthreadAttrInit,
         Import::PthreadAttrSetstacksize,
+        Import::PthreadAttrSetdetachstate,
         Import::PthreadAttrDestroy,
         Import::PthreadSigmask,
     ];
@@ -68,6 +71,7 @@ impl Import {
             Import::PthreadCreate => "pthread_create",
             Import::PthreadAttrInit => "pthread_attr_init",
             Import::PthreadAttrSetstacksize => "pthread_attr_setstacksize",
+            Import::PthreadAttrSetdetachstate => "pthread_attr_setdetachstate",
             Import::PthreadAttrDestroy => "pthread_attr_destroy",
             Import::PthreadSigmask => "pthread_sigmask",
         }
@@ -91,6 +95,9 @@ pub(crate) struct Control {
     pub(crate) initial: u32,
     pub(crate) blocked: u64,
     pub(crate) worker_stack: u64,
+    /// How long a worker past `initial` waits for a job before it ends, in
+    /// nanoseconds; 0 keeps every worker.
+    pub(crate) idle_ns: u64,
     slots: *const Slot,
     /// Where `ld.so` writes each import, in the mapped image.
     pub(crate) import_at: [usize; IMPORTS],
@@ -98,6 +105,8 @@ pub(crate) struct Control {
     fns: [AtomicUsize; IMPORTS],
     /// What the image's thread-local block starts with.
     pub(crate) mark: [u64; 2],
+    /// How many bytes either side of the thread pointer to look for it.
+    pub(crate) mark_search: isize,
     /// Where that block lies from a foreign thread's thread pointer.
     pub(crate) tls_offset: AtomicIsize,
 }
@@ -109,28 +118,26 @@ unsafe impl Sync for Control {}
 unsafe impl Send for Control {}
 
 impl Control {
-    pub(crate) fn new(
-        slots: &'static [Slot],
-        initial: usize,
-        spin: u32,
-        blocked: u64,
-        worker_stack: u64,
-        mark: [u64; 2],
-    ) -> Control {
+    /// The block for a start with `settings`, its mailboxes `slots`.
+    pub(crate) fn new(slots: &'static [Slot], settings: &Settings, mark: [u64; 2]) -> Control {
         Control {
             size: size_of::<Control>() as u32,
             ready: AtomicU32::new(STARTING),
             failure: AtomicI32::new(0),
             started: AtomicU32::new(0),
-            spin,
+            spin: settings.spin,
             workers: slots.len() as u32,
-            initial: initial as u32,
-            blocked,
-            worker_stack,
+            initial: settings.workers as u32,
+            blocked: settings.blocked_signals.bits(),
+            worker_stack: settings.worker_stack.unwrap_or(0) as u64,
+            idle_ns: settings
+                .worker_idle
+                .map_or(0, |t| u64::try_from(t.as_nanos()).unwrap_or(u64::MAX)),
             slots: slots.as_ptr(),
             import_at: [0; IMPORTS],
             fns: [const { AtomicUsize::new(0) }; IMPORTS],
             mark,
+            mark_search: isize::try_from(settings.mark_search).unwrap_or(isize::MAX),
             tls_offset: AtomicIsize::new(0),
         }
     }
@@ -175,9 +182,11 @@ impl Control {
         }
     }
 
-    /// An import, once copied.
-    pub(crate) fn function(&self, import: Import) -> usize {
-        self.fns[import as usize].load(Ordering::Acquire)
+    /// An import, once copied: null, or a function of the foreign C library.
+    pub(crate) fn function(&self, import: Import) -> *const () {
+        // An address ld.so wrote, in an image mapped outside any Rust
+        // allocation: exposed provenance is the only kind it can carry.
+        core::ptr::with_exposed_provenance(self.fns[import as usize].load(Ordering::Acquire))
     }
 }
 

@@ -19,7 +19,12 @@ use crate::value::types::List;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Table {
     ctx: *mut c_void,
-    list: unsafe extern "C" fn(*mut c_void, *const HostInfo<'static>, *mut List) -> Status,
+    list: unsafe extern "C" fn(
+        *mut c_void,
+        *const HostInfo<'static>,
+        *mut List,
+        *mut ProviderError,
+    ) -> Status,
     open: unsafe extern "C" fn(
         *mut c_void,
         *const HostInfo<'static>,
@@ -28,7 +33,7 @@ pub(crate) struct Table {
         *mut ProviderError,
     ) -> Status,
     close: Option<unsafe extern "C" fn(*mut c_void, Str, *const LibraryInfo<'static>)>,
-    notes: Option<unsafe extern "C" fn(*mut c_void, *mut List) -> Status>,
+    notes: Option<unsafe extern "C" fn(*mut c_void, *mut List, *mut ProviderError) -> Status>,
 }
 
 /// One source a registry holds: a source a Rust host linked, or a table
@@ -47,6 +52,10 @@ pub(crate) struct SourceCell {
     /// served may outlive the registry.
     #[cfg(feature = "loader")]
     _mapping: Option<core::mem::ManuallyDrop<libloading::Library>>,
+    /// What keeps a verified source file as it was checked while it is
+    /// mapped; empty for one added unchecked.
+    #[cfg(feature = "loader")]
+    _hold: super::verify::Hold,
 }
 
 impl core::fmt::Debug for SourceCell {
@@ -98,6 +107,8 @@ impl SourceCell {
             imp: SourceImpl::Rust(source),
             #[cfg(feature = "loader")]
             _mapping: None,
+            #[cfg(feature = "loader")]
+            _hold: super::verify::Hold::default(),
         })
     }
 
@@ -111,6 +122,8 @@ impl SourceCell {
             imp: SourceImpl::Table(table),
             #[cfg(feature = "loader")]
             _mapping: None,
+            #[cfg(feature = "loader")]
+            _hold: super::verify::Hold::default(),
         }))
     }
 
@@ -130,20 +143,24 @@ impl SourceCell {
             }
             SourceImpl::Table(table) => {
                 let mut out = <List as crate::library::kind::Carrier>::carrier(Alloc::rust());
+                let mut err = ProviderError::none();
                 let status = crate::exports::guard_with(Status::GUATIAO_ERR_INTERNAL, || {
                     // SAFETY: the slot the table declared, called as its
                     // contract says: its `ctx`, the host block, an out slot
-                    // holding a carrier.
-                    unsafe { (table.list)(table.ctx, host.as_raw(), &mut out) }
+                    // holding a carrier and one for its words.
+                    unsafe { (table.list)(table.ctx, host.as_raw(), &mut out, &mut err) }
                 });
                 if status != Status::GUATIAO_OK {
                     // A list it answered while refusing is still a list it
                     // handed over: freed here, through the allocators it records.
                     drop(out);
-                    return Err(format!(
-                        "the source could not list its libraries ({status:?})"
+                    return Err(refusal(
+                        "the source could not list its libraries",
+                        status,
+                        err,
                     ));
                 }
+                drop(err);
                 out
             }
         };
@@ -172,16 +189,18 @@ impl SourceCell {
                     return Ok((Vec::new(), Vec::new()));
                 };
                 let mut out = <List as crate::library::kind::Carrier>::carrier(Alloc::rust());
+                let mut err = ProviderError::none();
                 let status = crate::exports::guard_with(Status::GUATIAO_ERR_INTERNAL, || {
                     // SAFETY: the slot the table declared, called as its
-                    // contract says: its `ctx` and an out slot holding a
-                    // carrier.
-                    unsafe { notes(table.ctx, &mut out) }
+                    // contract says: its `ctx`, an out slot holding a
+                    // carrier and one for its words.
+                    unsafe { notes(table.ctx, &mut out, &mut err) }
                 });
                 if status != Status::GUATIAO_OK {
                     drop(out);
-                    return Err(format!("the source could not tell its notes ({status:?})"));
+                    return Err(refusal("the source could not tell its notes", status, err));
                 }
+                drop(err);
                 out
             }
         };
@@ -278,6 +297,15 @@ impl SourceCell {
                 }
             }
         }
+    }
+}
+
+/// `what` a source failed to do, with the words it wrote in `err`, if any.
+fn refusal(what: &str, status: Status, err: ProviderError) -> String {
+    let e = crate::library::kind::take_err(err, status);
+    match e.message() {
+        "" => format!("{what} ({status:?})"),
+        words => format!("{what} ({status:?}): {words}"),
     }
 }
 
@@ -438,6 +466,12 @@ pub(crate) enum SourceFileError {
     Refused(Status, String),
     /// Its table was refused where it entered.
     Rejected(Rejected),
+    /// It was read and checked, and its bytes cannot be placed as the
+    /// registry's verified loading says.
+    Unverifiable(String),
+    /// The registry's check refused a library it imports, mapped first:
+    /// that file, the digest of its bytes, the check's words.
+    ImportRefused(std::path::PathBuf, String, String),
 }
 
 /// Maps a source file, asks its entry point for the table configured by
@@ -457,6 +491,57 @@ pub(crate) fn open_source_file(
     // SAFETY: naming a file is choosing to run it.
     let library =
         unsafe { super::image::map(path, search, import_dirs) }.map_err(SourceFileError::Open)?;
+    // SAFETY: forwarded; `library` was just mapped.
+    unsafe { enter_source(path, library, super::verify::Hold::default(), host, config) }
+}
+
+/// [`open_source_file`] for a file read and accepted by the registry's
+/// check: the bytes read are what is mapped, held as
+/// [`super::verify::map_read`] holds them.
+#[cfg(feature = "loader")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_source_read(
+    path: &std::path::Path,
+    mut read: super::verify::ReadFile,
+    verify: &crate::library::Verify,
+    digest: &[u8; 32],
+    host: Host,
+    config: &Value,
+    search: crate::library::registry::ImportSearch,
+    import_dirs: &[std::path::PathBuf],
+) -> Result<Arc<SourceCell>, SourceFileError> {
+    use super::verify::MapError;
+    // SAFETY: naming a file is choosing to run it, and the host's check
+    // accepted these bytes.
+    let (library, hold, _placed) =
+        unsafe { super::verify::map_read(path, &mut read, verify, digest, search, import_dirs) }
+            .map_err(|e| match e {
+                MapError::Open(reason) => SourceFileError::Open(reason),
+                MapError::Unverifiable(reason) => SourceFileError::Unverifiable(reason),
+                MapError::Refused {
+                    path,
+                    sha256,
+                    reason,
+                } => SourceFileError::ImportRefused(path, sha256, reason),
+            })?;
+    // SAFETY: forwarded; `library` was just mapped.
+    unsafe { enter_source(path, library, hold, host, config) }
+}
+
+/// Asks the entry point of a source file just mapped for its table and
+/// reads it; the mapping and `hold` are kept with the source.
+///
+/// # Safety
+///
+/// `library` is a mapping of the source file at `path`.
+#[cfg(feature = "loader")]
+unsafe fn enter_source(
+    path: &std::path::Path,
+    library: libloading::Library,
+    hold: super::verify::Hold,
+    host: Host,
+    config: &Value,
+) -> Result<Arc<SourceCell>, SourceFileError> {
     // SAFETY: the symbol is absent, which is an answer, or has the
     // signature this crate defines for it.
     let entry = match unsafe { library.get::<SourceFn>(SOURCE_SYMBOL) } {
@@ -494,6 +579,7 @@ pub(crate) fn open_source_file(
         name: path.display().to_string(),
         imp: SourceImpl::Table(table),
         _mapping: Some(core::mem::ManuallyDrop::new(library)),
+        _hold: hold,
     }))
 }
 
@@ -505,6 +591,7 @@ mod tests {
         _: *mut c_void,
         _: *const HostInfo<'static>,
         _: *mut List,
+        _: *mut ProviderError,
     ) -> Status {
         Status::GUATIAO_OK
     }
@@ -605,7 +692,18 @@ mod tests {
         assert!(wrong[0].starts_with("note 2 "), "{wrong:?}");
     }
 
-    unsafe extern "C" fn notes_refused(_: *mut c_void, _: *mut List) -> Status {
+    unsafe extern "C" fn notes_refused(
+        _: *mut c_void,
+        _: *mut List,
+        err: *mut ProviderError,
+    ) -> Status {
+        // SAFETY: the test's own `err`, writable.
+        unsafe {
+            err.write(ProviderError::new(
+                Status::GUATIAO_ERR_GONE,
+                "the shelf is closed",
+            ))
+        };
         Status::GUATIAO_ERR_GONE
     }
 
@@ -621,5 +719,6 @@ mod tests {
         let refusing = SourceCell::table("s", &refusing).expect("a table");
         let failed = refusing.notes().expect_err("a failed answer");
         assert!(failed.contains("could not tell its notes"), "{failed}");
+        assert!(failed.contains("the shelf is closed"), "{failed}");
     }
 }

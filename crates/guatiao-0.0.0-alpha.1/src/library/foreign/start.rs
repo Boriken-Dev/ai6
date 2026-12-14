@@ -17,7 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use super::bare::{self, Slot};
-use super::elf::{ET_DYN, Elf};
+use super::elf::{ET_DYN, Elf, PF_R};
 use super::error::{Error, ImageError};
 use super::helper;
 use super::settings::{OpenFlags, Settings, SignalSet};
@@ -37,6 +37,10 @@ const RESERVED: [u32; 2] = [32, 33];
 /// One start at a time: the loader is one per process.
 static STARTING_ONE: Mutex<()> = Mutex::new(());
 
+/// What the first start answered when it failed after the dynamic linker was
+/// entered: that linker's thread is still alive, so no other can be entered.
+static FAILED_ENTERED: Mutex<Option<String>> = Mutex::new(None);
+
 /// A job: a function of the foreign C library's world taking one pointer.
 pub type Job = unsafe extern "C" fn(*mut c_void);
 
@@ -55,7 +59,7 @@ impl core::fmt::Debug for Foreign {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Foreign")
             .field("ld_so", &self.world.ld_so)
-            .field("workers", &self.world.workers().len())
+            .field("workers", &self.world.live_workers().count())
             .finish_non_exhaustive()
     }
 }
@@ -66,25 +70,56 @@ fn read_image(path: &Path) -> Result<Vec<u8>, ImageError> {
 
 impl Foreign {
     /// The process's foreign C library: started with `settings` the first
-    /// time, and the one already started (whatever its settings) after.
+    /// time, and the one already started after, when `settings` equal
+    /// those it started with; [`Error::AlreadyStarted`] when they do not
+    /// ([`Foreign::get`] answers it whatever its settings).
     ///
     /// Nothing runs before the dynamic linker has been read and checked,
     /// so a missing or unusable `ld.so` is an error with the host
-    /// untouched. Once the linker is entered it is the system's: should it
-    /// fail to find the C library, it prints why and ends the process, as
-    /// it would for any program.
+    /// untouched, and a start may be tried again. Once the linker is
+    /// entered it is the system's: should it fail to find the C library, it
+    /// prints why and ends the process, as it would for any program. A
+    /// start that fails after that (it timed out, the program refused its
+    /// control block, a worker could not be made) is final: the linker's
+    /// thread is alive, so every later call answers [`Error::StartFailed`],
+    /// whatever its settings.
     pub fn start(settings: &Settings) -> Result<Foreign, Error> {
         if let Some(world) = world::world() {
-            return Ok(Foreign { world });
+            return Foreign::running(world, settings);
         }
         let _one = STARTING_ONE.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(world) = world::world() {
-            return Ok(Foreign { world });
+            return Foreign::running(world, settings);
         }
-        let world = start(settings)?;
-        Ok(Foreign {
-            world: world::publish(world),
-        })
+        if let Some(first) = FAILED_ENTERED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(Error::StartFailed { first });
+        }
+        let mut entered = false;
+        match start(settings, &mut entered) {
+            Ok(world) => Ok(Foreign {
+                world: world::publish(world),
+            }),
+            Err(e) => {
+                if entered {
+                    *FAILED_ENTERED
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(e.to_string());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The running loader, when `settings` are those it started with.
+    fn running(world: &'static World, settings: &Settings) -> Result<Foreign, Error> {
+        match world.settings.first_difference(settings) {
+            None => Ok(Foreign { world }),
+            Some(setting) => Err(Error::AlreadyStarted { setting }),
+        }
     }
 
     /// The process's foreign C library, if it was started.
@@ -97,17 +132,17 @@ impl Foreign {
         &self.world.ld_so
     }
 
-    /// How many workers there are now.
+    /// How many workers there are now: those past the starting count end
+    /// when idle ([`Settings::worker_idle`](super::Settings::worker_idle)).
     pub fn workers(&self) -> usize {
-        self.world.workers().len()
+        self.world.live_workers().count()
     }
 
     /// The kernel thread id of each worker, and last that of the thread
     /// `ld.so` started on, which only starts workers.
     pub fn thread_ids(&self) -> Vec<i32> {
         self.world
-            .workers()
-            .iter()
+            .live_workers()
             .chain(self.world.slots.first())
             .map(|s| s.tid.load(Ordering::Acquire))
             .collect()
@@ -262,8 +297,10 @@ impl Symbol {
     ///
     /// The symbol is a function taking one pointer and returning nothing.
     pub unsafe fn as_job(&self) -> Job {
+        // An address dlsym answered, in an image no Rust allocation holds.
+        let code = core::ptr::with_exposed_provenance::<()>(self.address);
         // SAFETY: the caller's; the address is non-null.
-        unsafe { core::mem::transmute::<usize, Job>(self.address) }
+        unsafe { core::mem::transmute::<*const (), Job>(code) }
     }
 }
 
@@ -354,17 +391,25 @@ impl Library {
         };
         let world = self.foreign.world;
         let window = world.declaration_window;
+        // The symbol table's size is the library's word, the mapping is not.
+        let Some(room) = room(&self.foreign.segments()?, symbol.address) else {
+            return Err(Error::DeclarationOutsideImage);
+        };
         let len = match symbol.size() {
             Some(size) if size > window as u64 => {
                 return Err(Error::DeclarationTooLarge { size, window });
             }
+            Some(size) if size > room as u64 => {
+                return Err(Error::DeclarationPastImage { size, room });
+            }
             Some(size) => size as usize,
-            None if world.read_unsized_declaration => window,
-            None => return Err(Error::DeclarationSizeUnknown),
+            None if !world.read_unsized_declaration => return Err(Error::DeclarationSizeUnknown),
+            None => window.min(room),
         };
         // SAFETY: the library's own symbol table says the object spans
         // `len` bytes at this address (or the host chose to read the window
-        // without that), and the library stays open while `self` lives.
+        // without that), within the loaded segment holding it, and the
+        // library stays open while `self` lives.
         let bytes =
             unsafe { core::slice::from_raw_parts(symbol.address as *const u8, len) }.to_vec();
         let mut at = 0;
@@ -394,10 +439,21 @@ impl Library {
     }
 }
 
+/// What the readable loaded segment holding `address` has left from it,
+/// among `segments` as [`Foreign::segments`] answers them; `None` when no
+/// readable one holds it.
+fn room(segments: &[[usize; 4]], address: usize) -> Option<usize> {
+    segments
+        .iter()
+        .find(|s| s[1] <= address && address < s[2] && s[3] & PF_R as usize != 0)
+        .map(|s| s[2] - address)
+}
+
 /// Maps the dynamic linker and the program written for it, enters the
 /// linker on a thread of its own, and waits for the program to report its
-/// workers ready.
-fn start(settings: &Settings) -> Result<&'static World, Error> {
+/// workers ready. `entered` is set once the linker's thread exists, from
+/// which a failure is final.
+fn start(settings: &Settings, entered: &mut bool) -> Result<&'static World, Error> {
     settings.check()?;
     let page = sys::page_size();
 
@@ -413,6 +469,15 @@ fn start(settings: &Settings) -> Result<&'static World, Error> {
     }
     if ld.interpreter().map_err(ld_error)?.is_some() {
         return Err(ld_error(ImageError::HasInterpreter));
+    }
+    if !settings.accept_any_ld_so {
+        let soname = ld.soname().map_err(ld_error)?;
+        if !soname.is_some_and(|n| n.starts_with(b"ld-linux") || n.starts_with(b"ld64")) {
+            return Err(Error::NotALinker {
+                path: ld_path.clone(),
+                soname: soname.map(|n| String::from_utf8_lossy(n).into_owned()),
+            });
+        }
     }
 
     let random = sys::random().map_err(Error::Memory)?;
@@ -451,14 +516,7 @@ fn start(settings: &Settings) -> Result<&'static World, Error> {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
-    let mut block = Control::new(
-        slots,
-        settings.workers,
-        settings.spin,
-        settings.blocked_signals.bits(),
-        settings.worker_stack.unwrap_or(0) as u64,
-        mark,
-    );
+    let mut block = Control::new(slots, settings, mark);
     for (i, slot) in written.slots.iter().enumerate() {
         block.import_at[i] = program_at.bias.wrapping_add(*slot as usize);
     }
@@ -520,6 +578,7 @@ fn start(settings: &Settings) -> Result<&'static World, Error> {
             -tid as i32,
         )));
     }
+    *entered = true;
 
     let deadline = settings.start_timeout.map(|t| (t, Instant::now() + t));
     let state = loop {
@@ -546,7 +605,7 @@ fn start(settings: &Settings) -> Result<&'static World, Error> {
             code => Error::Spawn(code),
         });
     }
-    if control.function(Import::Dlopen) == 0 {
+    if control.function(Import::Dlopen).is_null() {
         return Err(Error::Layout);
     }
 
@@ -573,6 +632,9 @@ fn start(settings: &Settings) -> Result<&'static World, Error> {
         mark,
         tls_offset: control.tls_offset.load(Ordering::Acquire),
         callback_threads: settings.callback_threads,
+        max_table_copies: settings.max_table_copies,
+        worker_wait: settings.worker_wait,
+        settings: settings.clone(),
     })));
     std::thread::Builder::new()
         .name("guatiao-foreign-dispatch".into())
@@ -651,4 +713,25 @@ unsafe fn enter(sp: usize, entry: usize) -> isize {
         );
     }
     ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declaration_is_read_only_within_a_readable_segment() {
+        const R: usize = 4;
+        const X: usize = 1;
+        let segments = [
+            [1, 0x1000, 0x2000, R | X],
+            [1, 0x3000, 0x4000, X],
+            [1, 0x5000, 0x6000, R],
+        ];
+        assert_eq!(room(&segments, 0x1f00), Some(0x100));
+        assert_eq!(room(&segments, 0x5000), Some(0x1000));
+        assert_eq!(room(&segments, 0x3100), None, "execute-only");
+        assert_eq!(room(&segments, 0x2000), None, "past the end");
+        assert_eq!(room(&segments, 0x2800), None, "between segments");
+    }
 }

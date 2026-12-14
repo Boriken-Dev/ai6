@@ -103,9 +103,14 @@ path::map_texts(&mut value, |path, text| -> Option<String>) -> Result<(), ValueE
 flatten(field, &value, &mut BTreeMap<String, String>) -> bool
                        // false: the shape contradicts the kind, or the value has
                        // MAX_DEPTH (128) or more containers nested (not written);
-                       // a union (an untagged enum) stores a scalar arm as its
-                       // text and answers false for a list or map arm
+                       // a leaf is the text `text_for` gives (bytes base64, an open
+                       // value JSON); an empty list is `[]` and an empty object `{}`
+                       // at its key; a union keeps its arm's shape (a scalar its text,
+                       // a map its members, a list its positions) and answers false
+                       // for a value no alternative holds
 unflatten(alloc, field, &store) -> Option<Value>
+                       // each leaf typed by its field's kind (`read_text`); a text that
+                       // does not read as its kind is left out
 resolve(schema, key) -> Option<FieldRef>         // for the schema alone
 resolve_in(schema, key, selected) -> Result<FieldRef, ValidationError>
 keys(field) -> Vec<String>                       // its own key and its arms' members'; a container
@@ -113,10 +118,19 @@ keys(field) -> Vec<String>                       // its own key and its arms' me
 split(key) -> Option<(&str, Cow<str>)>           // (owner key, last segment's name)
 is_sensitive(schema, key) -> bool
 clear_under(&mut store, path)                    // everything AT or UNDER it
+wipe(&mut store)                                 // overwrite every key and text, then empty it
+                       // (the C exports run it on the store they build when the value or the
+                       // caller's allocator is a secret; a Rust caller holding a secret's store calls it)
 SEPARATOR = '.'
 
 // checking a whole store of text
 validate_texts(schema, &BTreeMap<String, String>) -> Result<(), ValidationError>
+                       // accepts exactly what `unflatten` reads: every key declared (a
+                       // union's object arm members and positions included), each text
+                       // read by its field's kind (`read_text`) and passing `validate_text`,
+                       // a container's own key only `[]` or `{}`; a refusal names the STORE
+                       // key (`agent[1].port`); a required field is satisfied by any entry
+                       // at or under its key
 ```
 
 **The grammar**: a `.` is a field, `[0]` a list position **or** a map
@@ -411,6 +425,14 @@ guatiao_status guatiao_intake_layout(const guatiao_value *schema, const guatiao_
                                    const guatiao_alloc *alloc, guatiao_value *out);
 guatiao_status guatiao_intake_is_visible(const guatiao_value *schema, const guatiao_value *form,
                                        guatiao_str key, const guatiao_value *values, bool *out);
+guatiao_status guatiao_intake_flatten(const guatiao_value *schema, guatiao_str key,
+                                    const guatiao_value *value, const guatiao_alloc *alloc,
+                                    guatiao_value *out);
+guatiao_status guatiao_intake_unflatten(const guatiao_value *schema, guatiao_str key,
+                                      const guatiao_value *flat, const guatiao_alloc *alloc,
+                                      guatiao_value *out);
+guatiao_status guatiao_intake_validate_texts(const guatiao_value *schema, const guatiao_value *flat,
+                                           const guatiao_alloc *alloc, guatiao_value *out_error);
 #define GUATIAO_INTAKE_PROVIDER_FORM_KEY "form"   /* where a provider's meta carries its form */
 ```
 
@@ -425,6 +447,20 @@ guatiao_status guatiao_intake_is_visible(const guatiao_value *schema, const guat
 - `_is_visible`: `GUATIAO_ERR_NOT_FOUND` when `key`, or a key a condition
   reads, names no field the schema declares — and `out` is then not
   written.
+- `_flatten` / `_unflatten`: a flat store is a map of strings. A leaf is the
+  text its field spells it as (a number as written, bytes as padded base64,
+  an open value as one entry of compact JSON); an empty list is `[]` and an
+  empty object `{}` at its key; a union keeps its arm's shape. `_unflatten`
+  reads typed (an integer field comes back as a number) and leaves out a text
+  that does not read as its kind. `docs/encodings.md`, "A value in a flat
+  store", has the grammar and the vectors every binding runs.
+- `_validate_texts`: `GUATIAO_OK` when `_unflatten` would read every entry
+  and each passes the field's constraints; `GUATIAO_ERR_BAD_VALUE` otherwise,
+  with `out_error` (may be null) the map `guatiao_schema_validate` writes:
+  `key` (the store key, `agent[1].port`), `known` (an undeclared key) or
+  `expected`, and `message`. The text is never quoted;
+  `GUATIAO_ERR_WRONG_KIND` for a schema that is not one or a store that is
+  not a map of strings.
 - Every function: `GUATIAO_ERR_NULL` for a null required pointer, checked
   before anything else happens; `GUATIAO_ERR_WRONG_KIND` when the schema
   or form is not a map; **`GUATIAO_ERR_ALLOC` for an allocator that is
