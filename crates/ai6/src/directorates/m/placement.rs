@@ -542,6 +542,55 @@ impl Placement {
     pub fn best(&self) -> Option<&PlacementChoice> {
         self.choices.first()
     }
+
+    /// Why placement found nothing, one clause per thing it ruled out. A request that names
+    /// Stations is told only about those, and about each it names that never checked in
+    /// (`stations` are the facts placement judged): a Station ID matches exactly.
+    pub fn why_none(&self, request: &PlacementRequest, stations: &[StationFacts]) -> String {
+        let placed = self;
+        let pinned = |station: &str| {
+            request.stations.is_empty() || request.stations.iter().any(|named| named == station)
+        };
+        let mut clauses: Vec<String> = request
+            .stations
+            .iter()
+            .filter(|named| !stations.iter().any(|facts| &facts.station == *named))
+            .map(|named| format!("Station {named:?} has never checked in"))
+            .collect();
+        for rejection in &placed.rejections {
+            if rejection
+                .station
+                .as_deref()
+                .is_some_and(|station| !pinned(station))
+            {
+                continue;
+            }
+            let named: Vec<String> = [
+                rejection
+                    .station
+                    .as_ref()
+                    .map(|id| format!("Station {id:?}")),
+                rejection
+                    .theater
+                    .as_ref()
+                    .map(|id| format!("Theater {id:?}")),
+                rejection.agent.as_ref().map(|id| format!("Agent {id:?}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let clause = format!("{}: {}", named.join(", "), rejection.reason);
+            if !clauses.contains(&clause) {
+                clauses.push(clause);
+            }
+        }
+        if clauses.is_empty() {
+            return "nothing was offered: no Station has checked in, or no Agent is posted to the \
+                Operation"
+                .to_owned();
+        }
+        format!("no place can take it: {}", clauses.join("; "))
+    }
 }
 
 /// Decides where a Mission for the Operation may run.

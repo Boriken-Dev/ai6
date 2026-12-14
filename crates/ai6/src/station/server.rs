@@ -4002,6 +4002,33 @@ fn place_brief(
     place_request(state, operation_id, request, leases)
 }
 
+/// Why nothing could ever take `brief` as the Operation's roster and the Stations' published
+/// facts stand, or `None` when something could, or when that cannot be judged (no Station has
+/// checked in, or the Registry or roster cannot be read). A dry run: capacity is not judged and
+/// nothing is placed, reserved or counted.
+fn unplaceable_reason_of(state: &DaemonState, brief: &Brief) -> Option<String> {
+    let (operation_id, agent, role) = match resolve_brief_assignment(state, brief) {
+        Ok(assignment) => assignment,
+        Err(reason) => return Some(reason),
+    };
+    let leases = state.intake.leases().ok()?;
+    let request = PlacementRequest {
+        stations: brief.stations.clone(),
+        agent: agent.clone(),
+        role,
+        tags: if agent.is_some() {
+            Vec::new()
+        } else {
+            brief.tags.clone()
+        },
+        deciding_station: Some(state.station_id.clone()),
+        brief: Some(brief.key()),
+    };
+    let (placed, stations) = placement_of(state, &operation_id, &request, &leases).ok()?;
+    (!stations.is_empty() && placed.choices.is_empty())
+        .then(|| placed.why_none(&request, &stations))
+}
+
 /// [`place_brief`] for any request: the best choice with room, or why there is none.
 fn place_request(
     state: &DaemonState,
@@ -4151,48 +4178,7 @@ fn unplaced_reason(
             agents.join(", ")
         );
     }
-    let pinned = |station: &str| {
-        request.stations.is_empty() || request.stations.iter().any(|named| named == station)
-    };
-    let mut clauses: Vec<String> = request
-        .stations
-        .iter()
-        .filter(|named| !stations.iter().any(|facts| &facts.station == *named))
-        .map(|named| format!("Station {named:?} has never checked in"))
-        .collect();
-    for rejection in &placed.rejections {
-        if rejection
-            .station
-            .as_deref()
-            .is_some_and(|station| !pinned(station))
-        {
-            continue;
-        }
-        let named: Vec<String> = [
-            rejection
-                .station
-                .as_ref()
-                .map(|id| format!("Station {id:?}")),
-            rejection
-                .theater
-                .as_ref()
-                .map(|id| format!("Theater {id:?}")),
-            rejection.agent.as_ref().map(|id| format!("Agent {id:?}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let clause = format!("{}: {}", named.join(", "), rejection.reason);
-        if !clauses.contains(&clause) {
-            clauses.push(clause);
-        }
-    }
-    if clauses.is_empty() {
-        return "nothing was offered: no Station has checked in, or no Agent is posted to the \
-                Operation"
-            .to_owned();
-    }
-    format!("no place can take it: {}", clauses.join("; "))
+    placed.why_none(request, stations)
 }
 
 pub(crate) fn mission_id_for_brief(brief: &Brief) -> Result<MissionId, String> {

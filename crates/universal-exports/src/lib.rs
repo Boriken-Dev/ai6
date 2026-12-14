@@ -4003,6 +4003,82 @@ fn comma_list(value: Option<String>) -> Vec<String> {
         .collect()
 }
 
+/// What placement judges for `operation`: the Station whose published policy is used, that
+/// policy, and every Station's facts. `NotFound` when no Station has published the Operation.
+/// Nothing is placed or reserved.
+fn placement_facts(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+) -> Result<(String, ai6::OperationPolicy, Vec<ai6::StationFacts>), ApiError> {
+    let records = registry
+        .stations(Duration::MAX)
+        .map_err(|_| ApiError::internal())?;
+    let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
+    let leases = registry.leases().map_err(|_| ApiError::internal())?;
+    let (source, policy) = published_policy(
+        &records,
+        headquarters.as_ref().map(|lease| lease.station()),
+        operation,
+    )
+    .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ApiError::internal())?
+        .as_secs_f64();
+    let stations = records
+        .iter()
+        .map(|record| {
+            let load = leases
+                .iter()
+                .filter(|lease| lease.station() == record.station())
+                .count();
+            ai6::StationFacts::from_record(
+                record,
+                now,
+                registry.limits().stations.gone_dark_after.0,
+                load,
+            )
+        })
+        .collect();
+    Ok((source.station().to_owned(), policy, stations))
+}
+
+/// Why the brief could not be placed on what the Stations published (its Agent, role, tags and
+/// Stations against the posted Agents, quarantined ones left out), or `None` when it could, or
+/// when no Station has published the Operation's policy and nothing can be judged. A dry run:
+/// nothing is placed, and capacity is not judged, only whether anything could ever take it.
+fn unplaceable_reason(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    brief: &ai6::Brief,
+) -> Result<Option<String>, ApiError> {
+    let (_, mut policy, stations) = match placement_facts(registry, operation) {
+        Ok(facts) => facts,
+        Err(error) if error.status == StatusCode::NOT_FOUND => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let quarantined = registry.quarantines().map_err(|_| ApiError::internal())?;
+    policy.agents.retain(|agent| {
+        !quarantined
+            .iter()
+            .any(|record| record.covers(&agent.id, Some(operation)))
+    });
+    let mut request = ai6::PlacementRequest::default();
+    request.stations = brief.stations.clone();
+    request.agent = brief.agent.clone();
+    request.role = brief.role.clone();
+    // A named Agent is taken as named; tags choose among the posted ones.
+    if brief.agent.is_none() {
+        request.tags = brief.tags.clone();
+    }
+    request.brief = Some(brief.key());
+    let placed = ai6::place(&policy, &request, &stations);
+    Ok(placed
+        .choices
+        .is_empty()
+        .then(|| placed.why_none(&request, &stations)))
+}
+
 async fn placement_preview(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -4023,40 +4099,11 @@ async fn placement_preview(
     }
     let operation = operation_id.to_string();
     let preview = tokio::task::spawn_blocking(move || {
-        let records = registry
-            .stations(Duration::MAX)
-            .map_err(|_| ApiError::internal())?;
-        let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
-        let leases = registry.leases().map_err(|_| ApiError::internal())?;
-        let (source, policy) = published_policy(
-            &records,
-            headquarters.as_ref().map(|lease| lease.station()),
-            &operation,
-        )
-        .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| ApiError::internal())?
-            .as_secs_f64();
-        let stations = records
-            .iter()
-            .map(|record| {
-                let load = leases
-                    .iter()
-                    .filter(|lease| lease.station() == record.station())
-                    .count();
-                ai6::StationFacts::from_record(
-                    record,
-                    now,
-                    registry.limits().stations.gone_dark_after.0,
-                    load,
-                )
-            })
-            .collect::<Vec<_>>();
+        let (source, policy, stations) = placement_facts(registry.as_ref(), &operation)?;
         let placement = ai6::place(&policy, &request, &stations);
         Ok::<_, ApiError>(PlacementPreview {
             operation_id: operation,
-            policy_station: source.station().to_owned(),
+            policy_station: source,
             choices: placement.choices,
             rejections: placement.rejections,
         })
@@ -4089,7 +4136,9 @@ async fn approve_user_mission_proposal(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, proposal_id)): Path<(String, String)>,
-) -> Result<(StatusCode, Json<ai6::wire::mission_proposals::MissionProposalDecision>), ApiError> {
+    body: Option<Json<ai6::wire::mission_proposals::MissionProposalApprove>>,
+) -> Result<Response, ApiError> {
+    let allow_unplaceable = body.is_some_and(|Json(body)| body.allow_unplaceable);
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     validate_proposal_path_id(&proposal_id)?;
@@ -4098,6 +4147,41 @@ async fn approve_user_mission_proposal(
     ensure_operation_registered(&registry, &operation_id).await?;
     let operation = operation_id.to_string();
     let requested_id = proposal_id.clone();
+    // Placement is judged before the Mission is filed, so a brief nothing can take is explained
+    // now and not left to wait unplaced. The approver may file it anyway.
+    let unplaceable = {
+        let (registry, operation, requested_id) =
+            (registry.clone(), operation.clone(), requested_id.clone());
+        tokio::task::spawn_blocking(move || {
+            let proposals = registry
+                .list_mission_proposals(&operation, 100)
+                .map_err(|_| ApiError::internal())?;
+            match proposals
+                .iter()
+                .find(|proposal| proposal.id == requested_id)
+            {
+                Some(proposal) => {
+                    unplaceable_reason(registry.as_ref(), &operation, &proposal.brief)
+                }
+                None => Ok(None),
+            }
+        })
+        .await
+        .map_err(|_| ApiError::internal())??
+    };
+    if let Some(reason) = &unplaceable
+        && !allow_unplaceable
+    {
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(ai6::wire::refusal::Refusal {
+                error: Some(format!(
+                    "the Mission cannot be placed: {reason}; approve with allow_unplaceable to file it anyway"
+                )),
+            }),
+        )
+            .into_response());
+    }
     let approver = person.id.clone();
     let now = unix_timestamp()?;
     // The operator saw the proposal's vetting: only a malformed brief is stopped again. The
@@ -4122,12 +4206,22 @@ async fn approve_user_mission_proposal(
     let mission_id = MissionId::new(brief.key()).map_err(|_| ApiError::internal())?;
     record_proposal_audit(
         &gateway,
-        person,
+        person.clone(),
         &operation_id,
         &proposal_id,
         "mission.proposal.approved",
     )
     .await?;
+    if unplaceable.is_some() {
+        record_proposal_audit(
+            &gateway,
+            person,
+            &operation_id,
+            &proposal_id,
+            "mission.proposal.placement_overridden",
+        )
+        .await?;
+    }
     Ok((
         StatusCode::ACCEPTED,
         Json(ai6::wire::mission_proposals::MissionProposalDecision {
@@ -4136,8 +4230,10 @@ async fn approve_user_mission_proposal(
             mission_id: Some(mission_id.to_string()),
             handle: Some(brief.shown_handle()),
             state: "queued".to_owned(),
+            unplaceable,
         }),
-    ))
+    )
+        .into_response())
 }
 
 async fn reject_user_mission_proposal(
@@ -4167,13 +4263,16 @@ async fn reject_user_mission_proposal(
         "mission.proposal.rejected",
     )
     .await?;
-    Ok(Json(ai6::wire::mission_proposals::MissionProposalDecision {
-        operation_id: operation_id.to_string(),
-        proposal_id,
-        mission_id: None,
-        handle: None,
-        state: "rejected".to_owned(),
-    }))
+    Ok(Json(
+        ai6::wire::mission_proposals::MissionProposalDecision {
+            operation_id: operation_id.to_string(),
+            proposal_id,
+            mission_id: None,
+            handle: None,
+            state: "rejected".to_owned(),
+            unplaceable: None,
+        },
+    ))
 }
 
 fn validate_proposal_path_id(proposal_id: &str) -> Result<(), ApiError> {
@@ -9991,8 +10090,8 @@ mod tests {
                 "operation": "G",
                 "checkout": true,
                 "agents": [
-                    {"id": "007", "handler": "claude", "priority": 10, "roles": ["case-officer"]},
-                    {"id": "008", "handler": "codex", "priority": 5, "roles": ["case-officer"]}
+                    {"id": "007", "handler": "claude", "priority": 10, "roles": ["case-officer"], "tags": ["review"]},
+                    {"id": "008", "handler": "codex", "priority": 5, "roles": ["case-officer"], "tags": ["review"]}
                 ]
             }}),
         );
@@ -10552,8 +10651,9 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(approved.status(), StatusCode::ACCEPTED);
+        let approved_status = approved.status();
         let approved: serde_json::Value = approved.json().await.unwrap();
+        assert_eq!(approved_status, StatusCode::ACCEPTED, "{approved}");
         assert_eq!(approved["proposal_id"], approval_proposal_id);
         assert_eq!(approved["state"], "queued");
         assert_eq!(
@@ -10606,6 +10706,71 @@ mod tests {
                     && entry["at"].as_f64().is_some_and(|at| at > 0.0)
             }));
         }
+
+        // A brief no posted Agent can take is explained at approval and refused; the approver
+        // may file it anyway, and the override is audited and reported. Nothing is placed.
+        let mut unplaceable = make_proposal("unplaceable-test", "Needs a role nobody has");
+        unplaceable.brief.role = Some("ghost-role".to_owned());
+        let unplaceable_id = unplaceable.id.clone();
+        FileRegistry::open(directory.path())
+            .submit_mission_proposal(&unplaceable)
+            .unwrap();
+        let approve_url =
+            format!("{base}/v1/user/operations/G/mission-proposals/{unplaceable_id}/approve");
+        let before = FileRegistry::open(directory.path())
+            .list_new()
+            .unwrap()
+            .len();
+        let refused = client
+            .post(&approve_url)
+            .bearer_auth(&operator_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        let refused: serde_json::Value = refused.json().await.unwrap();
+        let reason = refused["error"].as_str().unwrap();
+        assert!(reason.contains("cannot be placed"), "{reason}");
+        assert!(reason.contains("ghost-role"), "{reason}");
+        assert!(reason.contains("allow_unplaceable"), "{reason}");
+        assert_eq!(
+            FileRegistry::open(directory.path())
+                .list_new()
+                .unwrap()
+                .len(),
+            before,
+            "a refused approval files nothing"
+        );
+        let forced = client
+            .post(&approve_url)
+            .bearer_auth(&operator_token)
+            .json(&serde_json::json!({"allow_unplaceable": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forced.status(), StatusCode::ACCEPTED);
+        let forced: serde_json::Value = forced.json().await.unwrap();
+        assert_eq!(forced["state"], "queued");
+        assert!(
+            forced["unplaceable"]
+                .as_str()
+                .unwrap()
+                .contains("ghost-role"),
+            "{forced}"
+        );
+        let overridden = client
+            .get(format!("{base}/v1/user/audit?operation_id=G"))
+            .bearer_auth(&operator_token)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert!(overridden.as_array().unwrap().iter().any(|entry| {
+            entry["action"] == "mission.proposal.placement_overridden"
+                && entry["target"] == unplaceable_id.as_str()
+        }));
 
         let role = serde_json::json!({
             "id": "reviewer",

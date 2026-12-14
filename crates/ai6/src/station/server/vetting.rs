@@ -920,6 +920,15 @@ fn promote_by_class(
     else {
         return;
     };
+    // A class authorisation has no person to override a refusal, so a brief nothing can take is
+    // left for an operator, who is told why when they approve it.
+    if let Some(reason) = super::unplaceable_reason_of(state, &proposal.brief) {
+        tracing::info!(
+            "proposal {:?} not promoted by class: it cannot be placed: {reason}",
+            proposal.id
+        );
+        return;
+    }
     let Ok(scope) = ActionScope::try_new(PROPOSAL_KIND, detail_text(state, &proposal.brief.title))
     else {
         return;
@@ -2574,6 +2583,23 @@ mod tests {
     fn a_class_authorisation_matches_the_parent_missions_role_not_the_proposed_one() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = headquarters(dir.path(), "");
+        // Both roles exist and Agent 007 holds them, so an approval can place a brief for either.
+        fs::write(
+            dir.path().join("agents.toml"),
+            "[role.implement]
+purpose = \"Implement\"
+policy = \"Follow the brief\"
+             [role.release]
+purpose = \"Release\"
+policy = \"Follow the brief\"
+             [agent.007]
+handler = \"mock-agent\"
+roles = [\"implement\", \"release\"]
+",
+        )
+        .unwrap();
+        state.roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
+        publish_station_check_in(&state);
         later(&mut state, 60);
         let class = class(&state, "*").for_roles(vec!["implement".to_owned()]);
         state.intake.put_class_authorization(&class).unwrap();
@@ -2621,6 +2647,34 @@ mod tests {
                 .iter()
                 .all(|proposal| proposal.id != escalated)
         );
+    }
+
+    #[test]
+    fn a_class_authorisation_does_not_promote_a_proposal_nothing_can_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = headquarters(dir.path(), "");
+        later(&mut state, 60);
+        // The class covers the proposed role, so only placement can stop the promotion.
+        let class = class(&state, "*")
+            .for_agents(vec!["007".to_owned()])
+            .for_proposed_roles(vec!["ghost-role".to_owned()]);
+        state.intake.put_class_authorization(&class).unwrap();
+        // A role the roster does not define can never be placed; a person is told why at approval.
+        let ghost = propose_from(
+            &state,
+            ("one", "provider-id-1"),
+            ("Update the changelog", "a"),
+            false,
+            (None, Some("ghost-role")),
+        );
+        let fine = propose(&state, "two", "Update the readme", "b", false);
+        assert!(schedule_intake_once(&state));
+        let left = pending(&state)
+            .into_iter()
+            .map(|proposal| proposal.id)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(left, BTreeSet::from([ghost]), "{fine} was promoted");
+        assert_eq!(state.intake.class_authorizations("G").unwrap()[0].uses, 1);
     }
 
     #[tokio::test]
