@@ -524,20 +524,6 @@ impl Gateway {
         }
     }
 
-    /// Writes `record` to the Registry, when the gateway has one.
-    fn store_control(&self, record: Option<ControlRecord>) -> Result<(), ApiError> {
-        let (Some(registry), Some(record)) = (&self.registry, record) else {
-            return Ok(());
-        };
-        registry.put_control(&record).map_err(|error| {
-            tracing::error!(
-                "control {} could not be stored in the Registry: {error}",
-                record.control_id
-            );
-            store_unavailable()
-        })
-    }
-
     /// Writes the control `id` the book holds to the Registry, only when the Registry holds none: the
     /// id comes from the idempotency key, so the same key asked at two gateways at once is one
     /// control, whichever writes first. When one is held already, this gateway's copy gives way to
@@ -559,6 +545,7 @@ impl Gateway {
         let mut created = false;
         let held = registry
             .update_control(id, &mut |held| {
+                created = false;
                 Ok(match held {
                     None => {
                         created = true;
@@ -631,6 +618,7 @@ impl Gateway {
     fn claim_control(&self, id: &str, station: &str) -> Result<Claim, ApiError> {
         let mut won = false;
         self.change_control(id, &mut |held| {
+            won = false;
             Ok(match held {
                 Some(held) if held.status == "queued" && held.station == station => {
                     won = true;

@@ -903,6 +903,54 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_a_control_that_changes_nothing_opens_no_write_and_moves_no_clock() {
+        use crate::directorates::registry::controls::{ControlChange, ControlRecord, ControlStore};
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            let record = ControlRecord {
+                control_id: "c1".to_owned(),
+                operation: "G".to_owned(),
+                mission: "m-1".to_owned(),
+                run: None,
+                asked_run: None,
+                action: "cancel".to_owned(),
+                agent: None,
+                message: None,
+                station: "worker".to_owned(),
+                status: "queued".to_owned(),
+                state: None,
+                reason: None,
+                requested_by: "ada".to_owned(),
+                requested_at: 1.0,
+                finished_at: None,
+                idempotency_key: "k".to_owned(),
+                actor: "person:ada".to_owned(),
+            };
+            registry.put_control(&record).unwrap();
+            let revision = clock_revision(&registry);
+            let (calls, _) = registry.tally();
+            // Kept, of a control that is there and of one that is not.
+            for id in ["c1", "nothing"] {
+                registry
+                    .update_control(id, &mut |_| Ok(ControlChange::Keep))
+                    .unwrap();
+            }
+            let (after, _) = registry.tally();
+            assert_eq!(after, calls, "no transaction opened");
+            assert_eq!(clock_revision(&registry), revision, "and no clock moved");
+            // A change to make is made, and moves it.
+            let mut delivered = record.clone();
+            delivered.status = "delivered".to_owned();
+            registry
+                .update_control("c1", &mut |_| {
+                    Ok(ControlChange::Put(Box::new(delivered.clone())))
+                })
+                .unwrap();
+            assert!(clock_revision(&registry) > revision);
+            assert_eq!(registry.control("c1").unwrap().unwrap().status, "delivered");
+        });
+    }
+    #[test]
     fn an_empty_mail_post_and_a_poll_of_new_mail_write_nothing() {
         use crate::directorates::registry::gateway_relay::GatewayRelayStore;
         on_each_database(|location| {

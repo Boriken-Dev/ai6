@@ -106,7 +106,9 @@ pub trait ControlStore {
     /// Runs `edit` on the control `id` as the only writer, and writes what it answers: a status
     /// change made from what was read is never made from a record already replaced, whichever
     /// gateway replaced it. Returns the record now held and the revision of the write that made
-    /// it (`None` when there is none).
+    /// it (`None` when there is none). `edit` may be asked more than once for one call (a change that
+    /// leaves the record as it is writes nothing, and one to make is decided again under the write), so
+    /// what it reports it reports on every call.
     ///
     /// # Errors
     ///

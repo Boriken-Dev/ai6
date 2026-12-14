@@ -36,12 +36,9 @@ impl ControlStore for SqlRegistry {
         edit: &mut ControlEdit<'_>,
     ) -> io::Result<Option<(ControlRecord, u64)>> {
         validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let held = tx
-                .query_opt(
-                    "SELECT record, revision FROM ai6_controls WHERE control_id = $1",
-                    &[id.into()],
-                )?
+        let held_by = |rows: Vec<super::db::Row>| -> io::Result<Option<(ControlRecord, u64)>> {
+            Ok(rows
+                .first()
                 .map(|row| {
                     Ok::<_, io::Error>((
                         parse_control(row.text(0)?.as_bytes()).ok(),
@@ -49,7 +46,29 @@ impl ControlStore for SqlRegistry {
                     ))
                 })
                 .transpose()?
-                .and_then(|(record, revision)| record.map(|record| (record, revision)));
+                .and_then(|(record, revision)| record.map(|record| (record, revision))))
+        };
+        // A change that leaves the record as it is writes nothing and moves no clock: it is decided
+        // on a read, and only a change to make is made under a write that reads again.
+        let looked = held_by(self.read_one(
+            "SELECT record, revision FROM ai6_controls WHERE control_id = $1",
+            &[id.into()],
+        )?)?;
+        if matches!(
+            edit(looked.as_ref().map(|(record, _)| record))?,
+            ControlChange::Keep
+        ) {
+            return Ok(looked);
+        }
+        self.write(|tx, revision| {
+            let held = held_by(
+                tx.query_opt(
+                    "SELECT record, revision FROM ai6_controls WHERE control_id = $1",
+                    &[id.into()],
+                )?
+                .into_iter()
+                .collect(),
+            )?;
             match edit(held.as_ref().map(|(record, _)| record))? {
                 ControlChange::Keep => Ok(held),
                 ControlChange::Put(record) => {
