@@ -144,6 +144,25 @@ pub fn ask(
     Ok(())
 }
 
+/// Takes request `id` back out of the Registry when no Station has taken it up yet, so what it asks is never done;
+/// whether it did. A request a Station has claimed or answered is left, and what it did is undone with a request of
+/// its own.
+///
+/// # Errors
+///
+/// [`VaultError::NotFound`] for an `id` that is no name; the Registry's.
+pub fn withdraw(registry: &dyn RegistryBackend, id: &str) -> Result<bool, VaultError> {
+    if !valid_id(id) {
+        return Err(VaultError::NotFound);
+    }
+    for prefix in [CLAIM_PREFIX, RESULT_PREFIX] {
+        if registry.sealed_value(&format!("{prefix}{id}"))?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(registry.remove_sealed(&format!("{REQUEST_PREFIX}{id}"))?)
+}
+
 /// Where request `id` stands, as far as `trust` verifies its answer at `now`: an answer no
 /// certified Station signed, or a grant or revoke M's signed record of the scope does not show, is
 /// [`RequestStatus::Unverified`].

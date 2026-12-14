@@ -34,6 +34,7 @@ mod green_ink;
 #[cfg(all(test, feature = "cli"))]
 mod ha_tests;
 mod held;
+mod inline_seal;
 mod issues;
 mod key_files;
 mod keys;
@@ -197,6 +198,7 @@ pub use ai6::wire::{
     BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun, BoardStation,
     BoardTheater, LaunchManifest, MissionRun, StationBoard,
 };
+pub use inline_seal::SealedCredential;
 pub use roster::{
     EffectiveBound, EffectiveCeiling, EffectiveOperation, RosterChange, RosterRecord, RosterRecords,
 };

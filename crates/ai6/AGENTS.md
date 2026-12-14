@@ -5040,6 +5040,7 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // VaultError also: Rollback(label), Rotating(scope), Refused(why), Unsigned(label), Untrusted(label, why), NoSigner, NoTerm
 // RegistrySecrets::guard(ReadGuard = Arc<dyn Fn(&Scope) -> Result<(), String>>): asked before a value opens, in the scope it is in; with none only `global` opens. Vault::read_value_guarded(name, expected, guard).
 // sealing::ask(registry, id, &SecretRequest, stations, signer: Option<(&Signer, lifetime_seconds)>, now); DEFAULT_REQUEST_LIFETIME
+// sealing::withdraw(registry, id) -> Result<bool, VaultError>: takes a request back out of the Registry when no Station has claimed or answered it (true); false leaves it, and what it did is undone with a request of its own
 // directorates::q::logins (feature `daemon`): harness logins kept sealed. Only files decide: a copy that
 // lost its tokens or ends sooner is never kept, and exit status proves nothing (Grok exits 0 when refused).
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"

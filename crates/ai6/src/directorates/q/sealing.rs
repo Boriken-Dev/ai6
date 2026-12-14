@@ -30,7 +30,7 @@ pub use envelope::{
     OpenedValue, Scope, ScopeKeyInfo, ValueDigest, ValueInfo, list_scopes, list_values,
 };
 pub use marks::{MARKS_FILE, Marks};
-pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
+pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status, withdraw};
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_DEVICE_LIFETIME_MAX,
     DEFAULT_REQUEST_LIFETIME, DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH,

@@ -486,6 +486,7 @@ pub(crate) async fn approve(
                 Ok(Some(revision)),
                 "plugin.approve",
                 weakened,
+                Vec::new(),
             )
             .await
         }
@@ -498,6 +499,7 @@ pub(crate) async fn approve(
                 target,
                 Err(error),
                 "plugin.approve",
+                Vec::new(),
                 Vec::new(),
             )
             .await

@@ -92,7 +92,7 @@ pub(crate) async fn list(
 
 /// Who is asked, and what the audit says, for `request`: the Stations M's verified record of the
 /// scope names, never the Station a revoke is about.
-fn plan(
+pub(crate) fn plan(
     registry: &dyn ai6::RegistryBackend,
     trust: &sealing::Trust,
     request: &SecretRequest,

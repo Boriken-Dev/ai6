@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::access_admin::token;
+use crate::inline_seal::Moved;
 use crate::{
     ApiError, Gateway, GatewayError, bearer, resolve_user, resource_action_allowed, unix_timestamp,
 };
@@ -177,6 +178,10 @@ pub struct RosterChange {
     /// omitted when there is nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub weakened: Vec<String>,
+    /// The credentials the edit moved out of a pool record into Registry secrets, each with the request to read the
+    /// answer of; omitted when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sealed: Vec<crate::SealedCredential>,
 }
 
 /// Why the source refused an edit (HTTP 422).
@@ -647,6 +652,7 @@ pub(crate) async fn effective(
 
 /// What an edit came to: accepted at a revision, refused with a reason, or a failure.
 /// `weakened` is what an accepted edit loosens.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn settle(
     gateway: &Gateway,
     person: &Person,
@@ -655,6 +661,7 @@ pub(crate) async fn settle(
     outcome: Result<Option<ai6::ConfigRevision>, ai6::RosterError>,
     accepted: &str,
     weakened: Vec<String>,
+    sealed: Vec<crate::SealedCredential>,
 ) -> Result<Response, ApiError> {
     match outcome {
         Ok(Some(revision)) => {
@@ -662,6 +669,7 @@ pub(crate) async fn settle(
             Ok(Json(RosterChange {
                 revision: revision.get().to_string(),
                 weakened,
+                sealed,
             })
             .into_response())
         }
@@ -748,8 +756,42 @@ pub(crate) async fn put_record(
         .await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
     }
+    // A credential a pool allows written in its record is moved into a Registry secret: the Stations are asked
+    // before anything is stored, and a write nobody can be asked for is refused.
+    let mut moved = None;
+    if record == ConfigRecord::Pool && crate::inline_seal::allows(&definition) {
+        match crate::inline_seal::prepare(&gateway, &person, &key, definition.clone(), false)
+            .await?
+        {
+            Ok(found) => moved = found,
+            Err(refused) => {
+                audit(
+                    &gateway,
+                    &person,
+                    &family.resource,
+                    "roster.refused",
+                    &format!("{target}: {refused}"),
+                )
+                .await?;
+                return Ok(
+                    (StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response(),
+                );
+            }
+        }
+    }
+    let (definition, secrets, sealed) = match &moved {
+        Some(found) => (
+            found.definition.clone(),
+            found.secrets.clone(),
+            found.sealed.clone(),
+        ),
+        None => (definition, Vec::new(), Vec::new()),
+    };
+    let (reverting, reverting_scope, stored_definition) =
+        (source.clone(), scope.clone(), definition.clone());
     let expected = expected_revision(&headers);
     let confirm = scoped.confirm;
+    let pool_key = key.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         if !confirm {
             let held = loosened(
@@ -759,7 +801,7 @@ pub(crate) async fn put_record(
                 &[(key.clone(), definition.clone())],
             )?;
             if !held.is_empty() {
-                return Ok(Ok((None, held, Vec::new())));
+                return Ok(Ok((None, held, Vec::new(), None)));
             }
         }
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
@@ -774,6 +816,17 @@ pub(crate) async fn put_record(
             .then(|| stored_record(source.as_ref(), record, &scope, &key))
             .transpose()?
             .flatten();
+        // The secret records go first, so the pool never names one that is not there; the pool is stored with the
+        // request's `If-Match`, as any record is, so of two writers of one account only one is kept.
+        if !secrets.is_empty() {
+            source.put_all(
+                &scope,
+                &secrets
+                    .iter()
+                    .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), secret.clone()))
+                    .collect::<Vec<_>>(),
+            )?;
+        }
         let revision = match store(
             source.as_ref(),
             record,
@@ -797,6 +850,7 @@ pub(crate) async fn put_record(
                 ai6::directorates::m::config::record_weakenings(record, records)
             };
             let before = held_pool
+                .clone()
                 .map(|held| lines(&[(key.clone(), held)]))
                 .unwrap_or_default();
             weakened.extend(
@@ -809,22 +863,80 @@ pub(crate) async fn put_record(
             .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
             .unwrap_or_default();
         weakened.extend(loosening.iter().cloned());
-        Ok(Ok((Some(revision), weakened, loosening)))
+        Ok(Ok((Some(revision), weakened, loosening, held_pool)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
-    let (outcome, weakened, loosening) = match outcome {
-        Ok(Ok((None, weakened, _))) => {
+    let (outcome, weakened, loosening, replaced) = match outcome {
+        Ok(Ok((None, weakened, _, _))) => {
+            crate::inline_seal::revert(
+                &gateway,
+                &person,
+                moved.as_ref(),
+                &reverting,
+                &reverting_scope,
+            )
+            .await?;
             return Ok(Json(Held {
                 applied: false,
                 weakened,
             })
             .into_response());
         }
-        Ok(Ok((Some(revision), weakened, loosening))) => (Ok(Some(revision)), weakened, loosening),
-        Ok(Err(changed)) => return Ok(changed_response(changed)),
-        Err(error) => (Err(error), Vec::new(), Vec::new()),
+        Ok(Ok((Some(revision), weakened, loosening, replaced))) => {
+            (Ok(Some(revision)), weakened, loosening, replaced)
+        }
+        Ok(Err(changed)) => {
+            crate::inline_seal::revert(
+                &gateway,
+                &person,
+                moved.as_ref(),
+                &reverting,
+                &reverting_scope,
+            )
+            .await?;
+            return Ok(changed_response(changed));
+        }
+        Err(error) => {
+            crate::inline_seal::revert(
+                &gateway,
+                &person,
+                moved.as_ref(),
+                &reverting,
+                &reverting_scope,
+            )
+            .await?;
+            (Err(error), Vec::new(), Vec::new(), None)
+        }
     };
+    if outcome.is_ok() {
+        // The moved values are stored: say so, and take away the ones the write replaced.
+        if moved.is_some() {
+            for credential in &sealed {
+                let secret_target =
+                    target_of(ConfigRecord::Secret, &reverting_scope, &credential.secret);
+                audit(
+                    &gateway,
+                    &person,
+                    "config:secrets",
+                    "roster.update",
+                    &secret_target,
+                )
+                .await?;
+            }
+        }
+        if let Some(old) = replaced {
+            crate::inline_seal::clean_up(
+                &gateway,
+                &person,
+                &reverting,
+                &reverting_scope,
+                &pool_key,
+                (&old, &stored_definition),
+            )
+            .await?;
+        }
+    }
     // The audit row names the person who set it (its actor) and what the pool now gives up.
     let target = if record == ConfigRecord::Pool && !weakened.is_empty() {
         format!("{target}, weakened: {}", weakened.join("; "))
@@ -840,6 +952,7 @@ pub(crate) async fn put_record(
         outcome,
         "roster.update",
         weakened,
+        sealed,
     )
     .await?;
     audit_loosened(
@@ -940,6 +1053,7 @@ pub(crate) async fn remove_record(
                 Ok(Some(revision)),
                 "roster.remove",
                 loosening.clone(),
+                Vec::new(),
             )
             .await?;
             audit_loosened(
@@ -960,6 +1074,7 @@ pub(crate) async fn remove_record(
                 target,
                 Err(error),
                 "roster.remove",
+                Vec::new(),
                 Vec::new(),
             )
             .await
@@ -1035,6 +1150,9 @@ struct Applied {
     /// Operation loosens (a subtree cap raised, a lock dropped or raised).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     weakened: Vec<String>,
+    /// The credentials moved out of pool records into Registry secrets, each with the request to read the answer of.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sealed: Vec<crate::SealedCredential>,
     /// Pins the stored records leave unable to take what they are pinned to (a sleeper's Agent
     /// that lost the role it asks for); the records are stored all the same.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1125,12 +1243,93 @@ pub(crate) async fn apply(
                 .into_response());
         }
     }
+    let (dry_run, confirm) = (request.dry_run, request.confirm);
+    // The pools as they are stored, for the values a write replaces, and the credentials the pools given here move
+    // into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry run, and the
+    // asks are taken back when the records are held for `confirm` or refused).
+    let olds: Vec<(String, StoredRecord)> = {
+        let (source, scope, keys) = (
+            source.clone(),
+            scope.clone(),
+            records
+                .iter()
+                .filter(|(family, _, _)| family.record == ConfigRecord::Pool)
+                .map(|(_, key, _)| key.clone())
+                .collect::<Vec<_>>(),
+        );
+        tokio::task::spawn_blocking(move || {
+            keys.into_iter()
+                .filter_map(|key| {
+                    stored_record(source.as_ref(), ConfigRecord::Pool, &scope, &key)
+                        .ok()
+                        .flatten()
+                        .map(|old| (key, old))
+                })
+                .collect()
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+    };
+    let mut moves: Vec<Moved> = Vec::new();
+    let mut would: Vec<String> = Vec::new();
+    let mut sealed: Vec<crate::SealedCredential> = Vec::new();
+    let mut moved_secrets: Vec<(Family, String, StoredRecord)> = Vec::new();
+    for (family, key, definition) in &mut records {
+        if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
+            continue;
+        }
+        let ask = !dry_run;
+        let found =
+            match crate::inline_seal::prepare(&gateway, &person, key, definition.clone(), !ask)
+                .await
+            {
+                Ok(Ok(found)) => found,
+                Ok(Err(refused)) => {
+                    let target = format!("{} {key}", family.record.name());
+                    crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope)
+                        .await?;
+                    audit(
+                        &gateway,
+                        &person,
+                        &family.resource,
+                        "roster.refused",
+                        &format!("{target}: {refused}"),
+                    )
+                    .await?;
+                    return Ok((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(Refused {
+                            refused: format!("{target}: {refused}"),
+                        }),
+                    )
+                        .into_response());
+                }
+                Err(error) => {
+                    crate::inline_seal::revert_all(&gateway, &person, &moves, &source, &scope)
+                        .await?;
+                    return Err(error);
+                }
+            };
+        let Some(found) = found else {
+            continue;
+        };
+        would.extend(found.would.iter().cloned());
+        if ask {
+            *definition = found.definition.clone();
+            sealed.extend(found.sealed.iter().cloned());
+            for (name, record) in &found.secrets {
+                moved_secrets.push((family_of("secrets")?, name.clone(), record.clone()));
+            }
+            moves.push(found);
+        }
+    }
+    records.extend(moved_secrets);
     let held: Vec<(ConfigRecord, String, StoredRecord)> = records
         .iter()
         .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
         .collect();
-    let (dry_run, confirm) = (request.dry_run, request.confirm);
     let read_scope = scope.clone();
+    let (stored_source, stored_scope) = (source.clone(), scope.clone());
     let outcome = tokio::task::spawn_blocking(move || -> Result<Applying, RosterError> {
         let mut changes = Vec::new();
         let mut stored = Vec::new();
@@ -1243,14 +1442,26 @@ pub(crate) async fn apply(
             .collect::<Vec<_>>()
     };
     match outcome {
-        Ok(Applying::Held(changes, weakened)) => Ok(Json(Applied {
-            applied: false,
-            revision: None,
-            records: view(changes),
-            weakened,
-            warnings: Vec::new(),
-        })
-        .into_response()),
+        Ok(Applying::Held(changes, mut weakened)) => {
+            crate::inline_seal::revert_all(
+                &gateway,
+                &person,
+                &moves,
+                &stored_source,
+                &stored_scope,
+            )
+            .await?;
+            weakened.extend(would);
+            Ok(Json(Applied {
+                applied: false,
+                revision: None,
+                records: view(changes),
+                weakened,
+                sealed: Vec::new(),
+                warnings: Vec::new(),
+            })
+            .into_response())
+        }
         Ok(Applying::Done(changes, revision, weakened, warnings, loosening)) => {
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
                 if *change != "unchanged" {
@@ -1266,37 +1477,64 @@ pub(crate) async fn apply(
             if let Some(((resource, target), _)) = first {
                 audit_loosened(&gateway, &person, resource, target, &loosening).await?;
             }
+            for (key, old) in &olds {
+                let new = records
+                    .iter()
+                    .find(|(family, held, _)| family.record == ConfigRecord::Pool && held == key);
+                if let Some((_, _, new)) = new {
+                    crate::inline_seal::clean_up(
+                        &gateway,
+                        &person,
+                        &stored_source,
+                        &stored_scope,
+                        key,
+                        (old, new),
+                    )
+                    .await?;
+                }
+            }
             Ok(Json(Applied {
                 applied: true,
                 revision: revision.map(|revision| revision.get().to_string()),
                 records: view(changes),
                 weakened,
+                sealed,
                 warnings,
             })
             .into_response())
         }
-        Err(error) => match error.kind() {
-            RosterErrorKind::Invalid => {
-                let reason = error.to_string();
-                for (resource, target) in &targets {
-                    audit(
-                        &gateway,
-                        &person,
-                        resource,
-                        "roster.refused",
-                        &format!("{target}: {reason}"),
+        Err(error) => {
+            crate::inline_seal::revert_all(
+                &gateway,
+                &person,
+                &moves,
+                &stored_source,
+                &stored_scope,
+            )
+            .await?;
+            match error.kind() {
+                RosterErrorKind::Invalid => {
+                    let reason = error.to_string();
+                    for (resource, target) in &targets {
+                        audit(
+                            &gateway,
+                            &person,
+                            resource,
+                            "roster.refused",
+                            &format!("{target}: {reason}"),
+                        )
+                        .await?;
+                    }
+                    Ok((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(Refused { refused: reason }),
                     )
-                    .await?;
+                        .into_response())
                 }
-                Ok((
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(Refused { refused: reason }),
-                )
-                    .into_response())
+                RosterErrorKind::ReadOnly => Err(ApiError::from(GatewayError::Conflict)),
+                _ => Err(ApiError::unavailable()),
             }
-            RosterErrorKind::ReadOnly => Err(ApiError::from(GatewayError::Conflict)),
-            _ => Err(ApiError::unavailable()),
-        },
+        }
     }
 }
 
@@ -2225,94 +2463,6 @@ mod tests {
         let held = serde_json::to_value(held).unwrap();
         assert_eq!(held["directory_config"]["bind_password"], planted);
         assert_eq!(held["directory_config"]["url"], "ldaps://other");
-    }
-
-    /// A pool's account credentials written in the record are shown as `<redacted>`, and a record read and applied again
-    /// (`resources/apply`) or put again keeps what it stored; the placeholder is never stored in a credential's place.
-    #[tokio::test]
-    async fn a_pool_read_and_applied_again_keeps_the_credential_it_held() {
-        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
-
-        let roles = CONFIG_ROLES.replace("config:charge", "config:pool");
-        let directory = tempfile::tempdir().unwrap();
-        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
-        let source = Arc::new(SqlProvider::open(&location).unwrap());
-        let served = served_with_roster(&roles, Some(source.clone())).await;
-        let planted = "sk-planted-credential";
-        let stored = json!({
-            "handler": "claude",
-            "allow_inline_credentials": true,
-            "account": {"a": {
-                "provider": "gateway_accounts", "kind": "test-gateway",
-                "settings": {"base_url": "http://127.0.0.1:1", "api_key": planted}
-            }}
-        });
-        let apply = |body: serde_json::Value| {
-            let served = &served;
-            async move {
-                call(
-                    served,
-                    &served.operator,
-                    reqwest::Method::POST,
-                    "resources/apply",
-                    Some(json!({"confirm": true, "records": [body]})),
-                )
-                .await
-            }
-        };
-        let put = apply(json!({"kind": "pool", "key": "gw", "definition": stored})).await;
-        assert_eq!(
-            put.status(),
-            StatusCode::OK,
-            "{}",
-            put.text().await.unwrap()
-        );
-        let shown: serde_json::Value = call(
-            &served,
-            &served.viewer,
-            reqwest::Method::GET,
-            "roster/pool",
-            None,
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
-        assert!(!shown.to_string().contains(planted), "{shown}");
-        let mut edited = shown["records"][0]["definition"].clone();
-        assert_eq!(edited["account"]["a"]["settings"]["api_key"], "<redacted>");
-        edited["account"]["a"]["priority"] = json!(3);
-        let again = apply(json!({"kind": "pool", "key": "gw", "definition": edited})).await;
-        assert_eq!(
-            again.status(),
-            StatusCode::OK,
-            "{}",
-            again.text().await.unwrap()
-        );
-        let held = source
-            .definitions(ConfigRecord::Pool, &ConfigScope::Global)
-            .unwrap()
-            .records
-            .remove(0)
-            .1;
-        let held = serde_json::to_value(held).unwrap();
-        assert_eq!(held["account"]["a"]["settings"]["api_key"], planted);
-        assert_eq!(held["account"]["a"]["priority"], 3);
-        // A placeholder with nothing stored under it is refused, not stored.
-        let fresh = json!({"handler": "claude", "allow_inline_credentials": true, "account": {"a": {
-            "provider": "gateway_accounts", "kind": "test-gateway",
-            "settings": {"base_url": "http://127.0.0.1:1", "api_key": "<redacted>"}
-        }}});
-        let refused = apply(json!({"kind": "pool", "key": "fresh", "definition": fresh})).await;
-        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let held = source
-            .definitions(ConfigRecord::Pool, &ConfigScope::Global)
-            .unwrap();
-        assert!(
-            held.records.iter().all(|(key, _)| key != "fresh"),
-            "the placeholder is stored nowhere"
-        );
-        let _ = SqlProvider::open(&location);
     }
 
     #[tokio::test]
