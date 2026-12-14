@@ -2096,7 +2096,7 @@ fn a_script_cannot_declare_the_address_its_accounts_key_goes_to() {
     assert!(scripted);
     let trusted = !scripted && crate::directorates::q::is_default_provider("account_host_host");
     let addresses = account_addresses(&info, &settings, trusted);
-    assert_eq!(addresses, [ours.address.clone()]);
+    assert_eq!(addresses, std::slice::from_ref(&ours.address));
     // And the key it fetches with goes nowhere else.
     let (audit, _) = audit_log();
     let said = script_usage(
