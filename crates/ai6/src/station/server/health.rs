@@ -433,6 +433,8 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<crate::wire::SourcePollLi
                 source,
                 every: health.every,
                 last_completed: health.completed,
+                last_started: health.last_started,
+                last_ok: health.last_ok,
                 state: phase,
                 failed: health.failed,
                 cursor_updated,
@@ -867,6 +869,37 @@ mod tests {
                 .all(|found| found.kind != "source-poll"),
             "a poll that finished clears it"
         );
+    }
+
+    #[test]
+    fn a_failed_poll_keeps_when_it_began_and_when_a_poll_last_succeeded() {
+        use crate::wire::{PollFailure, PollStep};
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        let polls = &state.charges.polls;
+        let every = Duration::from_secs(60);
+        polls.begin("G/gh", every, 100.0);
+        polls.end("G/gh", 101.0, None);
+        polls.begin("G/gh", every, 200.0);
+        polls.end(
+            "G/gh",
+            205.0,
+            Some(PollFailure {
+                step: PollStep::Fetch,
+                error: "down".to_owned(),
+            }),
+        );
+        let fact = &source_polls(&state)[0];
+        assert_eq!(fact.last_started, Some(200.0));
+        assert_eq!(fact.last_completed, Some(205.0), "a failure still returns");
+        assert_eq!(fact.last_ok, Some(101.0), "and is not a success");
+
+        polls.begin("G/new", every, 300.0);
+        let running = source_polls(&state)
+            .into_iter()
+            .find(|fact| fact.source == "G/new")
+            .unwrap();
+        assert_eq!((running.last_started, running.last_ok), (Some(300.0), None));
     }
 
     #[test]

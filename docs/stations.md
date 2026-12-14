@@ -343,9 +343,10 @@ shows `quiet_secs` and `stalled` for every Run.
 
 ### Sources that do not poll
 
-Each Source's poll is in the check-in's `source_polls`: when one last finished, its `state` (`never_ran`
+Each Source's poll is in the check-in's `source_polls`: when one last began (`last_started`), when one last returned,
+failed or not (`last_completed`), when one last succeeded (`last_ok`), its `state` (`never_ran`
 for a Source that has not polled yet, `running`, `ok` or `failed`) and, for a failed poll, the step it
-failed at (`build`, `cursor`, `fetch`, `deliver` or `cursor-store`) with the error. A failed poll degrades the
+failed at (`build`, `cursor`, `fetch`, `deliver` or `cursor-store`) with the error, which is cut at 1024 bytes. A failed poll degrades the
 Station (`source-poll`) with that step as the reason. When an item cannot be taken by the Registry the
 poll fails at `deliver` and the cursor stays where it was, so the next poll offers the item again. An entry also
 carries `cursor_updated` and `cursor_age_secs`, when its cursor was last stored and how long ago (`null` when none

@@ -2000,8 +2000,12 @@ pub(crate) struct PollHealth {
     pub(crate) every: f64,
     /// When the poll in flight began, as Unix seconds; `None` when none is.
     pub(crate) started: Option<f64>,
-    /// When a poll last returned, as Unix seconds.
+    /// When a poll last returned, as Unix seconds, whether it succeeded or failed.
     pub(crate) completed: Option<f64>,
+    /// When a poll last began, as Unix seconds; it stays set after the poll returns.
+    pub(crate) last_started: Option<f64>,
+    /// When a poll last succeeded, as Unix seconds.
+    pub(crate) last_ok: Option<f64>,
     /// When it was first seen, so a Source that never polls is judged from there.
     pub(crate) seen: f64,
     /// What the last poll failed with, when it did.
@@ -2016,6 +2020,8 @@ impl PollHealth {
             every: every.as_secs_f64(),
             started: None,
             completed: None,
+            last_started: None,
+            last_ok: None,
             seen: now,
             failed: None,
             abandoned: None,
@@ -2053,6 +2059,7 @@ impl PollBoard {
                 .or_insert(PollHealth::new(every, now));
             health.every = every.as_secs_f64();
             health.started = Some(now);
+            health.last_started = Some(now);
         }
     }
 
@@ -2065,6 +2072,7 @@ impl PollBoard {
             health.completed = Some(now);
             if failed.is_none() {
                 health.abandoned = None;
+                health.last_ok = Some(now);
             }
             health.failed = failed;
         }

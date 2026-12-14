@@ -159,12 +159,22 @@ pub struct PollFailure {
 }
 
 impl PollFailure {
+    /// The most bytes of error text a failure keeps; a longer one is cut on a character boundary
+    /// and ends in `…`, so a provider that echoes a whole response cannot fill the check-in.
+    pub const ERROR_BYTES: usize = 1024;
+
     #[cfg(feature = "daemon")]
     pub(crate) fn at(step: PollStep, error: impl std::fmt::Display) -> Self {
-        Self {
-            step,
-            error: error.to_string(),
+        let mut error = error.to_string();
+        if error.len() > Self::ERROR_BYTES {
+            let mut cut = Self::ERROR_BYTES - '…'.len_utf8();
+            while !error.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            error.truncate(cut);
+            error.push('…');
         }
+        Self { step, error }
     }
 }
 
@@ -195,8 +205,14 @@ pub struct SourcePollLiveness {
     pub source: String,
     /// The interval between polls in seconds.
     pub every: f64,
-    /// When the last poll completed, as Unix seconds.
+    /// When the last poll returned, as Unix seconds, whether it succeeded or failed.
     pub last_completed: Option<f64>,
+    /// When the last poll began, as Unix seconds; the poll in flight when the state is `running`.
+    #[serde(default)]
+    pub last_started: Option<f64>,
+    /// When a poll last succeeded, as Unix seconds; `None` when none has.
+    #[serde(default)]
+    pub last_ok: Option<f64>,
     /// The current polling state.
     pub state: SourcePollState,
     /// The latest poll failure, when there was one.
@@ -441,6 +457,25 @@ fn policies(value: Option<&OpaqueJson>) -> Option<BTreeMap<String, OperationPoli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poll_failure_keeps_a_bounded_error_cut_on_a_character_boundary() {
+        let short = PollFailure::at(PollStep::Fetch, "short");
+        assert_eq!(short.error, "short");
+        // Three bytes each, so the cut falls inside one unless it moves back.
+        for text in ["€".repeat(2_000), format!("x{}", "€".repeat(2_000))] {
+            let failure = PollFailure::at(PollStep::Fetch, &text);
+            assert!(
+                failure.error.len() <= PollFailure::ERROR_BYTES,
+                "{}",
+                failure.error.len()
+            );
+            assert!(failure.error.ends_with('…'));
+            assert!(text.starts_with(failure.error.trim_end_matches('…')));
+        }
+        let exact = "a".repeat(PollFailure::ERROR_BYTES);
+        assert_eq!(PollFailure::at(PollStep::Fetch, &exact).error, exact);
+    }
 
     #[test]
     fn a_check_in_keeps_the_wire_older_peers_read() {

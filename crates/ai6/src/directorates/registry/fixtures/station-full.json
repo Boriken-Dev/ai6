@@ -263,6 +263,8 @@
       "source": "G/source",
       "every": 2.0,
       "last_completed": 3.0,
+      "last_started": 2.5,
+      "last_ok": 3.0,
       "state": "ok",
       "failed": null,
       "cursor_updated": 1.0,
