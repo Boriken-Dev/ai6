@@ -11,6 +11,7 @@ impl guatiao::library::kind::parts::ProviderDecl for ai6_safehouse_git::Git
 pub const ai6_safehouse_git::Git::KINDS: &'static [&'static str]
 pub fn ai6_safehouse_git::Git::provider(guatiao::library::raw::host::Host, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::library::kind::parts::ProviderParts, guatiao::value::error::ValueError>
 pub struct ai6_safehouse_git::GitConfig
+pub ai6_safehouse_git::GitConfig::allow_rewritten_base: bool
 pub ai6_safehouse_git::GitConfig::base: alloc::string::String
 pub ai6_safehouse_git::GitConfig::branch: alloc::string::String
 pub ai6_safehouse_git::GitConfig::checkpoint_remote: core::option::Option<alloc::string::String>

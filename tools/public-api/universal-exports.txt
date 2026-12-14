@@ -79,6 +79,11 @@ pub fn universal_exports::liaison::LinkListener::drop(&mut self)
 pub const universal_exports::liaison::ADDRESSEE_MEMBER: &str
 pub mod universal_exports::relay
 #[non_exhaustive] pub enum universal_exports::relay::MailBody
+pub universal_exports::relay::MailBody::AgentInput
+pub universal_exports::relay::MailBody::AgentInput::frame: alloc::vec::Vec<u8>
+pub universal_exports::relay::MailBody::AgentInput::mission: alloc::string::String
+pub universal_exports::relay::MailBody::AgentInput::operation: alloc::string::String
+pub universal_exports::relay::MailBody::AgentInput::run: alloc::string::String
 impl universal_exports::relay::MailBody
 pub const universal_exports::relay::MailBody::KINDS: &'static [&'static str]
 pub fn universal_exports::relay::MailBody::kind(&self) -> &'static str
@@ -125,8 +130,10 @@ pub fn universal_exports::relay::Relay::key_fault(&self) -> core::option::Option
 pub fn universal_exports::relay::Relay::mirror<T>(&self, &str, core::option::Option<core::time::Duration>) -> universal_exports::relay::Mirror<T> where T: serde_core::de::DeserializeOwned + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 pub fn universal_exports::relay::Relay::publish(&self, &str, u64, alloc::vec::Vec<u8>)
 pub async fn universal_exports::relay::Relay::send(&alloc::sync::Arc<Self>, &str, &universal_exports::relay::MailBody) -> core::result::Result<alloc::string::String, universal_exports::relay::RelayError>
+pub async fn universal_exports::relay::Relay::send_bounded(&alloc::sync::Arc<Self>, &str, &universal_exports::relay::MailBody, usize) -> core::result::Result<alloc::string::String, universal_exports::relay::RelayError>
 pub fn universal_exports::relay::Relay::stats(&self) -> &universal_exports::relay::RelayStats
-pub async fn universal_exports::relay::Relay::take(&alloc::sync::Arc<Self>, &str, core::time::Duration) -> core::result::Result<core::option::Option<universal_exports::relay::Delivered>, universal_exports::relay::RelayError>
+pub async fn universal_exports::relay::Relay::take(&alloc::sync::Arc<Self>, &str, &[&str], core::time::Duration) -> core::result::Result<core::option::Option<universal_exports::relay::Delivered>, universal_exports::relay::RelayError>
+pub async fn universal_exports::relay::Relay::take_any(&alloc::sync::Arc<Self>, &[&str], &[&str], core::time::Duration) -> core::result::Result<core::option::Option<universal_exports::relay::Delivered>, universal_exports::relay::RelayError>
 pub fn universal_exports::relay::Relay::unpublish(&self, &str)
 pub fn universal_exports::relay::Relay::watch(&alloc::sync::Arc<Self>, &str) -> universal_exports::relay::WatchGuard
 impl core::fmt::Debug for universal_exports::relay::Relay
@@ -140,6 +147,7 @@ impl core::fmt::Debug for universal_exports::relay::RelayKey
 pub fn universal_exports::relay::RelayKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::relay::RelayStats
 impl universal_exports::relay::RelayStats
+pub fn universal_exports::relay::RelayStats::expired(&self) -> u64
 pub fn universal_exports::relay::RelayStats::frames_reads(&self) -> u64
 pub fn universal_exports::relay::RelayStats::reads(&self) -> u64
 pub fn universal_exports::relay::RelayStats::refused(&self) -> u64
@@ -170,7 +178,9 @@ pub universal_exports::GatewayError::Forbidden
 pub universal_exports::GatewayError::InvalidConfiguration
 pub universal_exports::GatewayError::InvalidCredential
 pub universal_exports::GatewayError::InvalidFrame
+pub universal_exports::GatewayError::NoStation
 pub universal_exports::GatewayError::NotFound
+pub universal_exports::GatewayError::StationAway
 pub universal_exports::GatewayError::TooLarge
 pub universal_exports::GatewayError::Unauthorized
 impl core::error::Error for universal_exports::GatewayError
@@ -409,6 +419,8 @@ pub fn universal_exports::Gateway::set_shared_station_token(&self, universal_exp
 pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
 pub fn universal_exports::Gateway::station_auth(self, universal_exports::SharedStationToken, usize) -> Self
 pub fn universal_exports::Gateway::station_auth_weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+impl universal_exports::Gateway
+pub async fn universal_exports::Gateway::sweep_moved_credentials(&self) -> core::result::Result<universal_exports::SweepReport, alloc::string::String>
 impl core::fmt::Debug for universal_exports::Gateway
 pub fn universal_exports::Gateway::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::GatewayConfig
@@ -557,6 +569,7 @@ pub universal_exports::RetirementNotice::retire_on: alloc::string::String
 pub universal_exports::RetirementNotice::status: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::RosterChange
 pub universal_exports::RosterChange::revision: alloc::string::String
+pub universal_exports::RosterChange::sealed: alloc::vec::Vec<universal_exports::SealedCredential>
 pub universal_exports::RosterChange::weakened: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::RosterRecord
 pub universal_exports::RosterRecord::definition: ai6::directorates::m::config::stored::StoredRecord
@@ -568,6 +581,16 @@ pub universal_exports::RosterRecords::kind: alloc::string::String
 pub universal_exports::RosterRecords::records: alloc::vec::Vec<universal_exports::RosterRecord>
 pub universal_exports::RosterRecords::revision: alloc::string::String
 pub universal_exports::RosterRecords::writable: bool
+#[non_exhaustive] pub struct universal_exports::SealedCredential
+pub universal_exports::SealedCredential::account: alloc::string::String
+pub universal_exports::SealedCredential::key: alloc::string::String
+pub universal_exports::SealedCredential::request: alloc::string::String
+pub universal_exports::SealedCredential::secret: alloc::string::String
+#[non_exhaustive] pub struct universal_exports::SweepReport
+pub universal_exports::SweepReport::orphans: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::SweepReport::removed: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::SweepReport::retired: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::SweepReport::waiting: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::TimelineItem
 pub universal_exports::TimelineItem::action: alloc::string::String
 pub universal_exports::TimelineItem::actor: core::option::Option<alloc::string::String>

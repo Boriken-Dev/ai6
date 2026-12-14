@@ -163,6 +163,7 @@ pub fn ai6_api::safehouse::SafeHouseExports::is_exported(&self, impl core::ops::
 pub struct ai6_api::safehouse::SafeHouseInfo
 pub ai6_api::safehouse::SafeHouseInfo::base: core::option::Option<alloc::string::String>
 pub ai6_api::safehouse::SafeHouseInfo::branch: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseInfo::detached: bool
 pub ai6_api::safehouse::SafeHouseInfo::isolated: bool
 pub ai6_api::safehouse::SafeHouseInfo::path: alloc::string::String
 pub ai6_api::safehouse::SafeHouseInfo::supports_history: bool
@@ -173,6 +174,7 @@ pub ai6_api::safehouse::SafeHouseReport::changes: alloc::vec::Vec<alloc::string:
 pub ai6_api::safehouse::SafeHouseReport::kept: bool
 pub ai6_api::safehouse::SafeHouseReport::path: alloc::string::String
 pub struct ai6_api::safehouse::SafeHouseSpec
+pub ai6_api::safehouse::SafeHouseSpec::allow_rewritten_base: bool
 pub ai6_api::safehouse::SafeHouseSpec::base: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::branch: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
