@@ -26,6 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::pools::{Account, AccountKind, AccountPool};
 use super::sealing::{Recipient, Vault, VaultError};
+use super::sign_in::SignedIn;
 use crate::bounds::Limit;
 use crate::directorates::registry::accounts::{AccountRef, LoginState, RenewalLease};
 use crate::directorates::registry::backend::RegistryBackend;
@@ -513,7 +514,7 @@ pub fn add_login(
     if let Some(file) = files.iter().find(|file| login.get(file).is_none()) {
         return Err(LoginError::Missing(file.clone()));
     }
-    seal_login(vault, account, &login, stations, now)
+    seal_login(vault, account, &login, stations, SealedExpect::Any, now)
 }
 
 /// Seals `login` to `stations` as `account`'s, replacing one it had, and records its standing. The login is whatever
@@ -521,16 +522,18 @@ pub fn add_login(
 ///
 /// # Errors
 ///
-/// A Station's key cannot be used, or the Registry refuses.
+/// A Station's key cannot be used, the Registry refuses, or `expect` says what the account's sealed value is at and it
+/// is another ([`VaultError::Conflict`]).
 pub fn seal_login(
     vault: &Vault,
     account: &AccountRef,
     login: &LoginFiles,
     stations: &[Recipient],
+    expect: SealedExpect,
     now: f64,
 ) -> Result<u64, LoginError> {
     let name = sealed_name(account);
-    let revision = vault.seal_to(&name, &login.to_value(), stations, SealedExpect::Any, now)?;
+    let revision = vault.seal_to(&name, &login.to_value(), stations, expect, now)?;
     let names: Vec<String> = stations
         .iter()
         .map(|station| station.station().to_owned())
@@ -782,6 +785,9 @@ pub enum RenewEnd {
     Failed(Option<i32>),
     /// It could not start, or was killed at its time limit.
     NotRun(String),
+    /// Its provider says the login is gone (a refresh token it refuses) or may not be renewed as it stands: only a
+    /// person signing in again helps, so the login needs one at once.
+    Refused(String),
 }
 
 /// Runs a login's renewal command. What it prints is never read: it could hold a token.
@@ -1057,8 +1063,12 @@ pub fn run_leases(
 /// What one renewal came to.
 enum Outcome {
     Renewed,
-    Unchanged { expired: bool },
+    Unchanged {
+        expired: bool,
+    },
     Failed(String),
+    /// Only a person can renew it.
+    Lost(String),
 }
 
 fn renew_once(
@@ -1080,6 +1090,14 @@ fn renew_once(
             .tempdir_in(scratch)?;
         before.write(home.path())?;
         let end = renewer.renew(account, home.path(), timeout);
+        if let RenewEnd::Refused(why) = &end {
+            let address = crate::directorates::q::sign_in::ADDRESS_CHANGED;
+            return Ok(Outcome::Lost(if why == address {
+                crate::directorates::q::sign_in::address_changed(reference)
+            } else {
+                why.clone()
+            }));
+        }
         let after = LoginFiles::read(home.path(), account.login_files(), largest_file(vault))?;
         // A token the provider has already rotated must not be lost, whatever the exit status.
         if let Some(fault) = after.fault_against(&before, account.login_files()) {
@@ -1118,6 +1136,27 @@ fn renew_once(
                 // that still works. Keep whichever plainly ends later.
                 let held = vault.open(&name)?;
                 let current = LoginFiles::from_value(&held.value).ok_or(VaultError::Unreadable)?;
+                if account.signs_in() {
+                    // Credentials a provider's sign-in made are the same ones this renewal started from when only who
+                    // may hold them changed: its answer then replaces them, at the revision they are at. Any other are
+                    // someone's new sign-in, which a renewal never overwrites. Expiries are never compared: a later one
+                    // is no reason to take a person's credentials away.
+                    let unchanged = match (
+                        SignedIn::from_login(&before),
+                        SignedIn::from_login(&current),
+                    ) {
+                        (Some(started), Some(now_held)) => {
+                            started.credentials().eq(now_held.credentials())
+                        }
+                        _ => false,
+                    };
+                    if !unchanged {
+                        return Ok(Outcome::Unchanged { expired: false });
+                    }
+                    let revision = vault.replace(&name, &after.to_value(), held.revision, now)?;
+                    note_revision(vault, reference, revision, &held.stations, ours, Some(now))?;
+                    return Ok(Outcome::Renewed);
+                }
                 if matches!((ours, current.expires_at()), (Some(ours), Some(held_end)) if ours > held_end)
                 {
                     let revision = vault.replace(&name, &after.to_value(), held.revision, now)?;
@@ -1139,7 +1178,7 @@ fn describe(end: &RenewEnd) -> String {
         RenewEnd::Success => "its command exited with success".to_owned(),
         RenewEnd::Failed(Some(code)) => format!("its command exited with code {code}"),
         RenewEnd::Failed(None) => "its command was stopped by a signal".to_owned(),
-        RenewEnd::NotRun(reason) => reason.clone(),
+        RenewEnd::NotRun(reason) | RenewEnd::Refused(reason) => reason.clone(),
     }
 }
 
@@ -1152,12 +1191,13 @@ fn settle(
     now: f64,
 ) -> io::Result<Vec<LoginNotice>> {
     let failure = match &outcome {
-        Outcome::Failed(reason) => Some(reason.clone()),
+        Outcome::Failed(reason) | Outcome::Lost(reason) => Some(reason.clone()),
         Outcome::Unchanged { expired: true } => {
             Some("its renewal left a login that has ended as it was".to_owned())
         }
         _ => None,
     };
+    let lost = matches!(outcome, Outcome::Lost(_));
     let mut marked = false;
     let after = vault.registry().change_login(reference, &mut |state| {
         let Some(state) = state else {
@@ -1181,10 +1221,13 @@ fn settle(
             Some(reason) => {
                 state.failures = state.failures.saturating_add(1);
                 state.next_try = Some(now + backoff(state.failures, limits));
-                marked = !limits
-                    .renew_attempts
-                    .allows(state.failures.saturating_add(1));
-                if marked {
+                marked = lost
+                    || !limits
+                        .renew_attempts
+                        .allows(state.failures.saturating_add(1));
+                if lost {
+                    state.needs_person = Some(reason.clone());
+                } else if marked {
                     state.needs_person = Some(format!(
                         "{} renewals failed in a row; the last: {reason}",
                         state.failures
@@ -1199,6 +1242,13 @@ fn settle(
             account: reference.clone(),
             kind: NoticeKind::Renewed,
             text: format!("account {reference}'s login was renewed"),
+        },
+        (_, Some(reason)) if lost => LoginNotice {
+            account: reference.clone(),
+            kind: NoticeKind::NeedsPerson,
+            text: format!(
+                "account {reference}'s login needs a person: {reason}. Its Runs go to the next account or route"
+            ),
         },
         (_, Some(reason)) if marked => LoginNotice {
             account: reference.clone(),

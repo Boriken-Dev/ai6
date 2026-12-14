@@ -356,6 +356,9 @@ pub struct Plugins {
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
+    /// Account providers a test says a source serves.
+    #[cfg(test)]
+    scripted: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl Plugins {
@@ -551,6 +554,8 @@ impl Plugins {
             _kinds: kinds.map(|(dir, _)| dir),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
+            #[cfg(test)]
+            scripted: std::sync::Mutex::default(),
         }
     }
 
@@ -588,6 +593,8 @@ impl Plugins {
             _kinds: None,
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
+            #[cfg(test)]
+            scripted: std::sync::Mutex::default(),
         }
     }
 
@@ -731,6 +738,33 @@ impl Plugins {
         config: Option<&Value>,
     ) -> Result<Box<dyn AccountProvider>, PluginBuildError> {
         self.build::<dyn AccountProvider>(provider, config)
+    }
+
+    /// Whether the account provider `id` is one a source serves (a script) and not one this program links in or a
+    /// library the host loaded: a credential is never handed to one that is not the host's own code.
+    pub fn is_scripted_account_provider(&self, id: &str) -> bool {
+        #[cfg(test)]
+        if self
+            .scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(id)
+        {
+            return true;
+        }
+        self.registry
+            .providers_of(id)
+            .next()
+            .is_some_and(|provider| !provider.source().is_empty())
+    }
+
+    /// Says that a source serves the account provider `id`, for a test.
+    #[cfg(test)]
+    pub(crate) fn mark_scripted(&self, id: &str) {
+        self.scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned());
     }
 
     /// Whether a provider of any kind has the ID `id`.

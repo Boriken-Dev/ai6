@@ -139,6 +139,7 @@ pub(super) fn sso(state: &DaemonState, proxy: &Arc<Proxy>) -> SignedIn {
             object,
         )
         .expect("the proxy signed the person in");
+    let kept = crate::provider_settings::ChosenSettings::from_value(&outcome.settings).unwrap();
     SignedIn::new(
         outcome
             .credentials
@@ -147,6 +148,9 @@ pub(super) fn sso(state: &DaemonState, proxy: &Arc<Proxy>) -> SignedIn {
             .map(|(key, value)| (key.clone(), value.clone())),
         outcome.expires_at,
     )
+    .kept(kept.iter().filter_map(|(key, value)| {
+        Some((key.to_owned(), <&str>::try_from(value).ok()?.to_owned()))
+    }))
 }
 
 #[test]
@@ -488,7 +492,8 @@ fn an_open_webui_key_a_sign_in_made_reaches_claude_and_codex_and_is_read_for_usa
         seal(
             &state,
             &own,
-            &SignedIn::new([("api_key".to_owned(), KEY.to_owned())], None),
+            &SignedIn::new([("api_key".to_owned(), KEY.to_owned())], None)
+                .kept([("base_url".to_owned(), api.clone())]),
             false,
         );
         let environment = handed_over(&state, "a").unwrap_or_else(|why| panic!("{handler}: {why}"));
@@ -561,10 +566,14 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
         .filter(|record| record.action.starts_with("pool.sign_in"))
         .map(|record| format!("{} {}", record.action, record.target))
         .collect();
+    let holders = format!("stations={}", state.station_id);
     assert_eq!(
         audits,
-        ["pool.sign_in.replace gw/a", "pool.sign_in.add gw/a"],
-        "newest first: {audits:?}"
+        [
+            format!("pool.sign_in.replace gw/a {holders}"),
+            format!("pool.sign_in.add gw/a {holders}")
+        ],
+        "each says whom it sealed to, newest first: {audits:?}"
     );
     // An account whose credentials are secrets keeps no sign-in.
     let keyed = LoadoutCatalog::from_text(
@@ -583,4 +592,457 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
     )
     .expect_err("a secret account has no sign-in to seal");
     assert!(matches!(refused, admin::AdminError::NotSignIn), "{refused}");
+}
+
+/// The state, with the record naming `base` for the account where it named another when the sign-in was made.
+fn retargeted(state: &DaemonState, own: &Arc<Vault>, handler: &str, base: &str) -> DaemonState {
+    let mut moved = state.clone();
+    moved.station = state
+        .station
+        .clone()
+        .into_builder()
+        .loadouts(
+            LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                &pool(handler, "litellm", base),
+            )
+            .unwrap()
+            .into_builder()
+            .default_secret_provider("fake-secrets")
+            .build(),
+        )
+        .build();
+    moved.station.credentials.accounts.logins = super::super::super::logins::LoginDesk::builder()
+        .vault(own.clone())
+        .build();
+    moved
+}
+
+/// Makes the account's renewal due and leases it to this Station.
+fn lease_due(state: &DaemonState, logins: &[(AccountRef, &Account)], renewer: &ProviderRenewer) {
+    let now = START as f64;
+    state
+        .intake
+        .change_login(&reference(), &mut |login| {
+            if let Some(login) = login {
+                login.expires_at = Some(now + 60.0);
+            }
+        })
+        .unwrap();
+    let notices = assign_renewals(
+        state.intake.as_ref(),
+        logins,
+        renewer,
+        &state.station_id,
+        std::slice::from_ref(&state.station_id),
+        &state.station.limits().accounts,
+        now,
+    )
+    .unwrap();
+    assert!(!notices.is_empty(), "the lease was granted");
+}
+
+#[test]
+fn a_sign_in_is_never_sent_to_an_address_the_record_names_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (proxy, elsewhere) = (Arc::new(Proxy::start()), Arc::new(Proxy::start()));
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    seal(&state, &own, &sso(&state, &proxy), false);
+    let reached = proxy.seen().len();
+    // Someone who writes pool records points the account at their own server.
+    let moved = retargeted(&state, &own, "claude", &elsewhere.address);
+    let said = |why: &str| {
+        why.contains("the address changed since the sign-in")
+            && why.contains("ai6 pools sign-in gw a --replace")
+            && !why.contains("sk-issued")
+            && !why.contains("refresh-")
+    };
+
+    let run = handed_over(&moved, "a").expect_err("the key is not handed to the new address");
+    assert!(said(&run), "{run}");
+    let (catalog, broker) = super::super::super::credentials::listing_broker(&moved).unwrap();
+    let (pool, account) = {
+        let pool = catalog.pool("gw").unwrap();
+        (pool, pool.get("a").unwrap())
+    };
+    let read = super::super::super::provided::usage(&moved, &broker, pool, account, "usage-gw")
+        .expect_err("a usage read sends the key nowhere new");
+    assert!(said(&read), "{read}");
+    let Err(resolved) = super::super::super::provided::resolve(&moved, pool, account) else {
+        panic!("the account is not read at an address it was not signed in at");
+    };
+    assert!(said(&resolved), "{resolved}");
+
+    // Nor does a renewal send the refresh token and the client there: it says only a person can sign in again.
+    let logins = login_accounts([pool]);
+    let renewer = ProviderRenewer::default().account_providers(moved.plugins.clone());
+    lease_due(&moved, &logins, &renewer);
+    let limits = &moved.station.limits().accounts;
+    run_leases(
+        &own,
+        &logins,
+        &renewer,
+        &root.path().join("renewing"),
+        limits,
+        START as f64,
+    )
+    .unwrap();
+    let login = account_state(&moved).login.unwrap();
+    let needs = login.needs_person.expect("the renewal needs a person");
+    assert!(said(&needs), "{needs}");
+    assert!(
+        elsewhere.seen().is_empty(),
+        "nothing reached the new address: {:?}",
+        elsewhere.seen()
+    );
+    assert_eq!(
+        proxy.seen().len(),
+        reached,
+        "and nothing reached the old one"
+    );
+    // The sign-in itself is untouched: put the address back and the next Run is given it.
+    let environment = handed_over(&state, "a").expect("the address the sign-in was made for");
+    assert_eq!(environment["ANTHROPIC_API_KEY"], "sk-issued-1");
+}
+
+fn account_state(state: &DaemonState) -> AccountState {
+    account(state, "gw", "a")
+}
+
+/// A renewer that renews through the providers and then does `act`, as another Station or a person might while the
+/// provider's answer was on its way.
+struct DuringRenewal<'a> {
+    inner: ProviderRenewer,
+    act: Box<dyn Fn() + Send + Sync + 'a>,
+}
+
+impl LoginRenewer for DuringRenewal<'_> {
+    fn can_renew(&self, account: &Account) -> bool {
+        self.inner.can_renew(account)
+    }
+
+    fn renew(&self, account: &Account, home: &Path, timeout: std::time::Duration) -> RenewEnd {
+        let end = self.inner.renew(account, home, timeout);
+        (self.act)();
+        end
+    }
+}
+
+#[test]
+fn a_replacement_made_during_a_renewal_survives_it() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    seal(&state, &own, &sso(&state, &proxy), false);
+    let (pool, account) = declared(&state);
+    let logins = login_accounts([pool]);
+    let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
+    lease_due(&state, &logins, &renewer);
+    // A person signs in anew from the other Station.
+    let fresh = SignedIn::new(
+        [
+            ("api_key".to_owned(), "sk-fresh".to_owned()),
+            ("refresh_token".to_owned(), "refresh-fresh".to_owned()),
+        ],
+        // Ending sooner than the renewal does: expiries are never what settles a conflict.
+        Some("2026-01-01T00:00:00Z".to_owned()),
+    )
+    .kept([("base_url".to_owned(), proxy.address.clone())]);
+    let stations = [
+        Recipient::named(state.station_id.as_str()),
+        Recipient::named("other"),
+    ];
+    let during = DuringRenewal {
+        inner: renewer,
+        act: Box::new(|| {
+            admin::add_sign_in(
+                &other,
+                "person",
+                &reference(),
+                account,
+                &fresh,
+                SignInTo {
+                    stations: &stations,
+                    replace: true,
+                },
+                START as f64,
+            )
+            .unwrap();
+        }),
+    };
+    run_leases(
+        &own,
+        &logins,
+        &during,
+        &root.path().join("renewing"),
+        &state.station.limits().accounts,
+        START as f64,
+    )
+    .unwrap();
+    let (kept, _) = sign_in::open(&own, &reference()).unwrap();
+    assert_eq!(
+        kept.get("api_key"),
+        Some("sk-fresh"),
+        "the new sign-in stands"
+    );
+    assert_eq!(kept.get("refresh_token"), Some("refresh-fresh"));
+}
+
+#[test]
+fn a_station_added_during_a_renewal_keeps_the_refresh_token_the_renewal_made() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    seal(&state, &own, &sso(&state, &proxy), false);
+    let third = Arc::new(SealingKey::generate());
+    state
+        .intake
+        .publish_sealing_key(
+            &crate::directorates::registry::sealed::StationSealingKey::new(
+                "third",
+                third.public_key().to_text(),
+            ),
+        )
+        .unwrap();
+    let (pool, _) = declared(&state);
+    let logins = login_accounts([pool]);
+    let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
+    lease_due(&state, &logins, &renewer);
+    let during = DuringRenewal {
+        inner: renewer,
+        act: Box::new(|| {
+            // Only who may hold the credentials changes: their value is what the renewal started from.
+            admin::add_station(
+                &other,
+                "person",
+                &reference(),
+                &Recipient::named("third"),
+                START as f64,
+            )
+            .unwrap();
+        }),
+    };
+    run_leases(
+        &own,
+        &logins,
+        &during,
+        &root.path().join("renewing"),
+        &state.station.limits().accounts,
+        START as f64,
+    )
+    .unwrap();
+    let (kept, _) = sign_in::open(&own, &reference()).unwrap();
+    assert_eq!(
+        kept.get("refresh_token"),
+        Some("refresh-2"),
+        "the rotated token is kept"
+    );
+    assert_eq!(kept.get("api_key"), Some("sk-issued-2"));
+    assert_eq!(proxy.refresh_token().as_deref(), Some("refresh-2"));
+    let holders = account_state(&state).login.unwrap().stations;
+    assert!(holders.iter().any(|name| name == "third"), "{holders:?}");
+}
+
+#[test]
+fn a_refresh_token_the_provider_refuses_needs_a_person_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    let stale = sso(&state, &proxy).renewed(
+        [("refresh_token".to_owned(), "refresh-spent".to_owned())],
+        None,
+    );
+    seal(&state, &own, &stale, false);
+    let (pool, _) = declared(&state);
+    let logins = login_accounts([pool]);
+    let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
+    lease_due(&state, &logins, &renewer);
+    run_leases(
+        &own,
+        &logins,
+        &renewer,
+        &root.path().join("renewing"),
+        &state.station.limits().accounts,
+        START as f64,
+    )
+    .unwrap();
+    let login = account_state(&state).login.unwrap();
+    let needs = login
+        .needs_person
+        .expect("the first refusal needs a person");
+    assert!(
+        needs.contains("sign in again") && !needs.contains("refresh-"),
+        "{needs}"
+    );
+    assert_eq!(login.failures, 1, "not after five tries");
+}
+
+#[test]
+fn a_renewal_that_runs_past_its_lease_is_abandoned() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    let signed = sso(&state, &proxy);
+    seal(&state, &own, &signed, false);
+    let (_, account) = declared(&state);
+    let home = tempfile::tempdir().unwrap();
+    signed.to_login().write(home.path()).unwrap();
+    let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
+    let RenewEnd::NotRun(why) = renewer.renew(account, home.path(), std::time::Duration::ZERO)
+    else {
+        panic!("a lease with no time left is not waited on");
+    };
+    assert!(why.contains("ran past its lease"), "{why}");
+}
+
+#[test]
+fn a_script_provider_is_handed_no_sign_in_and_renews_none() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    let signed = sso(&state, &proxy);
+    seal(&state, &own, &signed, false);
+    let reached = proxy.seen().len();
+    state.plugins.mark_scripted("litellm_accounts");
+    let (_, account) = declared(&state);
+    let renewer = ProviderRenewer::default().account_providers(state.plugins.clone());
+    assert!(
+        !renewer.can_renew(account),
+        "a script is never asked to renew"
+    );
+    let home = tempfile::tempdir().unwrap();
+    signed.to_login().write(home.path()).unwrap();
+    let RenewEnd::NotRun(why) =
+        renewer.renew(account, home.path(), std::time::Duration::from_secs(30))
+    else {
+        panic!("a script renews nothing");
+    };
+    assert!(
+        why.contains("script") && !why.contains("sk-issued"),
+        "{why}"
+    );
+    assert_eq!(proxy.seen().len(), reached, "nothing was sent to the proxy");
+}
+
+#[test]
+fn credentials_are_sealed_to_nobody_already_holding_them_unless_asked_and_replace_keeps_the_holders()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    let (_, account) = declared(&state);
+    let signed = SignedIn::new([("api_key".to_owned(), "sk-one".to_owned())], None);
+    let both = [
+        Recipient::named(state.station_id.as_str()),
+        Recipient::named("other"),
+    ];
+    seal(&state, &own, &signed, false);
+    // Without `replace` the seal expects nothing there: one sealed since the look is not overwritten.
+    let beaten = crate::directorates::q::logins::seal_login(
+        &own,
+        &reference(),
+        &signed.to_login(),
+        &both,
+        crate::directorates::registry::sealed::SealedExpect::Absent,
+        START as f64,
+    );
+    assert!(
+        matches!(
+            beaten,
+            Err(crate::directorates::q::logins::LoginError::Vault(
+                crate::directorates::q::sealing::VaultError::Conflict { .. }
+            ))
+        ),
+        "{beaten:?}"
+    );
+    // `replace` with no Station named seals to the Stations that hold the credentials now.
+    let two = SignedIn::new([("api_key".to_owned(), "sk-two".to_owned())], None);
+    admin::add_sign_in(
+        &own,
+        "tester",
+        &reference(),
+        account,
+        &two,
+        SignInTo {
+            stations: &[],
+            replace: true,
+        },
+        START as f64,
+    )
+    .unwrap();
+    let mut holders = account_state(&state).login.unwrap().stations;
+    holders.sort();
+    let mut expected = vec![state.station_id.clone(), "other".to_owned()];
+    expected.sort();
+    assert_eq!(holders, expected);
+    // With nothing held and nothing named there is nobody to seal to.
+    let none = admin::add_sign_in(
+        &own,
+        "tester",
+        &AccountRef::new("gw", "unheld"),
+        account,
+        &two,
+        SignInTo {
+            stations: &[],
+            replace: true,
+        },
+        START as f64,
+    )
+    .expect_err("no holder, no Station named");
+    assert!(matches!(none, admin::AdminError::NoHolders), "{none}");
+}
+
+#[test]
+fn add_login_refuses_an_account_that_signs_in_and_points_to_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    let (_, account) = declared(&state);
+    let from = tempfile::tempdir().unwrap();
+    let stations = [Recipient::named(state.station_id.as_str())];
+    let refused = admin::add_login(
+        &own,
+        "tester",
+        &reference(),
+        account,
+        admin::Source {
+            from: from.path(),
+            stations: &stations,
+            replace: false,
+        },
+        START as f64,
+    )
+    .expect_err("a sign-in keeps no login files");
+    assert!(
+        matches!(refused, admin::AdminError::SignInAccount),
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("ai6 pools sign-in"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_sign_in_at_plain_http_beyond_this_computer_is_audited_when_allowed() {
+    let root = tempfile::tempdir().unwrap();
+    let proxy = Arc::new(Proxy::start());
+    let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
+    admin::audit_plain_http_sign_in(
+        state.intake.as_ref(),
+        "tester",
+        &reference(),
+        &state.station_id,
+        START as f64,
+    )
+    .unwrap();
+    let audited: Vec<String> = state
+        .intake
+        .audit_records()
+        .unwrap()
+        .iter()
+        .filter(|record| record.action == "pool.sign_in.plain_http")
+        .map(|record| record.target.clone())
+        .collect();
+    assert_eq!(audited, ["gw/a"]);
 }

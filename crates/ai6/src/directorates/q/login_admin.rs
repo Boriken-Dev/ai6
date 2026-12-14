@@ -23,6 +23,7 @@ use super::sealing::{Recipient, Vault, VaultError};
 use super::sign_in::SignedIn;
 use crate::directorates::registry::accounts::{AccountRef, LoginRequest, LoginRequestAction};
 use crate::directorates::registry::backend::RegistryBackend;
+use crate::directorates::registry::sealed::SealedExpect;
 
 /// Why an act on a login was refused. Never holds a login's contents.
 #[derive(Debug)]
@@ -39,6 +40,10 @@ pub enum AdminError {
     NotHolder,
     /// The account's credentials are not the ones a provider's sign-in makes (`credentials = "sign-in"`).
     NotSignIn,
+    /// The account's credentials are a provider's sign-in, which holds no login files to add.
+    SignInAccount,
+    /// No Station holds a sign-in to replace, and none was named.
+    NoHolders,
     /// The account declares no sign-out command.
     NoSignOut,
     /// The sign-out command did not end with success, so the login was kept.
@@ -56,6 +61,8 @@ impl fmt::Display for AdminError {
             Self::Exists => f.write_str("the account already holds a login; pass --replace to replace it"),
             Self::NoFiles => f.write_str("the account declares no login `files`, so it keeps no login in the Registry"),
             Self::NoLogin => f.write_str("the account holds no login"),
+            Self::SignInAccount => f.write_str("the account takes its credentials from its provider's sign-in and keeps no login files: run `ai6 pools sign-in POOL ACCOUNT`, which adds the sign-in"),
+            Self::NoHolders => f.write_str("no Station holds a sign-in to replace: name the Stations with --station"),
             Self::NotSignIn => f.write_str("the account's credentials are not a provider's sign-in: set `credentials = \"sign-in\"` on it"),
             Self::NotHolder => f.write_str("this Station is not one the login is sealed to"),
             Self::NoSignOut => f.write_str("the account declares no `logout_command`, so it cannot be signed out at its provider; nothing was changed"),
@@ -147,6 +154,9 @@ pub fn add_login(
         stations,
         replace,
     } = source;
+    if declared.signs_in() {
+        return Err(AdminError::SignInAccount);
+    }
     if !declared.keeps_login_files() {
         return Err(AdminError::NoFiles);
     }
@@ -202,14 +212,15 @@ pub struct SignInTo<'a> {
     pub replace: bool,
 }
 
-/// Seals the credentials a provider's sign-in made as `account`'s, to `to.stations`. The act is audited first; nothing
-/// is printed or returned of the credentials.
+/// Seals the credentials a provider's sign-in made as `account`'s, to `to.stations`; with `replace` and none named, to
+/// the Stations that hold the sign-in now. The act is audited first, with the Stations it seals to; nothing is printed or
+/// returned of the credentials.
 ///
 /// # Errors
 ///
 /// [`AdminError::NotSignIn`] when `declared` does not take its credentials from a sign-in, [`AdminError::Exists`]
-/// without `replace` when the account already holds one, the audit, or an uncertified Station or one with no usable
-/// key.
+/// without `replace` when the account already holds one (also when one was sealed since it was looked at),
+/// [`AdminError::NoHolders`], the audit, or an uncertified Station or one with no usable key.
 pub fn add_sign_in(
     vault: &Vault,
     actor: &str,
@@ -226,6 +237,24 @@ pub fn add_sign_in(
     if !to.replace && standing::holds_login(registry, account)? {
         return Err(AdminError::Exists);
     }
+    let stations: Vec<Recipient> = if to.stations.is_empty() && to.replace {
+        registry
+            .accounts()?
+            .into_iter()
+            .find(|state| state.account == *account)
+            .and_then(|state| state.login)
+            .map(|login| login.stations)
+            .unwrap_or_default()
+            .iter()
+            .map(Recipient::named)
+            .collect()
+    } else {
+        to.stations.to_vec()
+    };
+    if stations.is_empty() {
+        return Err(AdminError::NoHolders);
+    }
+    let named: Vec<&str> = stations.iter().map(Recipient::station).collect();
     audit_first(
         registry,
         actor,
@@ -235,17 +264,46 @@ pub fn add_sign_in(
             "pool.sign_in.add"
         },
         "",
-        &account.to_string(),
+        &format!("{account} stations={}", named.join(",")),
         Some(format!("station:{}", vault.station())),
         now,
     )?;
-    Ok(seal_login(
-        vault,
-        account,
-        &signed.to_login(),
-        to.stations,
+    // Without `replace` nothing is there to replace: a sign-in sealed since it was looked for is not overwritten.
+    let expect = if to.replace {
+        SealedExpect::Any
+    } else {
+        SealedExpect::Absent
+    };
+    seal_login(vault, account, &signed.to_login(), &stations, expect, now).map_err(|error| {
+        match error {
+            LoginError::Vault(VaultError::Conflict { .. }) => AdminError::Exists,
+            other => other.into(),
+        }
+    })
+}
+
+/// Records that a sign-in is made at an address that is plain `http` beyond this computer, which a person said to allow.
+/// It is written before the sign-in runs, whether it ends well or not.
+///
+/// # Errors
+///
+/// The audit.
+pub fn audit_plain_http_sign_in(
+    registry: &dyn RegistryBackend,
+    actor: &str,
+    account: &AccountRef,
+    station: &str,
+    now: f64,
+) -> Result<(), AdminError> {
+    audit_first(
+        registry,
+        actor,
+        "pool.sign_in.plain_http",
+        "",
+        &account.to_string(),
+        Some(format!("station:{station}")),
         now,
-    )?)
+    )
 }
 
 /// Records which Stations a login is sealed to after a change, keeping its other standing.
@@ -404,7 +462,7 @@ pub fn sign_out_and_forget(
         return Err(AdminError::SignOut(match end {
             RenewEnd::Failed(Some(code)) => format!("its command exited with code {code}"),
             RenewEnd::Failed(None) => "its command was stopped by a signal".to_owned(),
-            RenewEnd::NotRun(reason) => reason,
+            RenewEnd::NotRun(reason) | RenewEnd::Refused(reason) => reason,
             RenewEnd::Success => unreachable!("handled above"),
         }));
     }

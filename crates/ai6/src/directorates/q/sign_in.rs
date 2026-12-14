@@ -27,6 +27,9 @@ use crate::directorates::registry::accounts::AccountRef;
 pub struct SignedIn {
     credentials: BTreeMap<String, String>,
     expires_at: Option<String>,
+    /// The account's settings as the provider kept them when it signed in (the address among them): what the
+    /// credentials were made for.
+    settings: BTreeMap<String, String>,
 }
 
 /// The sealed file's text: typed, so what is read back is what was written and nothing else.
@@ -35,6 +38,8 @@ struct Written<'a> {
     credentials: &'a BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<&'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    settings: &'a BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +48,8 @@ struct Read {
     credentials: BTreeMap<String, String>,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default)]
+    settings: BTreeMap<String, String>,
 }
 
 impl fmt::Debug for SignedIn {
@@ -50,6 +57,7 @@ impl fmt::Debug for SignedIn {
         f.debug_struct("SignedIn")
             .field("keys", &self.credentials.keys().collect::<Vec<_>>())
             .field("expires_at", &self.expires_at)
+            .field("settings", &self.settings)
             .finish()
     }
 }
@@ -69,6 +77,42 @@ impl SignedIn {
         Self {
             credentials: credentials.into_iter().collect(),
             expires_at,
+            settings: BTreeMap::new(),
+        }
+    }
+
+    /// These credentials as made for the account settings `settings` (as the provider keeps them): the address a
+    /// credential may be sent to is the one in them.
+    #[must_use]
+    pub fn kept(mut self, settings: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.settings = settings.into_iter().collect();
+        self
+    }
+
+    /// The settings the credentials were made for, by key.
+    pub fn settings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.settings
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+    }
+
+    /// Whether `record_base_url`, the address a record now names, is the one these credentials were made for: the same
+    /// scheme, host and port as the address the provider kept at sign-in. A credential is sent only where it was made;
+    /// the path is the provider's to complete (Open WebUI keeps a server's `/api`). Credentials sealed with no address
+    /// go nowhere.
+    pub fn made_for(&self, record_base_url: Option<&str>) -> bool {
+        let origin = |text: &str| {
+            url::Url::parse(text.trim())
+                .ok()
+                .filter(url::Url::has_host)
+                .map(|address| address.origin().ascii_serialization())
+        };
+        match (
+            self.settings.get("base_url").and_then(|kept| origin(kept)),
+            record_base_url.and_then(origin),
+        ) {
+            (Some(kept), Some(named)) => kept == named,
+            _ => false,
         }
     }
 
@@ -107,6 +151,7 @@ impl SignedIn {
         Self {
             credentials: merged,
             expires_at: expires_at.or_else(|| self.expires_at.clone()),
+            settings: self.settings.clone(),
         }
     }
 
@@ -126,6 +171,7 @@ impl SignedIn {
         Some(Self {
             credentials: read.credentials,
             expires_at: read.expires_at,
+            settings: read.settings,
         })
     }
 
@@ -135,6 +181,7 @@ impl SignedIn {
             serde_json::to_vec(&Written {
                 credentials: &self.credentials,
                 expires_at: self.expires_at.as_deref(),
+                settings: &self.settings,
             })
             .expect("a map of text serializes"),
         )
@@ -152,6 +199,18 @@ pub fn open(vault: &Vault, account: &AccountRef) -> Result<(SignedIn, u64), Logi
     let login = LoginFiles::from_value(&opened.value).ok_or(VaultError::Unreadable)?;
     let signed = SignedIn::from_login(&login).ok_or(VaultError::Unreadable)?;
     Ok((signed, opened.revision))
+}
+
+/// What a renewal says when the address a record names is not the one its credentials were made for.
+pub const ADDRESS_CHANGED: &str = "the address changed since the sign-in";
+
+/// What is said when the address a record names is not the one its credentials were made for. It names the account and
+/// the command that signs in again, and no value.
+pub fn address_changed(account: &AccountRef) -> String {
+    format!(
+        "account {}/{}: {ADDRESS_CHANGED}: `ai6 pools sign-in {} {} --replace`",
+        account.pool, account.account, account.pool, account.account
+    )
 }
 
 #[cfg(test)]
@@ -176,6 +235,36 @@ mod tests {
         assert_eq!(back, made());
         assert_eq!(back.get("api_key"), Some("sk-canary-1"));
         assert_eq!(login.expires_at(), Some(1_924_992_000.0));
+    }
+
+    #[test]
+    fn credentials_go_only_to_the_origin_they_were_made_for() {
+        let signed = made().kept([("base_url".to_owned(), "https://chat.example/api".to_owned())]);
+        assert!(
+            signed.made_for(Some("https://chat.example")),
+            "the provider completes the path"
+        );
+        assert!(signed.made_for(Some("https://chat.example/api/")));
+        for elsewhere in [
+            "https://chat.example:8443",
+            "http://chat.example",
+            "https://evil.example",
+            "https://chat.example.evil.example",
+            "not an address",
+        ] {
+            assert!(!signed.made_for(Some(elsewhere)), "{elsewhere}");
+        }
+        assert!(!signed.made_for(None));
+        assert!(
+            !made().made_for(Some("https://chat.example")),
+            "sealed with no address"
+        );
+        let back = SignedIn::from_login(&signed.to_login()).unwrap();
+        assert_eq!(back, signed);
+        assert_eq!(
+            back.renewed([], None).settings().collect::<Vec<_>>(),
+            [("base_url", "https://chat.example/api")]
+        );
     }
 
     #[test]

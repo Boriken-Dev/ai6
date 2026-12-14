@@ -27,7 +27,7 @@ use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
 use coqui_acp_harness::LocalSpawner;
 
 use crate::directorates::q::logins::{CommandRenewer, LoginRenewer, RenewEnd};
-use crate::directorates::q::sign_in::SignedIn;
+use crate::directorates::q::sign_in::{ADDRESS_CHANGED, SignedIn};
 use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, SIGN_IN_FILE};
 use crate::station::plugins::Plugins;
 
@@ -174,6 +174,12 @@ impl ProviderRenewer {
         let (Some(providers), Some(provided)) = (&self.providers, account.provided()) else {
             return false;
         };
+        if providers
+            .0
+            .is_scripted_account_provider(provided.provider_id())
+        {
+            return false;
+        }
         providers
             .0
             .account_provider(provided.provider_id(), None)
@@ -183,51 +189,98 @@ impl ProviderRenewer {
             .unwrap_or(false)
     }
 
-    /// Asks the account's provider to renew the sign-in sealed in `home`, and writes the answer back there. The
-    /// provider's refusal names no credential.
-    fn renew_sign_in(&self, account: &Account, home: &Path) -> Result<(), String> {
-        let providers = self
-            .providers
-            .as_ref()
-            .ok_or("this Station has no account providers loaded")?;
-        let provided = account
-            .provided()
-            .ok_or("the account is of a kind the harness keeps")?;
-        let provider = providers
+    /// Asks the account's provider to renew the sign-in sealed in `home`, and writes the answer back there, within
+    /// `timeout`. The provider's refusal names no credential.
+    ///
+    /// Credentials are handed only to a provider this program links in or the host loaded, never to one a source
+    /// serves, and only for the address they were made for. The provider is asked on a thread of its own, so the round
+    /// is never held past its lease; an answer that comes after is dropped.
+    fn renew_sign_in(&self, account: &Account, home: &Path, timeout: Duration) -> RenewEnd {
+        let not_run = |why: &str| RenewEnd::NotRun(why.to_owned());
+        let Some(providers) = self.providers.as_ref() else {
+            return not_run("this Station has no account providers loaded");
+        };
+        let Some(provided) = account.provided() else {
+            return not_run("the account is of a kind the harness keeps");
+        };
+        if providers
             .0
-            .account_provider(provided.provider_id(), None)
-            .map_err(|error| {
-                format!(
-                    "the account provider {:?} is not available: {error}",
-                    provided.provider_id()
-                )
-            })?;
+            .is_scripted_account_provider(provided.provider_id())
+        {
+            return RenewEnd::NotRun(format!(
+                "the account provider {:?} is a script, and a script is never handed a sign-in's credentials",
+                provided.provider_id()
+            ));
+        }
         let path = home.join(SIGN_IN_FILE);
-        let held = std::fs::read(&path)
+        let Some(held) = std::fs::read(&path)
             .ok()
             .and_then(|bytes| SignedIn::from_bytes(&bytes))
-            .ok_or("the sealed sign-in could not be read")?;
+        else {
+            return not_run("the sealed sign-in could not be read");
+        };
+        // The credentials go to the address they were made for and to none the record names since.
+        if !held.made_for(provided.base_url()) {
+            return RenewEnd::Refused(ADDRESS_CHANGED.to_owned());
+        }
         let credentials: Credentials = held.credentials().collect();
-        let grant = AccountGrant::new(account.name(), provided.kind_id())
-            .settings(provided.chosen_settings().value().clone())
-            .credentials(credentials);
-        let report = provider
-            .renew(RenewRequest::new(grant), LocalSpawner::new().into_object())
-            .map_err(|error| reason(&error))?;
+        let (name, kind, settings) = (
+            account.name().to_owned(),
+            provided.kind_id().to_owned(),
+            provided.chosen_settings().clone(),
+        );
+        let (plugins, id) = (providers.0.clone(), provided.provider_id().to_owned());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let asked = plugins
+                .account_provider(&id, None)
+                .map_err(|error| {
+                    (
+                        false,
+                        format!("the account provider {id:?} is not available: {error}"),
+                    )
+                })
+                .and_then(|provider| {
+                    let grant = AccountGrant::new(name, kind)
+                        .settings(settings.value().clone())
+                        .credentials(credentials);
+                    provider
+                        .renew(RenewRequest::new(grant), LocalSpawner::new().into_object())
+                        .map_err(|error| (error.status == Status::GUATIAO_ERR_GONE, reason(&error)))
+                })
+                .map(|report| {
+                    let made: Option<Vec<(String, String)>> = report.credentials.map(|made| {
+                        made.expose()
+                            .iter()
+                            .map(|(key, value)| (key.clone(), value.clone()))
+                            .collect()
+                    });
+                    (made, report.expires_at)
+                });
+            let _ = send.send(asked);
+        });
+        let (made, expires_at) = match receive.recv_timeout(timeout) {
+            Ok(Ok(answer)) => answer,
+            // The login is gone: a refresh token the provider refuses is only a person's to replace.
+            Ok(Err((true, why))) => return RenewEnd::Refused(why),
+            Ok(Err((false, why))) => {
+                return RenewEnd::NotRun(format!("the account provider refused: {why}"));
+            }
+            Err(_) => return not_run("the renewal ran past its lease, and its answer was dropped"),
+        };
         // A renewal that made nothing (not yet due, nothing to renew a given key with) leaves the sign-in as it is, and
         // the round judges it from the file: one that has ended is a failure there.
-        let Some(renewed) = report.credentials else {
-            return Ok(());
+        let Some(made) = made else {
+            return RenewEnd::Success;
         };
-        let renewed = held.renewed(
-            renewed
-                .expose()
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone())),
-            report.expires_at,
-        );
-        crate::private_file::replace(&path, &renewed.to_bytes())
-            .map_err(|error| format!("the renewed sign-in was not written: {}", error.kind()))
+        let renewed = held.renewed(made, expires_at);
+        match crate::private_file::replace(&path, &renewed.to_bytes()) {
+            Ok(()) => RenewEnd::Success,
+            Err(error) => RenewEnd::NotRun(format!(
+                "the renewed sign-in was not written: {}",
+                error.kind()
+            )),
+        }
     }
 }
 
@@ -241,10 +294,7 @@ impl LoginRenewer for ProviderRenewer {
 
     fn renew(&self, account: &Account, home: &Path, timeout: Duration) -> RenewEnd {
         if account.signs_in() {
-            return match self.renew_sign_in(account, home) {
-                Ok(()) => RenewEnd::Success,
-                Err(why) => RenewEnd::NotRun(format!("the account provider refused: {why}")),
-            };
+            return self.renew_sign_in(account, home, timeout);
         }
         let Some((harness, file)) = Harness::of(account) else {
             return CommandRenewer.renew(account, home, timeout);

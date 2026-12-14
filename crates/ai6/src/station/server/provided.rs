@@ -142,7 +142,7 @@ pub(super) fn resolve(
     }
     if signs_in {
         let sealed = super::sign_in::Sealed::of(state, pool, account)?;
-        let held = sealed.keys().unwrap_or_else(|| keys.clone());
+        let held = sealed.keys()?.unwrap_or_else(|| keys.clone());
         for key in held.into_iter().filter(|key| keys.contains(key)) {
             sources.insert(key, Source::SignIn(sealed.clone()));
         }

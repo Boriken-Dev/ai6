@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::directorates::q::logins::LoginError;
 use crate::directorates::q::sealing::{Vault, VaultError};
-use crate::directorates::q::sign_in;
+use crate::directorates::q::sign_in::{self, SignedIn};
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::registry::accounts::AccountRef;
 
@@ -20,6 +20,8 @@ use super::DaemonState;
 pub(super) struct Sealed {
     vault: Arc<Vault>,
     account: AccountRef,
+    /// The address the record names now, which the credentials must have been made for.
+    record_base_url: Option<String>,
 }
 
 impl fmt::Debug for Sealed {
@@ -66,6 +68,10 @@ impl Sealed {
         Ok(Self {
             vault,
             account: AccountRef::new(pool.id(), account.name()),
+            record_base_url: account
+                .provided()
+                .and_then(|provided| provided.base_url())
+                .map(str::to_owned),
         })
     }
 
@@ -84,12 +90,28 @@ impl Sealed {
         }
     }
 
+    /// Refuses credentials that were made for another address than the record names now.
+    fn check(&self, signed: &SignedIn) -> Result<(), String> {
+        if signed.made_for(self.record_base_url.as_deref()) {
+            Ok(())
+        } else {
+            Err(sign_in::address_changed(&self.account))
+        }
+    }
+
     /// The keys the sealed sign-in holds, or `None` when it cannot be opened (it is not sealed yet, or not to this
     /// Station): then the kind's own credential keys are what the account is taken to hold, and a Run says why it
     /// cannot read one.
-    pub(super) fn keys(&self) -> Option<Vec<String>> {
-        let (signed, _) = sign_in::open(&self.vault, &self.account).ok()?;
-        Some(signed.keys().map(str::to_owned).collect())
+    ///
+    /// # Errors
+    ///
+    /// That the sign-in was made for another address than the record names.
+    pub(super) fn keys(&self) -> Result<Option<Vec<String>>, String> {
+        let Ok((signed, _)) = sign_in::open(&self.vault, &self.account) else {
+            return Ok(None);
+        };
+        self.check(&signed)?;
+        Ok(Some(signed.keys().map(str::to_owned).collect()))
     }
 
     /// Runs `use_value` on the value of the credential `key`, which is overwritten when it returns.
@@ -103,6 +125,7 @@ impl Sealed {
         use_value: impl FnOnce(&str) -> T,
     ) -> Result<T, String> {
         let (signed, _) = sign_in::open(&self.vault, &self.account).map_err(|e| self.why(&e))?;
+        self.check(&signed)?;
         signed.get(key).map(use_value).ok_or_else(|| {
             format!(
                 "account {}/{}'s sign-in holds no credential {key:?}",
