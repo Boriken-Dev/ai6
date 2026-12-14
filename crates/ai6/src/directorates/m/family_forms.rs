@@ -472,6 +472,11 @@ pub(crate) struct PoolForm {
     #[schema(title = "Allow credentials in the record")]
     #[map(default)]
     allow_inline_credentials: bool,
+    /// The scope whose key seals a credential written in the record: `global`, `operation:<id>` or `compartment:<id>`.
+    /// The gateway moves the credential into a Registry secret under that key when it takes the write; `global` when
+    /// empty.
+    #[schema(title = "Scope of moved credentials", advanced)]
+    credential_scope: Option<String>,
     /// What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's
     /// network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's.
     #[schema(title = "Moneypenny's network")]

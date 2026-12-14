@@ -746,6 +746,7 @@ pub struct AccountPool {
     login_command: Vec<String>,
     named_only: bool,
     inline_credentials: bool,
+    credential_scope: Option<String>,
     assistant_network: Option<NetworkPolicy>,
     assistant_allowed_hosts: Vec<String>,
 }
@@ -763,6 +764,7 @@ impl AccountPool {
             login_command: vec!["codex".to_owned()],
             named_only: false,
             inline_credentials: false,
+            credential_scope: None,
             assistant_network: None,
             assistant_allowed_hosts: Vec::new(),
         }
@@ -781,6 +783,27 @@ impl AccountPool {
     /// Whether the pool's accounts may hold a credential written in the record.
     pub fn allows_inline_credentials(&self) -> bool {
         self.inline_credentials
+    }
+
+    /// The scope whose key seals a credential written in the record, which the gateway moves into a Registry
+    /// secret when it takes the write: `scope` is `global`, `operation:<id>` or `compartment:<id>`, checked by the
+    /// caller ([`inline_seal::valid_scope`](super::inline_seal::valid_scope)).
+    #[must_use]
+    pub fn seal_credentials_in(mut self, scope: impl Into<String>) -> Self {
+        self.credential_scope = Some(scope.into());
+        self
+    }
+
+    /// The scope whose key seals a credential written in the record: `global` when none is set.
+    pub fn credential_scope_text(&self) -> &str {
+        self.credential_scope.as_deref().unwrap_or("global")
+    }
+
+    /// [`AccountPool::credential_scope_text`] as a [`Scope`](super::sealing::Scope): `global` when none is set.
+    #[cfg(feature = "daemon")]
+    pub fn credential_scope(&self) -> super::sealing::Scope {
+        super::sealing::Scope::parse(self.credential_scope_text())
+            .unwrap_or_else(|_| super::sealing::Scope::global())
     }
 
     /// Sets what Moneypenny's runs on this pool's accounts reach, in place of the `assistant`
@@ -827,8 +850,9 @@ impl AccountPool {
             .collect();
         if self.inline_credentials {
             found.push(format!(
-                "pool.{}.allow_inline_credentials lets its accounts hold a credential written in the record, stored unsealed in the configuration store and in its backups",
-                self.id
+                "pool.{}.allow_inline_credentials lets a person write an account's credential in the record; the gateway moves it into a Registry secret sealed under scope {}'s key",
+                self.id,
+                self.credential_scope_text()
             ));
         }
         found.extend(

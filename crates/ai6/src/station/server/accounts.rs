@@ -4414,7 +4414,8 @@ api_key = "sk-inline-canary-7"
             pools[0]
                 .weakenings()
                 .iter()
-                .any(|line| line.starts_with("pool.gw.allow_inline_credentials")),
+                .any(|line| line.starts_with("pool.gw.allow_inline_credentials")
+                    && line.contains("sealed under scope global's key")),
             "the record alone shows the setting"
         );
         let (_, view_notices) =

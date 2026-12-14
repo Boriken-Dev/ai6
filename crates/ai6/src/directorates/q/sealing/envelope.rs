@@ -75,12 +75,10 @@ impl Scope {
     ///
     /// [`VaultError::BadScope`] for anything else.
     pub fn parse(text: &str) -> Result<Self, VaultError> {
-        let bad = || VaultError::BadScope(text.chars().take(64).collect());
-        let named = |id: &str| !id.is_empty() && id.len() <= 200 && !id.contains(char::is_control);
-        match text.split_once(':') {
-            None if text == "global" => Ok(Self::global()),
-            Some(("operation" | "compartment", id)) if named(id) => Ok(Self(text.to_owned())),
-            _ => Err(bad()),
+        if crate::directorates::q::inline_seal::valid_scope(text) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(VaultError::BadScope(text.chars().take(64).collect()))
         }
     }
 

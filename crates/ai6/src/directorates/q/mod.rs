@@ -9,6 +9,7 @@ mod secrets;
 
 pub mod ephemeral;
 pub mod host;
+pub mod inline_seal;
 #[cfg(feature = "daemon")]
 pub mod login_admin;
 pub mod login_standing;
@@ -918,6 +919,8 @@ struct RawPool {
     #[serde(default)]
     #[map(default)]
     allow_inline_credentials: bool,
+    /// The scope whose key seals a credential written in the record; `global` when unset.
+    credential_scope: Option<String>,
     assistant_network: Option<crate::NetworkPolicy>,
     #[serde(default)]
     #[map(default)]
@@ -1136,6 +1139,15 @@ impl RawPool {
             .named_only(self.named_only)
             .inline_credentials(self.allow_inline_credentials)
             .assistant_network(self.assistant_network, self.assistant_allowed_hosts);
+        if let Some(scope) = self.credential_scope.filter(|scope| !scope.is_empty()) {
+            if !inline_seal::valid_scope(&scope) {
+                return Err(format!(
+                    "pool.{id}.credential_scope {:?} is not global, operation:<id> or compartment:<id>",
+                    scope.chars().take(64).collect::<String>()
+                ));
+            }
+            pool = pool.seal_credentials_in(scope);
+        }
         if let Some(strategy) = self.strategy {
             pool = pool.strategy(PoolStrategy::parse(&strategy).ok_or_else(|| {
                 format!(
@@ -2573,6 +2585,49 @@ region = "eu"
         )
         .unwrap();
         assert!(loopback.pool("p").unwrap().weakenings().is_empty());
+    }
+
+    #[test]
+    fn the_credential_scope_is_global_unless_the_pool_names_a_valid_one() {
+        let pool = |scope: &str| {
+            LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                &format!(
+                    "[pool.p]\nhandler = \"claude\"\nallow_inline_credentials = true\n{scope}\n\
+                     [pool.p.account.a]\nkind = \"anthropic-api-key\"\n"
+                ),
+            )
+        };
+        let plain = pool("").unwrap();
+        let plain = plain.pool("p").unwrap();
+        assert_eq!(plain.credential_scope_text(), "global", "the default");
+        assert!(
+            plain
+                .weakenings()
+                .iter()
+                .any(|line| line.contains("sealed under scope global's key")
+                    && !line.contains("unsealed")),
+            "{:?}",
+            plain.weakenings()
+        );
+        let narrowed = pool("credential_scope = \"operation:G\"").unwrap();
+        let narrowed = narrowed.pool("p").unwrap();
+        assert_eq!(narrowed.credential_scope_text(), "operation:G");
+        assert!(
+            narrowed
+                .weakenings()
+                .iter()
+                .any(|line| line.contains("scope operation:G's key")),
+            "{:?}",
+            narrowed.weakenings()
+        );
+        let refused = pool("credential_scope = \"nowhere:x\"")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("pool.p.credential_scope") && refused.contains("nowhere:x"),
+            "{refused}"
+        );
     }
 
     #[test]

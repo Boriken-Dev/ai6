@@ -638,6 +638,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "login_command": ["claude", "login"],
             "named_only": true,
             "allow_inline_credentials": false,
+            "credential_scope": "operation:G",
             "assistant_network": "limited",
             "assistant_allowed_hosts": ["docs.example.com"],
             "account": {

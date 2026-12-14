@@ -4942,6 +4942,8 @@ impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`; pool.<id>.allow_inline_credentials; pool.<id>.account.<name>.base_url (plain http beyond this machine)
     pub fn inline_credentials(self, allowed: bool) -> Self; pub fn allows_inline_credentials(&self) -> bool;   // off by default
     pub fn operation_globs(&self) -> &[String]; pub fn sole_operation(&self) -> Option<&str>;   /* the one Operation the globs name by ID, no pattern */ pub fn balancing(&self) -> PoolStrategy;
+    pub fn seal_credentials_in(self, scope: impl Into<String>) -> Self; pub fn credential_scope_text(&self) -> &str;   // `credential_scope`: the scope whose key seals a moved credential; "global" when unset
+    pub fn credential_scope(&self) -> sealing::Scope;   // feature `daemon`
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
     pub fn login(&self) -> &[String];                  // default ["codex"]
     pub fn admits(&self, operation: Option<&str>, ancestors: &[String]) -> bool;   // a glob matching its ID or an ancestor's
@@ -4962,6 +4964,21 @@ pub fn choose_route(strategy: PoolStrategy, open: &[RouteStanding], unknown_use:
 pub trait AccountLogin: Send + Sync {
     fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, key: Option<&str>, home: &Path, credential: &str) -> Result<(), String>;
 }
+// directorates::q::inline_seal: a pool record's credentials written in its accounts' settings, and the rewrite the gateway
+// makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
+pub struct InlineCredential { pub account: String, pub key: String, pub value: Zeroizing<String> }   // no Debug of the value
+pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
+    // each setting its kind's schema marks `x-sensitive` (an old `anthropic-auth-token`'s `auth_token`) holding a text but
+    // `<redacted>`; a reference, a harness kind and `credentials = "sign-in"` are skipped; Err names the kind and provider of
+    // an account no host reports that holds a text (its credentials cannot be told from its settings)
+pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // `pool.<pool>.<account>.<key>.<8 hex>`, fresh each call, a valid secret name
+pub fn rewrite(definition: &mut StoredRecord, account: &str, key: &str, secret: &str);   // the setting becomes `{ secret = secret }`
+pub fn secret_record(name: &str, scope: &str, operations: &[String]) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`
+pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<(String, String)>;   // (account, secret) the record names in the sealed_name form
+pub fn plain_operations(pool_operations: &[String]) -> Vec<String>;   // the pool's `operations` when none holds `*`, `?` or `[`, else none
+pub struct PoolSealing { pub allowed: bool, pub scope: String, pub operations: Vec<String> }
+pub fn pool_sealing(definition: &StoredRecord) -> Option<PoolSealing>;   // `allow_inline_credentials`, `credential_scope` (global), `operations`
+pub fn valid_scope(text: &str) -> bool;   // `global`, `operation:<id>` or `compartment:<id>`; `Scope::parse` uses it
 // directorates::q::sealing (feature `daemon`): values sealed to named Stations. X25519 sealed boxes
 // (crypto_box). What is sealed names its recipients, so a record edited in the Registry redirects nothing.
 pub const SEALING_KEY_FILE: &str;   // "sealing.key", beside identity.pem
