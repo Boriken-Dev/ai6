@@ -3577,6 +3577,7 @@ pub const GREEN_INK_REASON: &str;          // "green-ink", the blocked_reason of
 impl ActionScope {
     pub fn try_new(kind, target) -> io::Result<Self>;   // InvalidInput: empty, or other characters
     pub fn check_size(&self, limits: &ApprovalLimits) -> io::Result<()>;   // [approvals] kind_bytes, target_bytes
+    pub fn check_issue_link(&self, linked: &[String]) -> io::Result<()>;   // issue-close/assign/comment: the target is one of `linked` (TRACKER:ITEM); InvalidInput names them
     pub fn pushed_ref(&self) -> String;                 // "[REMOTE:]REF"; bare name -> refs/heads/NAME
     pub fn remote(&self) -> Option<&str>;               // the REMOTE before the last ':'
     pub fn covers(&self, attempted: &ActionScope) -> bool;   // same kind; push/delete: same ref and
@@ -3597,6 +3598,7 @@ impl GreenInkPolicy {
     pub fn request_ttl(&self) -> Duration;
     pub fn coalesce(&self) -> GreenInkCoalesce;
     pub fn pause_lane(&self) -> bool;
+    pub fn check_issue_links(&self) -> bool;   // an issue-* step must name an issue the Mission is linked to
     pub fn weakenings(&self) -> Vec<String>;   // every setting looser than strict
 }
 pub struct GreenInkDefinition;   // [operation.ID.green_ink]; resolve() -> Result<GreenInkPolicy, String>
@@ -3714,7 +3716,8 @@ pub struct Revocation { pub by: String, pub at: f64, pub note: Option<String> } 
     pub note: Option<String>, pub option: Option<String>, pub answers: Option<ApprovalAnswers>,
     pub revoked: Option<Revocation>, pub notified_at: Option<f64>,
     pub spent_at: Option<f64> /* a green ink credential was leased against it */,
-    pub used_at: Option<f64> /* a gate first found it covering a step; unset at lapse = never used */ }
+    pub used_at: Option<f64> /* a gate first found it covering a step; unset at lapse = never used */,
+    pub superseded_by: Option<String> /* the Run that resolved the Mission before the approval lapsed unused; never used_at */ }
 impl Approval { pub fn is_live(&self, now: f64) -> bool }   // approved, not revoked, not expired
 #[non_exhaustive] pub struct Ruling { pub decision, pub signer, pub at, pub expires_at, pub note,
     pub option: Option<String>, pub answers: Option<ApprovalAnswers> }
@@ -3757,6 +3760,7 @@ pub trait ApprovalStore {
     fn file_approval(&self, request: &ApprovalRequest, coalesce_incident: bool) -> io::Result<(ApprovalStatus, bool)>;
         // second value is true for a new record
     fn mark_approval_used(&self, operation, id, at: f64) -> io::Result<()>;   // first use only
+    fn supersede_approval(&self, operation, id, run: &str) -> io::Result<()>;   // the Mission resolved without a step under it; first time only
     fn lapsed_approvals(&self, operation, since: f64, now: f64) -> io::Result<Vec<Approval>>;
         // approved, not revoked, never used or spent, expired in (since, now]; oldest first
     fn mark_rearming_told(&self, operation, id, at: f64) -> io::Result<()>;
@@ -6546,7 +6550,7 @@ its Runs. Each ruling covers its own step. With `coalesce = "step"`, requests gr
 `ActionScope::same_step`. A rejection of the step returns `rejected` with the signer's note until
 the request is rearmed. A person holding the decision pauses that Mission's route by default
 (`pause_lane = true`). The Station reports an approval that lapsed unused as a Report of kind
-`green_ink`.
+`green_ink`: a warning when the work did not happen, an informational one naming the Run when the Mission ended done anyway (the approval is then marked `superseded_by`, never used).
 Credentials: a Station with a loadout catalog (the `loadouts` file in the configuration
 directory, or `StationConfig::loadouts`) leases the Agent's loadout secrets at every
 Run start and resume, last before the launch (one-hour lease, each secret from the provider

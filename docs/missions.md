@@ -629,7 +629,7 @@ a person to decide steps on its `park` list.
 step is filed as a request on the Agent's behalf (its reason says the gate filed it), and the hold
 names the request. When it cannot be filed the hold says so and why, so a denied step always leaves
 either a request or a stated failure. The Station journals a line for every gate decision (the
-Operation, Mission, step and what became of it) and for each approval that lapses unused.
+Operation, Mission, step and what became of it) and for each approval that lapses unused (when its Mission ended done, the Report is informational and names the Run that resolved it).
 
 While a request is pending the Mission's [Watchdog](watchdog.md) is paused: waiting for a
 person is not a stall, and terminal output or an operator message does not end the wait.

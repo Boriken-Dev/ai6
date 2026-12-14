@@ -360,6 +360,7 @@ request_ttl_secs = 86400                 # an undecided request then expires as 
 approval_ttl_secs = 3600                 # an approval covers its step this long unless the signer chooses
 coalesce = "incident"                   # one open green ink decision per Mission
 pause_lane = true                       # pause that Mission's next attempt while a person decides
+check_issue_links = true                 # an issue step may name only an issue the Mission is linked to
 deny = ["release refs/tags/v0.*"]        # KIND PATTERN: refused before anything is filed
 park = ["merge PR 7"]                    # KIND PATTERN: always waits for a person
 ```
@@ -375,6 +376,7 @@ park = ["merge PR 7"]                    # KIND PATTERN: always waits for a pers
 | `approval_ttl_secs` | `3600` | How long an approval covers its step when the signer does not choose |
 | `coalesce` | `incident` | One open green ink decision per Mission. `step` groups requests by the exact step |
 | `pause_lane` | `true` | Holds further attempts on the same Mission while a green ink request waits for a person |
+| `check_issue_links` | `true` | An `issue-close`, `issue-assign` or `issue-comment` request is refused unless it names an issue the Mission is actively linked to, with the links named in the refusal. `false` lets any well-formed issue be asked for, and is reported as a weakening |
 | `deny` | none | Steps refused outright, each `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name). No request is filed for one |
 | `park` | none | Steps that always wait for a person, whatever the clearance, `unattended` list or class authorisation says |
 
@@ -382,7 +384,7 @@ A request is refused when it is filed if its target names nothing a person can d
 one signs blind: a `merge` target is `PR N`, `PR OWNER/REPO#N` or the URL of a pull or merge
 request; a `release`, `push` or `delete` target is a ref or tag name with no whitespace (not just
 `tag`); an `issue-close`, `issue-assign` or `issue-comment` target is `TRACKER:ITEM`. The check is
-of the shape only: whether the pull request exists is not asked of the tracker. `[approvals]
+of the shape only: whether the pull request exists is not asked of the tracker. An issue step must also name an issue the Mission is actively linked to (`check_issue_links`); a push, delete or release target is not compared with the Mission's branch or remote, since the Mission records no remote. `[approvals]
 validate_targets = false` on the Station lifts it, and a Station then logs the weakening.
 
 A signer's `--note` (and a rejection's `--reason`) is bounded twice. The gateway allows up to
@@ -392,7 +394,7 @@ multi-byte characters can pass the first and fail the second. Control characters
 newlines are refused. A refused note answers 400 with the bound that failed, and `ai6ctl` prints it.
 
 An invalid value fails the load with an error naming the key. A Station prints each setting
-looser than `strict` when it starts, including `coalesce = "step"` and `pause_lane = false`.
+looser than `strict` when it starts, including `coalesce = "step"`, `pause_lane = false` and `check_issue_links = false`.
 
 ## Private Operations
 
