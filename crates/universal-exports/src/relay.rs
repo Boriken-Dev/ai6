@@ -545,7 +545,7 @@ impl<T: Clone> Mirror<T> {
 }
 
 /// What the poller does to a mirror, whatever it holds.
-trait Driver: Send + Sync {
+pub(crate) trait Driver: Send + Sync {
     fn every(&self, limits: &UnexRelayLimits) -> Duration;
     fn due(&self) -> &Mutex<Option<Instant>>;
     /// Reads what is newer than the cursor; true when a full page came back.
@@ -1189,6 +1189,13 @@ impl Relay {
             .await?
             .map(|delivered| delivered.body)
             .ok_or(RelayError::Timeout)
+    }
+
+    /// Has the poller keep `driver` current: it asks the Registry for what is new as often as the
+    /// driver says, in the same pass as the mirrors.
+    pub(crate) fn attach(&self, driver: Arc<dyn Driver>) {
+        locked(&self.drivers).push(driver);
+        self.kick.kick();
     }
 
     /// A typed copy of the documents of `family`, kept current by the poller: one read of what is

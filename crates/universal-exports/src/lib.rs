@@ -1179,6 +1179,11 @@ impl Gateway {
     pub fn with_registry(config: GatewayConfig, registry: Arc<dyn RegistryBackend>) -> Self {
         let mut gateway = Self::new(config);
         let relay = relay::Relay::start(Arc::clone(&registry), Arc::clone(&gateway.config));
+        // The controls asked at the other gateways are read by the same poller.
+        relay.attach(Arc::new(controls::ControlsDriver::new(
+            Arc::clone(&gateway.controls),
+            Arc::clone(&gateway.control_ready),
+        )));
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         gateway

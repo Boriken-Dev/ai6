@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ai6::directorates::registry::backend::*;
 use ai6::wire::controls::ControlRequest;
 pub use ai6::wire::controls::ControlStatus;
-use ai6::{AuditRecord, ControlRecord, StationSettings};
+use ai6::{AuditRecord, ControlChange, ControlRecord, StationSettings};
 use ai6_diptel::{
     ControlAction, ControlId, MissionControl, MissionId, OperationId, RunId, control_frames,
 };
@@ -66,9 +66,16 @@ struct Entry {
     asked: Asked,
     key: IdempotencyKey,
     created: Instant,
+    /// The revision of the Registry write this entry last took from, 0 for one not yet read back.
+    revision: u64,
 }
 
-/// The gateway's bounded memory of controls: one queue per Station, plus every control's status.
+/// The gateway's bounded copy of the controls in the Registry: one queue per Station, plus every
+/// control's status. The Registry is the truth: every change is made there first, as a
+/// compare-and-swap on the record, and the book follows what the Registry says by a read of what
+/// is newer than the revision it last saw (`controls_since`), so a control asked at one gateway is
+/// offered by another to its Station, and the Station's answer there is what a status read here
+/// shows.
 pub(crate) struct ControlBook {
     /// `[controls]`: controls retained for status reads and idempotent replays (the oldest
     /// finished go first), controls waiting for one Station before new ones are refused, and how
@@ -78,8 +85,10 @@ pub(crate) struct ControlBook {
     order: VecDeque<String>,
     pending: HashMap<String, VecDeque<String>>,
     keys: HashMap<IdempotencyKey, String>,
-    /// Whether the open controls of the Registry have been read into the book.
+    /// Whether the Registry's controls have been read into the book.
     loaded: bool,
+    /// The revision the Registry's controls were last read up to.
+    cursor: u64,
 }
 
 impl Default for ControlBook {
@@ -97,6 +106,7 @@ impl ControlBook {
             pending: HashMap::new(),
             keys: HashMap::new(),
             loaded: false,
+            cursor: 0,
         }
     }
 
@@ -125,15 +135,17 @@ impl ControlBook {
         })
     }
 
-    /// Takes up the controls the Registry holds open, as a restarted gateway does; each keeps
-    /// the time it has already waited.
-    fn load(&mut self, records: Vec<ControlRecord>, wall: f64) -> Result<(), String> {
-        for record in records {
-            let entry = entry_of(record, wall, self.limits.ttl.0)?;
-            let id = entry.status.control_id.clone();
-            if self.entries.contains_key(&id) {
-                continue;
-            }
+    /// Takes up what the Registry says of control `record`, written at `revision`: a control this
+    /// book does not know is added, and one it knows changes to what the newer write says. An
+    /// older write than the one the entry holds changes nothing, so a status reached once is not
+    /// undone by a read that arrives late (a Station that restarted asks for what it took again:
+    /// that is a newer write). Returns whether anything changed, so a caller can wake the takers.
+    fn apply(&mut self, record: ControlRecord, revision: u64, wall: f64) -> Result<bool, String> {
+        let id = record.control_id.clone();
+        let Some(entry) = self.entries.get_mut(&id) else {
+            let mut entry = entry_of(record, wall, self.limits.ttl.0)?;
+            entry.revision = revision;
+            while !self.limits.controls.allows(self.entries.len() + 1) && self.forget_finished() {}
             self.keys.insert(entry.key.clone(), id.clone());
             self.order.push_back(id.clone());
             if entry.status.status == "queued" {
@@ -143,9 +155,57 @@ impl ControlBook {
                     .push_back(id.clone());
             }
             self.entries.insert(id, entry);
+            return Ok(true);
+        };
+        if revision <= entry.revision {
+            return Ok(false);
         }
-        self.loaded = true;
-        Ok(())
+        entry.revision = revision;
+        let station = entry.status.station_id.clone();
+        let was = entry.status.status.clone();
+        entry.status.status = record.status;
+        entry.status.state = record.state;
+        entry.status.reason = record.reason;
+        entry.status.finished_at = record.finished_at;
+        let now = entry.status.status.clone();
+        if was != now {
+            let queue = self.pending.entry(station).or_default();
+            queue.retain(|queued| *queued != id);
+            if now == "queued" {
+                // Handed again: it goes ahead of the ones still waiting.
+                queue.push_front(id);
+            }
+        }
+        Ok(was != now)
+    }
+
+    /// The oldest control queued for `station`, left where it is until it is taken.
+    fn peek_queued(&mut self, station: &str) -> Option<String> {
+        let queue = self.pending.get_mut(station)?;
+        while let Some(id) = queue.front() {
+            if self
+                .entries
+                .get(id)
+                .is_some_and(|entry| entry.status.status == "queued")
+            {
+                return Some(id.clone());
+            }
+            queue.pop_front();
+        }
+        None
+    }
+
+    /// The controls handed to `station` that it has not reported on.
+    fn delivered_ids(&self, station: &str) -> Vec<String> {
+        self.order
+            .iter()
+            .filter(|id| {
+                self.entries.get(*id).is_some_and(|entry| {
+                    entry.status.station_id == station && entry.status.status == "delivered"
+                })
+            })
+            .cloned()
+            .collect()
     }
 
     /// Takes a control back out, as when it could not be stored.
@@ -156,31 +216,6 @@ impl ControlBook {
         self.order.retain(|known| known != id);
         for queue in self.pending.values_mut() {
             queue.retain(|known| known != id);
-        }
-    }
-
-    /// Puts a control that could not be stored as delivered back at the head of its queue.
-    fn undeliver(&mut self, id: &str) {
-        if let Some(entry) = self.entries.get_mut(id) {
-            entry.status.status = "queued".to_owned();
-            let station = entry.status.station_id.clone();
-            self.pending
-                .entry(station)
-                .or_default()
-                .push_front(id.to_owned());
-        }
-    }
-
-    /// Restores what a report that could not be stored had changed.
-    fn restore(&mut self, before: ControlStatus) {
-        let id = before.control_id.clone();
-        let queued = before.status == "queued";
-        let station = before.station_id.clone();
-        if let Some(entry) = self.entries.get_mut(&id) {
-            entry.status = before;
-        }
-        if queued {
-            self.pending.entry(station).or_default().push_front(id);
         }
     }
 
@@ -328,30 +363,156 @@ impl ControlBook {
     }
 }
 
+/// Reads what the Registry says of the controls since the book last looked, into the book: one
+/// page, true when it was a full one. The first look also forgets the controls finished before
+/// `[controls] ttl`, as a gateway that starts does.
+fn read_controls(
+    book: &std::sync::Mutex<ControlBook>,
+    registry: &dyn RegistryBackend,
+    page: usize,
+    wall: f64,
+) -> std::io::Result<(bool, bool)> {
+    let (since, first, ttl) = {
+        let book = book.lock().map_err(|_| std::io::Error::other("poisoned"))?;
+        (book.cursor, !book.loaded, book.limits.ttl.0)
+    };
+    if first {
+        registry.forget_controls(wall - ttl.as_secs_f64())?;
+    }
+    let rows = registry.controls_since(since, page)?;
+    let full = rows.len() >= page;
+    let mut book = book.lock().map_err(|_| std::io::Error::other("poisoned"))?;
+    let mut changed = false;
+    for (record, revision) in rows {
+        let id = record.control_id.clone();
+        match book.apply(record, revision, wall) {
+            Ok(did) => changed |= did,
+            Err(error) => tracing::warn!(%error, "control {id} in the Registry could not be read"),
+        }
+        book.cursor = book.cursor.max(revision);
+    }
+    book.loaded = true;
+    Ok((full, changed))
+}
+
+/// Keeps a gateway's [`ControlBook`] current: the relay's poller asks the Registry for the controls
+/// written since the last look, every `[unex.relay] poll`, and wakes the Stations waiting for one.
+pub(crate) struct ControlsDriver {
+    book: std::sync::Arc<std::sync::Mutex<ControlBook>>,
+    ready: std::sync::Arc<tokio::sync::Notify>,
+    due: std::sync::Mutex<Option<Instant>>,
+}
+
+impl ControlsDriver {
+    pub(crate) fn new(
+        book: std::sync::Arc<std::sync::Mutex<ControlBook>>,
+        ready: std::sync::Arc<tokio::sync::Notify>,
+    ) -> Self {
+        Self {
+            book,
+            ready,
+            due: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+impl crate::relay::Driver for ControlsDriver {
+    fn every(&self, limits: &ai6::UnexRelayLimits) -> Duration {
+        limits.poll.0
+    }
+
+    fn due(&self) -> &std::sync::Mutex<Option<Instant>> {
+        &self.due
+    }
+
+    fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> std::io::Result<bool> {
+        let wall =
+            unix_timestamp().map_err(|_| std::io::Error::other("the clock is unreadable"))?;
+        let (full, changed) = read_controls(&self.book, registry, page, wall)?;
+        if changed {
+            self.ready.notify_waiters();
+        }
+        Ok(full)
+    }
+
+    /// What was written is read by revision, and a control is never removed but by its age, so a
+    /// full read finds nothing a delta read missed.
+    fn resync(&self, _registry: &dyn RegistryBackend) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What claiming a queued control came to.
+enum Claim {
+    /// This gateway handed it over: it is `delivered` now.
+    Won(MissionControl),
+    /// Another gateway had it, or it is no longer queued.
+    Lost,
+}
+
 impl Gateway {
     fn with_controls<T>(&self, act: impl FnOnce(&mut ControlBook) -> T) -> Result<T, ApiError> {
         let now = Instant::now();
         let wall = unix_timestamp()?;
-        let mut book = self.controls.lock().map_err(|_| ApiError::internal())?;
-        if !book.loaded
-            && let Some(registry) = &self.registry
-        {
-            let opened = registry
-                .forget_controls(wall - self.config.unex().controls.ttl.0.as_secs_f64())
-                .and_then(|_| registry.all_open_controls())
-                .map_err(|error| error.to_string())
-                .and_then(|records| book.load(records, wall));
-            if let Err(error) = opened {
-                tracing::warn!(%error, "the queued controls could not be read from the Registry");
-                return Err(store_unavailable());
+        if let Some(registry) = &self.registry {
+            let first = !self
+                .controls
+                .lock()
+                .map_err(|_| ApiError::internal())?
+                .loaded;
+            if first {
+                let page =
+                    usize::try_from(self.config.unex().relay.mail_page).unwrap_or(usize::MAX);
+                let read = loop {
+                    match read_controls(&self.controls, registry.as_ref(), page, wall) {
+                        Ok((true, _)) => {}
+                        other => break other,
+                    }
+                };
+                if let Err(error) = read {
+                    tracing::warn!(%error, "the queued controls could not be read from the Registry");
+                    return Err(store_unavailable());
+                }
             }
         }
-        // A control that expired stays open in the Registry if this write fails; it expires again
-        // when the gateway next reads it.
+        let mut book = self.controls.lock().map_err(|_| ApiError::internal())?;
+        // A control that expired here is expired in the Registry only if no Station finished it
+        // first; what the Registry holds is what the book takes up.
         for record in book.expire(now, wall) {
-            self.keep_control(&record);
+            self.expire_control(&mut book, record, wall);
         }
         Ok(act(&mut book))
+    }
+
+    /// Expires `record` in the Registry unless it is no longer open there, and takes up what the
+    /// Registry then holds.
+    fn expire_control(&self, book: &mut ControlBook, record: ControlRecord, wall: f64) {
+        let Some(registry) = &self.registry else {
+            return;
+        };
+        let id = record.control_id.clone();
+        let written = registry.update_control(&id, &mut |held| {
+            Ok(match held {
+                Some(held) if held.is_open() => ControlChange::Put(Box::new(ControlRecord {
+                    status: record.status.clone(),
+                    finished_at: record.finished_at,
+                    ..held.clone()
+                })),
+                _ => ControlChange::Keep,
+            })
+        });
+        match written {
+            Ok(Some((held, revision))) => {
+                if let Err(error) = book.apply(held, revision, wall) {
+                    tracing::warn!(%error, "control {id} in the Registry could not be read");
+                }
+            }
+            Ok(None) => {}
+            // It expires again when the gateway next looks.
+            Err(error) => {
+                tracing::error!("control {id} could not be stored in the Registry: {error}")
+            }
+        }
     }
 
     /// Writes `record` to the Registry, when the gateway has one.
@@ -380,6 +541,89 @@ impl Gateway {
         }
     }
 
+    /// Changes the record of control `id` in the Registry from what it holds, as the only writer,
+    /// and takes up what it holds afterwards. `edit` says what to do with the record; it sees
+    /// `None` for a control the Registry does not know.
+    fn change_control(
+        &self,
+        id: &str,
+        edit: &mut ai6::ControlEdit<'_>,
+    ) -> Result<Option<ControlRecord>, ApiError> {
+        let registry = self.registry.as_ref().ok_or_else(store_unavailable)?;
+        let wall = unix_timestamp()?;
+        let held = registry.update_control(id, edit).map_err(|error| {
+            tracing::error!("control {id} could not be changed in the Registry: {error}");
+            store_unavailable()
+        })?;
+        let Some((record, revision)) = held else {
+            return Ok(None);
+        };
+        let mut book = self.controls.lock().map_err(|_| ApiError::internal())?;
+        if let Err(error) = book.apply(record.clone(), revision, wall) {
+            tracing::warn!(%error, "control {id} in the Registry could not be read");
+        }
+        Ok(Some(record))
+    }
+
+    /// Takes the control `id`, queued for `station`, from the Registry: of every gateway asking at
+    /// once, one wins.
+    fn claim_control(&self, id: &str, station: &str) -> Result<Claim, ApiError> {
+        let mut won = false;
+        self.change_control(id, &mut |held| {
+            Ok(match held {
+                Some(held) if held.status == "queued" && held.station == station => {
+                    won = true;
+                    ControlChange::Put(Box::new(ControlRecord {
+                        status: "delivered".to_owned(),
+                        ..held.clone()
+                    }))
+                }
+                _ => ControlChange::Keep,
+            })
+        })?;
+        if !won {
+            // The Registry does not know it, or says it is taken: the book does not offer it.
+            self.with_controls(|book| {
+                if book
+                    .entries
+                    .get(id)
+                    .is_some_and(|entry| entry.status.status == "queued")
+                {
+                    book.remove(id);
+                }
+            })?;
+            return Ok(Claim::Lost);
+        }
+        Ok(self
+            .with_controls(|book| book.entries.get(id).map(|entry| entry.control.clone()))?
+            .map_or(Claim::Lost, Claim::Won))
+    }
+
+    /// Queues again the controls handed to `station` that it never reported on, as when it
+    /// restarted after taking them; each goes ahead of the ones still waiting.
+    fn redeliver_controls(&self, station: &str) -> Result<(), ApiError> {
+        if self.registry.is_none() {
+            for record in self.with_controls(|book| book.redeliver(station))? {
+                self.keep_control(&record);
+            }
+            return Ok(());
+        }
+        for id in self.with_controls(|book| book.delivered_ids(station))? {
+            self.change_control(&id, &mut |held| {
+                Ok(match held {
+                    Some(held) if held.status == "delivered" && held.station == station => {
+                        ControlChange::Put(Box::new(ControlRecord {
+                            status: "queued".to_owned(),
+                            ..held.clone()
+                        }))
+                    }
+                    _ => ControlChange::Keep,
+                })
+            })?;
+        }
+        Ok(())
+    }
+
     /// Waits up to `wait` for a control queued for `station`, and hands it over.
     pub(crate) async fn next_control(
         &self,
@@ -388,23 +632,22 @@ impl Gateway {
         fresh: bool,
     ) -> Result<Option<MissionControl>, ApiError> {
         if fresh {
-            for record in self.with_controls(|book| book.redeliver(station))? {
-                self.keep_control(&record);
-            }
+            self.redeliver_controls(station)?;
         }
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let notified = self.control_ready.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if let Some(control) = self.with_controls(|book| book.take(station))? {
-                let id = control.control_id().to_string();
-                let record = self.with_controls(|book| book.record(&id))?;
-                if let Err(error) = self.store_control(record) {
-                    self.with_controls(|book| book.undeliver(&id))?;
-                    return Err(error);
+            if self.registry.is_none() {
+                if let Some(control) = self.with_controls(|book| book.take(station))? {
+                    return Ok(Some(control));
                 }
-                return Ok(Some(control));
+            } else if let Some(id) = self.with_controls(|book| book.peek_queued(station))? {
+                if let Claim::Won(control) = self.claim_control(&id, station)? {
+                    return Ok(Some(control));
+                }
+                continue;
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 return Ok(None);
@@ -645,6 +888,7 @@ pub(crate) async fn request_control(
             asked,
             key,
             created: Instant::now(),
+            revision: 0,
         };
         let id = status_id(&entry);
         gateway.with_controls(|book| book.settled(entry))?;
@@ -745,6 +989,7 @@ pub(crate) async fn request_control(
                 asked,
                 key,
                 created: Instant::now(),
+                revision: 0,
             };
             let id = status_id(&entry);
             gateway.with_controls(|book| book.settled(entry))?;
@@ -833,6 +1078,7 @@ pub(crate) async fn request_control(
         asked,
         key,
         created: Instant::now(),
+        revision: 0,
     };
     let id = status_id(&entry);
     let status = gateway
@@ -856,12 +1102,26 @@ pub(crate) async fn control_status(
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     authorize_operation_action(&gateway, person, &operation, "mission.read").await?;
-    let status = gateway
-        .with_controls(|book| {
-            book.entries
-                .get(&control_id)
-                .map(|entry| entry.status.clone())
-        })?
+    let known = gateway.with_controls(|book| {
+        book.entries
+            .get(&control_id)
+            .map(|entry| entry.status.clone())
+    })?;
+    // One this gateway has not read yet (it was asked at another a moment ago) is read from the
+    // Registry, by its id.
+    let known = match (known, gateway.registry.clone()) {
+        (None, Some(registry)) => {
+            let id = control_id.clone();
+            tokio::task::spawn_blocking(move || registry.control(&id))
+                .await
+                .map_err(|_| ApiError::internal())?
+                .ok()
+                .flatten()
+                .map(|record| status_of(record, gateway.config.unex().controls.ttl.0))
+        }
+        (known, _) => known,
+    };
+    let status = known
         .filter(|status| {
             status.operation_id == operation.as_str() && status.mission_id == mission_id
         })
@@ -974,22 +1234,45 @@ impl Gateway {
         });
         let wall = unix_timestamp()?;
         let station = report.station.clone();
-        let before = self.with_controls(|book| {
-            book.entries
-                .get(control_id)
-                .map(|entry| entry.status.clone())
-        })?;
-        let finished = self
-            .with_controls(|book| book.finish(control_id, &station, &report, wall))?
-            .map_err(ApiError::from)?;
-        let record = self.with_controls(|book| book.record(control_id))?;
-        if let Err(error) = self.store_control(record) {
-            if let Some(before) = before {
-                self.with_controls(|book| book.restore(before))?;
-            }
-            return Err(error);
+        if self.registry.is_none() {
+            let finished = self
+                .with_controls(|book| book.finish(control_id, &station, &report, wall))?
+                .map_err(ApiError::from)?;
+            crate::timeline::record_control(self, &finished).await;
+            return Ok(());
         }
-        crate::timeline::record_control(self, &finished).await;
+        // Decided on the record the Registry holds, which no other gateway can change at the same
+        // time: a control is finished once, by the Station it was handed to.
+        let mut refused = Some(GatewayError::NotFound);
+        let held = self.change_control(control_id, &mut |held| {
+            let Some(held) = held else {
+                refused = Some(GatewayError::NotFound);
+                return Ok(ControlChange::Keep);
+            };
+            if held.station != station {
+                refused = Some(GatewayError::Forbidden);
+                return Ok(ControlChange::Keep);
+            }
+            if !held.is_open() {
+                refused = Some(GatewayError::Conflict);
+                return Ok(ControlChange::Keep);
+            }
+            refused = None;
+            Ok(ControlChange::Put(Box::new(ControlRecord {
+                status: report.outcome.clone(),
+                state: report.state.clone(),
+                reason: report.reason.clone(),
+                finished_at: Some(wall),
+                ..held.clone()
+            })))
+        })?;
+        if let Some(refused) = refused {
+            return Err(ApiError::from(refused));
+        }
+        let finished = held.map(|record| status_of(record, self.config.unex().controls.ttl.0));
+        if let Some(finished) = finished {
+            crate::timeline::record_control(self, &finished).await;
+        }
         Ok(())
     }
 }
@@ -1037,6 +1320,28 @@ fn store_unavailable() -> ApiError {
     }
 }
 
+/// The status a control's record says it has.
+fn status_of(record: ControlRecord, ttl: Duration) -> ControlStatus {
+    ControlStatus {
+        control_id: record.control_id,
+        operation_id: record.operation,
+        mission_id: record.mission,
+        run_id: record.run,
+        action: record.action,
+        agent: record.agent,
+        station_id: record.station,
+        status: record.status,
+        state: record.state,
+        reason: record.reason,
+        requested_by: record.requested_by,
+        requested_at: record.requested_at,
+        finished_at: record.finished_at,
+        expires_at: record.requested_at + ttl.as_secs_f64(),
+        station_seen: None,
+        queued_ahead: 0,
+    }
+}
+
 /// A control read back from the Registry, with the time it has already waited.
 fn entry_of(record: ControlRecord, wall: f64, ttl: Duration) -> Result<Entry, String> {
     let action = ControlAction::parse(&record.action)
@@ -1062,6 +1367,7 @@ fn entry_of(record: ControlRecord, wall: f64, ttl: Duration) -> Result<Entry, St
     let control = control.build();
     let waited = Duration::try_from_secs_f64((wall - record.requested_at).max(0.0))
         .unwrap_or(Duration::ZERO);
+    let status = status_of(record.clone(), ttl);
     Ok(Entry {
         asked: Asked {
             action,
@@ -1078,25 +1384,9 @@ fn entry_of(record: ControlRecord, wall: f64, ttl: Duration) -> Result<Entry, St
         created: Instant::now()
             .checked_sub(waited)
             .unwrap_or_else(Instant::now),
+        revision: 0,
         control,
-        status: ControlStatus {
-            control_id: record.control_id,
-            operation_id: record.operation,
-            mission_id: record.mission,
-            run_id: record.run,
-            action: record.action,
-            agent: record.agent,
-            station_id: record.station,
-            status: record.status,
-            state: record.state,
-            reason: record.reason,
-            requested_by: record.requested_by,
-            requested_at: record.requested_at,
-            finished_at: record.finished_at,
-            expires_at: record.requested_at + ttl.as_secs_f64(),
-            station_seen: None,
-            queued_ahead: 0,
-        },
+        status,
     })
 }
 
@@ -2126,6 +2416,7 @@ pub(crate) mod tests {
                 key: format!("key-{id}"),
             },
             created: Instant::now(),
+            revision: 0,
         }
     }
 
@@ -2247,5 +2538,89 @@ pub(crate) mod tests {
         let mut roomy = ControlBook::new(limited(ai6::Limit::UNBOUNDED));
         roomy.insert(entry(0)).unwrap();
         roomy.insert(entry(32)).unwrap();
+    }
+
+    fn record(id: &str, station: &str, status: &str) -> ControlRecord {
+        ControlRecord {
+            control_id: id.to_owned(),
+            operation: "G".to_owned(),
+            mission: "mission-g".to_owned(),
+            run: None,
+            asked_run: None,
+            action: "cancel".to_owned(),
+            agent: None,
+            message: None,
+            station: station.to_owned(),
+            status: status.to_owned(),
+            state: None,
+            reason: None,
+            requested_by: "operator-007".to_owned(),
+            requested_at: 1.0,
+            finished_at: None,
+            idempotency_key: format!("key-{id}"),
+            actor: "operator-007".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_book_follows_the_registry_by_revision_and_a_late_read_undoes_nothing() {
+        let mut book = ControlBook::default();
+        // A control asked at another gateway is queued here for its Station.
+        assert!(
+            book.apply(record("c1", "worker", "queued"), 5, 2.0)
+                .unwrap()
+        );
+        assert_eq!(book.peek_queued("worker").as_deref(), Some("c1"));
+        // What another gateway did to it is what this one shows: it is no longer offered here.
+        assert!(
+            book.apply(record("c1", "worker", "delivered"), 6, 2.0)
+                .unwrap()
+        );
+        assert_eq!(book.peek_queued("worker"), None);
+        let mut finished = record("c1", "worker", "applied");
+        finished.finished_at = Some(3.0);
+        assert!(book.apply(finished, 7, 3.0).unwrap());
+        assert_eq!(book.entries["c1"].status.status, "applied");
+        // A read of an older write, arriving late, changes nothing.
+        assert!(
+            !book
+                .apply(record("c1", "worker", "queued"), 5, 4.0)
+                .unwrap()
+        );
+        assert!(
+            !book
+                .apply(record("c1", "worker", "delivered"), 6, 4.0)
+                .unwrap()
+        );
+        assert_eq!(book.entries["c1"].status.status, "applied");
+        assert_eq!(
+            book.peek_queued("worker"),
+            None,
+            "and it is not queued again"
+        );
+        // A Station that restarted is handed what it took again: a newer write, which goes first.
+        assert!(
+            book.apply(record("c2", "worker", "queued"), 8, 4.0)
+                .unwrap()
+        );
+        assert!(
+            book.apply(record("c3", "worker", "delivered"), 9, 4.0)
+                .unwrap()
+        );
+        assert_eq!(book.delivered_ids("worker"), ["c3"]);
+        assert!(
+            book.apply(record("c3", "worker", "queued"), 10, 4.0)
+                .unwrap()
+        );
+        assert_eq!(book.peek_queued("worker").as_deref(), Some("c3"));
+    }
+
+    #[test]
+    fn a_control_the_registry_holds_that_is_not_one_is_left_out_and_said() {
+        let mut book = ControlBook::default();
+        let mut bad = record("c1", "worker", "queued");
+        bad.action = "frobnicate".to_owned();
+        assert!(book.apply(bad, 1, 2.0).is_err());
+        assert!(book.entries.is_empty());
     }
 }

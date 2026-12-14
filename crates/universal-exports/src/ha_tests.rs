@@ -19,7 +19,8 @@ use crate::controls::tests::People;
 use crate::relay::{MailBody, Presence, Relay, RelayError, RelayKey};
 use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits, issue_access_token_record};
 
-/// The roles the cases use: the operator may read the gateway's settings, the viewer may not.
+/// The roles the cases use: the operator may read the gateway's settings and control and read
+/// Operation G, the viewer may do neither.
 pub(crate) const ROLES: &str = r#"
     [role.settings-reader]
     actions = ["config.read"]
@@ -28,6 +29,14 @@ pub(crate) const ROLES: &str = r#"
     subject = "person:operator-007"
     scope = "config:unex"
     role = "settings-reader"
+
+    [role.operator]
+    actions = ["mission.read", "mission.control"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "operation:G"
+    role = "operator"
 "#;
 
 /// The Registry a pair shares.
@@ -1068,7 +1077,7 @@ fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl
 }
 
 #[tokio::test]
-async fn ha_relay_an_idle_gateway_at_the_defaults_reads_four_times_a_second_and_writes_rarely() {
+async fn ha_relay_an_idle_gateway_at_the_defaults_reads_eight_times_a_second_and_writes_rarely() {
     for pair in pairs(UnexLimits::default()).await {
         let name = pair.backing.name();
         let relay = pair.a.relay();
@@ -1084,7 +1093,7 @@ async fn ha_relay_an_idle_gateway_at_the_defaults_reads_four_times_a_second_and_
             "{name}: an idle gateway read {reads} times and wrote {writes} times in {window:?}"
         );
         assert!(
-            (8..=32).contains(&reads),
+            (24..=96).contains(&reads),
             "{name}: {reads} reads in {window:?}"
         );
         assert!(writes <= 3, "{name}: {writes} writes in {window:?}");
@@ -1621,6 +1630,173 @@ async fn ha_input_for_a_run_no_station_holds_is_taken_by_a_station_that_names_it
     }
 }
 
+/// Asks the gateway at `node` to drop Station `x`'s queue, which names `x` without a Mission.
+async fn ask_drop(pair: &Pair, node: &Node, key: &str) -> serde_json::Value {
+    let response = reqwest::Client::new()
+        .post(format!(
+            "{}/v1/user/operations/G/missions/mission-g/actions",
+            node.base
+        ))
+        .bearer_auth(&pair.operator)
+        .json(&serde_json::json!({"action": "drop", "station": "x", "idempotency_key": key}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202, "{}", pair.backing.name());
+    response.json().await.unwrap()
+}
+
+async fn status_at(pair: &Pair, node: &Node, id: &str) -> String {
+    let response = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/user/operations/G/missions/mission-g/actions/{id}",
+            node.base
+        ))
+        .bearer_auth(&pair.operator)
+        .send()
+        .await
+        .unwrap();
+    if response.status() != 200 {
+        return format!("http {}", response.status());
+    }
+    response.json::<Value>().await.unwrap()["status"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn known_station(pair: &Pair, station: &str) {
+    pair.registry
+        .check_in(
+            station,
+            serde_json::from_value(serde_json::json!({ "operations": [] })).unwrap(),
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_control_asked_at_a_is_taken_by_the_station_at_b_and_reads_applied_at_a() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let asked = ask_drop(&pair, &pair.a, "k-1").await;
+        let id = asked["control_id"].as_str().unwrap().to_owned();
+        // X, polling at the other gateway, is offered it.
+        let started = Instant::now();
+        let taken = loop {
+            if let Some(control) = crate::controls::tests::take_at(&pair.b.base, "x").await {
+                break control;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: never offered at B"
+            );
+        };
+        assert_eq!(taken.control_id().as_str(), id, "{name}");
+        // What B did is what A shows within a poll.
+        let started = Instant::now();
+        loop {
+            let status = status_at(&pair, &pair.a, &id).await;
+            if status == "delivered" {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: taken at B, and A still reads {status}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let reported = crate::controls::tests::report_at(
+            &pair.b.base,
+            &id,
+            serde_json::json!({"station": "x", "outcome": "applied"}),
+        )
+        .await;
+        assert_eq!(reported, 204, "{name}");
+        // The answer given at B is what A's status read shows within a second.
+        let started = Instant::now();
+        loop {
+            let status = status_at(&pair, &pair.a, &id).await;
+            if status == "applied" {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: A still reads {status}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // And neither gateway offers it again.
+        for node in [&pair.a, &pair.b] {
+            assert!(
+                crate::controls::tests::take_at(&node.base, "x")
+                    .await
+                    .is_none(),
+                "{name}: offered again"
+            );
+        }
+        // A second report of it is refused where it was not made, too.
+        let again = crate::controls::tests::report_at(
+            &pair.a.base,
+            &id,
+            serde_json::json!({"station": "x", "outcome": "rejected"}),
+        )
+        .await;
+        assert_eq!(again, 409, "{name}: a control is finished once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_control_is_offered_to_exactly_one_of_two_gateways_polling_for_it() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let mut asked = Vec::new();
+        for index in 0..12 {
+            // Asked at both gateways, so each holds some of them first.
+            let node = if index % 2 == 0 { &pair.a } else { &pair.b };
+            let control = ask_drop(&pair, node, &format!("k-{index}")).await;
+            asked.push(control["control_id"].as_str().unwrap().to_owned());
+        }
+        let taken = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let patient = patience(&pair);
+        let mut pollers = Vec::new();
+        for base in [pair.a.base.clone(), pair.b.base.clone()] {
+            let taken = Arc::clone(&taken);
+            pollers.push(tokio::spawn(async move {
+                let started = Instant::now();
+                while started.elapsed() < patient {
+                    if let Some(control) = crate::controls::tests::take_at(&base, "x").await {
+                        taken
+                            .lock()
+                            .unwrap()
+                            .push(control.control_id().as_str().to_owned());
+                    }
+                    if taken.lock().unwrap().len() >= 12 {
+                        // A moment more, to see whether anything is offered twice.
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        if let Some(control) = crate::controls::tests::take_at(&base, "x").await {
+                            taken
+                                .lock()
+                                .unwrap()
+                                .push(control.control_id().as_str().to_owned());
+                        }
+                        return;
+                    }
+                }
+            }));
+        }
+        for poller in pollers {
+            poller.await.unwrap();
+        }
+        let mut taken = taken.lock().unwrap().clone();
+        taken.sort();
+        let mut want = asked.clone();
+        want.sort();
+        assert_eq!(taken, want, "{name}: every control, each offered once");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_a_registration_names_its_station_and_no_run_record_is_read_for_it() {
     for pair in pairs(test_limits()).await {
@@ -1665,6 +1841,91 @@ async fn ha_a_registration_names_its_station_and_no_run_record_is_read_for_it() 
                 .status(),
             409,
             "{name}: a Run is one Station's"
+        );
+    }
+}
+
+/// What a gateway's relay asked of the Registry since `before`, as reads and writes a second.
+fn load_since(node: &Node, before: (u64, u64), took: Duration) -> (f64, f64) {
+    let stats = node.relay().stats();
+    let seconds = took.as_secs_f64();
+    (
+        (stats.reads() - before.0) as f64 / seconds,
+        (stats.writes() - before.1) as f64 / seconds,
+    )
+}
+
+fn counters(node: &Node) -> (u64, u64) {
+    let stats = node.relay().stats();
+    (stats.reads(), stats.writes())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_the_load_on_the_registry_is_fixed_by_the_settings_and_input_adds_a_take_each() {
+    // The settings as shipped: the poll is a quarter of a second.
+    for pair in pairs(UnexLimits::default()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        // Past the first reads and writes a gateway makes when it starts.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let (before_a, before_b) = (counters(a), counters(b));
+        let started = Instant::now();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let took = started.elapsed();
+        let (idle_a, idle_b) = (load_since(a, before_a, took), load_since(b, before_b, took));
+        eprintln!(
+            "load at idle, {name}: A {:.1} reads/s {:.2} writes/s, B {:.1} reads/s {:.2} writes/s",
+            idle_a.0, idle_a.1, idle_b.0, idle_b.1
+        );
+        for (reads, writes) in [idle_a, idle_b] {
+            // A mail read and a control read each poll, the presence read and write each
+            // presence_every, and no write besides the presence.
+            assert!(reads <= 12.0, "{name}: {reads} reads a second at idle");
+            assert!(writes <= 0.5, "{name}: {writes} writes a second at idle");
+        }
+        // Fifty inputs typed at A, taken at B.
+        assert_eq!(register_run(a, "run-x", Some("x")).await.status(), 201);
+        let writer = writer_at(a, "run-x").await;
+        let (before_a, before_b) = (counters(a), counters(b));
+        let started = Instant::now();
+        for sequence in 1..=50u64 {
+            a.gateway
+                .submit_input(
+                    &ai6_diptel::RunId::new("run-x").unwrap(),
+                    &writer.connection_id,
+                    keystroke("run-x", sequence),
+                )
+                .await
+                .unwrap();
+        }
+        for _ in 0..50 {
+            next_input(b, Some("x"), 5_000).await.expect(name);
+        }
+        let took = started.elapsed();
+        let seconds = took.as_secs_f64();
+        let (reads_a, writes_a) = (counters(a).0 - before_a.0, counters(a).1 - before_a.1);
+        let (reads_b, writes_b) = (counters(b).0 - before_b.0, counters(b).1 - before_b.1);
+        eprintln!(
+            "load under 50 inputs in {seconds:.2}s, {name}: A {reads_a} reads {writes_a} writes ({:.1}/s, {:.1}/s), \
+             B {reads_b} reads {writes_b} writes ({:.1}/s, {:.1}/s)",
+            reads_a as f64 / seconds,
+            writes_a as f64 / seconds,
+            reads_b as f64 / seconds,
+            writes_b as f64 / seconds,
+        );
+        // Each input is one write where it was typed, and one look and one record of the take
+        // where it was taken, besides what the settings fix.
+        assert!(
+            writes_a <= 50 + 4,
+            "{name}: A wrote {writes_a} for 50 inputs"
+        );
+        assert!(
+            writes_b <= 50 + 4,
+            "{name}: B wrote {writes_b} for 50 inputs"
+        );
+        assert!(
+            reads_b <= 50 + 2 + (seconds * 10.0) as u64,
+            "{name}: B read {reads_b} for 50 inputs in {seconds}s"
         );
     }
 }
