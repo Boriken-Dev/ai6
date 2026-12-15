@@ -7201,8 +7201,8 @@ impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
     pub fn profile(self, profile: PluginProfile) -> Self;
     pub fn bundle_limits(self, limits: BundleLimits) -> Self;
     pub fn source_settings(self, serves: impl Into<String>, settings: guatiao::Map) -> Self;
-    // checked against the source file's own declared schema before the source is added; a setting the schema marks
-    // x-weakens is dropped and listed in `failed` under strict, listed in `weakened` otherwise
+    // checked against the source file's own declared schema before the source is added; each setting given at other than
+    // its declared default is listed in `weakened` under every profile as "`key` = value (default: d)"
 }
 pub struct PluginScanSummary { pub profile: String, pub loaded, skipped, failed, unreadable: Vec<String>,
     pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String>,

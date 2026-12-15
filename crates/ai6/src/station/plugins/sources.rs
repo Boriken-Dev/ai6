@@ -1112,41 +1112,37 @@ pub(super) fn serve_with(
             ));
             continue;
         }
-        // A setting the schema marks as giving something up (a place an interpreter looks for code the
-        // pins do not cover, a limit lifted): refused under strict, a weakening under a profile that does
-        // not hold every library to its pin.
-        let weakened = match guatiao::schema::weakened(declared, &given) {
-            Ok(weakened) => weakened,
+        // Each setting given at other than the schema's default is reported, whatever the profile: its
+        // value and the default it differs from. A secret's value is shown as a placeholder.
+        let differing = match guatiao::schema::differences(declared, &given, None, "[secret]") {
+            Ok(differing) => differing,
             Err(error) => {
                 summary.failed.push(format!(
-                    "source settings for `{}` nest too deeply to judge: {error}",
+                    "source settings for `{}` nest too deeply to compare with their defaults: {error}",
                     source.serves
                 ));
                 continue;
             }
         };
-        let mut refused = false;
-        for setting in weakened {
-            let key = setting.key();
+        for difference in differing {
+            let shown = |value: &Option<guatiao::Value>| {
+                value
+                    .as_ref()
+                    .map_or_else(|| "null".to_owned(), ToString::to_string)
+            };
+            let default = match &difference.baseline {
+                Some(_) => format!("default: {}", shown(&difference.baseline)),
+                None => "no default".to_owned(),
+            };
             let line = format!(
-                "source settings for `{}` name `{key}`, which {}",
-                source.serves, setting.text
+                "source settings for `{}`: `{}` = {} ({default})",
+                source.serves,
+                difference.key(),
+                shown(&difference.value)
             );
-            if !judge.is_strict() {
-                if !summary.weakened.contains(&line) {
-                    summary.weakened.push(line);
-                }
-            } else if let [top] = setting.path.as_slice() {
-                config.remove(top);
-                summary.failed.push(format!("{line}: ignored under strict"));
-            } else {
-                // A nested setting is not one this takes out of a table: the source is not served.
-                summary.failed.push(format!("{line}: refused under strict"));
-                refused = true;
+            if !summary.weakened.contains(&line) {
+                summary.weakened.push(line);
             }
-        }
-        if refused {
-            continue;
         }
         // The libraries a source serves that take an account's credential run under limits on their time and work, each
         // one the operator's settings for the source do not give.

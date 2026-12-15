@@ -137,8 +137,8 @@ pub struct LibraryCheck {
 /// [`PluginProfile::Strict`] the check refuses a library or source file the pin set does not
 /// accept, and a source reads no file of a script library but those a pin accepted; under
 /// `Report` every library loads and each one the pin set does not accept is a weakening; under
-/// `Off` the check accepts everything. Guatiao's own weakenings (`Unheld`, `ChangedDeclaration`)
-/// are never allowed.
+/// `Off` the check accepts everything. Guatiao's own allowances (`Unheld`, `ChangedDeclaration`)
+/// are never given.
 #[derive(Debug, Clone)]
 pub struct PluginPolicy {
     profile: PluginProfile,
@@ -285,10 +285,10 @@ impl PluginPolicyBuilder {
     /// reports them in [`PluginScanSummary::source_settings`]). A source whose settings the file's
     /// schema refuses (an unknown key, a wrong kind of value) is not served. The scan sets
     /// `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and reported,
-    /// since they would name libraries no pin covers. Every other setting the file's schema marks as
-    /// giving something up (`x-weakens`, such as Python's `paths`, `home` and `isolation = "inherit"`)
-    /// is dropped and reported under `strict`, and allowed and reported as a weakening under another
-    /// profile.
+    /// since they would name libraries no pin covers. Every other setting given at other than the
+    /// file's declared default (Python's `paths`, `home` and `isolation`, a raised limit) is passed
+    /// to the source and reported in [`PluginScanSummary::weakened`] under every profile, as
+    /// `` `key` = value (default: d) ``.
     pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
         self.0.source_settings.insert(serves.into(), settings);
         self
@@ -1550,11 +1550,6 @@ impl Judge {
         );
     }
 
-    /// Whether libraries are held to their pins.
-    fn is_strict(&self) -> bool {
-        self.profile == PluginProfile::Strict
-    }
-
     /// Says that `copy` is the file `from`, made for another reach, so the pin set judges it as
     /// `from`.
     fn copy_of(&self, copy: &Path, from: &Path) {
@@ -2747,12 +2742,12 @@ tty = false
             "{check:?}"
         );
         assert_eq!(summary.loaded, [library.display().to_string()]);
-        // What Guatiao says it mapped is the digest the pin accepted, under no weakening.
+        // What Guatiao says it mapped is the digest the pin accepted, with no allowance given.
         let provider = plugins.registry.providers_of("coqui_roles").next().unwrap();
         let loaded = plugins.registry.library_of(provider).unwrap();
         let verified = loaded.verified().expect("loaded under the verified load");
         assert_eq!(verified.sha256, check.digest);
-        assert!(verified.weakened.is_empty(), "{verified:?}");
+        assert!(verified.allowances.is_empty(), "{verified:?}");
         assert_eq!(loaded.digest().unwrap().as_deref(), Some(&*check.digest));
         let catalog = plugins.catalog();
         let roles = catalog

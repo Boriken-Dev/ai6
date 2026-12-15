@@ -108,6 +108,6 @@ sha1 = "0.11"
 tokio-tungstenite = { workspace = true }
 # Libraries to load, never to link: depending on them has Cargo build each beside the test
 # binaries, where the page tests load the real page authenticators.
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86" }
-coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de" }
+coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de" }

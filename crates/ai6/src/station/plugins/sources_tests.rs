@@ -433,7 +433,7 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
         .library(pin_entry(&manifest).unwrap());
     let mut settings = guatiao::Map::new();
     settings.set("paths", text_list(&[binding.as_path()]));
-    // `paths` is a weakening under any profile but strict, which refuses it.
+    // `paths` differs from its default, which every profile reports.
     let policy = strict(both)
         .into_builder()
         .profile(PluginProfile::Report)
@@ -1119,13 +1119,13 @@ fn open_settings(_: &Registry, _: &Path) -> Result<guatiao::Value, guatiao::libr
     Ok(schema_of(r#"{"type":"object"}"#))
 }
 
-/// What a source declares when `key` gives something up and `limits.cap` does above 10.
-fn schema_weakening(key: &str) -> guatiao::Value {
+/// What a source declares: a text `key` with no default, and `limits`, a table whose `cap` defaults to 10.
+fn schema_with_cap(key: &str) -> guatiao::Value {
     schema_of(&format!(
         r#"{{"type":"object","additionalProperties":false,"properties":{{
-            "{key}":{{"type":"string","x-weakens":{{"text":"reads code no pin covers"}}}},
-            "limits":{{"type":"object","additionalProperties":false,"properties":{{
-                "cap":{{"type":"integer","x-weakens":{{"text":"lifts a cap","when":{{"type":"number","exclusiveMinimum":10}}}}}}}}}}}}}}"#
+            "{key}":{{"type":"string","description":"where the source looks for code"}},
+            "limits":{{"type":"object","default":{{"cap":10}},"additionalProperties":false,"properties":{{
+                "cap":{{"type":"integer","default":10}}}}}}}}}}"#
     ))
 }
 
@@ -1785,7 +1785,7 @@ fn serve_settings(
 fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
     let mut settings = guatiao::Map::new();
     settings.set(key, "/elsewhere");
-    let (mut summary, seen) = serve_settings(profile, settings, |_, _| Ok(schema_weakening(key)));
+    let (mut summary, seen) = serve_settings(profile, settings, |_, _| Ok(schema_with_cap(key)));
     assert_eq!(seen.len(), 1, "{summary:?}");
     summary
         .notes
@@ -1794,30 +1794,23 @@ fn source_serving(profile: PluginProfile, key: &str) -> PluginScanSummary {
 }
 
 #[test]
-fn paths_and_home_are_refused_under_strict_and_a_weakening_otherwise() {
+fn a_setting_given_at_other_than_its_default_is_reported_under_every_profile() {
     for key in ["paths", "home"] {
-        let strict = source_serving(PluginProfile::Strict, key);
-        assert!(
-            strict
-                .failed
-                .iter()
-                .any(|line| line.contains(&format!("`{key}`"))),
-            "{strict:?}"
-        );
-        assert!(
-            strict.notes.contains(&"kept=false".to_owned()),
-            "{strict:?}"
-        );
-        for profile in [PluginProfile::Report, PluginProfile::Off] {
-            let loose = source_serving(profile, key);
+        for profile in [
+            PluginProfile::Strict,
+            PluginProfile::Report,
+            PluginProfile::Off,
+        ] {
+            let served = source_serving(profile, key);
             assert!(
-                loose
+                served
                     .weakened
                     .iter()
-                    .any(|line| line.contains(&format!("`{key}`"))),
-                "{loose:?}"
+                    .any(|line| line.contains(&format!("`{key}` = \"/elsewhere\" (no default)"))),
+                "{profile:?}: {served:?}"
             );
-            assert!(loose.notes.contains(&"kept=true".to_owned()), "{loose:?}");
+            assert!(served.failed.is_empty(), "{profile:?}: {served:?}");
+            assert!(served.notes.contains(&"kept=true".to_owned()), "{served:?}");
         }
     }
 }
@@ -1832,8 +1825,7 @@ fn a_setting_the_source_does_not_declare_or_of_the_wrong_kind_is_refused_before_
     ] {
         let mut unknown = guatiao::Map::new();
         unknown.set("nonsense", "x");
-        let (summary, seen) =
-            serve_settings(profile, unknown, |_, _| Ok(schema_weakening("paths")));
+        let (summary, seen) = serve_settings(profile, unknown, |_, _| Ok(schema_with_cap("paths")));
         assert!(seen.is_empty(), "{profile:?}: {summary:?}");
         assert!(
             summary
@@ -1844,7 +1836,7 @@ fn a_setting_the_source_does_not_declare_or_of_the_wrong_kind_is_refused_before_
         );
         let mut wrong = guatiao::Map::new();
         wrong.set("paths", 7u64);
-        let (summary, seen) = serve_settings(profile, wrong, |_, _| Ok(schema_weakening("paths")));
+        let (summary, seen) = serve_settings(profile, wrong, |_, _| Ok(schema_with_cap("paths")));
         assert!(seen.is_empty(), "{profile:?}: {summary:?}");
         assert!(
             summary.failed.iter().any(|line| line.contains("paths")),
@@ -1873,7 +1865,7 @@ fn a_source_that_declares_no_settings_is_not_served() {
 }
 
 #[test]
-fn a_nested_weakening_refuses_the_source_under_strict_and_is_a_weakening_otherwise() {
+fn a_nested_setting_is_reported_with_its_default_and_one_at_its_default_is_not() {
     let limits = |cap: u64| {
         let mut limits = guatiao::Map::new();
         limits.set("cap", cap);
@@ -1881,43 +1873,37 @@ fn a_nested_weakening_refuses_the_source_under_strict_and_is_a_weakening_otherwi
         settings.set("limits", limits);
         settings
     };
-    let (strict, seen) = serve_settings(PluginProfile::Strict, limits(50), |_, _| {
-        Ok(schema_weakening("paths"))
+    for profile in [
+        PluginProfile::Strict,
+        PluginProfile::Report,
+        PluginProfile::Off,
+    ] {
+        let (raised, seen) =
+            serve_settings(profile, limits(50), |_, _| Ok(schema_with_cap("paths")));
+        assert_eq!(seen.len(), 1, "{raised:?}");
+        assert!(
+            raised
+                .weakened
+                .iter()
+                .any(|line| line.contains("`limits.cap` = 50 (default: 10)")),
+            "{raised:?}"
+        );
+        assert!(raised.failed.is_empty(), "{raised:?}");
+    }
+    let (same, seen) = serve_settings(PluginProfile::Strict, limits(10), |_, _| {
+        Ok(schema_with_cap("paths"))
     });
-    assert!(seen.is_empty(), "{strict:?}");
+    assert_eq!(seen.len(), 1, "{same:?}");
     assert!(
-        strict
-            .failed
-            .iter()
-            .any(|line| line.contains("`limits.cap`") && line.contains("lifts a cap")),
-        "{strict:?}"
-    );
-    let (loose, seen) = serve_settings(PluginProfile::Report, limits(50), |_, _| {
-        Ok(schema_weakening("paths"))
-    });
-    assert_eq!(seen.len(), 1, "{loose:?}");
-    assert!(
-        loose
-            .weakened
-            .iter()
-            .any(|line| line.contains("`limits.cap`")),
-        "{loose:?}"
-    );
-    // At or under the mark's bound nothing is given up.
-    let (within, seen) = serve_settings(PluginProfile::Strict, limits(5), |_, _| {
-        Ok(schema_weakening("paths"))
-    });
-    assert_eq!(seen.len(), 1, "{within:?}");
-    assert!(
-        within.weakened.is_empty() && within.failed.is_empty(),
-        "{within:?}"
+        same.weakened.is_empty() && same.failed.is_empty(),
+        "{same:?}"
     );
 }
 
 #[test]
 fn each_source_s_declared_settings_and_their_form_are_reported() {
     let (summary, _) = serve_settings(PluginProfile::Off, guatiao::Map::new(), |_, _| {
-        Ok(schema_weakening("paths"))
+        Ok(schema_with_cap("paths"))
     });
     let [entry] = summary.source_settings.as_slice() else {
         panic!("{summary:?}");

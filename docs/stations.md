@@ -1044,11 +1044,11 @@ language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScr
 `source_settings` of the scan summary with the form over it (a file that declares none is not
 served, and `failed` says so). The settings (`isolation`, `paths`, `home`, `limits`, ...) come from
 `PluginPolicy::source_settings`; a key the schema does not declare, or a value of the wrong kind,
-keeps the source from being added. Each setting the schema marks `x-weakens` is dropped and
-reported in `failed` under `strict` (a nested one, such as a lifted limit, keeps the source from
-being served) and listed in `weakened` under another profile; a source tells what it was given that
-weakens its isolation in `notes` of the scan summary, and the remote source's TLS policy loosenings
-reach `notes` only, when it first serves.
+keeps the source from being added. Each setting given at other than the default the schema
+declares is passed to the source and listed in `weakened` of the scan summary under every profile,
+as `` `key` = value (default: d) `` (a secret's value is `[secret]`); a source tells what it was given
+that differs from its default in `notes` of the scan summary the same way, and the remote source's
+TLS differences from the modern profile reach `notes` only, when it first serves.
 
 **Scripts run with the Station's own powers.** A Python, JavaScript, Lua, Rhai or WebAssembly
 provider is no more confined than a native one: it runs in the Station's process as the Station's
