@@ -4189,9 +4189,32 @@ reads the issue into the link's `snapshot`, and unlinks it when it cannot be rea
 `ai6::settings_from_table::<T>(toml::Table)` builds a provider's settings through a Guatiao value, so
 its one declaration gives its parsing, defaults and schema. `source_setups` strips `provider`,
 `intake`, `interval_secs` and the keys of `InstanceKeys` (`status_labels`, `status_transitions`,
-`agent_labels`, `agent_transitions`, `priority_map`, `reopen`, `decisions`, `comments`) before a provider sees the table.
+`agent_labels`, `agent_transitions`, `priority_map`, `reopen`, `decisions`, `comments`, `allowed_hidden`,
+`preflight`) before a provider sees the table.
 `comments = off | claim-only | settle-only | both` chooses which status comments the instance gets; unset, the
 Operation's `updates` decides. A report names no Run ID.
+
+`preflight = { check = false, decide = false, decide_secs = 300, decide_tokens? }` (`InstanceKeys::preflight`,
+`SourceSetup::preflight`; every part off by default) asks, before a brief of the instance is placed, whether its
+change is already on the Operation's `workspace.settings.base` (a `HEAD` or commit base asks the default branch).
+`station::server::preflight::admit` runs after vetting: with `check` it asks the provider's `Tracker::landed`
+within `[sources] read_wait`, remembers the answer by the brief's content digest in `VettingDesk::preflight`, and
+settles a brief the tracker proves (`MissionOutcome::AlreadyImplemented`, `by: tracker`, filed done, no
+Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`); `unchecked`, an error or a
+timeout is `unknown` and an empty answer `checked`, and the brief goes on. A brief a plan or output review applies to
+(`PolicyLookup` over the brief's naming, role and Operation, an unreadable policy counting as one that
+applies) is not asked (`kept`). Only a brief whose provenance says `Source` is judged. With `decide`,
+`create_intake_mission` gives the Mission `Mission.deciding` (`Deciding { branch, secs, tokens, began,
+answer }`): until it is answered the Mission starts and resumes held to `READ_CLEARANCE` (as a plan stage,
+`held_to_reading`; a handler that cannot is not asked, `preflight::dropped`), its first prompt is
+`preflight::prompt`, and its Cable endpoint offers the one tool `landed_verdict` (`Desk::answer`:
+`Verdict::{Done, NotDone, Unsure}` and evidence, `done` needing evidence; the endpoint's `verdict` desk, which makes
+`verdict_router` its whole router, as `plan` does `plan_router`). `preflight::tick` and `note_spend` in the event
+pump drop the question past `decide_secs` or `decide_tokens`; `turn_ended` at the turn's `completed` (or
+cancelled) event clears `deciding`, blocks the Mission (`PREFLIGHT_REASON`) and `advance` resumes it, in the same
+Run, with the real brief; a `done` answer instead lets the Mission finish as any does (`reported` puts the evidence in
+its final message, so a review and a person verifying see it), and `terminal_outcome` files
+`AlreadyImplemented { by: agent }`. `Mission::{reopen, execute, redispatch}` forget `deciding`.
 
 `decisions = { approvers = [ACCOUNT_ID...], approval_secs? }` (off with no approvers) lets
 `station::tracker_decisions` read a comment on a Mission's linked item that is exactly `/approve`, or

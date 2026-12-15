@@ -87,6 +87,9 @@ pub(super) struct VettingDesk {
     /// A Source instance's issue templates by Operation and instance, with when they were read,
     /// as Unix seconds.
     templates: Mutex<ReadTemplates>,
+    /// What the tracker said of a queued brief's change (preflight), by key, with the content
+    /// digest of the brief as it was asked about.
+    pub(super) preflight: Mutex<BTreeMap<String, (String, super::preflight::Found)>>,
     /// Per caller of a compartment call, when its refusals were last audited and how many were
     /// refused since without a record (see `compartments::audit_refused`).
     pub(super) refusals: Mutex<BTreeMap<String, (f64, u64)>>,
@@ -149,6 +152,9 @@ impl<'a> Round<'a> {
         let keys = queued.iter().map(Brief::key).collect::<BTreeSet<_>>();
         if let Ok(mut passed) = state.vetting.passed.lock() {
             passed.retain(|key, _| keys.contains(key));
+        }
+        if let Ok(mut asked) = state.vetting.preflight.lock() {
+            asked.retain(|key, _| keys.contains(key));
         }
         Self {
             state,

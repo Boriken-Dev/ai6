@@ -161,6 +161,9 @@ pub(crate) struct SourceSetup {
     pub comments: Option<StatusComments>,
     /// Patterns of hidden comments vetting lets through on this instance's issues.
     pub allowed_hidden: Vec<String>,
+    /// What it asks before a brief of this instance is placed: whether its change is already on
+    /// the target branch.
+    pub preflight: crate::directorates::m::source_instance::Preflight,
     /// Whether an open green ink decision pauses this Mission's Source route.
     pub pause_lane: bool,
     /// What its provider says of the instance from its settings; empty until
@@ -194,6 +197,7 @@ impl SourceSetup {
             decisions: Decisions::default(),
             comments: None,
             allowed_hidden: Vec::new(),
+            preflight: Default::default(),
             pause_lane: true,
             facts: SourceFacts::default(),
         }
@@ -278,6 +282,7 @@ pub(crate) fn source_setups(
                 decisions: keys.decisions,
                 comments: keys.comments,
                 allowed_hidden: keys.allowed_hidden,
+                preflight: keys.preflight,
                 pause_lane: operation.green_ink.pause_lane(),
                 facts: SourceFacts::default(),
             })

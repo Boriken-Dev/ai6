@@ -14,6 +14,47 @@ use crate::directorates::q::safehouse::SafeHouseReport;
 use crate::directorates::registry::bona_fides::Provenance;
 use crate::{MissionId, RunId};
 
+/// What the Agent answered in a Mission's deciding first turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The change is already on the branch.
+    Done,
+    /// It is not.
+    NotDone,
+    /// The Agent could not tell.
+    Unsure,
+}
+
+/// The Agent's answer to the deciding question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    /// What it decided.
+    pub verdict: Verdict,
+    /// What it looked at to decide, in its own words. Untrusted text.
+    pub evidence: String,
+}
+
+/// The one question a Mission's first turn asks before its work: whether the change is already
+/// on its branch. The Agent answers through a tool that exists only for this turn; the Mission
+/// then goes on with its brief in the same Run, or ends as already implemented.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deciding {
+    /// The branch the work is for; empty for the repository's default.
+    pub branch: String,
+    /// Seconds the turn may take.
+    pub secs: u64,
+    /// Tokens the turn may spend, when bounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    /// When the turn began, as Unix seconds; `None` before it starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<u64>,
+    /// The answer, once the Agent gave one, or the Station gave up on the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answered>,
+}
+
 /// Lifecycle state for a Mission.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +258,10 @@ pub struct Mission {
     /// The plan its Agent submitted, until it is put up for review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+    /// The one question its first turn asks before the work, when its Source asks it; `None`
+    /// once the turn is over and the Mission has gone on with its brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deciding: Option<Deciding>,
     /// The content digest of the Registry brief this Station runs it from: another brief for
     /// a Mission that ended here is its next run, and the same one claimed again is a lapse
     /// recovered. `None` for a Mission not run from the Registry's queue.
@@ -397,6 +442,7 @@ impl MissionStore {
             runs_past_brief: false,
             review_naming: None,
             plan: None,
+            deciding: None,
             denials: Vec::new(),
             exposure: Vec::new(),
             minted_exposure: Vec::new(),
@@ -604,6 +650,19 @@ impl MissionStore {
         let mut next = self.missions.clone();
         let mission = next.get_mut(mission_id).ok_or(MissionError::NotFound)?;
         mission.plan = plan;
+        mission.revision += 1;
+        self.commit(next)
+    }
+
+    /// Keeps the deciding question's state, or forgets it.
+    pub fn set_deciding(
+        &mut self,
+        mission_id: &str,
+        deciding: Option<Deciding>,
+    ) -> Result<(), MissionError> {
+        let mut next = self.missions.clone();
+        let mission = next.get_mut(mission_id).ok_or(MissionError::NotFound)?;
+        mission.deciding = deciding;
         mission.revision += 1;
         self.commit(next)
     }
@@ -956,6 +1015,7 @@ impl MissionStore {
             });
         }
         mission.state = MissionState::Queued;
+        mission.deciding = None;
         mission.parked_until = None;
         mission.parked_on = None;
         mission.blocked_reason = None;
@@ -1035,6 +1095,7 @@ impl MissionStore {
         }
         mission.after_failure = matches!(mission.state, MissionState::Failed | MissionState::Blown);
         mission.state = MissionState::Queued;
+        mission.deciding = None;
         mission.prompt = prompt;
         mission.agent_id = Some(agent_id);
         mission.brief_digest = Some(digest.to_owned());
@@ -1079,6 +1140,7 @@ impl MissionStore {
             });
         }
         mission.state = MissionState::Queued;
+        mission.deciding = None;
         mission.after_failure = true;
         mission.agent_id = Some(agent_id);
         mission.amendments.push(amendment);

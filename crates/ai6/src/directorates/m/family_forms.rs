@@ -865,6 +865,26 @@ pub(crate) enum SourceReopenForm {
     Never,
 }
 
+/// What the Station asks before it places a brief of one Source instance.
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub(crate) struct SourcePreflightForm {
+    /// Ask the tracker whether the issue's change is already on the target branch before the
+    /// brief is placed; what it proves settles the brief with no Run.
+    #[schema(title = "Check the tracker first")]
+    check: Option<bool>,
+    /// Give the Run's first turn to one question, whether the work is already on the target
+    /// branch, before the real brief is sent in the same Run.
+    #[schema(title = "Ask the Agent first")]
+    decide: Option<bool>,
+    /// Seconds the deciding turn may take.
+    #[schema(title = "The deciding turn may take", format = "seconds")]
+    decide_secs: Option<u64>,
+    /// Tokens the deciding turn may spend.
+    #[schema(title = "The deciding turn may spend")]
+    decide_tokens: Option<u64>,
+}
+
 /// One Source instance of an Operation, `[operation.<id>.sources.<name>]`: the keys the Station
 /// reads, then the chosen provider's own settings beside them. A bare string under `sources` is
 /// shorthand for the provider's `target`.
@@ -906,6 +926,10 @@ pub(crate) struct SourceInstanceForm {
     /// How many times a failed Mission of a still-labeled item is queued again; 0 never.
     #[schema(title = "Retakes of a failed Mission", advanced)]
     retakes: Option<u64>,
+    /// What the Station asks before it places a brief from this instance.
+    #[schema(title = "Already-implemented preflight", advanced)]
+    #[map(default)]
+    preflight: SourcePreflightForm,
     /// The chosen provider's settings, written beside the provider's name.
     #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
     #[map(default)]

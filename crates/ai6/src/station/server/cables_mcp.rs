@@ -44,6 +44,7 @@ use super::compartments::CompartmentDesk;
 use super::green_ink::{AskPerson, Asked, Checked, Desk};
 use super::head_of_station;
 use super::issues::IssueDesk;
+use super::preflight;
 use super::reports::ReportDesk;
 use super::resources::ResourceDesk;
 use super::review;
@@ -87,6 +88,7 @@ pub(super) struct Endpoint {
     mission_role: Arc<OnceLock<String>>,
     station: Arc<OnceLock<head_of_station::Desk>>,
     plan: Arc<OnceLock<review::PlanDesk>>,
+    verdict: Arc<OnceLock<preflight::Desk>>,
     decision_desk: Arc<OnceLock<DecisionDesk>>,
     resource_desk: Arc<OnceLock<ResourceDesk>>,
     quota_desk: Arc<OnceLock<QuotaDesk>>,
@@ -128,6 +130,7 @@ impl Endpoint {
         let mission_role = Arc::new(OnceLock::new());
         let station = Arc::new(OnceLock::new());
         let plan = Arc::new(OnceLock::new());
+        let verdict = Arc::new(OnceLock::new());
         let decision_desk = Arc::new(OnceLock::new());
         let resource_desk = Arc::new(OnceLock::new());
         let quota_desk = Arc::new(OnceLock::new());
@@ -150,6 +153,7 @@ impl Endpoint {
                 let mission_role = mission_role.clone();
                 let station = station.clone();
                 let plan = plan.clone();
+                let verdict = verdict.clone();
                 let decision_desk = decision_desk.clone();
                 let resource_desk = resource_desk.clone();
                 let quota_desk = quota_desk.clone();
@@ -172,6 +176,7 @@ impl Endpoint {
                         mission_role.clone(),
                         station.clone(),
                         plan.clone(),
+                        verdict.clone(),
                         decision_desk.clone(),
                         resource_desk.clone(),
                         quota_desk.clone(),
@@ -206,6 +211,7 @@ impl Endpoint {
             mission_role,
             station,
             plan,
+            verdict,
             decision_desk,
             resource_desk,
             quota_desk,
@@ -274,6 +280,12 @@ impl Endpoint {
     /// opened. Open it before the harness connects.
     pub(super) fn open_plan_tools(&self, desk: review::PlanDesk) {
         let _ = self.plan.set(desk);
+    }
+
+    /// Holds the Run to the deciding question: `landed_verdict` is then its only tool, whatever
+    /// else was opened. Open it before the harness connects.
+    pub(super) fn open_verdict_tools(&self, desk: preflight::Desk) {
+        let _ = self.verdict.set(desk);
     }
 
     /// Lets the Run ask its Station for green ink; without it `request_approval` says
@@ -2012,6 +2024,7 @@ struct CableTools {
     mission_role: Arc<OnceLock<String>>,
     station: Arc<OnceLock<head_of_station::Desk>>,
     plan: Arc<OnceLock<review::PlanDesk>>,
+    verdict: Arc<OnceLock<preflight::Desk>>,
     decision_desk: Arc<OnceLock<DecisionDesk>>,
     resource_desk: Arc<OnceLock<ResourceDesk>>,
     quota_desk: Arc<OnceLock<QuotaDesk>>,
@@ -2038,6 +2051,7 @@ impl CableTools {
         mission_role: Arc<OnceLock<String>>,
         station: Arc<OnceLock<head_of_station::Desk>>,
         plan: Arc<OnceLock<review::PlanDesk>>,
+        verdict: Arc<OnceLock<preflight::Desk>>,
         decision_desk: Arc<OnceLock<DecisionDesk>>,
         resource_desk: Arc<OnceLock<ResourceDesk>>,
         quota_desk: Arc<OnceLock<QuotaDesk>>,
@@ -2047,6 +2061,32 @@ impl CableTools {
     ) -> Self {
         // The Station's own tools exist only for the Station's charge, and the issue tools
         // only where the Station opened them.
+        // A Run asked only whether the change is already there answers that and does nothing else.
+        if verdict.get().is_some() {
+            return Self {
+                relay,
+                identity,
+                principal,
+                intake,
+                allow_mission_proposals,
+                exposure,
+                green_ink,
+                issue_desk,
+                compartment_desk,
+                report_desk,
+                mission_role,
+                station,
+                plan,
+                verdict,
+                decision_desk,
+                resource_desk,
+                quota_desk,
+                area_desk,
+                triage_desk,
+                context_instructions,
+                tool_router: Self::verdict_router(),
+            };
+        }
         // A Run held to its plan changes nothing: not a Cable, an issue or a proposal.
         if plan.get().is_some() {
             return Self {
@@ -2063,6 +2103,7 @@ impl CableTools {
                 mission_role,
                 station,
                 plan,
+                verdict,
                 decision_desk,
                 resource_desk,
                 quota_desk,
@@ -2088,6 +2129,7 @@ impl CableTools {
                 mission_role,
                 station,
                 plan,
+                verdict,
                 decision_desk,
                 resource_desk,
                 quota_desk,
@@ -2150,6 +2192,7 @@ impl CableTools {
             mission_role,
             station,
             plan,
+            verdict,
             decision_desk,
             resource_desk,
             quota_desk,
@@ -3862,6 +3905,56 @@ impl CableTools {
             .await
             .unwrap_or_else(|_| {
                 "Your plan could not be kept; give it as your final message instead.".to_owned()
+            })
+    }
+}
+
+/// What the Agent says of the change in the deciding question.
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum LandedChoice {
+    /// It is already on the branch.
+    Done,
+    /// It is not.
+    NotDone,
+    /// You cannot tell.
+    Unsure,
+}
+
+impl From<LandedChoice> for crate::directorates::m::mission::Verdict {
+    fn from(choice: LandedChoice) -> Self {
+        match choice {
+            LandedChoice::Done => Self::Done,
+            LandedChoice::NotDone => Self::NotDone,
+            LandedChoice::Unsure => Self::Unsure,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct LandedVerdictArgs {
+    /// `done` when the change this issue asks for is already on the branch, `not_done` when it
+    /// is not, `unsure` when you cannot tell.
+    verdict: LandedChoice,
+    /// What you looked at to decide: the commits, files or tests that show it, or what is
+    /// missing. Required for `done`.
+    evidence: String,
+}
+
+#[tool_router(router = verdict_router)]
+impl CableTools {
+    /// Answer the deciding question.
+    #[tool(
+        description = "Answer the one question this turn asks: is the change the issue asks for already on the branch? Give verdict done, not_done or unsure, and the evidence you looked at. Then end your turn; the work, if any, is sent to you next."
+    )]
+    async fn landed_verdict(&self, Parameters(args): Parameters<LandedVerdictArgs>) -> String {
+        let Some(desk) = self.verdict.get().cloned() else {
+            return "This Run has no question to answer.".to_owned();
+        };
+        tokio::task::spawn_blocking(move || desk.answer(args.verdict.into(), &args.evidence))
+            .await
+            .unwrap_or_else(|_| {
+                "Your answer could not be kept; say it in your final message.".to_owned()
             })
     }
 }

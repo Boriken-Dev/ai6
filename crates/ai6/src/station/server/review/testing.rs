@@ -21,13 +21,14 @@ pub(super) static AUTHOR_RESUMES: Mutex<Vec<AgentResume>> = Mutex::new(Vec::new(
 pub(in crate::station::server) static REVIEWER_STARTS: Mutex<Vec<AgentStart>> =
     Mutex::new(Vec::new());
 /// The Run IDs a stream has reported, which are all a resume can find.
-static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+pub(in crate::station::server) static REPORTED: Mutex<BTreeSet<String>> =
+    Mutex::new(BTreeSet::new());
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 /// Words that hold back an author's `completed` while any of them is in its prompt, as a real
 /// harness calls a tool before it ends its turn.
-pub(super) static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+pub(in crate::station::server) static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-fn event(kind: &str, text: Option<String>) -> AgentEvent {
+pub(in crate::station::server) fn event(kind: &str, text: Option<String>) -> AgentEvent {
     AgentEvent {
         kind: kind.to_owned(),
         text,
@@ -42,22 +43,26 @@ fn refused(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)
 }
 
-fn fresh(prefix: &str) -> Result<RunId, ProviderError> {
+pub(in crate::station::server) fn fresh(prefix: &str) -> Result<RunId, ProviderError> {
     RunId::try_new(format!("{prefix}-{}", NEXT.fetch_add(1, Ordering::Relaxed)))
         .map_err(|error| refused(&error.to_string()))
 }
 
 /// A harness that says nothing of its Run until its first event, as a real one does.
-pub(super) struct ScriptRun {
+pub(in crate::station::server) struct ScriptRun {
     run_id: RunId,
     reported: Mutex<bool>,
     events: Mutex<VecDeque<AgentEvent>>,
     /// The word in [`HELD`] that holds back `completed`, if any.
-    hold: Option<String>,
+    pub(in crate::station::server) hold: Option<String>,
 }
 
 impl ScriptRun {
-    fn new(run_id: RunId, reported: bool, events: Vec<AgentEvent>) -> Self {
+    pub(in crate::station::server) fn new(
+        run_id: RunId,
+        reported: bool,
+        events: Vec<AgentEvent>,
+    ) -> Self {
         Self {
             run_id,
             reported: Mutex::new(reported),

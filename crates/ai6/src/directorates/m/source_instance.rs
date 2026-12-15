@@ -14,6 +14,9 @@ use crate::provider_settings::ChosenSettings;
 /// How many times a failed Mission of a still-labeled item is taken again unless the instance says.
 pub const DEFAULT_RETAKES: u64 = 1;
 
+/// Seconds the deciding first turn of a Run may take unless the instance says.
+pub const DEFAULT_DECIDE_SECS: u64 = 300;
+
 /// The words a Mission's progress is written in on an instance: a label or a workflow
 /// transition per milestone. Unset milestones write nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -84,7 +87,64 @@ pub struct InstanceKeys {
     #[schema(title = "Hidden comments to allow")]
     #[map(default)]
     pub allowed_hidden: Vec<String>,
+    /// What the Station asks before it places a brief from this instance: whether its issue's
+    /// change is already on the branch the work is for.
+    #[schema(title = "Already-implemented preflight")]
+    #[map(default)]
+    pub preflight: Preflight,
 }
+
+/// What the Station asks before it places a brief whose issue this instance holds, so that work
+/// already on the target branch is not done twice. Both parts are off unless an operator turns
+/// them on; neither lets a brief skip a review or an approval its Operation requires.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct Preflight {
+    /// Ask the tracker what it already knows before the brief is placed: whether the issue is
+    /// closed as completed, a pull or merge request linked to it was merged into the target
+    /// branch, or a commit on that branch says it closes the issue. What the tracker proves
+    /// settles the brief as `already_implemented` with no Run; what it cannot answer lets the
+    /// brief go on.
+    #[schema(title = "Check the tracker first")]
+    #[map(default)]
+    pub check: bool,
+    /// Give the first turn of the Run to one narrow question, whether the work is already on
+    /// the target branch, answered through a tool before the real brief is sent in the same
+    /// Run. A "done" answer settles the brief as `already_implemented`, through the review and
+    /// verification the Operation requires; any other answer goes on with the brief. Not
+    /// asked of a Mission whose plan is reviewed first.
+    #[schema(title = "Ask the Agent first")]
+    #[map(default)]
+    pub decide: bool,
+    /// Seconds the deciding turn may take; past it the question is dropped and the brief goes
+    /// on.
+    #[schema(title = "The deciding turn may take", format = "seconds")]
+    #[map(default = DEFAULT_DECIDE_SECS)]
+    pub decide_secs: u64,
+    /// Tokens the deciding turn may spend; past them the question is dropped and the brief goes
+    /// on. Unset leaves only the time bound.
+    #[schema(title = "The deciding turn may spend")]
+    pub decide_tokens: Option<u64>,
+}
+
+impl Default for Preflight {
+    fn default() -> Self {
+        Self {
+            check: false,
+            decide: false,
+            decide_secs: DEFAULT_DECIDE_SECS,
+            decide_tokens: None,
+        }
+    }
+}
+
+impl Preflight {
+    /// Whether either part is on.
+    pub fn is_on(&self) -> bool {
+        self.check || self.decide
+    }
+}
+
 /// Which of its own comments AI6 writes on one instance's issues. A claim comment is the
 /// progress status (working, waiting, paused); a settle comment is the report when the Mission
 /// ends, and the final status on a linked issue other than the source.
@@ -129,12 +189,13 @@ impl Default for InstanceKeys {
             decisions: Decisions::default(),
             comments: None,
             allowed_hidden: Vec::new(),
+            preflight: Preflight::default(),
         }
     }
 }
 
 impl InstanceKeys {
-    const NAMES: [&str; 10] = [
+    const NAMES: [&str; 11] = [
         "status_labels",
         "status_transitions",
         "agent_labels",
@@ -145,6 +206,7 @@ impl InstanceKeys {
         "decisions",
         "comments",
         "allowed_hidden",
+        "preflight",
     ];
 }
 

@@ -253,6 +253,18 @@ lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on 
 `status_labels` and `status_transitions` name a label or a workflow transition for `working`,
 `waiting`, `paused`, `done` and `failed`.
 
+`preflight` asks, before a brief of the instance is placed, whether its change is already on the
+Operation's target branch (`workspace.settings.base`; a `HEAD` or commit base asks the repository's
+default branch). Both parts are off, and turning one on is not a weakening
+([work already on the branch](missions.md#work-already-on-the-branch)):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `check` | `false` | Ask the instance's Tracker whether the issue is closed as completed, a pull or merge request linked to it was merged into the branch, or a commit on it closes the issue. Proof settles the brief as `already_implemented`, with no Run; what the tracker cannot answer lets the brief go on. Skipped for a brief a plan or output review applies to. |
+| `decide` | `false` | Give the first turn of the Run to one question, answered through a tool that exists for that turn only: is the work already on the branch? `done` ends the Mission as `already_implemented` through the same review and verification as any Mission; anything else goes on with the brief in the same Run. |
+| `decide_secs` | 300 | Seconds the deciding turn may take; past them the question is dropped and the brief goes on. |
+| `decide_tokens` | none | Tokens the deciding turn may spend, counted in the Run's usage; past them the question is dropped. Unset leaves the time bound alone. |
+
 `comments` chooses which of its own comments AI6 writes on the instance's issues: `off`, `claim-only`
 (the progress status: working, waiting, paused), `settle-only` (the report when the Mission ends, and
 the final status on a linked issue other than the source) or `both`. Left out, the Operation's

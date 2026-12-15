@@ -52,6 +52,7 @@ mod overlay_tests;
 mod pairing;
 #[cfg(test)]
 mod placement_tests;
+mod preflight;
 mod promotion;
 mod provided;
 #[cfg(test)]
@@ -2208,6 +2209,7 @@ async fn scheduler_loop(base: DaemonState) {
         let lapsing = state.clone();
         let _ = tokio::task::spawn_blocking(move || credentials::revoke_lapsed(&lapsing)).await;
         review::advance(&state).await;
+        preflight::advance(&state).await;
         schedule_recovered_once(&state).await;
         schedule_parked_once(&state).await;
         schedule_queued_once(&state).await;
@@ -2343,6 +2345,13 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         }
         if !matches!(
             vetting.admit(&brief, mission_id.as_str()),
+            vetting::Admission::Place
+        ) {
+            continue;
+        }
+        // The Source's own question, before a place is taken: is the work already on its branch?
+        if !matches!(
+            preflight::admit(state, &brief, mission_id.as_str()),
             vetting::Admission::Place
         ) {
             continue;
@@ -4476,6 +4485,11 @@ fn create_intake_mission(
             .record_handle(mission_id.as_str(), handle.clone())
             .map_err(|error| format!("could not record the Mission's handle: {error:?}"))?;
     }
+    if let Some(deciding) = preflight::deciding_for(state, brief) {
+        missions
+            .set_deciding(mission_id.as_str(), Some(deciding))
+            .map_err(|error| format!("could not record the Mission's first question: {error:?}"))?;
+    }
     let minted = medical::brief_exposure(brief, &state.intake.limits().runs);
     missions
         .expose(mission_id.as_str(), &minted)
@@ -4581,6 +4595,9 @@ fn finish_terminal_intake_claim(state: &DaemonState, lease: &Lease) -> Option<()
 
 /// The outcome filed for a Mission that ended.
 fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) -> MissionOutcome {
+    if let Some(settled) = preflight::settled_outcome(state, mission_id, mission) {
+        return settled;
+    }
     let mut ended = Ended {
         agent: Some(mission.agent_id.clone()),
         branch: Some(
@@ -4711,6 +4728,7 @@ fn finish_intake_claim(
         standing::attempt_failed(state, &brief, outcome);
     }
     if finished {
+        preflight::filed(state, &brief, outcome);
         assessing::mission_settled(state, lease.key());
     }
     finished.then_some(())
@@ -6011,6 +6029,27 @@ async fn start_mission(
             return Err(conflict(&reason));
         }
     }
+    // The one question a Source asks before the work: the Agent holds only what reads, as at a
+    // plan stage, and is handed the brief once it has answered. A handler that cannot be held to
+    // reading is not asked.
+    let deciding_stage =
+        trial.is_none() && !review && !plan_stage && preflight::in_deciding_stage(&mission) && {
+            let asked = state
+                .plugins
+                .handler_from_settings(&handler_provider, &handler_settings)
+                .map_err(provider_error)?;
+            match preflight::reading_refusal(
+                asked.as_ref(),
+                plan.mode == ExecutionMode::RemoteHands,
+            ) {
+                None => true,
+                Some(why) => {
+                    preflight::dropped(&state, &mission_id, &why);
+                    false
+                }
+            }
+        };
+    let held_to_reading = plan_stage || deciding_stage;
     // The Station loads the harness's providers only when it supervises the harness itself.
     let handler = match &runner {
         Some(_) => None,
@@ -6031,7 +6070,7 @@ async fn start_mission(
     // cannot apply a part the loadout does not accept as unenforced.
     let run_loadout = if trial.is_some() {
         trials::sandbox()
-    } else if review || plan_stage {
+    } else if review || held_to_reading {
         crate::directorates::section_00::loadout::RunLoadout::default()
     } else {
         match loadout_run::issue(
@@ -6150,6 +6189,9 @@ async fn start_mission(
     let mut initial_context = standing_context(&agent.context, role.as_ref());
     if plan_stage {
         initial_context.push(review::PLAN_CONTEXT.to_owned());
+    }
+    if deciding_stage {
+        initial_context.push(preflight::CONTEXT.to_owned());
     }
     if run_hold(&state, &mission_id).is_some() {
         initial_context.push(
@@ -6330,6 +6372,9 @@ async fn start_mission(
         if plan_stage {
             endpoint.open_plan_tools(review::PlanDesk::new(state.clone(), mission_id.clone()));
         }
+        if deciding_stage {
+            endpoint.open_verdict_tools(preflight::Desk::new(state.clone(), mission_id.clone()));
+        }
         endpoint.open_compartment_tools(compartments::CompartmentDesk::new(state.clone()));
         endpoint.open_quota_tools(cables_mcp::QuotaDesk::new(state.clone()));
         endpoint.open_report_tools(
@@ -6375,7 +6420,7 @@ async fn start_mission(
             theater_environment.take(),
             theater_mcp::OwnWay::of(
                 &handler_provider,
-                review || plan_stage || matches!(agent.clearance.as_str(), "desk" | "read"),
+                review || held_to_reading || matches!(agent.clearance.as_str(), "desk" | "read"),
             ),
         )
         .await
@@ -6432,7 +6477,7 @@ async fn start_mission(
         .map(|_| uuid::Uuid::new_v4().simple().to_string());
     let launch_clearance = if review {
         "desk".to_owned()
-    } else if plan_stage {
+    } else if held_to_reading {
         READ_CLEARANCE.to_owned()
     } else {
         agent.clearance.clone()
@@ -6487,7 +6532,7 @@ async fn start_mission(
         });
     }
     // A review's directory is new and empty: there are no project settings to decide on.
-    let (project_settings, project_mcp) = if review || plan_stage || trial.is_some() {
+    let (project_settings, project_mcp) = if review || held_to_reading || trial.is_some() {
         (false, false)
     } else {
         let project = harness::project_settings(
@@ -6631,7 +6676,11 @@ async fn start_mission(
     #[cfg(not(feature = "cables-mcp"))]
     let comments_through: Option<String> = None;
     let tracker_secrets = credentials::tracker_secrets(&state, |name| std::env::var(name).ok());
-    let task = tracker_secrets.redact(&mission.task());
+    let task = if deciding_stage {
+        tracker_secrets.redact(&preflight::prompt(&state, &mission))
+    } else {
+        tracker_secrets.redact(&mission.task())
+    };
     for text in &mut initial_context {
         *text = tracker_secrets.redact(text);
     }
@@ -6642,7 +6691,7 @@ async fn start_mission(
     let resumed_from = resume_from.as_ref().map(|id| id.as_str().to_owned());
     // What its web tools may reach: the Operation's, narrowed by its brief; none for a review,
     // a plan stage or a trial.
-    let run_web = if trial.is_some() || review || plan_stage {
+    let run_web = if trial.is_some() || review || held_to_reading {
         Default::default()
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
@@ -7447,6 +7496,28 @@ async fn resume_mission(
             return Err(conflict(&reason));
         }
     }
+    // A Mission still asking its deciding question goes on holding only what reads.
+    let deciding_stage = !review
+        && !plan_stage
+        && mission.trial.is_none()
+        && preflight::in_deciding_stage(&mission)
+        && {
+            let asked = state
+                .plugins
+                .handler_from_settings(&handler_provider, &resume_agent.handler_settings)
+                .map_err(provider_error)?;
+            match preflight::reading_refusal(
+                asked.as_ref(),
+                resume_mode == ExecutionMode::RemoteHands,
+            ) {
+                None => true,
+                Some(why) => {
+                    preflight::dropped(&state, &mission_id, &why);
+                    false
+                }
+            }
+        };
+    let held_to_reading = plan_stage || deciding_stage;
     let runner = match resume_mode {
         ExecutionMode::Field => {
             runner_link(&state, &resume_theater).map_err(configuration_error)?
@@ -7487,7 +7558,7 @@ async fn resume_mission(
             .unwrap_or_else(|| "00".to_owned())
     } else if review {
         "desk".to_owned()
-    } else if plan_stage {
+    } else if held_to_reading {
         READ_CLEARANCE.to_owned()
     } else {
         resume_agent.clearance.clone()
@@ -7505,7 +7576,7 @@ async fn resume_mission(
             resume_agent.id.clone(),
             mission.operation_id.clone(),
         );
-        let commands = !plan_stage
+        let commands = !held_to_reading
             && crate::directorates::section_00::agent::clearance_runs_commands(
                 &resume_agent.clearance,
             );
@@ -7639,7 +7710,7 @@ async fn resume_mission(
         )),
     };
     // A harness started again is handed its Agent's loadout again; one still running keeps what it has.
-    let resumed_loadout = if review || plan_stage || reattach.is_some() {
+    let resumed_loadout = if review || held_to_reading || reattach.is_some() {
         crate::directorates::section_00::loadout::RunLoadout::default()
     } else {
         loadout_run::issue(
@@ -7654,7 +7725,7 @@ async fn resume_mission(
         .map_err(|reason| conflict(&reason))?
     };
     // Its web policy is read again: a change to the Operation or the brief applies at once.
-    let resumed_web = if review || plan_stage || mission.trial.is_some() {
+    let resumed_web = if review || held_to_reading || mission.trial.is_some() {
         Default::default()
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
@@ -7697,6 +7768,9 @@ async fn resume_mission(
         if plan_stage {
             endpoint.open_plan_tools(review::PlanDesk::new(state.clone(), mission_id.clone()));
         }
+        if deciding_stage {
+            endpoint.open_verdict_tools(preflight::Desk::new(state.clone(), mission_id.clone()));
+        }
         endpoint.open_compartment_tools(compartments::CompartmentDesk::new(state.clone()));
         endpoint.open_quota_tools(cables_mcp::QuotaDesk::new(state.clone()));
         endpoint.open_report_tools(
@@ -7737,7 +7811,9 @@ async fn resume_mission(
             resumed_theater_environment.take(),
             theater_mcp::OwnWay::of(
                 &handler_provider,
-                review || plan_stage || matches!(resume_agent.clearance.as_str(), "desk" | "read"),
+                review
+                    || held_to_reading
+                    || matches!(resume_agent.clearance.as_str(), "desk" | "read"),
             ),
         )
         .await
@@ -7817,7 +7893,7 @@ async fn resume_mission(
         message.as_deref().unwrap_or_default(),
         state.intake.limits().runs.prompt_excerpt_chars.or_max(),
     );
-    let (project_settings, project_mcp) = if review || plan_stage {
+    let (project_settings, project_mcp) = if review || held_to_reading {
         (false, false)
     } else {
         let project = harness::project_settings(
@@ -7850,7 +7926,7 @@ async fn resume_mission(
         // here, since each handler builds its tools from this request.
         clearance: if review {
             "desk".to_owned()
-        } else if plan_stage {
+        } else if held_to_reading {
             READ_CLEARANCE.to_owned()
         } else {
             resume_agent.clearance.clone()
@@ -7877,6 +7953,9 @@ async fn resume_mission(
             );
             if plan_stage {
                 context.push(review::PLAN_CONTEXT.to_owned());
+            }
+            if deciding_stage {
+                context.push(preflight::CONTEXT.to_owned());
             }
             context.extend(resumed_context);
             context.extend(withheld_notice);
@@ -8685,6 +8764,7 @@ fn spawn_event_pump_with_monitor(
                 finish_trial_budget(&state, &mission_id, &run);
                 break;
             }
+            preflight::tick(&state, &mission_id, &run);
             gate.yield_to_operator();
             let result = (|| {
                 let run = run.lock().map_err(|_| "Run lock was poisoned".to_owned())?;
@@ -8743,9 +8823,16 @@ fn spawn_event_pump_with_monitor(
                     let trial_stopped = trial
                         .as_ref()
                         .is_some_and(|trial| trial_meter.observe(trial.budget, &event));
-                    if let Some(reported) = crate::directorates::medical::usage::spend_of(&event)
-                        && let Some(recorded) =
+                    let recorded = crate::directorates::medical::usage::spend_of(&event).and_then(
+                        |reported| {
                             medical::record_usage(&state, &mission_id, &mut usage_tracker, reported)
+                        },
+                    );
+                    // What the deciding turn spends counts as the Run's, and is bounded.
+                    if let Some(recorded) = &recorded {
+                        preflight::note_spend(&state, &mission_id, &run, recorded.run.tokens());
+                    }
+                    if let Some(recorded) = recorded
                         && medical::enforce_budget(
                             &state,
                             &mission_id,
@@ -8813,6 +8900,20 @@ fn spawn_event_pump_with_monitor(
                         queue_event(&state, &mission_id, event);
                         break;
                     }
+                    // The end of the turn that asked whether the work is already there: when it
+                    // is not, the Run goes on with the brief; when it is, the Mission finishes as
+                    // any does, and what it shows for review and verification is the evidence.
+                    if trial.is_none()
+                        && preflight::ends_turn(&event)
+                        && preflight::turn_ended(&state, &mission_id, &run)
+                    {
+                        break;
+                    }
+                    let event = if trial.is_none() {
+                        preflight::reported(&state, &mission_id, event)
+                    } else {
+                        event
+                    };
                     if event.kind == "completed" {
                         verdicts::file_final_report(&state, &mission_id, event.text.as_deref());
                         vetting::review_completed(&state, &mission_id, event.text.as_deref());
@@ -12194,6 +12295,7 @@ queue = 1
             super::vetting::testing::MockVerdictHandler,
             super::review::testing::MockAuthorHandler,
             super::review::testing::MockReviewerHandler,
+            super::preflight::tests::MockDeciderHandler,
             super::placement_tests::MockProgramHandler,
             super::standing::testing::MockStandingHandler,
             super::charge_tests::MockChargeHandler,
@@ -13690,6 +13792,7 @@ queue = 1
                 "mock-cables",
                 "mock-charge",
                 "mock-charge-compact",
+                "mock-decider",
                 "mock-denied",
                 "mock-drip",
                 "mock-limit",

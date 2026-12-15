@@ -1921,6 +1921,53 @@
                 "description": "How many times a failed Mission of a still-labeled item is queued again; 0 never.",
                 "x-advanced": true
               },
+              "preflight": {
+                "type": "object",
+                "properties": {
+                  "check": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "title": "Check the tracker first",
+                    "description": "Ask the tracker whether the issue's change is already on the target branch before the brief is placed; what it proves settles the brief with no Run."
+                  },
+                  "decide": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "title": "Ask the Agent first",
+                    "description": "Give the Run's first turn to one question, whether the work is already on the target branch, before the real brief is sent in the same Run."
+                  },
+                  "decide_secs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "format": "seconds",
+                    "title": "The deciding turn may take",
+                    "description": "Seconds the deciding turn may take."
+                  },
+                  "decide_tokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "title": "The deciding turn may spend",
+                    "description": "Tokens the deciding turn may spend."
+                  }
+                },
+                "additionalProperties": false,
+                "title": "Already-implemented preflight",
+                "description": "What the Station asks before it places a brief from this instance.",
+                "x-advanced": true,
+                "default": {}
+              },
               "settings": {
                 "type": "object",
                 "additionalProperties": {},
