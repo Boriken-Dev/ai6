@@ -1164,11 +1164,13 @@ impl Gateway {
         };
         if shared && write {
             let lasts = lease_expires.saturating_duration_since(now);
+            // Given back from here on even when the write is still on its way: the release finds
+            // nothing, or the lease, and either is as it should be.
+            reservation.leased = true;
             if let Err(error) = self.take_lease_shared(&run_id, &connection_id, lasts).await {
                 reservation.undo().await;
                 return Err(error);
             }
-            reservation.leased = true;
         }
         if shared {
             self.catch_up(&run_id).await;
