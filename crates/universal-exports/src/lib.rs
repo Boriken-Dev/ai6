@@ -82,11 +82,9 @@ mod search_tests;
 mod second_factor;
 #[cfg(all(test, feature = "cli"))]
 mod secret_prompt_relay_tests;
-#[cfg(feature = "cli")]
 mod secret_prompts;
 #[cfg(all(test, feature = "cli"))]
 mod secret_prompts_tests;
-#[cfg(feature = "cli")]
 mod secrets;
 mod sign_in;
 mod sleepers;
@@ -872,14 +870,11 @@ pub struct Gateway {
     registry: Option<Arc<dyn RegistryBackend>>,
     /// How a Station proves itself on `/v1/station/*` (see [`station_auth`]).
     station_auth: std::sync::Arc<station_auth::StationAuth>,
-    #[cfg(feature = "cli")]
     /// The key that signs the secret requests this gateway leaves for the Stations, and how long
     /// each stays valid in seconds.
     secret_requester: Option<(ai6::directorates::q::sealing::Signer, f64)>,
-    #[cfg(feature = "cli")]
     /// The roots this gateway verifies scope-key records, Station certificates and answers against.
     secret_trust: ai6::directorates::q::sealing::Trust,
-    #[cfg(feature = "cli")]
     /// The serials of the device certificates this gateway signs.
     device_nonces: Arc<secret_prompts::DeviceNonces>,
     access: Option<AccessProviders>,
@@ -1014,7 +1009,6 @@ struct WriteLease {
 }
 
 /// The routes that write secrets, which need a build with the Station's sealing (`cli`).
-#[cfg(feature = "cli")]
 fn secret_routes() -> Router<Gateway> {
     Router::new()
         .route("/v1/user/secrets", get(secrets::list))
@@ -1041,11 +1035,6 @@ fn secret_routes() -> Router<Gateway> {
             "/v1/user/runs/{run_id}/secret-prompts/{request_id}/answer",
             post(secret_prompts::answer),
         )
-}
-
-#[cfg(not(feature = "cli"))]
-fn secret_routes() -> Router<Gateway> {
-    Router::new()
 }
 
 impl Gateway {
@@ -1088,11 +1077,8 @@ impl Gateway {
             inner: std::sync::Arc::new(Mutex::new(Inner::default())),
             registry: None,
             station_auth: std::sync::Arc::default(),
-            #[cfg(feature = "cli")]
             secret_requester: None,
-            #[cfg(feature = "cli")]
             secret_trust: ai6::directorates::q::sealing::Trust::default(),
-            #[cfg(feature = "cli")]
             device_nonces: Arc::default(),
             access: None,
             roster: None,
@@ -1143,7 +1129,6 @@ impl Gateway {
         }
     }
 
-    #[cfg(feature = "cli")]
     /// Signs the secret requests this gateway leaves with `signer`, each valid for `lifetime`
     /// seconds. Without one they are unsigned, and only a Station told to accept that acts on them.
     #[must_use]
@@ -1156,7 +1141,6 @@ impl Gateway {
         self
     }
 
-    #[cfg(feature = "cli")]
     /// Verifies the scope-key records it plans from, the Station certificates it seals to and the
     /// answers it reports against `trust`. The default pins no root, so every secret request is
     /// refused until one is set.
@@ -1166,7 +1150,6 @@ impl Gateway {
         self
     }
 
-    #[cfg(feature = "cli")]
     /// What this gateway says of its device certificates when the lifetime it signs is longer than
     /// its own trust takes (`device_lifetime_max` of `sealing.trust`, and the clock skew): its own
     /// checks and those of any host with the default would refuse them.

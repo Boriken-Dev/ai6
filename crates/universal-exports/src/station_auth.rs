@@ -201,15 +201,9 @@ impl Gateway {
     pub(crate) fn station_credential_stands(&self, station: &str, serial: Option<u64>) -> bool {
         match serial {
             None => self.shared_station_token_accepted(),
-            #[cfg(feature = "cli")]
             Some(serial) => !self
                 .secret_trust
                 .is_revoked(&format!("station:{station}"), serial),
-            #[cfg(not(feature = "cli"))]
-            Some(_) => {
-                let _ = station;
-                true
-            }
         }
     }
 
@@ -219,16 +213,7 @@ impl Gateway {
         match self.station_auth.shared() {
             SharedStationToken::Allowed => true,
             SharedStationToken::Refused => false,
-            SharedStationToken::Auto => {
-                #[cfg(feature = "cli")]
-                {
-                    !self.secret_trust.pins_roots()
-                }
-                #[cfg(not(feature = "cli"))]
-                {
-                    true
-                }
-            }
+            SharedStationToken::Auto => !self.secret_trust.pins_roots(),
         }
     }
 
@@ -261,7 +246,6 @@ impl Gateway {
         uri: &axum::http::Uri,
         headers: &axum::http::HeaderMap,
     ) -> Result<StationCaller, ApiError> {
-        #[cfg(feature = "cli")]
         if let Some(value) = headers.get(ai6::directorates::q::sealing::STATION_PROOF_HEADER) {
             let value = value
                 .to_str()
@@ -378,7 +362,6 @@ pub(crate) async fn station_guard(
         token.set_sensitive(true);
         request.headers_mut().insert(AUTHORIZATION, token);
     }
-    #[cfg(feature = "cli")]
     request
         .headers_mut()
         .remove(ai6::directorates::q::sealing::STATION_PROOF_HEADER);
