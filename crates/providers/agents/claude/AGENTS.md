@@ -44,6 +44,14 @@ with `GUATIAO_ERR_BAD_VALUE`.
 kind. `ClaudeConfig` selects the executable and the handler's bounds; `ClaudeHandler` launches Claude Code through
 the terminal instance supplied by AI6. Initial context becomes appended system
 instructions (`--append-system-prompt-file`, a file in a directory of the Run's own, owner-only and removed when the Run is dropped, since a charge's logbook can pass the 32,767 characters a Windows command line holds) before the task prompt is written to the stream.
+Only the stable part goes there: the parts of `initial_context` before `RunOverlays::routing_after`, the same for
+every Run of an Agent and role, then an assistant mode's context file. The Run's own part, the routing lines
+(`RunOverlays::routed_context`) included, goes in front of the first message the handler writes (the task prompt, still
+in AI6's content form when it is one) in a `<run-context>` block, so the system prompt, which Claude Code caches as one
+unit, does not change from Run to Run. With `routing_after` unset, or a start with an empty `prompt` (the Station sends
+the first message itself), everything stays in the file. A resume does the same with its `message`: with `routing_after`
+set and a message, the file holds the stable part and the Run's own part (new for that launch: a window's hand-off, its
+delta, a withheld notice) leads the message; with `routing_after` unset, or no message, everything stays in the file.
 The model and the effort are each passed as one `--flag=VALUE` argument, so a value that
 starts with `-` is never read as another option.
 Claude's provider ID is returned from `run_id()` after the provider emits it
@@ -457,7 +465,7 @@ A Mission whose `AgentStart::overlays` or `AgentResume::overlays` has a skill wi
 `plugin_dir` gets, at every clearance, `Skill` last in `--tools`, `Skill(ai6:<name>)` per such skill in
 `--allowedTools`, `--plugin-dir <plugin_dir>`, and `"disableSkillShellExecution": true` in the one
 `--settings` value beside the green ink gate. A skill without `native` (its overlay's harness hint) is
-a routing line after the stable part of the context and before the Run's own (`RunOverlays::routed_context`, at `routing_after`). Measured with 2.1.318 on
+a routing line at the head of the Run's own part of the context (`RunOverlays::routed_context`, at `routing_after`), which goes in front of its first message. Measured with 2.1.318 on
 Windows against a loopback stand-in for the API, with this argv at `field` and `desk`: the request's
 system prompt listed `ai6:<name>`, the skill launched as `ai6:<name>` and as the bare name, a name it
 does not hold answered `Unknown skill`, `Read` of the plugin's files ran and `Write` to them was

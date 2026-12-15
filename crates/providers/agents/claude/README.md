@@ -12,7 +12,7 @@ provider ID for resume.
 
 ## Features
 
-- Establishes initial context as provider system instructions before sending the Mission prompt.
+- Establishes the stable part of the initial context as provider system instructions, and puts the Run's own part in front of the Mission prompt.
 - Resumes an existing Claude Run and accepts later Cable/message text.
 - Connects to the AI6 per-Run Cable MCP endpoint using environment-substituted
   Streamable HTTP configuration; the bearer token is not included in process arguments.
