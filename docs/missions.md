@@ -1381,6 +1381,73 @@ A Source's text is untrusted already. With `comment`, anyone the tracker lets an
 can start its work again with what they write, so `comment` is reported as a weakening at start
 and at check-in.
 
+### Work already on the branch
+
+A brief can go stale between intake and dispatch: someone fixed the issue by hand, or another
+Mission landed it, and a Run would then do the work twice. An instance may therefore ask, before
+its briefs are placed. Both parts are off by default, are keys of the instance's `preflight`
+([settings](operations.md#sources)), and are not a weakening to turn on.
+
+| Part | `preflight` key | What it does |
+| --- | --- | --- |
+| The tracker | `check` | Asks the instance's Tracker what it already knows, before a place is taken. Proof settles the brief; anything else lets it go on. |
+| The Agent | `decide` | Gives the first turn of the Run to one question, whether the work is already on the branch. |
+
+**The branch** is the Operation's `workspace.settings.base`; a `base` of `HEAD` or a commit asks of the
+repository's default branch.
+
+**The tracker.** `check` asks `Tracker.landed` for the issue the brief came from, within the
+time a tracker read may take. A provider answers with what proves the change is there, or names
+what it cannot look at:
+
+| Proof | Meaning |
+| --- | --- |
+| `closed_completed` | the issue is closed, and the tracker says it was completed |
+| `merged_pull` | a pull or merge request linked to the issue was merged into the branch |
+| `commit` | a commit on the branch says in its message that it closes the issue (`closes #N`, `fixes #N`, `resolves #N`; a bare mention is not one) |
+
+| Provider | Can answer | Cannot answer |
+| --- | --- | --- |
+| `github` | `closed_completed`; a merged pull request whose title or body closes the issue, or whose merge commit closed it; a closing commit | a pull request that only names the issue, a fork's |
+| `gitlab` | a merge request of `closed_by` merged into the branch; a closing commit | `closed_completed` (GitLab does not say whether a closed issue was completed) |
+| `jira` | `closed_completed`: a done issue resolved as one of the instance's `completed_resolutions` (`Done`, `Fixed`) | pull requests and commits (Jira keeps no repository) |
+
+A proof settles the brief as **`already_implemented`**: no Mission, no Run. It is filed as done
+with an outcome that names the branch, what proved it (`proofs`: kind, reference, link and one
+line each) and who settled it (`by: tracker`); the Operation's timeline shows `preflight` /
+`settled`, Audit records `mission.already_implemented`, and the item's report says so. A tracker
+that found nothing (`checked`) or could not say (`unknown`) is a timeline note too, and the
+brief goes on as it was; the answer is remembered while the brief waits, so the tracker is asked
+once. A tracker that fails or does not answer in time is `unknown`.
+
+**The Agent.** `decide` is for the briefs the tracker did not settle. The Mission's first turn
+is sent a short brief in place of the work: one question, the issue as data, the branch, and a
+promise that the work follows. The Agent holds only what reads, as at a plan stage (a handler
+that cannot be held to reading is not asked, and the timeline says so), and its only tool is
+`landed_verdict`, which exists for this turn alone. It answers `done`, `not_done` or `unsure`
+with the evidence it looked at; `done` with no evidence is not taken.
+
+- `not_done`, `unsure`, no answer, or an answer that did not come within `decide_secs` (default
+  300) or `decide_tokens` (unset: no bound) go on: the Run is resumed, in the same Run, with the
+  Mission's own tools and the real brief. The tokens the turn spent are the Run's own usage.
+- `done` ends the Mission as `already_implemented` (`by: agent`, with the Agent, the Run and the
+  evidence) **through everything a finished Mission goes through**: a plan or output
+  [review](review.md) that applies is opened with the evidence as what was submitted, and the
+  Mission waits in `verifying` or `held` for a person as any Mission does. The Agent's word never
+  skips a review.
+- A Mission whose plan is reviewed first is not asked: its plan stage comes first.
+
+**Reviews.** The tracker's proof settles a brief without a Mission, so a plan or output review
+that applies to the work (the Operation's, the role's or the brief's) means the tracker is not
+asked to settle it: the timeline says `kept`, and the brief is placed as usual, so its Agent's
+answer, when `decide` is on, goes through that review. No setting lets `already_implemented`
+skip one.
+
+The Mission view of a brief that ran no Run says `already_implemented` (`pending.kind`) and why.
+`ai6ctl missions search` and `GET /v1/missions/search` show how a finished brief ended
+(`outcome`), so `already_implemented` is told apart from `done`; a settled brief is not waiting
+for anyone, so it is not in the attention feed, and the Run that settled it is `done`.
+
 ### Deciding green ink from the tracker
 
 A Source can let named people decide green ink where they already work, on the item a Mission is
