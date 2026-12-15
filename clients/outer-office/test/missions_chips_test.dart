@@ -50,4 +50,18 @@ void main() {
     expect(find.textContaining('mission-021'), findsWidgets);
     expect(find.textContaining('mission-007'), findsNothing);
   });
+
+  testWidgets('a refused read behind a chip is an error, not an empty queue', (
+    tester,
+  ) async {
+    final gateway = FakeTasksGateway()..missionsStatus = 500;
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/missions');
+    await tester.tap(find.byKey(const ValueKey('missions-chip-assistant')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('missions-chip-error')), findsOneWidget);
+    expect(find.textContaining('answered 500'), findsOneWidget);
+    expect(find.text('No Missions match these filters.'), findsNothing);
+  });
 }

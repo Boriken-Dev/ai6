@@ -120,7 +120,10 @@ class _MissionsPageState extends State<MissionsPage> {
   Future<void> _readThrough() async {
     final query = throughQuery(route);
     if (query == null) {
-      setState(() => _through = null);
+      setState(() {
+        _through = null;
+        _throughError = null;
+      });
       return;
     }
     if (board.demo) {
@@ -133,18 +136,39 @@ class _MissionsPageState extends State<MissionsPage> {
       );
       return;
     }
-    final response = await board.accessRequest('GET', '/v1/missions?$query');
-    if (!mounted || throughQuery(route) != query) return;
-    final listed = response.statusCode == 200
-        ? jsonDecode(response.body) as List<dynamic>
-        : const <dynamic>[];
-    setState(
-      () => _through = {
-        for (final mission in listed.cast<Map<String, dynamic>>())
-          (mission['operation_id'] as String, mission['mission_id'] as String),
-      },
-    );
+    try {
+      final response = await board.accessRequest('GET', '/v1/missions?$query');
+      if (!mounted || throughQuery(route) != query) return;
+      if (response.statusCode != 200) {
+        // Not an empty list: the gateway did not say.
+        setState(() {
+          _through = null;
+          _throughError = 'Universal Exports answered ${response.statusCode}.';
+        });
+        return;
+      }
+      final listed = jsonDecode(response.body) as List<dynamic>;
+      setState(() {
+        _throughError = null;
+        _through = {
+          for (final mission in listed.cast<Map<String, dynamic>>())
+            (
+              mission['operation_id'] as String,
+              mission['mission_id'] as String,
+            ),
+        };
+      });
+    } on Object catch (error) {
+      if (!mounted || throughQuery(route) != query) return;
+      setState(() {
+        _through = null;
+        _throughError = 'Universal Exports could not be asked ($error).';
+      });
+    }
   }
+
+  /// Why the chips' read failed, when it did: the queue is then not shown as empty.
+  String? _throughError;
 
   @override
   void initState() {
@@ -417,7 +441,18 @@ class _MissionsPageState extends State<MissionsPage> {
               onRetry: board.refresh,
             ),
           ),
-        if (board.loading && board.runs.isEmpty)
+        if (throughQuery(listRoute) != null && _throughError != null)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: OoEmptyState(
+              key: const ValueKey('missions-chip-error'),
+              icon: OoIconName.missions,
+              title: 'Which Missions these are could not be read.',
+              body: _throughError!,
+              action: ('Try again', _readThrough),
+            ),
+          )
+        else if (board.loading && board.runs.isEmpty)
           const SliverFillRemaining(
             hasScrollBody: false,
             child: Center(child: CircularProgressIndicator()),
