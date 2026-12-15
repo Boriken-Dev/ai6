@@ -1,15 +1,15 @@
 # ai6-diptel
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/jose-pr/ai6/blob/main/Cargo.toml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/rust/ai6_diptel/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/rust/ai6_diptel/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
 DipTels: the native and WebAssembly wire contract between a Station, Universal Exports
 and Outer Office, the operator app. **One identity contract and one guatiao frame format** carry
 Run lifecycle events, terminal bytes, terminal geometry and operator controls. See the
-[crate API header](https://github.com/jose-pr/ai6/blob/main/crates/ai6-diptel/AGENTS.md).
+[crate API header](https://github.com/Boriken-Dev/ai6/blob/main/crates/ai6-diptel/AGENTS.md).
 
 ## Features
 
@@ -88,4 +88,4 @@ its version with the workspace package when an AI6 release requires it.
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

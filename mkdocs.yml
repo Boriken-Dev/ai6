@@ -1,8 +1,8 @@
 site_name: AI6
 site_description: AI6 is a self-hosted control plane for orchestrating coding agents.
-site_url: https://jose-pr.github.io/ai6/
-repo_url: https://github.com/jose-pr/ai6
-repo_name: jose-pr/ai6
+site_url: https://boriken-dev.github.io/ai6/
+repo_url: https://github.com/Boriken-Dev/ai6
+repo_name: Boriken-Dev/ai6
 edit_uri: edit/main/docs/
 
 # Constrained to docs/ so a strict build does not scan the repository's own markdown:
@@ -60,25 +60,25 @@ nav:
       # rustdoc's own output, copied under rust/ by the docs workflow. Absolute URLs
       # keep MkDocs strict mode from treating generated rustdoc pages as missing sources.
       - Rust API:
-          - Overview: https://jose-pr.github.io/ai6/rust/index.html
-          - ai6: https://jose-pr.github.io/ai6/rust/ai6/index.html
-          - universal-exports: https://jose-pr.github.io/ai6/rust/universal_exports/index.html
-          - ai6-diptel: https://jose-pr.github.io/ai6/rust/ai6_diptel/index.html
-          - ai6-api: https://jose-pr.github.io/ai6/rust/ai6_api/index.html
-          - ai6-agent-acp: https://jose-pr.github.io/ai6/rust/ai6_agent_acp/index.html
-          - ai6-agent-antigravity: https://jose-pr.github.io/ai6/rust/ai6_agent_antigravity/index.html
-          - ai6-agent-claude: https://jose-pr.github.io/ai6/rust/ai6_agent_claude/index.html
-          - ai6-agent-codex: https://jose-pr.github.io/ai6/rust/ai6_agent_codex/index.html
-          - ai6-terminal-pty: https://jose-pr.github.io/ai6/rust/ai6_terminal_pty/index.html
-          - ai6-terminal-pipe: https://jose-pr.github.io/ai6/rust/ai6_terminal_pipe/index.html
-          - ai6-theater-container: https://jose-pr.github.io/ai6/rust/ai6_theater_container/index.html
-          - ai6-safehouse-git: https://jose-pr.github.io/ai6/rust/ai6_safehouse_git/index.html
-          - ai6-safehouse-copy: https://jose-pr.github.io/ai6/rust/ai6_safehouse_copy/index.html
-          - ai6-secret-system: https://jose-pr.github.io/ai6/rust/ai6_secret_system/index.html
-          - ai6-secret-bitwarden: https://jose-pr.github.io/ai6/rust/ai6_secret_bitwarden/index.html
-          - ai6-source-github: https://jose-pr.github.io/ai6/rust/ai6_source_github/index.html
-          - ai6-source-gitlab: https://jose-pr.github.io/ai6/rust/ai6_source_gitlab/index.html
-          - ai6-source-jira: https://jose-pr.github.io/ai6/rust/ai6_source_jira/index.html
+          - Overview: https://boriken-dev.github.io/ai6/rust/index.html
+          - ai6: https://boriken-dev.github.io/ai6/rust/ai6/index.html
+          - universal-exports: https://boriken-dev.github.io/ai6/rust/universal_exports/index.html
+          - ai6-diptel: https://boriken-dev.github.io/ai6/rust/ai6_diptel/index.html
+          - ai6-api: https://boriken-dev.github.io/ai6/rust/ai6_api/index.html
+          - ai6-agent-acp: https://boriken-dev.github.io/ai6/rust/ai6_agent_acp/index.html
+          - ai6-agent-antigravity: https://boriken-dev.github.io/ai6/rust/ai6_agent_antigravity/index.html
+          - ai6-agent-claude: https://boriken-dev.github.io/ai6/rust/ai6_agent_claude/index.html
+          - ai6-agent-codex: https://boriken-dev.github.io/ai6/rust/ai6_agent_codex/index.html
+          - ai6-terminal-pty: https://boriken-dev.github.io/ai6/rust/ai6_terminal_pty/index.html
+          - ai6-terminal-pipe: https://boriken-dev.github.io/ai6/rust/ai6_terminal_pipe/index.html
+          - ai6-theater-container: https://boriken-dev.github.io/ai6/rust/ai6_theater_container/index.html
+          - ai6-safehouse-git: https://boriken-dev.github.io/ai6/rust/ai6_safehouse_git/index.html
+          - ai6-safehouse-copy: https://boriken-dev.github.io/ai6/rust/ai6_safehouse_copy/index.html
+          - ai6-secret-system: https://boriken-dev.github.io/ai6/rust/ai6_secret_system/index.html
+          - ai6-secret-bitwarden: https://boriken-dev.github.io/ai6/rust/ai6_secret_bitwarden/index.html
+          - ai6-source-github: https://boriken-dev.github.io/ai6/rust/ai6_source_github/index.html
+          - ai6-source-gitlab: https://boriken-dev.github.io/ai6/rust/ai6_source_gitlab/index.html
+          - ai6-source-jira: https://boriken-dev.github.io/ai6/rust/ai6_source_jira/index.html
       # The access kinds, providers and Station mutual TLS are shared crates with their own sites.
       - Shared crates:
           - coqui-access: https://boriken-dev.github.io/coqui-access/

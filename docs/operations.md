@@ -200,7 +200,7 @@ policy and deliverables bind to a first run from intake, instead of being pasted
 
 ```toml
 [operation.G.sources.github]
-repo = "jose-pr/ai6"
+repo = "Boriken-Dev/ai6"
 labels = ["ai6:ready"]
 interval_secs = 120
 
@@ -217,7 +217,7 @@ project = "group/project"                       # token in GITLAB_TOKEN
 ```toml
 [operation.G.sources.board]
 provider = "github"
-repo = "jose-pr/ai6"
+repo = "Boriken-Dev/ai6"
 status_labels = { done = "ai6:done", failed = "ai6:failed" }   # written when a Mission ends
 
 [operation.G.sources.tracker]

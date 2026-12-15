@@ -882,7 +882,7 @@ spends that route's account. Replay also needs `mission.read` there, and the Age
 suite's role. Registering an immutable suite needs `agent.configure`. Audit records name the
 person and, for a personal key, the key. List suites and budgets with `ai6ctl trials suites`, then
 queue a case through the Agent's scorecard in Outer Office or with `ai6ctl trials queue`. See the
-[example suite and request shapes](https://github.com/jose-pr/ai6/tree/main/examples/trials).
+[example suite and request shapes](https://github.com/Boriken-Dev/ai6/tree/main/examples/trials).
 
 Trials use the Operation's local Git checkout as their input. The Station opens a throwaway clone
 at the suite's commit or the original Mission's recorded starting commit. A legacy replay without

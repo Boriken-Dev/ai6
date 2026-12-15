@@ -2,17 +2,17 @@
 
 # AI6
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/jose-pr/ai6/blob/main/Cargo.toml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
 AI6 is a self-hosted control plane for coding agents. **Register your projects as
 Operations, hand AI6 Missions, and its Stations post an Agent to each one and run it as
 a Claude Code or Codex Run in its own Git worktree, under a watchdog** — while
 operators follow and steer the work from Outer Office, the operator app. Read the
-[documentation](https://jose-pr.github.io/ai6/).
+[documentation](https://boriken-dev.github.io/ai6/).
 
 ## Features
 
@@ -37,14 +37,14 @@ operators follow and steer the work from Outer Office, the operator app. Read th
 AI6 is built from source (Rust 1.89 or later):
 
 ```bash
-git clone https://github.com/jose-pr/ai6.git
+git clone https://github.com/Boriken-Dev/ai6.git
 cd ai6
 cargo build --workspace --all-features
 ```
 
 Outer Office needs the Flutter `main` SDK; see
-[its README](https://github.com/jose-pr/ai6/blob/main/clients/outer-office/README.md).
-[`tools/sdk/bootstrap.sh`](https://github.com/jose-pr/ai6/blob/main/tools/sdk/README.md) installs
+[its README](https://github.com/Boriken-Dev/ai6/blob/main/clients/outer-office/README.md).
+[`tools/sdk/bootstrap.sh`](https://github.com/Boriken-Dev/ai6/blob/main/tools/sdk/README.md) installs
 every SDK a build needs, at the versions the repository is tested with.
 
 ## Quick start
@@ -114,7 +114,7 @@ ai6ctl run interrupt RUN_ID
 Every program reads what it needs before it reaches its configuration provider from one
 bootstrap file, `ai6.cfg` (`--config`, else `AI6_CONFIG`, else the user's then the system's
 configuration directory), each taking its own sections. Everything else is a record of the configuration provider every Station
-reads ([Configuration](https://jose-pr.github.io/ai6/configuration/)). `ai6ctl` reads
+reads ([Configuration](https://boriken-dev.github.io/ai6/configuration/)). `ai6ctl` reads
 `--server`, else `UNEX_URL`, else `ai6.cfg`'s `[unex] url` for the Universal Exports origin,
 and a user bearer from `UNEX_ACCESS_TOKEN`. A Station publishes to Universal Exports when
 `ai6.cfg` has `[unex] url` and `token`.
@@ -151,8 +151,8 @@ An **Operation** is a global project and its policy; Stations serve it, none own
 node running `ai6 serve`; a **Theater** is the host a Run works on, reached through a
 transport (`local`, `ssh`). The directorates (M, the Registry, Q Branch, 00 Section, Medical) decide; the
 Station runs their decisions; Universal Exports is the only public door. See
-[Architecture](https://jose-pr.github.io/ai6/architecture/) and
-[Organization](https://jose-pr.github.io/ai6/organization/). Field mode on a remote Theater is
+[Architecture](https://boriken-dev.github.io/ai6/architecture/) and
+[Organization](https://boriken-dev.github.io/ai6/organization/). Field mode on a remote Theater is
 not implemented yet.
 
 ```toml
@@ -188,7 +188,7 @@ flutter analyze --fatal-infos
 flutter test
 ```
 
-The [test workflow](https://github.com/jose-pr/ai6/blob/main/.github/workflows/test.yml)
+The [test workflow](https://github.com/Boriken-Dev/ai6/blob/main/.github/workflows/test.yml)
 runs these on Linux, macOS and Windows with stable Rust and 1.89.
 
 ### Releasing
@@ -199,4 +199,4 @@ runs the tests without publishing.
 
 ## License
 
-Mozilla Public License 2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+Mozilla Public License 2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

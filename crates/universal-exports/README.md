@@ -1,15 +1,15 @@
 # universal-exports
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/jose-pr/ai6/blob/main/Cargo.toml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/rust/universal_exports/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/rust/universal_exports/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
 Universal Exports is AI6's public front: the authenticated HTTP and WebSocket API that the
 Outer Office app and `ai6ctl` reach instead of a Station. **M retains authority
 over Operation access; the gateway enforces the scoped grants M issues.** See the
-[crate API header](https://github.com/jose-pr/ai6/blob/main/crates/universal-exports/AGENTS.md).
+[crate API header](https://github.com/Boriken-Dev/ai6/blob/main/crates/universal-exports/AGENTS.md).
 
 ## Features
 
@@ -68,7 +68,7 @@ universal-exports --config /etc/ai6/ai6.cfg
 ```
 
 What it needs before it reaches the configuration provider is in the bootstrap file,
-`ai6.cfg` ([Configuration](https://jose-pr.github.io/ai6/configuration/)): its loopback listener, the public
+`ai6.cfg` ([Configuration](https://boriken-dev.github.io/ai6/configuration/)): its loopback listener, the public
 origin, the Stations' token and the reverse proxy's secret as secret references, and the
 provider, Registry and provider libraries. Everything else is a record of the provider the
 Stations read: the `unex` record holds sign-in, login limits, the access cache and the
@@ -298,7 +298,7 @@ name), and the last two are printed as a warning at start.
 | `AI6_CONFIG` | The bootstrap file; must exist when set. | `ai6.cfg` in the user's, then the system's configuration directory |
 
 A secret reference in `ai6.cfg` may name an environment variable (`{ provider = "env", key =
-"NAME" }`), which is reported as a weakening. The `unex` record's keys are listed in [Configuration](https://jose-pr.github.io/ai6/configuration/).
+"NAME" }`), which is reported as a weakening. The `unex` record's keys are listed in [Configuration](https://boriken-dev.github.io/ai6/configuration/).
 
 ## Exit status
 
@@ -327,4 +327,4 @@ its version with the workspace package when an AI6 release requires it.
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

@@ -19,7 +19,7 @@ cargo run -p ai6ctl -- --help
 ```
 
 Outer Office, the operator app, needs the Flutter `main` SDK; see
-[its README](https://github.com/jose-pr/ai6/blob/main/clients/outer-office/README.md).
+[its README](https://github.com/Boriken-Dev/ai6/blob/main/clients/outer-office/README.md).
 
 ## Learn more
 
@@ -32,7 +32,7 @@ Outer Office, the operator app, needs the Flutter `main` SDK; see
   [Reports](reports.md),
   [Terminals](terminals.md), [the Watchdog](watchdog.md), [Hooks](hooks.md) and
   [Examples](examples.md).
-- Rust API: [ai6](https://jose-pr.github.io/ai6/rust/ai6/),
-  [universal-exports](https://jose-pr.github.io/ai6/rust/universal_exports/),
-  [ai6-diptel](https://jose-pr.github.io/ai6/rust/ai6_diptel/).
+- Rust API: [ai6](https://boriken-dev.github.io/ai6/rust/ai6/),
+  [universal-exports](https://boriken-dev.github.io/ai6/rust/universal_exports/),
+  [ai6-diptel](https://boriken-dev.github.io/ai6/rust/ai6_diptel/).
 - [Changelog](changelog.md).

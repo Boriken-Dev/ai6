@@ -47,5 +47,5 @@ Sign in through Universal Exports and submit a brief to an Operation with
 Outer Office's Operations view offers the same form.
 
 For an Outer Office preview with sample data and no connection, follow
-[`clients/outer-office/README.md`](https://github.com/jose-pr/ai6/blob/main/clients/outer-office/README.md)
+[`clients/outer-office/README.md`](https://github.com/Boriken-Dev/ai6/blob/main/clients/outer-office/README.md)
 and enable `OO_DEMO=true`.

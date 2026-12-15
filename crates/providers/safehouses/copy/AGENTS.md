@@ -3,7 +3,7 @@
 Header-file-style reference for the `ai6-safehouse-copy` crate: the `copy` safe-house
 provider for AI6, so it can be used without reading its source. It ships inside the package
 and is self-contained. Development documentation lives with the source at
-<https://github.com/jose-pr/ai6>.
+<https://github.com/Boriken-Dev/ai6>.
 
 No Cargo features. MSRV: Rust 1.89. Depends on `ai6-api` and `guatiao` only; `ai6` is not built. The crate
 root exports `Copier` and `CopyConfig`; `Copier` implements

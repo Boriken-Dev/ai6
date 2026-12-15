@@ -1,15 +1,15 @@
 # ai6-secret-bitwarden
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/jose-pr/ai6/blob/main/Cargo.toml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/rust/ai6_secret_bitwarden/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/rust/ai6_secret_bitwarden/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
-The `bitwarden` secret provider for [AI6](https://github.com/jose-pr/ai6): **a secret is a field
+The `bitwarden` secret provider for [AI6](https://github.com/Boriken-Dev/ai6): **a secret is a field
 of one item of a Bitwarden or Vaultwarden vault**, read through the `bw` command line, which
 decrypts on this host: the server only ever holds the encrypted vault. See the
-[API header](https://github.com/jose-pr/ai6/blob/main/crates/providers/secrets/bitwarden/AGENTS.md).
+[API header](https://github.com/Boriken-Dev/ai6/blob/main/crates/providers/secrets/bitwarden/AGENTS.md).
 
 ## Features
 
@@ -62,4 +62,4 @@ file lists, plus `AI6_TEST_LIVE_SECRETS=1`.
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

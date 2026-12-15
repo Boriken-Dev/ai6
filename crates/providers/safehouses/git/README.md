@@ -1,16 +1,16 @@
 # ai6-safehouse-git
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/jose-pr/ai6/blob/main/Cargo.toml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/rust/ai6_safehouse_git/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/rust/ai6_safehouse_git/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
-The `git` safe-house provider for [AI6](https://github.com/jose-pr/ai6): **each Mission
+The `git` safe-house provider for [AI6](https://github.com/Boriken-Dev/ai6): **each Mission
 works in its own Git worktree on its own branch**, cut from the Operation's checkout. An
 untouched worktree and its branch are removed when the Mission ends; one that holds
 commits or edits is kept and reported. See the
-[API header](https://github.com/jose-pr/ai6/blob/main/crates/providers/safehouses/git/AGENTS.md).
+[API header](https://github.com/Boriken-Dev/ai6/blob/main/crates/providers/safehouses/git/AGENTS.md).
 
 ## Features
 
@@ -54,4 +54,4 @@ cargo clippy -p ai6-safehouse-git --all-targets -- -D warnings
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

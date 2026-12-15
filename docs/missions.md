@@ -1504,7 +1504,7 @@ the tracker as one of them can approve a step.
 ## Linked issues
 
 A Mission that started from an issue is **linked** to it, and keeps it current. A link names a
-tracker instance and an item (`github:jose-pr/ai6#12`, `gitlab:group/project#12`, `jira:GUA-12`), how the issue relates to
+tracker instance and an item (`github:Boriken-Dev/ai6#12`, `gitlab:group/project#12`, `jira:GUA-12`), how the issue relates to
 the Mission (`source`, `related`, `child`, `parent`, `mirror`), who linked it, and whether it
 is in force (`proposed`, `active`, `unlinked`). The source issue is linked when its brief is
 queued, so the Mission's page can show it before it is placed. A Mission holds at most 32
@@ -1604,7 +1604,7 @@ nothing is kept in sync afterwards.
 
 ```text
 ai6ctl mission issues m-12 --operation G
-ai6ctl issues comment github:jose-pr/ai6#12 --mission m-12 --operation G --body "Use the release branch."
+ai6ctl issues comment github:Boriken-Dev/ai6#12 --mission m-12 --operation G --body "Use the release branch."
 ai6ctl issues link jira:GUA-7 --mission m-12 --operation G --relation related
 ai6ctl issue-proposals list --operation G
 ai6ctl issue-proposals show ip-1 --operation G

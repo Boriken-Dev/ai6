@@ -2,7 +2,7 @@
 
 Header-file-style reference for the `ai6` crate: the public library and daemon command,
 with signatures, contracts and gotchas. It ships inside the package and is self-contained.
-Development documentation lives with the source at <https://github.com/jose-pr/ai6>.
+Development documentation lives with the source at <https://github.com/Boriken-Dev/ai6>.
 
 | Feature | Adds | Default |
 | --- | --- | --- |

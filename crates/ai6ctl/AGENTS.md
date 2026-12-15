@@ -2,7 +2,7 @@
 
 Reference for the `ai6ctl` binary: every command, its inputs, output contract and
 gotchas, so it can be scripted without reading the source. Development documentation
-lives at <https://github.com/jose-pr/ai6>.
+lives at <https://github.com/Boriken-Dev/ai6>.
 
 ## Build
 

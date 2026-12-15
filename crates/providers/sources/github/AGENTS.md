@@ -3,7 +3,7 @@
 Header-file-style reference for the `ai6-source-github` crate: the `github` Source and Tracker
 provider for AI6, so it can be used without reading its source. It ships inside the package and is
 self-contained. Development documentation lives with the source at
-<https://github.com/jose-pr/ai6>.
+<https://github.com/Boriken-Dev/ai6>.
 
 No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `ureq`,
 `url`, `serde`, `serde_json` and `toml`. The library is both an `rlib` and the Guatiao

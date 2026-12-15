@@ -2,10 +2,10 @@
 
 # Outer Office
 
-[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/jose-pr/ai6/blob/main/CHANGELOG.md#unreleased)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/jose-pr/ai6/blob/main/LICENSE)
-[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0--dev-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/CHANGELOG.md#unreleased)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/ai6/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/ai6/test.yml)](https://github.com/Boriken-Dev/ai6/actions/workflows/test.yml)
 
 The AI6 operator app for desktop and web (short name OO), where operators deal with
 Moneypenny, the AI assistant. **Outer Office talks only to Universal Exports,
@@ -197,8 +197,8 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   `memory` kind, where the entries she keeps of the operator are searched, opened, saved, added or forgotten
   (after a confirmation), beside everyone's and each Operation's memory, tradecraft, rules and contacts the
   operator may read, with a mark on what an exposed Run wrote and what Agents proposed for it. See the
-  [assistant guide](https://jose-pr.github.io/ai6/assistant/) and
-  [reports](https://jose-pr.github.io/ai6/reports/#knowledge).
+  [assistant guide](https://boriken-dev.github.io/ai6/assistant/) and
+  [reports](https://boriken-dev.github.io/ai6/reports/#knowledge).
 - Pages she publishes (a dashboard of live data, a report or a file) appear in her chat as a
   card: kind, size, expiry or **Remembered**, the feeds it reads and whom it is shared with.
   **Open** launches it in a new browser tab (the system browser on a desktop), never inside
@@ -327,7 +327,7 @@ redirect `/oo` to `/oo/`, since without the slash the base would be the parent d
 
 An image with all of this in it, on any base and any Flutter, is one `podman build` away:
 `containers/README.md` on the
-[`deps` branch](https://github.com/jose-pr/ai6/blob/deps/containers/README.md).
+[`deps` branch](https://github.com/Boriken-Dev/ai6/blob/deps/containers/README.md).
 
 The Windows runner uses the Skia renderer until Impeller with native windowing is verified
 across Windows GPUs.
@@ -356,7 +356,7 @@ Open `http://127.0.0.1:7357` for the web build.
 Web uses its own origin: a reverse proxy serves the build and passes `/v1/` to Universal
 Exports on one HTTPS origin, which is the gateway's `public_origin`, so a live web build opened
 straight from the Flutter dev server cannot sign in. [Access and
-sign-in](https://jose-pr.github.io/ai6/access/#signing-in-from-a-browser) lists what the proxy must
+sign-in](https://boriken-dev.github.io/ai6/access/#signing-in-from-a-browser) lists what the proxy must
 pass. The sign-in page asks `GET /v1/auth/methods` what the gateway accepts and shows its name and
 password form, the button of an organization proxy that vouches for the person, or both, on web
 and desktop alike. The bearer token is kept in memory only, and signing out revokes it. On the web
@@ -367,7 +367,7 @@ session_idle` (thirty minutes) after, until they sign out; `[gateway] session_co
 turns that off and a reload signs in again. The desktop app has no cookie: closing it signs out. An
 open app renews its token `[refresh] renew_before` ahead of the idle deadline while the person
 works, and with no input asks "Stay signed in?" with a countdown instead. Signing in again goes back to the last conversation, kept per person on the device
-([Staying signed in](https://jose-pr.github.io/ai6/access/#staying-signed-in)).
+([Staying signed in](https://boriken-dev.github.io/ai6/access/#staying-signed-in)).
 
 The board reads what the page shown displays every three seconds (`[refresh] runs`), such
 as `/v1/missions` on Missions and nothing on Audit; what only the bell and the search need
@@ -507,7 +507,7 @@ Moneypenny's chat is hidden behind the top bar's Moneypenny button until opened;
 the button says she answered or proposed something meanwhile. Docked, it sits beside the
 page from 1200 px wide (drag the handle, or focus it and use the arrow keys, to make it 320
 to 720 px wide; `ai6.cfg`'s `[oo.chat]` changes these and its other sizes, see
-[Configuration](https://jose-pr.github.io/ai6/configuration/)), is a modal sheet over the
+[Configuration](https://boriken-dev.github.io/ai6/configuration/)), is a modal sheet over the
 page from 900 px, and fills the screen below
 that. Expanded, it takes the centre, the rail stays, and the page keeps its scroll and
 filters for **Back to …**; below 900 px it is the same as docked. On desktop **Pop out**
@@ -546,4 +546,4 @@ flutter test
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

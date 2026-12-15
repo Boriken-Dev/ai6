@@ -5,7 +5,7 @@ Header-file-style reference for the `universal-exports` crate: every public
 item with its signature, contract and gotchas, so the crate can be used
 without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at
-<https://github.com/jose-pr/ai6>.
+<https://github.com/Boriken-Dev/ai6>.
 
 ## Features, MSRV and dependencies
 

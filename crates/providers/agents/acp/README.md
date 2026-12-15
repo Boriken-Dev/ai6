@@ -47,4 +47,4 @@ Run `cargo test -p ai6-agent-acp` from the AI6 workspace root. The tests start a
 
 ## License
 
-MPL-2.0. See [LICENSE](https://github.com/jose-pr/ai6/blob/main/LICENSE).
+MPL-2.0. See [LICENSE](https://github.com/Boriken-Dev/ai6/blob/main/LICENSE).

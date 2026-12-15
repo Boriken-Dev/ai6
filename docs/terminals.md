@@ -153,7 +153,7 @@ marking it rebuilt, and the Codex handler declines a green ink approval read fro
 line. They also ask for the widest terminal ConPTY takes (32767 columns, `STREAM_COLS`),
 which `pipe` ignores. An OSC sequence with no end stops at the line break, and a CSI at the
 first byte no CSI holds or after 64 bytes.
-([`ai6::directorates::q::terminal`](https://jose-pr.github.io/ai6/rust/ai6/directorates/q/terminal/)).
+([`ai6::directorates::q::terminal`](https://boriken-dev.github.io/ai6/rust/ai6/directorates/q/terminal/)).
 
 ## A viewer reconnects from what it has
 

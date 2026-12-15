@@ -3,7 +3,7 @@
 Header-file-style reference for the `ai6-agent-antigravity` crate: every public item with its
 signature, contract and gotchas, so a consuming agent skips the source. It ships inside the package
 and is self-contained. Development documentation lives with the source at
-<https://github.com/jose-pr/ai6>.
+<https://github.com/Boriken-Dev/ai6>.
 
 No features. MSRV: Rust 1.89. The crate depends on `ai6`, `serde`, `serde_json` and `toml`. It
 exposes `AntigravityHandler` and `AntigravityConfig` from the root, under the handler ID
