@@ -1181,6 +1181,13 @@ Station holds; `receive_agent_input_for` of a Station's own. Any gateway may tak
 
 ## Attachments and input
 
+`[attach] clients` caps the people attached to one Run on each gateway. With a shared Registry,
+`[attach] queue` bounds the sealed commands waiting for each Station across the gateways, within
+`[unex.relay] mail_per_addressee`. A Station can poll and post frames at any gateway. The gateway
+holding the socket receives local frames directly and remote frames through a sealed
+`attach:<client>` stream. A remote append requires the client's live watch in the same Registry
+write. Detaching ends the watch.
+
 ```rust
 pub struct Attachment {
     pub mode: AttachMode,

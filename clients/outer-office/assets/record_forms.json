@@ -9530,7 +9530,7 @@
                 }
               ],
               "title": "People attached to a Run",
-              "description": "People attached to one Run at once.",
+              "description": "People attached to one Run at once, per gateway.",
               "default": 16
             },
             "queue": {
@@ -9550,7 +9550,7 @@
                 }
               ],
               "title": "Requests waiting for a Station",
-              "description": "Requests of attached people waiting for their Station to take them, for each Station.",
+              "description": "Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail.",
               "default": 256
             },
             "backlog": {
