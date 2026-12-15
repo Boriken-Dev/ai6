@@ -2,7 +2,9 @@
 //! process: `serve` for an agent that echoes lines, and a pairing desk for the PIN.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::SocketAddr;
+#[cfg(unix)]
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -11,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use cabuya::auth::{self, Identity, Method};
 use cabuya::pairing;
+#[cfg(unix)]
 use clap::Parser as _;
+#[cfg(unix)]
 use coqui_acp_bridge::serve::{self, Serve};
 use coqui_peer_webcrypto::{PeerId, TrustStore};
 use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
@@ -19,6 +23,7 @@ use coqui_transport_web::{Channel as _, Limits};
 
 const WAIT: Duration = Duration::from_secs(60);
 
+#[cfg(unix)]
 fn free_addr() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -32,6 +37,7 @@ fn identity(dir: &Path, name: &str) -> (std::path::PathBuf, String) {
     (path, made.peer_id().to_string())
 }
 
+#[cfg(unix)]
 #[derive(clap::Parser)]
 struct Wrapped {
     #[command(flatten)]
@@ -133,6 +139,7 @@ impl Running {
     }
 }
 
+#[cfg(unix)]
 const INITIALIZE: &str =
     r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#;
 
