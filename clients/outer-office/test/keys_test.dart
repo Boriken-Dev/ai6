@@ -343,4 +343,17 @@ void main() {
       'scopes': ['assistant.external@config:assistant'],
     });
   });
+
+  testWidgets('the form says the key reads only what its other scopes allow', (
+    tester,
+  ) async {
+    await _open(tester, []);
+    await tester.tap(find.text('Create key'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('reads only what the key\'s other scopes allow'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('read what you can'), findsNothing);
+  });
 }

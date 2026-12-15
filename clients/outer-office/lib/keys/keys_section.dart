@@ -453,9 +453,9 @@ class _CreateKeyDialogState extends State<_CreateKeyDialog> {
                   onPressed: _offerAssistantExternal,
                 ),
                 const Text(
-                  'Lets an assistant outside AI6 read what you can and propose '
-                  'changes at /v1/mcp; each one waits for your Confirm in Outer '
-                  'Office.',
+                  'Lets an assistant outside AI6 call /v1/mcp with this key. It '
+                  'reads only what the key\'s other scopes allow, and each '
+                  'change it proposes waits for your Confirm in Outer Office.',
                 ),
               ],
             ),
