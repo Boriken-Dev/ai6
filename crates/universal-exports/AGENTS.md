@@ -645,7 +645,7 @@ passed over, and with none left the app gets an error entry naming the last reas
 carries the message (prefixed with `[App page: ROUTE]`, the app route the message was sent
 from in its link form, `app:/<page>?k=v&…`, when the message's `route` is one; nothing when it
 is not), Moneypenny's instructions and the field dictionary
-(`docs/organization.md`) as context, a recap of the conversation's last 8 KiB apart as
+(the last table of `docs/organization.md`, the rest of that page being read by topic through `field_guide`) as context, a recap of the conversation's last 8 KiB apart as
 `recap` (a Station gives it only to a harness that starts afresh, never on resume), the provider
 Run to resume, and an MCP token bound to the person, the conversation and the Station the
 job is placed on. The token is set when the job is placed: the conversation's token for that

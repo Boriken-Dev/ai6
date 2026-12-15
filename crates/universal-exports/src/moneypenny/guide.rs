@@ -1,7 +1,8 @@
 //! What Moneypenny knows before she looks anything up: her instructions, the field dictionary,
 //! and the AI6 guides she can read through the `field_guide` tool. The guides are the
 //! documentation pages of this repository, compiled in, so she reads the guide of the
-//! release she runs in.
+//! release she runs in. Only the dictionary starts with her; every guide, the page it comes
+//! from included, is read by topic when a question needs it.
 
 /// The instructions every assistant harness starts with.
 pub(crate) const INSTRUCTIONS: &str = "\
@@ -31,7 +32,8 @@ asks.
 shows the request.
 - Offer pages with `navigate` when a filtered page answers better than a table; never say you \
 opened one. Summaries of records offer their route.
-- For how AI6 works, read `field_guide`; the field dictionary below names its parts.
+- For how AI6 works, read `field_guide` by topic: the field dictionary below holds only the \
+terms, the guides the rest.
 - Be brief and concrete, in the field dictionary's words.";
 
 /// The guides `field_guide` serves, by topic, and the field dictionary every harness starts
@@ -72,13 +74,26 @@ pub(crate) fn guide(topic: &str) -> Option<&'static str> {
         .map(|(_, text)| ai6::directorates::m::guides::body(text))
 }
 
+/// The heading of the field dictionary in the `organization` guide.
+const DICTIONARY_HEADING: &str = "## Field dictionary";
+
+/// The field dictionary alone: the table of terms that closes the `organization` guide, which
+/// holds the rest of that page (the directorates and posts, the conventions, the lore) for
+/// whoever asks for it by topic.
+fn dictionary() -> &'static str {
+    let page = guide("organization").unwrap_or_default();
+    page.split_once(DICTIONARY_HEADING)
+        .map_or(page, |(_, table)| table.trim_start())
+}
+
 /// The context a new harness starts with: the instructions and the field dictionary.
 pub(crate) fn context() -> Vec<String> {
     vec![
         INSTRUCTIONS.to_owned(),
         format!(
-            "The AI6 field dictionary (docs/organization.md):\n\n{}",
-            guide("organization").unwrap_or_default()
+            "The AI6 field dictionary (the last table of the `organization` guide, which \
+             `field_guide` reads whole):\n\n{}",
+            dictionary()
         ),
     ]
 }
@@ -87,13 +102,41 @@ pub(crate) fn context() -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn context_text() -> String {
+        context().join("\n\n")
+    }
+
     #[test]
     fn the_starting_context_fits_a_job_and_every_guide_is_there() {
         let size: usize = context().iter().map(String::len).sum();
         let context = ai6::AssistantLimits::default().context_bytes.or_max();
-        // Her standing context stays within seven eighths of the half of the budget it may use,
-        // so a few more lines of the field dictionary do not fail a job, nor cut into her recap.
-        assert!(size * 8 <= context / 2 * 7, "{size} of {}", context / 2);
+        // Her standing context stays within a quarter of the budget a job may use, so the rest
+        // is her recap and what the person asked; a guide is read by topic, not carried.
+        assert!(size * 4 <= context, "{size} of {context}");
+        let organization = guide("organization").unwrap();
+        assert!(
+            organization.contains(DICTIONARY_HEADING),
+            "the dictionary is cut at its heading"
+        );
+        let starting = context_text();
+        for term in [
+            "**Mission / Mission ID**",
+            "**Green ink**",
+            "**Compartment**",
+        ] {
+            assert!(starting.contains(term), "{term}");
+        }
+        for page_only in [
+            "## Directorates and posts",
+            "## Built from the same lore",
+            "Moneypenny keeps her desk",
+        ] {
+            assert!(
+                !starting.contains(page_only),
+                "{page_only} stays in the guide"
+            );
+            assert!(organization.contains(page_only), "{page_only}");
+        }
         for (topic, text) in GUIDES {
             assert!(text.starts_with('#') || text.contains("\n#"), "{topic}");
         }
