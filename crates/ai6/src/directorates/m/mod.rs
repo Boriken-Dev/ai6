@@ -22,6 +22,7 @@ pub mod limits;
 pub mod locks;
 pub mod mission;
 pub mod placement;
+pub mod policies;
 pub mod promotion;
 pub mod provider_secrets;
 pub mod records;

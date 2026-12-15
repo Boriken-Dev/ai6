@@ -135,14 +135,18 @@ pub enum ConfigRecord {
     /// ([`CacheRecord`](crate::directorates::m::cache::CacheRecord)): the whole `cache` file; a
     /// singleton.
     Cache,
+    /// The policies the application is judged against ([`PoliciesRecord`](crate::directorates::m::policies::PoliciesRecord)):
+    /// the whole `policies` file; a singleton, global only.
+    Policies,
 }
 
 impl ConfigRecord {
     /// Every family, in the order a snapshot is built.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Roster,
         Self::Registry,
         Self::Cache,
+        Self::Policies,
         Self::Operation,
         Self::Agent,
         Self::Fragment,
@@ -206,6 +210,7 @@ impl ConfigRecord {
             Self::Charge => "charge",
             Self::Registry => "registry",
             Self::Cache => "cache",
+            Self::Policies => "policies",
         }
     }
 
@@ -240,6 +245,7 @@ impl ConfigRecord {
             Self::Charge => "charges",
             Self::Registry => "registry",
             Self::Cache => "cache",
+            Self::Policies => "policies",
         }
     }
 
@@ -256,6 +262,7 @@ impl ConfigRecord {
                 | Self::Roster
                 | Self::Registry
                 | Self::Cache
+                | Self::Policies
         )
     }
 
@@ -588,6 +595,9 @@ pub struct Settings {
     pub registry: RegistryRecord,
     /// The prompt cache lifetime each kind of Run asks for (the `cache` record).
     pub cache: crate::directorates::m::cache::CacheRecord,
+    /// The policy in use and the person's own (the `policies` record), checked against the
+    /// install's policies and limits.
+    pub policies: crate::directorates::m::policies::PoliciesRecord,
     /// The limits the provider read these settings within (`registry.provider`).
     pub limits: ConfigLimits,
 }
@@ -1916,10 +1926,11 @@ pub fn references_to(
 
 /// The families in the order an import stores them, so each refers only to records already
 /// stored: roles before the Agents that hold them, Agents before the Operations that name them.
-pub const IMPORT_ORDER: [ConfigRecord; 27] = [
+pub const IMPORT_ORDER: [ConfigRecord; 28] = [
     ConfigRecord::Roster,
     ConfigRecord::Registry,
     ConfigRecord::Cache,
+    ConfigRecord::Policies,
     ConfigRecord::Fragment,
     ConfigRecord::Role,
     ConfigRecord::Cover,
@@ -2541,6 +2552,15 @@ pub(crate) fn assemble(
             .map_err(|reason| error(format!("{source}: cache: {reason}")))?,
         None => crate::directorates::m::cache::CacheRecord::default(),
     };
+    let policies = match family(ConfigRecord::Policies).into_iter().next() {
+        Some((_, definition)) => definition
+            .read::<crate::directorates::m::policies::PoliciesRecord>()
+            .map_err(|reason| error(format!("{source}: policies: {reason}")))?,
+        None => crate::directorates::m::policies::PoliciesRecord::default(),
+    };
+    crate::directorates::m::policies::PolicyLayers::fresh()
+        .and_then(|layers| layers.check_record(&policies))
+        .map_err(|reason| error(format!("{source}: policies: {reason}")))?;
     let unex = match family(ConfigRecord::Unex).into_iter().next() {
         Some((_, definition)) => definition
             .read::<UnexRecord>()
@@ -2574,6 +2594,7 @@ pub(crate) fn assemble(
             compartments,
             registry: registry.clone(),
             cache,
+            policies,
             limits: registry.provider.clone(),
         },
         fingerprints,

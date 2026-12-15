@@ -1,0 +1,1191 @@
+//! Policies: named data a setting is compared against, and the findings that comparison makes.
+//!
+//! AI6 does not judge a setting; a person's policy does. A policy is a set of rules per section,
+//! each a coqui-builder [`Rule`] (what a key may hold, and whether a value outside it is only
+//! reported or refused) with an optional note in the person's words. Three layers hold them:
+//!
+//! 1. the **install**: the shipped policies `default` and `open` and the install's limits, data
+//!    compiled in from `crates/ai6/policies/`;
+//! 2. the **system file**, `policies.cfg` beside the bootstrap file or the one `policies_file`
+//!    names: limits only;
+//! 3. the **record**: the root `policies` record, which names the policy in use (`use`) and holds
+//!    the person's own.
+//!
+//! Only `limits` bind. A rule a layer's limits hold with `on_unmet = "refuse"` fixes its key: no
+//! lower layer may write a rule there, and a record that tries is refused with the layer named.
+//! A rule a layer's limits hold with `report`, and every rule of a shipped policy, is a default the
+//! lower layers replace. [`PolicyLayers::effective`] builds the one policy the whole application is
+//! judged against, and [`EffectivePolicy::judge_record`] judges a stored record of a family
+//! against it and answers [`SettingFinding`]s, data a caller shows or acts on.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::SystemTime;
+
+use coqui_builder::{Describe, Expect, Finding, Inspect, KeyPath, Profile, Reason, Report, Rule};
+use guatiao::{FromValue, Schema, ToValue, Value};
+
+use crate::bootstrap::format::{self, Format};
+use crate::directorates::m::config::{ConfigRecord, StationRuntime};
+
+/// The shipped policy a record uses until it says otherwise.
+pub const DEFAULT_POLICY: &str = "default";
+
+/// The name of the system file looked for beside the bootstrap file.
+pub const SYSTEM_FILE_NAME: &str = "policies.cfg";
+
+const SHIPPED_DEFAULT: &str = include_str!("../../../policies/default.toml");
+const SHIPPED_OPEN: &str = include_str!("../../../policies/open.toml");
+const SHIPPED_LIMITS: &str = include_str!("../../../policies/limits.toml");
+
+/// How a rule's unmet answer is acted on.
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
+pub enum OnUnmet {
+    /// The value is listed; nothing is stopped. The default.
+    #[default]
+    #[map(rename = "report")]
+    Report,
+    /// The value is not applied, or the process does not start.
+    #[map(rename = "refuse")]
+    Refuse,
+}
+
+/// What a rule expects of a key, as coqui-builder's [`Expect`] names it.
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
+pub enum RuleKind {
+    /// The key holds `value`.
+    #[map(rename = "equal")]
+    Equal,
+    /// The key is at least `min` and at most `max`, either left out.
+    #[map(rename = "within")]
+    Within,
+    /// The key holds one of `values`.
+    #[map(rename = "one_of")]
+    OneOf,
+    /// The key ranks at or above `value` along the setting's declared rank.
+    #[map(rename = "at_least")]
+    AtLeast,
+    /// The key ranks at or below `value` along the setting's declared rank.
+    #[map(rename = "at_most")]
+    AtMost,
+    /// Every item of the list is one of `values`.
+    #[map(rename = "subset_of")]
+    SubsetOf,
+    /// The list is exactly `values`.
+    #[map(rename = "items_equal")]
+    ItemsEqual,
+    /// The key is set.
+    #[map(rename = "required")]
+    Required,
+    /// The key is not set.
+    #[map(rename = "absent")]
+    Absent,
+    /// The variant's arm is one of `values`.
+    #[map(rename = "arms")]
+    Arms,
+    /// Nothing is expected: the key's inherited rule is dropped.
+    #[map(rename = "any")]
+    Any,
+}
+
+/// One rule of a policy: what a key may hold, what a value outside it asks for, and why.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    ToValue,
+    FromValue,
+    Schema,
+    guatiao_intake::Form,
+    coqui_builder::Describe,
+)]
+#[map(deny_unknown_fields)]
+pub struct PolicyRule {
+    /// What the key is expected to hold.
+    #[schema(title = "Expects")]
+    pub expect: RuleKind,
+    /// The text `equal`, `at_least` and `at_most` compare with.
+    #[schema(title = "Value")]
+    pub value: Option<String>,
+    /// The texts `one_of`, `subset_of`, `items_equal` and `arms` name.
+    #[schema(title = "Values")]
+    pub values: Option<Vec<String>>,
+    /// The lower end of `within`.
+    #[schema(title = "At least")]
+    pub min: Option<String>,
+    /// The upper end of `within`.
+    #[schema(title = "At most")]
+    pub max: Option<String>,
+    /// What a value outside the rule asks for. Default: `report`.
+    #[schema(title = "When it is not met")]
+    pub on_unmet: Option<OnUnmet>,
+    /// The person's own words, shown beside a finding.
+    #[schema(title = "Why")]
+    pub note: Option<String>,
+}
+
+impl PolicyRule {
+    /// A rule expecting `expect`, reporting, with no note.
+    #[must_use]
+    pub fn new(expect: RuleKind) -> Self {
+        Self {
+            expect,
+            value: None,
+            values: None,
+            min: None,
+            max: None,
+            on_unmet: None,
+            note: None,
+        }
+    }
+
+    /// The rule as coqui-builder holds it.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming what the kind needs and the rule lacks.
+    pub fn to_rule(&self) -> Result<Rule, String> {
+        let value = || {
+            self.value
+                .clone()
+                .ok_or_else(|| "it needs a `value`".to_owned())
+        };
+        let values = || {
+            self.values
+                .clone()
+                .ok_or_else(|| "it needs `values`".to_owned())
+        };
+        let expect = match self.expect {
+            RuleKind::Equal => Expect::Equal(value()?),
+            RuleKind::Within => {
+                if self.min.is_none() && self.max.is_none() {
+                    return Err("it needs `min`, `max` or both".to_owned());
+                }
+                Expect::Within {
+                    min: self.min.clone(),
+                    max: self.max.clone(),
+                }
+            }
+            RuleKind::OneOf => Expect::OneOf(values()?),
+            RuleKind::AtLeast => Expect::AtLeast(value()?),
+            RuleKind::AtMost => Expect::AtMost(value()?),
+            RuleKind::SubsetOf => Expect::SubsetOf(values()?),
+            RuleKind::ItemsEqual => Expect::ItemsEqual(values()?),
+            RuleKind::Required => Expect::Required,
+            RuleKind::Absent => Expect::Absent,
+            RuleKind::Arms => Expect::Arms(values()?),
+            RuleKind::Any => Expect::Any,
+        };
+        let rule = Rule::new(expect);
+        Ok(match self.on_unmet.unwrap_or_default() {
+            OnUnmet::Report => rule,
+            OnUnmet::Refuse => rule.refusing(),
+        })
+    }
+}
+
+/// One policy of the record: rules per section, over the policy it derives from.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    ToValue,
+    FromValue,
+    Schema,
+    guatiao_intake::Form,
+    coqui_builder::Describe,
+)]
+#[map(deny_unknown_fields)]
+pub struct PolicyRecord {
+    /// What the policy is for.
+    #[schema(title = "Description")]
+    pub description: Option<String>,
+    /// The policy these rules go over: its rules, then this one's, the later winning per key.
+    #[map(rename = "from")]
+    #[schema(title = "Derived from")]
+    pub base: Option<String>,
+    /// Section, then key, then rule.
+    #[schema(title = "Rules")]
+    #[map(default)]
+    pub rules: BTreeMap<String, BTreeMap<String, PolicyRule>>,
+}
+
+fn default_policy_name() -> String {
+    DEFAULT_POLICY.to_owned()
+}
+
+/// The root `policies` record: which policy is in use and the person's own.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    ToValue,
+    FromValue,
+    Schema,
+    guatiao_intake::Form,
+    coqui_builder::Describe,
+)]
+#[map(deny_unknown_fields)]
+pub struct PoliciesRecord {
+    /// The policy in use, shipped or one of `policy`. Default: `default`.
+    #[map(rename = "use", default = default_policy_name())]
+    #[schema(title = "Policy in use")]
+    pub using: String,
+    /// The person's own policies, by name. One named like a shipped policy replaces it.
+    #[schema(title = "Policies")]
+    #[map(default)]
+    pub policy: BTreeMap<String, PolicyRecord>,
+}
+
+impl Default for PoliciesRecord {
+    fn default() -> Self {
+        Self {
+            using: default_policy_name(),
+            policy: BTreeMap::new(),
+        }
+    }
+}
+
+/// What a layer may not be gone beyond: the `[limits.<section>]` tables of the install and of the
+/// system file.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct LimitsFile {
+    /// Section, then key, then rule.
+    #[schema(title = "Limits")]
+    #[map(default)]
+    pub limits: BTreeMap<String, BTreeMap<String, PolicyRule>>,
+}
+
+/// The layer a rule came from.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LayerName {
+    /// A shipped policy or the install's limits.
+    Install,
+    /// The system file's limits.
+    System,
+    /// A policy of the `policies` record.
+    Record,
+}
+
+impl LayerName {
+    /// `install`, `system` or `record`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::System => "system",
+            Self::Record => "record",
+        }
+    }
+}
+
+impl fmt::Display for LayerName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// Why a policy cannot be built or a record is not accepted.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyError {
+    /// The policy (named by `use` or `from`) is neither shipped nor recorded.
+    UnknownPolicy {
+        /// Where the name was written.
+        at: String,
+        /// The name.
+        name: String,
+    },
+    /// `from` leads back to a policy already followed.
+    Loop {
+        /// The policy the chain returned to.
+        name: String,
+    },
+    /// A rule that cannot be held: a missing value, a key its section lacks, a text its field
+    /// cannot read.
+    Rule {
+        /// `policy.<name>.rules.<section>."<key>"`, or `limits.<section>."<key>"`.
+        at: String,
+        /// Why.
+        reason: String,
+    },
+    /// A section that names nothing.
+    Section {
+        /// Where it was written.
+        at: String,
+        /// The section.
+        section: String,
+    },
+    /// A rule at a key a higher layer's limits fix.
+    Held {
+        /// Where the rule was written.
+        at: String,
+        /// The layer whose limits hold the key.
+        layer: LayerName,
+    },
+    /// A shipped, system or record document that does not read.
+    Document {
+        /// What was read.
+        what: String,
+        /// Why it did not.
+        reason: String,
+    },
+}
+
+impl fmt::Display for PolicyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownPolicy { at, name } => {
+                write!(formatter, "{at}: no policy named {name:?}")
+            }
+            Self::Loop { name } => write!(formatter, "policy {name:?} is derived from itself"),
+            Self::Rule { at, reason } => write!(formatter, "{at}: {reason}"),
+            Self::Section { at, section } => {
+                write!(formatter, "{at}: {section:?} names no section")
+            }
+            Self::Held { at, layer } => match layer {
+                LayerName::Install => write!(formatter, "{at} is held by the install's limits"),
+                LayerName::System => write!(formatter, "{at} is held by the system file's limits"),
+                LayerName::Record => write!(formatter, "{at} is held by the record"),
+            },
+            Self::Document { what, reason } => write!(formatter, "{what}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
+fn document<T: FromValue>(what: &str, text: &str) -> Result<T, PolicyError> {
+    let fail = |reason: String| PolicyError::Document {
+        what: what.to_owned(),
+        reason,
+    };
+    let value = format::parse_as(Format::Toml, text).map_err(|error| fail(error.to_string()))?;
+    T::from_value(&value).map_err(|error| fail(error.to_string()))
+}
+
+/// What the install ships: the policies `default` and `open` and the install's limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Install {
+    policies: BTreeMap<String, PolicyRecord>,
+    limits: LimitsFile,
+}
+
+impl Install {
+    /// The data compiled into this build.
+    ///
+    /// # Errors
+    ///
+    /// A [`PolicyError::Document`] when a shipped document does not read; a test holds that never
+    /// happens.
+    pub fn shipped() -> Result<&'static Install, PolicyError> {
+        static SHIPPED: OnceLock<Result<Install, PolicyError>> = OnceLock::new();
+        SHIPPED
+            .get_or_init(|| Self::read(SHIPPED_DEFAULT, SHIPPED_OPEN, SHIPPED_LIMITS))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// An install made of these documents, for a packager's own and for tests.
+    ///
+    /// # Errors
+    ///
+    /// A [`PolicyError::Document`] for a document that does not read.
+    pub fn read(default: &str, open: &str, limits: &str) -> Result<Install, PolicyError> {
+        let mut policies = BTreeMap::new();
+        policies.insert(
+            DEFAULT_POLICY.to_owned(),
+            document::<PolicyRecord>("the shipped policy `default`", default)?,
+        );
+        policies.insert(
+            "open".to_owned(),
+            document::<PolicyRecord>("the shipped policy `open`", open)?,
+        );
+        Ok(Install {
+            policies,
+            limits: document::<LimitsFile>("the install's limits", limits)?,
+        })
+    }
+
+    /// The shipped policy `name`.
+    pub fn policy(&self, name: &str) -> Option<&PolicyRecord> {
+        self.policies.get(name)
+    }
+
+    /// The names of the shipped policies.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.policies.keys().map(String::as_str)
+    }
+}
+
+/// The system file: limits the machine's administrator holds, read at start and again when it
+/// changes.
+#[derive(Debug, Clone)]
+pub struct SystemFile {
+    path: PathBuf,
+    stamp: Option<(SystemTime, u64)>,
+    limits: LimitsFile,
+}
+
+impl SystemFile {
+    /// Where the system file is: `policies_file` (resolved by the bootstrap reader) when set,
+    /// else [`SYSTEM_FILE_NAME`] in `bootstrap_dir`. `None` when neither names an existing file;
+    /// a `policies_file` that does not exist is an error, since it was asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyError::Document`] when `policies_file` names a file that is not there.
+    pub fn locate(
+        bootstrap_dir: Option<&Path>,
+        policies_file: Option<&Path>,
+    ) -> Result<Option<PathBuf>, PolicyError> {
+        if let Some(path) = policies_file {
+            return if path.is_file() {
+                Ok(Some(path.to_owned()))
+            } else {
+                Err(PolicyError::Document {
+                    what: path.display().to_string(),
+                    reason: "the system policy file `policies_file` names is not there".to_owned(),
+                })
+            };
+        }
+        Ok(bootstrap_dir
+            .map(|dir| dir.join(SYSTEM_FILE_NAME))
+            .filter(|path| path.is_file()))
+    }
+
+    /// Reads the file at `path`, in any format the bootstrap file may be written in.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyError::Document`] when it cannot be read or does not hold a [`LimitsFile`].
+    pub fn read(path: &Path) -> Result<Self, PolicyError> {
+        let limits = crate::bootstrap::read_file::<LimitsFile>(path).map_err(|error| {
+            PolicyError::Document {
+                what: path.display().to_string(),
+                reason: error.to_string(),
+            }
+        })?;
+        Ok(Self {
+            path: path.to_owned(),
+            stamp: Self::stamp_of(path),
+            limits,
+        })
+    }
+
+    /// Finds and reads the system file; `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// As [`locate`](Self::locate) and [`read`](Self::read).
+    pub fn find(
+        bootstrap_dir: Option<&Path>,
+        policies_file: Option<&Path>,
+    ) -> Result<Option<Self>, PolicyError> {
+        Self::locate(bootstrap_dir, policies_file)?
+            .map(|path| Self::read(&path))
+            .transpose()
+    }
+
+    fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Where the file is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The limits it holds.
+    pub fn limits(&self) -> &LimitsFile {
+        &self.limits
+    }
+
+    /// Reads the file again when its modification time or size changed since it was read; `true`
+    /// when it did, and the caller judges what it holds like a new revision. A file that changed
+    /// and no longer reads is an error and leaves the limits as they were.
+    ///
+    /// # Errors
+    ///
+    /// As [`read`](Self::read).
+    pub fn reload_if_changed(&mut self) -> Result<bool, PolicyError> {
+        if Self::stamp_of(&self.path) == self.stamp {
+            return Ok(false);
+        }
+        *self = Self::read(&self.path)?;
+        Ok(true)
+    }
+}
+
+/// The three layers.
+#[derive(Debug, Clone)]
+pub struct PolicyLayers {
+    install: Install,
+    system: Option<LimitsFile>,
+    record: PoliciesRecord,
+}
+
+type Rules = BTreeMap<String, BTreeMap<String, PolicyRule>>;
+
+/// The sections the application names, besides the families: the bootstrap files, Outer Office's
+/// settings, the facts a Station computes and the plugin scan.
+const FIXED_SECTIONS: [&str; 5] = ["bootstrap", "unex_bootstrap", "oo", "facts", "plugin_scan"];
+
+/// Whether `section` is one a rule may be written at: a family (`station`), one record of it
+/// (`operation:G`), one Station's copy of that (`operation:G@alpha`), a fixed section, or a
+/// provider's own (`provider:agent/claude`).
+fn names_a_section(section: &str) -> bool {
+    if FIXED_SECTIONS.contains(&section) {
+        return true;
+    }
+    if let Some(provider) = section.strip_prefix("provider:") {
+        return provider
+            .split_once('/')
+            .is_some_and(|(kind, id)| !kind.is_empty() && !id.is_empty());
+    }
+    let family = section.split([':', '@']).next().unwrap_or_default();
+    ConfigRecord::from_name(family).is_some_and(|record| record != ConfigRecord::Policies)
+}
+
+/// `profile` bound to the type of `section`, where there is one.
+fn bind(section: &str, profile: &Profile) -> Result<(), String> {
+    match section.split([':', '@']).next() {
+        Some("station") => {
+            let description = StationRuntime::description();
+            for (path, _) in profile.entries() {
+                if !description.knows(path.segments()) {
+                    return Err(format!("{path} is no key of the section"));
+                }
+            }
+            profile
+                .bind::<StationRuntime>()
+                .map_err(|error| error.to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A rule and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    note: Option<String>,
+    layer: LayerName,
+}
+
+/// One section of the effective policy.
+#[derive(Debug, Clone, Default)]
+pub struct Section {
+    profile: Profile,
+    held: BTreeMap<String, Held>,
+    /// Keys a rule of kind `any` dropped, for a more specific section to drop from a wider one.
+    cleared: BTreeSet<String>,
+}
+
+impl Section {
+    /// The rules, as coqui-builder's profile.
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// The note of the rule at `key`.
+    pub fn note(&self, key: &str) -> Option<&str> {
+        self.held.get(key)?.note.as_deref()
+    }
+
+    /// The layer the rule at `key` came from.
+    pub fn layer(&self, key: &str) -> Option<LayerName> {
+        self.held.get(key).map(|held| held.layer)
+    }
+
+    fn lay(
+        &mut self,
+        at: &str,
+        section: &str,
+        rules: &BTreeMap<String, PolicyRule>,
+        layer: LayerName,
+    ) -> Result<(), PolicyError> {
+        for (key, rule) in rules {
+            let path: KeyPath =
+                key.parse()
+                    .map_err(|error: coqui_builder::PathError| PolicyError::Rule {
+                        at: format!("{at}.{section}.{key:?}"),
+                        reason: error.to_string(),
+                    })?;
+            let text = path.to_string();
+            let built = rule.to_rule().map_err(|reason| PolicyError::Rule {
+                at: format!("{at}.{section}.{key:?}"),
+                reason,
+            })?;
+            if matches!(built.expect(), Expect::Any) {
+                self.profile.remove(&path);
+                self.held.remove(&text);
+                self.cleared.insert(text);
+            } else {
+                self.profile.insert(path, built);
+                self.cleared.remove(&text);
+                self.held.insert(
+                    text,
+                    Held {
+                        note: rule.note.clone(),
+                        layer,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// This section with `later` laid over it, the later winning per key.
+    fn over(mut self, later: &Section) -> Section {
+        for text in &later.cleared {
+            if let Ok(path) = text.parse::<KeyPath>() {
+                self.profile.remove(&path);
+            }
+            self.held.remove(text);
+        }
+        for (path, rule) in later.profile.entries() {
+            self.profile.insert(path.clone(), rule.clone());
+        }
+        self.held.retain(|key, _| {
+            later
+                .profile
+                .entries()
+                .iter()
+                .all(|(path, _)| path.to_string() != *key)
+        });
+        self.held.extend(
+            later
+                .held
+                .iter()
+                .map(|(key, held)| (key.clone(), held.clone())),
+        );
+        self
+    }
+}
+
+impl PolicyLayers {
+    /// The shipped install, no system file and no record: a fresh install.
+    ///
+    /// # Errors
+    ///
+    /// As [`Install::shipped`].
+    pub fn fresh() -> Result<Self, PolicyError> {
+        Self::new(Install::shipped()?.clone(), None, PoliciesRecord::default())
+    }
+
+    /// The layers, checked: the system file and the record are refused when they do not hold
+    /// together (see [`check_record`](Self::check_record)).
+    ///
+    /// # Errors
+    ///
+    /// The first thing that is wrong.
+    pub fn new(
+        install: Install,
+        system: Option<LimitsFile>,
+        record: PoliciesRecord,
+    ) -> Result<Self, PolicyError> {
+        let layers = Self {
+            install,
+            system,
+            record: PoliciesRecord::default(),
+        };
+        layers.check_limits()?;
+        layers.check_record(&record)?;
+        Ok(Self { record, ..layers })
+    }
+
+    /// These layers with another record.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_record`](Self::check_record).
+    pub fn with_record(&self, record: PoliciesRecord) -> Result<Self, PolicyError> {
+        self.check_record(&record)?;
+        Ok(Self {
+            record,
+            ..self.clone()
+        })
+    }
+
+    /// These layers with another system file's limits.
+    ///
+    /// # Errors
+    ///
+    /// The first thing that is wrong in the limits, or a rule of the record at a key they now hold.
+    pub fn with_system(&self, system: Option<LimitsFile>) -> Result<Self, PolicyError> {
+        let layers = Self::new(self.install.clone(), system, PoliciesRecord::default())?;
+        layers.check_record(&self.record)?;
+        Ok(Self {
+            record: self.record.clone(),
+            ..layers
+        })
+    }
+
+    fn check_rules(at: &str, rules: &Rules) -> Result<(), PolicyError> {
+        for (section, keys) in rules {
+            if !names_a_section(section) {
+                return Err(PolicyError::Section {
+                    at: at.to_owned(),
+                    section: section.clone(),
+                });
+            }
+            for (key, rule) in keys {
+                let path: KeyPath =
+                    key.parse()
+                        .map_err(|error: coqui_builder::PathError| PolicyError::Rule {
+                            at: format!("{at}.{section}.{key:?}"),
+                            reason: error.to_string(),
+                        })?;
+                let built = rule.to_rule().map_err(|reason| PolicyError::Rule {
+                    at: format!("{at}.{section}.{key:?}"),
+                    reason,
+                })?;
+                let mut profile = Profile::new();
+                profile.insert(path, built);
+                bind(section, &profile).map_err(|reason| PolicyError::Rule {
+                    at: format!("{at}.{section}.{key:?}"),
+                    reason,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_limits(&self) -> Result<(), PolicyError> {
+        for (name, policy) in &self.install.policies {
+            Self::check_rules(&format!("the shipped policy {name}"), &policy.rules)?;
+        }
+        Self::check_rules("install limits", &self.install.limits.limits)?;
+        if let Some(system) = &self.system {
+            Self::check_rules("system limits", &system.limits)?;
+        }
+        Ok(())
+    }
+
+    /// The layer whose limits fix `key` of `section` with a refusing rule: the install first.
+    fn held_by(&self, section: &str, key: &str) -> Option<LayerName> {
+        let refuses = |rules: &Rules| {
+            rules
+                .get(section)
+                .and_then(|keys| keys.get(key))
+                .is_some_and(|rule| rule.on_unmet == Some(OnUnmet::Refuse))
+        };
+        if refuses(&self.install.limits.limits) {
+            Some(LayerName::Install)
+        } else if self.system.as_ref().is_some_and(|s| refuses(&s.limits)) {
+            Some(LayerName::System)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `next` can be the `policies` record: its `use` and every `from` name a policy and
+    /// lead nowhere in a circle, every section names something, every rule can be held by what its
+    /// section's keys are, and none sits at a key a higher layer's limits fix.
+    ///
+    /// # Errors
+    ///
+    /// The first thing that is wrong, naming where it was written.
+    pub fn check_record(&self, next: &PoliciesRecord) -> Result<(), PolicyError> {
+        let probe = Self {
+            install: self.install.clone(),
+            system: self.system.clone(),
+            record: next.clone(),
+        };
+        for (name, policy) in &next.policy {
+            let at = format!("policies.policy.{name}.rules");
+            Self::check_rules(&at, &policy.rules)?;
+            for (section, keys) in &policy.rules {
+                for key in keys.keys() {
+                    let normal = key
+                        .parse::<KeyPath>()
+                        .map(|path| path.to_string())
+                        .unwrap_or_else(|_| key.clone());
+                    if let Some(layer) = probe
+                        .held_by(section, key)
+                        .or_else(|| probe.held_by(section, &normal))
+                    {
+                        return Err(PolicyError::Held {
+                            at: format!("policies.policy.{name}.rules.{section}.{key:?}"),
+                            layer,
+                        });
+                    }
+                }
+            }
+            probe.chain(name)?;
+        }
+        probe.chain(&next.using).map_err(|error| match error {
+            PolicyError::UnknownPolicy { name, .. } => PolicyError::UnknownPolicy {
+                at: "policies.use".to_owned(),
+                name,
+            },
+            other => other,
+        })?;
+        Ok(())
+    }
+
+    /// The policy `name` and every policy it derives from, the one `name` names first. A recorded
+    /// policy is looked for before a shipped one; one that derives from its own name derives from
+    /// the shipped policy of that name.
+    fn chain(&self, name: &str) -> Result<Vec<(String, &PolicyRecord, LayerName)>, PolicyError> {
+        let mut chain: Vec<(String, &PolicyRecord, LayerName)> = Vec::new();
+        let mut next = Some((name.to_owned(), false));
+        let mut seen: BTreeSet<(String, LayerName)> = BTreeSet::new();
+        while let Some((current, shipped_only)) = next.take() {
+            let found = if shipped_only {
+                None
+            } else {
+                self.record
+                    .policy
+                    .get(&current)
+                    .map(|policy| (policy, LayerName::Record))
+            }
+            .or_else(|| {
+                self.install
+                    .policies
+                    .get(&current)
+                    .map(|policy| (policy, LayerName::Install))
+            });
+            let Some((policy, layer)) = found else {
+                return Err(PolicyError::UnknownPolicy {
+                    at: match chain.last() {
+                        Some((from, _, _)) => format!("policies.policy.{from}.from"),
+                        None => "the policy in use".to_owned(),
+                    },
+                    name: current,
+                });
+            };
+            if !seen.insert((current.clone(), layer)) {
+                return Err(PolicyError::Loop { name: current });
+            }
+            chain.push((current.clone(), policy, layer));
+            if let Some(base) = &policy.base {
+                next = Some((base.clone(), *base == current && layer == LayerName::Record));
+            }
+        }
+        Ok(chain)
+    }
+
+    /// The one policy the whole application is judged against: the policy in use over the
+    /// policies it derives from, the limits' `report` rules beneath it and their `refuse` rules
+    /// over it.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_record`](Self::check_record).
+    pub fn effective(&self) -> Result<EffectivePolicy, PolicyError> {
+        let mut sections: BTreeMap<String, Section> = BTreeMap::new();
+        let mut lay = |at: &str, rules: &Rules, layer: LayerName, only: Option<OnUnmet>| {
+            for (section, keys) in rules {
+                let picked: BTreeMap<String, PolicyRule> = keys
+                    .iter()
+                    .filter(|(_, rule)| {
+                        only.is_none_or(|want| rule.on_unmet.unwrap_or_default() == want)
+                    })
+                    .map(|(key, rule)| (key.clone(), rule.clone()))
+                    .collect();
+                sections
+                    .entry(section.clone())
+                    .or_default()
+                    .lay(at, section, &picked, layer)?;
+            }
+            Ok::<(), PolicyError>(())
+        };
+        let system = self.system.as_ref();
+        let report = Some(OnUnmet::Report);
+        let refuse = Some(OnUnmet::Refuse);
+        if let Some(system) = system {
+            lay("system limits", &system.limits, LayerName::System, report)?;
+        }
+        lay(
+            "install limits",
+            &self.install.limits.limits,
+            LayerName::Install,
+            report,
+        )?;
+        let chain = self.chain(&self.record.using)?;
+        for (name, policy, layer) in chain.iter().rev() {
+            lay(&format!("policy {name}"), &policy.rules, *layer, None)?;
+        }
+        if let Some(system) = system {
+            lay("system limits", &system.limits, LayerName::System, refuse)?;
+        }
+        lay(
+            "install limits",
+            &self.install.limits.limits,
+            LayerName::Install,
+            refuse,
+        )?;
+        Ok(EffectivePolicy {
+            name: self.record.using.clone(),
+            sections,
+        })
+    }
+}
+
+/// The policy the application is judged against: its name and its sections.
+#[derive(Debug, Clone)]
+pub struct EffectivePolicy {
+    name: String,
+    sections: BTreeMap<String, Section>,
+}
+
+impl EffectivePolicy {
+    /// The name of the policy in use.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The names of the sections that hold rules.
+    pub fn section_names(&self) -> impl Iterator<Item = &str> {
+        self.sections.keys().map(String::as_str)
+    }
+
+    /// The rules for one family, one record of it, and one Station's copy of that: the family's
+    /// own section, then `<family>:<key>` over it, then `<family>:<key>@<station>`.
+    pub fn section(&self, family: &str, key: Option<&str>, station: Option<&str>) -> Section {
+        let mut merged = self.sections.get(family).cloned().unwrap_or_default();
+        if let Some(key) = key {
+            let record = format!("{family}:{key}");
+            if let Some(section) = self.sections.get(&record) {
+                merged = merged.over(section);
+            }
+            if let Some(station) = station
+                && let Some(section) = self.sections.get(&format!("{record}@{station}"))
+            {
+                merged = merged.over(section);
+            }
+        }
+        merged
+    }
+
+    /// `subject`, read through `description`, judged against `section`.
+    pub fn judge_with(
+        &self,
+        label: &str,
+        section: &Section,
+        description: &coqui_builder::Description,
+        subject: &dyn Inspect,
+    ) -> Findings {
+        let mut report = Report::new(description);
+        section.profile.judge(description, subject, &mut report);
+        Findings {
+            found: report
+                .unmet()
+                .map(|finding| self.finding(label, section, finding))
+                .collect(),
+        }
+    }
+
+    /// The stored record `value` of `family` at `key` (and, for a Station's own copy, `station`),
+    /// read with its defaults as the Station would run it and judged against this policy.
+    ///
+    /// A family AI6 has no description of yet is not judged.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the record does not read.
+    pub fn judge_record(
+        &self,
+        family: ConfigRecord,
+        key: &str,
+        station: Option<&str>,
+        value: &Value,
+    ) -> Result<Findings, String> {
+        let section = self.section(family.name(), Some(key), station);
+        if section.profile.is_empty() {
+            return Ok(Findings::default());
+        }
+        let label = if family.is_singleton() {
+            family.name().to_owned()
+        } else {
+            format!("{}:{key}", family.name())
+        };
+        match family {
+            ConfigRecord::Station => {
+                let built = StationRuntime::from_value(value).map_err(|error| error.to_string())?;
+                Ok(self.judge_with(&label, &section, &StationRuntime::description(), &built))
+            }
+            _ => Ok(Findings::default()),
+        }
+    }
+
+    fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
+        let key = found.key().to_string();
+        SettingFinding {
+            policy: self.name.clone(),
+            layer: section
+                .layer(&key)
+                .unwrap_or(LayerName::Install)
+                .name()
+                .to_owned(),
+            section: label.to_owned(),
+            value: found.value().to_string(),
+            rule: RuleView::of(found.expected()),
+            note: section.note(&key).map(str::to_owned),
+            reason: reason_name(found.reason()),
+            response: if found.response() == coqui_builder::Response::Refuse {
+                OnUnmet::Refuse
+            } else {
+                OnUnmet::Report
+            },
+            key,
+        }
+    }
+}
+
+fn reason_name(reason: Option<&Reason>) -> String {
+    match reason {
+        Some(Reason::Differs) => "differs",
+        Some(Reason::Missing) => "missing",
+        Some(Reason::Present) => "present",
+        Some(Reason::Below) => "below",
+        Some(Reason::Above) => "above",
+        Some(Reason::NotOneOf) => "not_one_of",
+        Some(Reason::BelowRank) => "below_rank",
+        Some(Reason::AboveRank) => "above_rank",
+        Some(Reason::NotSubset) => "not_subset",
+        Some(Reason::ArmNotAllowed) => "arm_not_allowed",
+        Some(Reason::UnknownKey) => "unknown_key",
+        Some(Reason::NoOrdering) => "no_ordering",
+        Some(Reason::NotApplied) => "not_applied",
+        Some(Reason::Custom(_)) => "custom",
+        Some(_) | None => "other",
+    }
+    .to_owned()
+}
+
+/// A rule as the policy writes it, for a finding to carry.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleView {
+    /// `equal`, `at_least`, ...
+    pub expect: String,
+    /// The text `equal`, `at_least` and `at_most` compare with, and `within`'s ends as `min..max`.
+    pub value: Option<String>,
+    /// The texts of a list rule.
+    pub values: Vec<String>,
+}
+
+impl RuleView {
+    fn of(expect: &Expect) -> Self {
+        let (name, value, values): (&str, Option<String>, Vec<String>) = match expect {
+            Expect::Equal(value) => ("equal", Some(value.clone()), Vec::new()),
+            Expect::Within { min, max } => (
+                "within",
+                Some(format!(
+                    "{}..{}",
+                    min.as_deref().unwrap_or(""),
+                    max.as_deref().unwrap_or("")
+                )),
+                Vec::new(),
+            ),
+            Expect::OneOf(values) => ("one_of", None, values.clone()),
+            Expect::AtLeast(value) => ("at_least", Some(value.clone()), Vec::new()),
+            Expect::AtMost(value) => ("at_most", Some(value.clone()), Vec::new()),
+            Expect::SubsetOf(values) => ("subset_of", None, values.clone()),
+            Expect::ItemsEqual(values) => ("items_equal", None, values.clone()),
+            Expect::Required => ("required", None, Vec::new()),
+            Expect::Absent => ("absent", None, Vec::new()),
+            Expect::Arms(values) => ("arms", None, values.clone()),
+            _ => ("any", None, Vec::new()),
+        };
+        Self {
+            expect: name.to_owned(),
+            value,
+            values,
+        }
+    }
+}
+
+/// One setting outside the policy: where, the value, the rule, its note, which policy and layer,
+/// and whether it is reported or refused.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingFinding {
+    /// The policy in use.
+    pub policy: String,
+    /// The layer the rule came from: `install`, `system` or `record`.
+    pub layer: String,
+    /// The section: `station`, `operation:G`, ...
+    pub section: String,
+    /// The key in the section.
+    pub key: String,
+    /// The value, with its type: `Seconds(48h)`; a secret is `Type(***)`.
+    pub value: String,
+    /// The rule it is outside of.
+    pub rule: RuleView,
+    /// The rule's note.
+    pub note: Option<String>,
+    /// Why, as coqui-builder names it: `below_rank`, `differs`, ...
+    pub reason: String,
+    /// What the rule asks for.
+    pub response: OnUnmet,
+}
+
+impl SettingFinding {
+    /// The finding as a sentence, built from the data and never parsed back.
+    pub fn line(&self) -> String {
+        let expected = match (&self.rule.value, self.rule.values.is_empty()) {
+            (Some(value), _) => format!("{} {value}", self.rule.expect),
+            (None, false) => format!("{} {}", self.rule.expect, self.rule.values.join(", ")),
+            (None, true) => self.rule.expect.clone(),
+        };
+        let note = self
+            .note
+            .as_deref()
+            .map(|note| format!(" ({note})"))
+            .unwrap_or_default();
+        format!(
+            "outside policy {:?}: {} {} is {}; {:?} expects {expected}{note}",
+            self.policy, self.section, self.key, self.value, self.policy
+        )
+    }
+}
+
+/// What judging a subject found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Findings {
+    /// Every setting outside the policy.
+    pub found: Vec<SettingFinding>,
+}
+
+impl Findings {
+    /// The findings whose rule refuses.
+    pub fn refused(&self) -> impl Iterator<Item = &SettingFinding> {
+        self.found
+            .iter()
+            .filter(|finding| finding.response == OnUnmet::Refuse)
+    }
+
+    /// Whether nothing is outside the policy.
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// The `(section, key)` of each finding, in order.
+    pub fn places(&self) -> Vec<(&str, &str)> {
+        self.found
+            .iter()
+            .map(|finding| (finding.section.as_str(), finding.key.as_str()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

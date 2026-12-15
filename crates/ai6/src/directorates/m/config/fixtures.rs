@@ -27,6 +27,14 @@ alpha = 2
 mission = "long"
 charge_long_from = 60
 
+[policies]
+use = "lab"
+[policies.policy.lab]
+from = "default"
+description = "Our lab Stations"
+[policies.policy.lab.rules.station]
+"peers.pin_attempts" = { expect = "any" }
+
 [operation.G]
 roster = ["008", "007"]
 name = "Ünïcode op"

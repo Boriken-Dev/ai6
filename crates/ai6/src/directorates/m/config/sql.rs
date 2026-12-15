@@ -1434,6 +1434,51 @@ mod tests {
         );
     }
 
+    /// The `policies` record is one global row, checked against the install when it is written.
+    fn the_policies_record_is_stored_read_and_checked(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        assert_eq!(
+            provider.load("").unwrap().settings.policies,
+            crate::directorates::m::policies::PoliciesRecord::default()
+        );
+        provider
+            .put(
+                ConfigRecord::Policies,
+                &GLOBAL,
+                ConfigRecord::SINGLETON_KEY,
+                &json!({"use": "lab", "policy": {"lab": {"from": "default", "rules": {"station": {"peers.pin": {"expect": "equal", "value": "true", "note": "ours"}}}}}}),
+            )
+            .unwrap();
+        let held = provider.load("").unwrap().settings.policies;
+        assert_eq!(held.using, "lab");
+        assert_eq!(held.policy["lab"].base.as_deref(), Some("default"));
+
+        // A policy in use that is nobody's is refused, naming the family; the stored record stands.
+        let refused = provider
+            .put(
+                ConfigRecord::Policies,
+                &GLOBAL,
+                ConfigRecord::SINGLETON_KEY,
+                &json!({"use": "nobody"}),
+            )
+            .unwrap_err();
+        assert!(refused.to_string().contains("policies"), "{refused}");
+        assert_eq!(provider.load("").unwrap().settings.policies.using, "lab");
+
+        provider
+            .remove(ConfigRecord::Policies, &GLOBAL, ConfigRecord::SINGLETON_KEY)
+            .unwrap();
+        assert_eq!(
+            provider.load("").unwrap().settings.policies.using,
+            "default"
+        );
+    }
+
+    #[test]
+    fn the_policies_record_is_stored_read_and_checked_on_every_database() {
+        run(the_policies_record_is_stored_read_and_checked);
+    }
+
     #[test]
     fn the_registry_record_sets_what_a_sql_provider_reads_on_every_database() {
         run(the_registry_record_sets_what_the_provider_reads);

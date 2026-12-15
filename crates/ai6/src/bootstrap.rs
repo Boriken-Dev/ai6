@@ -784,6 +784,10 @@ pub struct Bootstrap {
     #[schema(title = "Station")]
     #[map(default)]
     pub station: StationSettings,
+    /// The system file of policy limits, a path and nothing more, so this file still only reaches the
+    /// Registry. Default: `policies.cfg` beside this file, when it exists.
+    #[schema(title = "System policy limits")]
+    pub policies_file: Option<PathBuf>,
     /// `[oo]`: Outer Office's settings ([`oo::OoSettings`]). No Rust program reads them;
     /// [`public`] copies what a web page needs.
     #[schema(title = "Outer Office")]
@@ -793,6 +797,23 @@ pub struct Bootstrap {
 }
 
 impl Located<Bootstrap> {
+    /// The system file of policy limits: `policies_file`, else `policies.cfg` in this file's
+    /// directory when it exists. `None` is no system layer.
+    ///
+    /// # Errors
+    ///
+    /// [`BootstrapError`] when the file exists (or `policies_file` names one that does not) and
+    /// does not read: a program starts only with the limits its machine holds.
+    pub fn system_policies(
+        &self,
+    ) -> Result<Option<crate::directorates::m::policies::SystemFile>, BootstrapError> {
+        crate::directorates::m::policies::SystemFile::find(
+            self.dir(),
+            self.value.policies_file.as_deref(),
+        )
+        .map_err(|error| BootstrapError::new(io::ErrorKind::InvalidData, error.to_string()))
+    }
+
     /// Where the gateway keeps pages: `[unex.pages] dir`, else `pages` in the gateway's state
     /// directory.
     ///
@@ -1493,6 +1514,7 @@ impl Bootstrap {
             .map(|identity| beside(dir, &identity));
         unex.pages.dir = unex.pages.dir.take().map(|pages| beside(dir, &pages));
         unex.plugins.resolve(dir);
+        value.policies_file = value.policies_file.take().map(|file| beside(dir, &file));
         for (what, secret) in [
             ("[provider] password", &value.provider.password),
             ("[registry] password", &value.registry.password),
@@ -2104,6 +2126,10 @@ mod tests {
     /// reached. A runtime setting does not belong here: it is a record, edited live. A new key
     /// fails `the_bootstrap_holds_only_what_reaches_the_database` until it is listed with its reason.
     const BOOTSTRAP_KEYS: &[(&str, &str)] = &[
+        (
+            ".policies_file",
+            "where the machine's limits on policies are, a path and nothing more, read before the provider is reached",
+        ),
         (
             ".provider",
             "the table that says where the configuration provider is",

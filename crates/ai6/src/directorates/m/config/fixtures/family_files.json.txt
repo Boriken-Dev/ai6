@@ -18,6 +18,25 @@
     "mission": "long"
   }
 }
+### policies
+{
+  "policies": {
+    "policy": {
+      "lab": {
+        "description": "Our lab Stations",
+        "from": "default",
+        "rules": {
+          "station": {
+            "peers.pin_attempts": {
+              "expect": "any"
+            }
+          }
+        }
+      }
+    },
+    "use": "lab"
+  }
+}
 ### operation
 {
   "operation": {

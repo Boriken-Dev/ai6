@@ -1,0 +1,716 @@
+use std::time::Duration;
+
+use guatiao::ToValue;
+
+use super::*;
+use crate::bounds::{Limit, Seconds, TimeLimit};
+use crate::directorates::m::config::StationRuntime;
+use crate::station::limits::FetchOrigins;
+
+fn layers(record: PoliciesRecord) -> PolicyLayers {
+    PolicyLayers::new(Install::shipped().unwrap().clone(), None, record).unwrap()
+}
+
+fn using(name: &str) -> PoliciesRecord {
+    PoliciesRecord {
+        using: name.to_owned(),
+        ..PoliciesRecord::default()
+    }
+}
+
+fn judge(policy: &EffectivePolicy, station: &StationRuntime) -> Findings {
+    policy
+        .judge_record(
+            ConfigRecord::Station,
+            ConfigRecord::SINGLETON_KEY,
+            None,
+            &station.to_value().unwrap(),
+        )
+        .unwrap()
+}
+
+fn rule(kind: RuleKind, value: &str) -> PolicyRule {
+    PolicyRule {
+        value: Some(value.to_owned()),
+        ..PolicyRule::new(kind)
+    }
+}
+
+fn with_rules(section: &str, key: &str, rule: PolicyRule) -> PolicyRecord {
+    PolicyRecord {
+        rules: BTreeMap::from([(section.to_owned(), BTreeMap::from([(key.to_owned(), rule)]))]),
+        ..PolicyRecord::default()
+    }
+}
+
+fn limits(section: &str, key: &str, rule: PolicyRule) -> LimitsFile {
+    LimitsFile {
+        limits: BTreeMap::from([(section.to_owned(), BTreeMap::from([(key.to_owned(), rule)]))]),
+    }
+}
+
+fn refusing(kind: RuleKind, value: &str) -> PolicyRule {
+    PolicyRule {
+        on_unmet: Some(OnUnmet::Refuse),
+        ..rule(kind, value)
+    }
+}
+
+/// Each case changes a Station's settings and names the keys the producers of the old lists
+/// reported for it: what the old `weakenings()` said, as `(table.key)` of each line.
+type Case = (&'static str, fn(&mut StationRuntime));
+
+#[allow(clippy::too_many_lines)]
+fn cases() -> Vec<Case> {
+    vec![
+        ("nothing changed", |_| {}),
+        ("a limit at its default", |s| {
+            s.accounts.host_secret_lookups = Limit::at(8);
+            s.peers.pin_attempts = 1;
+            s.peers.retire_after = Seconds::new(7 * 24 * 3600);
+        }),
+        ("a limit smaller than its default", |s| {
+            s.accounts.host_fetches = Limit::at(0);
+            s.accounts.host_fetch_timeout = TimeLimit::secs(1);
+            s.secret_prompts.presence = Seconds::new(1);
+            s.sources.poll_deadline = TimeLimit::secs(5);
+            s.sources.retry_after_max = Seconds::new(1);
+        }),
+        (
+            "a deadline longer than its default, which was never listed",
+            |s| {
+                s.sources.poll_deadline = TimeLimit::secs(3600);
+            },
+        ),
+        ("validate_targets off", |s| {
+            s.approvals.validate_targets = false
+        }),
+        ("audit_reads off", |s| s.api.audit_reads = false),
+        ("redact_issued_secrets off", |s| {
+            s.ledger.redact_issued_secrets = false
+        }),
+        ("redact_retained off", |s| s.secrets.redact_retained = false),
+        ("host_fetch_origins any", |s| {
+            s.accounts.host_fetch_origins = FetchOrigins::Any
+        }),
+        ("host_secret_lookups larger", |s| {
+            s.accounts.host_secret_lookups = Limit::at(9)
+        }),
+        ("host_secret_lookups lifted", |s| {
+            s.accounts.host_secret_lookups = Limit::UNBOUNDED
+        }),
+        ("host_fetches larger", |s| {
+            s.accounts.host_fetches = Limit::at(17)
+        }),
+        ("host_refusals_audited lifted", |s| {
+            s.accounts.host_refusals_audited = Limit::UNBOUNDED
+        }),
+        ("host_fetch_bytes larger", |s| {
+            s.accounts.host_fetch_bytes = Limit::at(1024 * 1024 + 1)
+        }),
+        ("host_fetch_timeout longer", |s| {
+            s.accounts.host_fetch_timeout = TimeLimit::secs(31)
+        }),
+        ("host_fetch_timeout lifted", |s| {
+            s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED
+        }),
+        ("presence longer", |s| {
+            s.secret_prompts.presence = Seconds::new(61)
+        }),
+        ("longest_wait longer", |s| {
+            s.secret_prompts.longest_wait = Seconds::new(181)
+        }),
+        ("message_bytes lifted", |s| {
+            s.secret_prompts.message_bytes = Limit::UNBOUNDED
+        }),
+        ("pending_per_run larger", |s| {
+            s.secret_prompts.pending_per_run = Limit::at(9)
+        }),
+        ("switch_without_peers on", |s| {
+            s.peers.switch_without_peers = true
+        }),
+        ("pin on", |s| s.peers.pin = true),
+        ("pin_attempts larger", |s| s.peers.pin_attempts = 2),
+        ("pin_ttl lifted", |s| s.peers.pin_ttl = TimeLimit::UNBOUNDED),
+        ("pin_ttl longer", |s| s.peers.pin_ttl = TimeLimit::secs(601)),
+        ("device_ttl longer", |s| {
+            s.peers.device_ttl = TimeLimit::secs(3600)
+        }),
+        ("invitation_uses larger", |s| {
+            s.peers.invitation_uses = Limit::at(2)
+        }),
+        ("invitation_uses lifted", |s| {
+            s.peers.invitation_uses = Limit::UNBOUNDED
+        }),
+        ("invitation_ttl longer", |s| {
+            s.peers.invitation_ttl = TimeLimit::secs(48 * 3600)
+        }),
+        ("retire_after longer", |s| {
+            s.peers.retire_after = Seconds::new(8 * 24 * 3600)
+        }),
+        ("gate_check_tries 0", |s| s.recovery.gate_check_tries = 0),
+        ("poll_deadline lifted", |s| {
+            s.sources.poll_deadline = TimeLimit::UNBOUNDED
+        }),
+        ("retry_after_max 0", |s| {
+            s.sources.retry_after_max = Seconds::new(0)
+        }),
+        ("everything at once", |s| {
+            s.approvals.validate_targets = false;
+            s.api.audit_reads = false;
+            s.ledger.redact_issued_secrets = false;
+            s.secrets.redact_retained = false;
+            s.accounts.host_fetch_origins = FetchOrigins::Any;
+            s.accounts.host_secret_lookups = Limit::UNBOUNDED;
+            s.accounts.host_fetches = Limit::UNBOUNDED;
+            s.accounts.host_refusals_audited = Limit::UNBOUNDED;
+            s.accounts.host_fetch_bytes = Limit::UNBOUNDED;
+            s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED;
+            s.secret_prompts.presence = Seconds::new(3600);
+            s.secret_prompts.longest_wait = Seconds::new(3600);
+            s.secret_prompts.message_bytes = Limit::UNBOUNDED;
+            s.secret_prompts.pending_per_run = Limit::UNBOUNDED;
+            s.peers.switch_without_peers = true;
+            s.peers.pin = true;
+            s.peers.pin_attempts = 9;
+            s.peers.pin_ttl = TimeLimit::UNBOUNDED;
+            s.peers.device_ttl = TimeLimit::UNBOUNDED;
+            s.peers.invitation_uses = Limit::UNBOUNDED;
+            s.peers.invitation_ttl = TimeLimit::UNBOUNDED;
+            s.peers.retire_after = Seconds::new(365 * 24 * 3600);
+            s.recovery.gate_check_tries = 0;
+            s.sources.poll_deadline = TimeLimit::UNBOUNDED;
+            s.sources.retry_after_max = Seconds::new(0);
+        }),
+    ]
+}
+
+/// The place each line of the old list names, `table.key`, in sorted order.
+fn old_places(station: &StationRuntime) -> Vec<String> {
+    let mut places: Vec<String> = station
+        .weakenings()
+        .iter()
+        .map(|line| {
+            let first = line.split_whitespace().next().unwrap_or_default();
+            first.strip_prefix("station.").unwrap_or(first).to_owned()
+        })
+        .collect();
+    places.sort();
+    places
+}
+
+fn new_places(findings: &Findings) -> Vec<String> {
+    let mut places: Vec<String> = findings
+        .found
+        .iter()
+        .map(|finding| {
+            assert_eq!(finding.section, "station");
+            assert_eq!(finding.policy, "default");
+            assert_eq!(finding.layer, "install");
+            assert_eq!(finding.response, OnUnmet::Report);
+            assert!(
+                finding.note.is_some(),
+                "{} has its explanation",
+                finding.key
+            );
+            finding.key.clone()
+        })
+        .collect();
+    places.sort();
+    places
+}
+
+#[test]
+fn shipped_policies_bind_to_every_section() {
+    let install = Install::shipped().unwrap();
+    assert_eq!(install.names().collect::<Vec<_>>(), ["default", "open"]);
+    // `new` binds every rule of every shipped policy and of the limits to the type of its section.
+    let layers = PolicyLayers::fresh().unwrap();
+    let effective = layers.effective().unwrap();
+    assert_eq!(effective.name(), "default");
+    let station = effective.section("station", None, None);
+    assert!(station.profile().len() >= 25, "{}", station.profile().len());
+    assert_eq!(station.layer("peers.pin"), Some(LayerName::Install));
+    assert!(station.note("peers.pin").unwrap().contains("short secret"));
+}
+
+#[test]
+fn a_rule_the_type_of_its_section_cannot_hold_is_refused() {
+    let layers = layers(PoliciesRecord::default());
+    let mut record = using("default");
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.no_such_key", rule(RuleKind::Equal, "1")),
+    );
+    let refused = layers.check_record(&record).unwrap_err().to_string();
+    assert!(refused.contains("peers.no_such_key"), "{refused}");
+
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.pin_ttl", rule(RuleKind::AtLeast, "soon")),
+    );
+    assert!(layers.check_record(&record).is_err());
+
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("nowhere", "a", rule(RuleKind::Equal, "1")),
+    );
+    let refused = layers.check_record(&record).unwrap_err().to_string();
+    assert!(refused.contains("names no section"), "{refused}");
+
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.pin", PolicyRule::new(RuleKind::Equal)),
+    );
+    let refused = layers.check_record(&record).unwrap_err().to_string();
+    assert!(refused.contains("needs a `value`"), "{refused}");
+}
+
+#[test]
+fn default_reports_what_the_producers_listed() {
+    let policy = layers(PoliciesRecord::default()).effective().unwrap();
+    for (what, change) in cases() {
+        let mut station = StationRuntime::default();
+        change(&mut station);
+        let old = old_places(&station);
+        let new = new_places(&judge(&policy, &station));
+        assert_eq!(new, old, "{what}: (new | old)");
+    }
+    let defaults = judge(&policy, &StationRuntime::default());
+    assert!(
+        defaults.is_empty(),
+        "defaults give none: {:?}",
+        defaults.found
+    );
+}
+
+#[test]
+fn a_finding_says_where_the_value_the_rule_and_its_note() {
+    let policy = layers(PoliciesRecord::default()).effective().unwrap();
+    let mut station = StationRuntime::default();
+    station.peers.invitation_ttl = TimeLimit::secs(48 * 3600);
+    let findings = judge(&policy, &station);
+    let [found] = findings.found.as_slice() else {
+        panic!("{:?}", findings.found)
+    };
+    assert_eq!(
+        (found.section.as_str(), found.key.as_str()),
+        ("station", "peers.invitation_ttl")
+    );
+    assert_eq!(found.value, "TimeLimit(172800s)");
+    assert_eq!(found.rule.expect, "at_least");
+    assert_eq!(found.rule.value.as_deref(), Some("24h"));
+    assert_eq!(found.reason, "below_rank");
+    assert_eq!(
+        found.line(),
+        "outside policy \"default\": station peers.invitation_ttl is TimeLimit(172800s); \
+         \"default\" expects at_least 24h (a pairing offer should not outlive a day)"
+    );
+}
+
+#[test]
+fn open_reports_nothing() {
+    let layers = layers(using("open"));
+    let effective = layers.effective().unwrap();
+    assert_eq!(effective.name(), "open");
+    assert_eq!(effective.section_names().count(), 0, "open holds no rules");
+    for (what, change) in cases() {
+        let mut station = StationRuntime::default();
+        change(&mut station);
+        assert!(judge(&effective, &station).is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn from_merges_and_a_loop_is_refused() {
+    let mut lab = with_rules(
+        "station",
+        "peers.pin_attempts",
+        PolicyRule::new(RuleKind::Any),
+    );
+    lab.base = Some("default".to_owned());
+    lab.rules.get_mut("station").unwrap().insert(
+        "peers.max_connections".to_owned(),
+        PolicyRule {
+            note: Some("a lab has a few Stations".to_owned()),
+            min: Some("16".to_owned()),
+            ..PolicyRule::new(RuleKind::Within)
+        },
+    );
+    let record = PoliciesRecord {
+        using: "lab".to_owned(),
+        policy: BTreeMap::from([("lab".to_owned(), lab)]),
+    };
+    let effective = layers(record).effective().unwrap();
+    let section = effective.section("station", None, None);
+    assert!(
+        section
+            .profile()
+            .get(&"peers.pin_attempts".parse().unwrap())
+            .is_none(),
+        "`any` drops the inherited rule"
+    );
+    assert!(
+        section
+            .profile()
+            .get(&"peers.pin".parse().unwrap())
+            .is_some(),
+        "the rest of `default` is kept"
+    );
+    assert_eq!(
+        section.layer("peers.max_connections"),
+        Some(LayerName::Record)
+    );
+    assert_eq!(section.layer("peers.pin"), Some(LayerName::Install));
+
+    let mut station = StationRuntime::default();
+    station.peers.pin_attempts = 5;
+    station.peers.pin = true;
+    let found = judge(&effective, &station);
+    assert_eq!(found.places(), [("station", "peers.pin")]);
+
+    let looping = PoliciesRecord {
+        using: "a".to_owned(),
+        policy: BTreeMap::from([
+            (
+                "a".to_owned(),
+                PolicyRecord {
+                    base: Some("b".to_owned()),
+                    ..PolicyRecord::default()
+                },
+            ),
+            (
+                "b".to_owned(),
+                PolicyRecord {
+                    base: Some("a".to_owned()),
+                    ..PolicyRecord::default()
+                },
+            ),
+        ]),
+    };
+    let refused = PolicyLayers::fresh()
+        .unwrap()
+        .check_record(&looping)
+        .unwrap_err();
+    assert!(matches!(refused, PolicyError::Loop { .. }), "{refused}");
+
+    let unknown = PoliciesRecord {
+        using: "missing".to_owned(),
+        ..PoliciesRecord::default()
+    };
+    let refused = PolicyLayers::fresh().unwrap().check_record(&unknown);
+    assert!(
+        refused.unwrap_err().to_string().contains("policies.use"),
+        "the policy in use is named where it was written"
+    );
+}
+
+#[test]
+fn a_recorded_policy_named_default_replaces_the_shipped_one_and_may_derive_from_it() {
+    let mut own = with_rules("station", "peers.pin", rule(RuleKind::Equal, "true"));
+    own.base = Some("default".to_owned());
+    let record = PoliciesRecord {
+        using: "default".to_owned(),
+        policy: BTreeMap::from([("default".to_owned(), own)]),
+    };
+    let effective = layers(record).effective().unwrap();
+    let mut station = StationRuntime::default();
+    assert_eq!(
+        judge(&effective, &station).places(),
+        [("station", "peers.pin")]
+    );
+    station.peers.pin = true;
+    assert!(judge(&effective, &station).is_empty());
+}
+
+#[test]
+fn a_record_rule_at_a_key_the_system_limits_hold_is_refused() {
+    let system = limits("station", "peers.pin", refusing(RuleKind::Equal, "false"));
+    let held = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        Some(system),
+        PoliciesRecord::default(),
+    )
+    .unwrap();
+
+    let mut record = using("lab");
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.pin", rule(RuleKind::Equal, "true")),
+    );
+    let refused = held.check_record(&record).unwrap_err();
+    assert_eq!(
+        refused,
+        PolicyError::Held {
+            at: "policies.policy.lab.rules.station.\"peers.pin\"".to_owned(),
+            layer: LayerName::System,
+        }
+    );
+    assert_eq!(
+        refused.to_string(),
+        "policies.policy.lab.rules.station.\"peers.pin\" is held by the system file's limits"
+    );
+
+    // Another key is the record's to write; the held one is fixed whatever the policy says.
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules(
+            "station",
+            "peers.pin_attempts",
+            rule(RuleKind::AtLeast, "3"),
+        ),
+    );
+    let effective = held.with_record(record).unwrap().effective().unwrap();
+    let mut station = StationRuntime::default();
+    station.peers.pin = true;
+    let found = judge(&effective, &station);
+    let [pin] = found.found.as_slice() else {
+        panic!("{:?}", found.found)
+    };
+    assert_eq!(
+        (pin.key.as_str(), pin.layer.as_str()),
+        ("peers.pin", "system")
+    );
+    assert_eq!(pin.response, OnUnmet::Refuse);
+    assert_eq!(found.refused().count(), 1);
+}
+
+#[test]
+fn a_report_limit_is_a_default_the_record_replaces() {
+    let system = limits("station", "peers.pin", rule(RuleKind::Equal, "false"));
+    let layers = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        Some(system),
+        PoliciesRecord::default(),
+    )
+    .unwrap();
+    let mut record = using("lab");
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.pin", PolicyRule::new(RuleKind::Any)),
+    );
+    let open_pin = layers.with_record(record).unwrap().effective().unwrap();
+    let mut station = StationRuntime::default();
+    station.peers.pin = true;
+    assert!(
+        judge(&open_pin, &station).is_empty(),
+        "the record dropped it"
+    );
+    let by_limit = open_pin_free(&layers);
+    assert_eq!(by_limit.places(), [("station", "peers.pin")]);
+}
+
+/// With the record asking nothing of the key, the report limit is what judges it.
+fn open_pin_free(layers: &PolicyLayers) -> Findings {
+    let effective = layers
+        .with_record(using("open"))
+        .unwrap()
+        .effective()
+        .unwrap();
+    let mut station = StationRuntime::default();
+    station.peers.pin = true;
+    let found = judge(&effective, &station);
+    assert_eq!(found.found[0].layer, "system");
+    assert_eq!(found.found[0].response, OnUnmet::Report);
+    found
+}
+
+#[test]
+fn install_limits_hold_over_system_and_record() {
+    let install = Install::read(
+        include_str!("../../../../policies/default.toml"),
+        include_str!("../../../../policies/open.toml"),
+        "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"true\"\non_unmet = \"refuse\"\n",
+    )
+    .unwrap();
+    let system = limits("station", "peers.pin", refusing(RuleKind::Equal, "false"));
+    let held = PolicyLayers::new(install, Some(system), PoliciesRecord::default()).unwrap();
+
+    let effective = held.effective().unwrap();
+    let section = effective.section("station", None, None);
+    assert_eq!(section.layer("peers.pin"), Some(LayerName::Install));
+    assert_eq!(
+        section
+            .profile()
+            .get(&"peers.pin".parse().unwrap())
+            .unwrap(),
+        &Expect::Equal("true".to_owned()),
+        "the install's rule is the one that stands"
+    );
+
+    let mut record = using("lab");
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules("station", "peers.pin", rule(RuleKind::Equal, "false")),
+    );
+    match held.check_record(&record).unwrap_err() {
+        PolicyError::Held { layer, .. } => assert_eq!(layer, LayerName::Install),
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn the_system_file_is_found_beside_the_bootstrap_or_at_policies_file() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        SystemFile::find(Some(dir.path()), None).unwrap().is_none(),
+        "no file is no system layer"
+    );
+    let limits_text = "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\non_unmet = \"refuse\"\n";
+    std::fs::write(dir.path().join(SYSTEM_FILE_NAME), limits_text).unwrap();
+    let beside = SystemFile::find(Some(dir.path()), None).unwrap().unwrap();
+    assert_eq!(beside.path(), dir.path().join(SYSTEM_FILE_NAME));
+    assert_eq!(beside.limits().limits["station"].len(), 1);
+
+    // `policies_file` wins, in any format the bootstrap file may be written in.
+    let elsewhere = dir.path().join("limits.json");
+    std::fs::write(
+        &elsewhere,
+        r#"{"limits":{"station":{"peers.pin_attempts":{"expect":"at_least","value":"1"}}}}"#,
+    )
+    .unwrap();
+    let named = SystemFile::find(Some(dir.path()), Some(&elsewhere))
+        .unwrap()
+        .unwrap();
+    assert_eq!(named.path(), elsewhere);
+    assert!(named.limits().limits["station"].contains_key("peers.pin_attempts"));
+
+    let missing = dir.path().join("missing.cfg");
+    assert!(
+        SystemFile::find(Some(dir.path()), Some(&missing)).is_err(),
+        "a file that was asked for and is not there is an error"
+    );
+    std::fs::write(dir.path().join("broken.cfg"), "limits = 3\n").unwrap();
+    assert!(
+        SystemFile::find(Some(dir.path()), Some(&dir.path().join("broken.cfg"))).is_err(),
+        "a file that exists and does not read is an error"
+    );
+
+    // The bootstrap file names it with one key, relative to itself.
+    std::fs::write(
+        dir.path().join("ai6.cfg"),
+        "policies_file = \"limits.json\"\n",
+    )
+    .unwrap();
+    let bootstrap = crate::bootstrap::Bootstrap::find_in(&crate::bootstrap::SearchPath::new(
+        crate::bootstrap::FILE_NAME,
+        crate::bootstrap::CONFIG_ENV,
+        Some(&dir.path().join("ai6.cfg")),
+    ))
+    .unwrap();
+    let found = bootstrap.system_policies().unwrap().unwrap();
+    assert_eq!(found.path(), dir.path().join("limits.json"));
+}
+
+#[test]
+fn a_changed_system_file_is_judged_like_a_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SYSTEM_FILE_NAME);
+    std::fs::write(
+        &path,
+        "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\non_unmet = \"refuse\"\n",
+    )
+    .unwrap();
+    let mut file = SystemFile::read(&path).unwrap();
+    let record = PoliciesRecord::default();
+    let judged = |file: &SystemFile| {
+        let layers = PolicyLayers::new(
+            Install::shipped().unwrap().clone(),
+            Some(file.limits().clone()),
+            record.clone(),
+        )
+        .unwrap();
+        let mut station = StationRuntime::default();
+        station.peers.pin = true;
+        judge(&layers.effective().unwrap(), &station)
+    };
+    assert_eq!(judged(&file).refused().count(), 1);
+    assert!(!file.reload_if_changed().unwrap(), "nothing changed since");
+
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(
+        &path,
+        "# the administrator lifted it, and left a reason, so the file is longer\n\
+         [limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\n",
+    )
+    .unwrap();
+    assert!(file.reload_if_changed().unwrap(), "the file changed");
+    let after = judged(&file);
+    assert_eq!(after.refused().count(), 0);
+    assert_eq!(after.places(), [("station", "peers.pin")]);
+
+    std::fs::write(&path, "limits = 3 and more\n").unwrap();
+    assert!(file.reload_if_changed().is_err());
+    assert!(
+        file.limits().limits.contains_key("station"),
+        "a file that no longer reads leaves the limits as they were"
+    );
+}
+
+#[test]
+fn the_policies_record_reads_from_toml_and_writes_back_the_same() {
+    let text = r#"
+use = "lab"
+
+[policy.lab]
+from = "default"
+description = "Our lab Stations"
+
+[policy.lab.rules.station]
+"peers.pin" = { expect = "equal", value = "false", on_unmet = "refuse", note = "a PIN is a short secret" }
+"peers.pin_attempts" = { expect = "any" }
+"#;
+    let value = format::parse_as(Format::Toml, text).unwrap();
+    let record = PoliciesRecord::from_value(&value).unwrap();
+    assert_eq!(record.using, "lab");
+    let lab = &record.policy["lab"];
+    assert_eq!(lab.base.as_deref(), Some("default"));
+    let pin = &lab.rules["station"]["peers.pin"];
+    assert_eq!(
+        (pin.expect, pin.on_unmet),
+        (RuleKind::Equal, Some(OnUnmet::Refuse))
+    );
+    let back = PoliciesRecord::from_value(&record.to_value().unwrap()).unwrap();
+    assert_eq!(back, record);
+    assert_eq!(
+        PoliciesRecord::from_value(&format::parse_as(Format::Toml, "").unwrap())
+            .unwrap()
+            .using,
+        "default"
+    );
+    layers(PoliciesRecord::default())
+        .check_record(&record)
+        .unwrap();
+}
+
+#[test]
+fn the_policies_record_reads_from_a_config_directory() {
+    use crate::directorates::m::config::{ConfigProvider, ConfigScope, FileProvider};
+
+    let dir = tempfile::tempdir().unwrap();
+    let provider = FileProvider::new(dir.path());
+    assert_eq!(
+        provider.load("").unwrap().settings.policies,
+        PoliciesRecord::default(),
+        "no record reads as `use = \"default\"`"
+    );
+    std::fs::write(
+        dir.path().join("policies.toml"),
+        "use = \"lab\"\n[policy.lab]\nfrom = \"default\"\n",
+    )
+    .unwrap();
+    let loaded = provider.load("").unwrap().settings.policies;
+    assert_eq!(loaded.using, "lab");
+    let held = provider
+        .definitions(ConfigRecord::Policies, &ConfigScope::Global)
+        .unwrap();
+    assert_eq!(held.records.len(), 1);
+    assert_eq!(held.records[0].0, ConfigRecord::SINGLETON_KEY);
+
+    std::fs::write(dir.path().join("policies.toml"), "use = \"nobody\"\n").unwrap();
+    let refused = provider.load("").unwrap_err().to_string();
+    assert!(
+        refused.contains("policies") && refused.contains("nobody"),
+        "{refused}"
+    );
+}

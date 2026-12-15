@@ -229,6 +229,56 @@ records = "none"                      # keep every audit record; logged as a wea
 What stays in `ai6.cfg` is how to reach the Registry: `[registry] location`, `password`,
 `headquarters_lease` and `sqlite_busy_timeout`.
 
+### Policies: the `policies` record
+
+A setting is compared against the policy the person chose, never against AI6's opinion of it. A
+policy is named data: rules per section, each a key, what it may hold (`equal`, `within`,
+`one_of`, `at_least`, `at_most`, `subset_of`, `items_equal`, `required`, `absent`, `arms`, or `any`
+to drop an inherited rule), what a value outside it asks for (`on_unmet`, `report` or `refuse`;
+`report` when left out) and an optional `note` in the person's words. `at_least` and `at_most`
+compare along the setting's declared rank: for a count, a size or a time limit a smaller value ranks
+higher and a lifted bound (`none`) ranks lowest, so `at_least = "8"` holds for 8 or fewer, bounded.
+
+Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6
+has always made, as rules, with today's explanations as their notes) and `open` (no rules), and the
+install's limits, empty as this repository ships it. The **system file** is `policies.cfg` beside
+`ai6.cfg` or `unex.cfg`, or the file the bootstrap key `policies_file` names; it holds only
+`[limits.<section>]` tables, in any format a bootstrap file may be written in, and is read at start
+and again when its modification time changes. The **record** is the `policies` record of the
+Registry, a global singleton edited like the other families (`config.manage` on `config:policies`):
+`use` names the policy in use (`default` when left out) and `policy.<name>` holds the person's own.
+
+```toml
+# policies (the Registry holds it as the one `policies` record)
+use = "lab"
+
+[policy.lab]
+from = "default"                          # these rules over `default`'s, the later winning per key
+description = "Our lab Stations"
+
+[policy.lab.rules.station]
+"peers.pin" = { expect = "equal", value = "false", note = "a PIN is a short secret" }
+"peers.pin_attempts" = { expect = "any" }     # drops the inherited rule
+```
+
+Only `limits` bind: a rule a layer's limits hold with `on_unmet = "refuse"` fixes its key, and a
+record that writes a rule there is refused naming the layer
+(`policies.policy.lab.rules.station."peers.pin" is held by the system file's limits`). A `report`
+limit, and every rule of a shipped policy, is a default the record replaces. A recorded policy named
+like a shipped one replaces it; one that derives from its own name derives from the shipped one. A
+`use` or `from` that names no policy, a loop of `from`, a section that names nothing, and a rule its
+section's keys cannot hold are refused when the record is written.
+
+The settings of the `station` record are the first section judged: `default` holds the rules the
+Station's lists of settings outside their defaults were made from. The other families follow.
+
+<!-- schema:record.policies:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `use` | `default` | **Policy in use.** The policy in use, shipped or one of `policy`. Default: `default`. |
+| `policy` | none | **Policies.** The person's own policies, by name. One named like a shipped policy replaces it. |
+<!-- schema:record.policies:end -->
+
 ### The prompt cache: the `cache` record
 
 How long each kind of Run asks its harness to keep the model's prompt cache is the `cache` record, a

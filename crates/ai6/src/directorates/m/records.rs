@@ -332,6 +332,9 @@ impl ConfigRecord {
             Self::Cache => built::<crate::directorates::m::cache::CacheRecord>(the_one(
                 "Prompt cache lifetimes",
             )),
+            Self::Policies => built::<crate::directorates::m::policies::PoliciesRecord>(the_one(
+                "Policies",
+            )),
             Self::Compartment => built::<CompartmentSettings>(named(
                 "Codeword",
                 "What this compartment is known by, such as KESTREL. It cannot be changed later.",

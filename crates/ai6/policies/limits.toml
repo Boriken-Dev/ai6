@@ -1,0 +1,2 @@
+# The install's limits: rules no policy of the record may go beyond. Empty as this repository
+# ships it; a packager may fill it with `[limits.<section>]` tables of rules.

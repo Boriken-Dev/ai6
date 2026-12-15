@@ -1,0 +1,44 @@
+# The shipped policy `default`: what AI6 has always listed or refused, as data. Each rule is a
+# key of a section, what it may hold, and the explanation that was shown beside it. Replace the
+# policy by recording one of the same name, or derive your own with `from = "default"` and
+# `expect = "any"` to drop a rule.
+#
+# A bound a setting declares `rank = "descending"` for ranks a lifted bound (`none`) lowest, so
+# `at_least = "8"` holds for 8 or fewer, bounded.
+
+description = "AI6's own defaults: a setting outside them is listed, and the settings that refuse refuse"
+
+[rules.station]
+"approvals.validate_targets" = { expect = "equal", value = "true", note = "a green ink request is filed for any target, even one that names no pull request, ref or issue" }
+"api.audit_reads" = { expect = "equal", value = "true", note = "reads of Mission data through the Station API are not written to the audit log" }
+"ledger.redact_issued_secrets" = { expect = "equal", value = "true", note = "a Run ledger keeps the values of the secrets the Station issued to the Run, for whoever can read the ledger" }
+"secrets.redact_retained" = { expect = "equal", value = "true", note = "a credential a Run was given is kept as the Run said it in a charge's logbook, a Mission's reason and its reports" }
+
+"accounts.host_fetch_origins" = { expect = "equal", value = "account", note = "an account provider written in a script may send the account's credential to any address the Station can reach but link-local and cloud metadata ones" }
+"accounts.host_secret_lookups" = { expect = "at_least", value = "8", note = "a provider call may ask for more secrets" }
+"accounts.host_fetches" = { expect = "at_least", value = "16", note = "a provider call may make more requests" }
+"accounts.host_refusals_audited" = { expect = "at_least", value = "4", note = "more of a provider call's refused lookups are audited one by one" }
+"accounts.host_fetch_bytes" = { expect = "at_least", value = "1048576", note = "an account provider written in a script may send and read more through the Station's egress" }
+"accounts.host_fetch_timeout" = { expect = "at_least", value = "30s", note = "an account provider written in a script may hold a request open longer" }
+
+"secret_prompts.presence" = { expect = "at_least", value = "60s", note = "an Agent keeps asking a device nobody watches" }
+"secret_prompts.longest_wait" = { expect = "at_least", value = "180s", note = "a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime" }
+"secret_prompts.message_bytes" = { expect = "at_least", value = "81920", note = "a larger message than a prompt needs is posted to the Registry" }
+"secret_prompts.pending_per_run" = { expect = "at_least", value = "8", note = "more prompts of one Run wait at once" }
+
+"peers.switch_without_peers" = { expect = "equal", value = "false", note = "this Station switches to its successor certificate while a peer it has no address for has not been handed it, and that peer refuses this Station until an operator pairs it again" }
+"peers.pin" = { expect = "equal", value = "false", note = "a PIN is a short secret, with pin_attempts as its only guard: a Station that reaches the listener and learns or shows a PIN joins" }
+"peers.pin_attempts" = { expect = "at_least", value = "1", note = "more tries for a PIN" }
+"peers.pin_ttl" = { expect = "at_least", value = "600s", note = "a PIN lasts longer" }
+"peers.device_ttl" = { expect = "at_least", value = "600s", note = "a device code waits longer" }
+"peers.invitation_uses" = { expect = "at_least", value = "1", note = "an invitation may be used more often" }
+"peers.invitation_ttl" = { expect = "at_least", value = "24h", note = "a pairing offer should not outlive a day" }
+"peers.retire_after" = { expect = "at_least", value = "168h", note = "a longer window keeps a leaked old key working" }
+
+# `0` skips the check; only it was listed.
+"recovery.gate_check_tries" = { expect = "within", min = "1", note = "a Run re-attached to is continued without checking that its gate (green ink and approvals) answers" }
+
+# Only a poll without a deadline was listed, not a longer one.
+"sources.poll_deadline" = { expect = "within", max = "18446744073709551615s", note = "one poll that never returns holds the desk and stalls every Source until the Station restarts" }
+# Only `0` was listed, not a shorter wait.
+"sources.retry_after_max" = { expect = "within", min = "1ns", note = "a Source is polled again at its normal interval whatever wait its tracker asked for, so a rate-limited tracker is hit again while it is still refusing" }

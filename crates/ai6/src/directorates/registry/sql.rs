@@ -1201,6 +1201,20 @@ mod tests {
     }
 
     #[test]
+    fn a_registry_from_before_the_policies_record_gains_its_table() {
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("worker", Default::default()).unwrap();
+            alter(&old, "DROP TABLE ai6_config_policies");
+            assert!(!table_answers(&old, "ai6_config_policies"));
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
+            assert!(table_answers(&upgraded, "ai6_config_policies"));
+        });
+    }
+
+    #[test]
     fn a_registry_from_before_oo_preferences_gains_the_table() {
         use crate::directorates::registry::oo_preferences::{OoPreferenceStore, OoPreferences};
 

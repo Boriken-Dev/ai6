@@ -9,6 +9,16 @@ zeta = 1
 [cache]
 charge_long_from = 60
 mission = "long"
+### policies
+[policies]
+use = "lab"
+
+[policies.policy.lab]
+description = "Our lab Stations"
+from = "default"
+
+[policies.policy.lab.rules.station."peers.pin_attempts"]
+expect = "any"
 ### operation
 [operation.G]
 name = "Ünïcode op"

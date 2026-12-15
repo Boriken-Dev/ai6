@@ -48,6 +48,10 @@ fn roots() -> Vec<(&'static str, Value)> {
             "record.cache",
             schema_of::<crate::directorates::m::cache::CacheRecord>(),
         ),
+        (
+            "record.policies",
+            schema_of::<crate::directorates::m::policies::PoliciesRecord>(),
+        ),
     ];
     #[cfg(feature = "daemon")]
     roots.push((
