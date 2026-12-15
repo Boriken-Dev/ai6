@@ -1897,8 +1897,11 @@ impl Gateway {
         brief: LaunchManifest,
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
-        if self.shared.is_some() {
-            self.note_brief(&operation_id, &mission_id, &brief).await?;
+        if self.shared.is_some()
+            && let Err(error) = self.note_brief(&operation_id, &mission_id, &brief).await
+        {
+            // The other gateways show the brief a little later or not at all; the Run is registered.
+            tracing::warn!("a Mission's brief was not kept for the other gateways: {error}");
         }
         let mut inner = self.inner.lock().await;
         // AI6 is authoritative: a resumed operation can publish a refreshed manifest.

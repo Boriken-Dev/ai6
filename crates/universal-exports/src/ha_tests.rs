@@ -3350,9 +3350,12 @@ async fn ha_run_the_board_at_b_shows_what_a_registered_and_forgetting_at_b_remov
                 run.run_id == "run-board"
                     && run.state.as_deref() == Some("working")
                     && run.sequence == 1
-            }) && missions
-                .iter()
-                .any(|mission| mission.brief.as_ref().is_some_and(|held| *held == brief()));
+            }) && missions.iter().any(|mission| {
+                mission
+                    .brief
+                    .as_ref()
+                    .is_some_and(|held| held.agent_id == brief().agent_id && held.prompt.is_empty())
+            });
             if shown {
                 break;
             }
@@ -3980,6 +3983,39 @@ async fn ha_run_a_burst_reaches_a_viewer_that_fell_behind_its_queue() {
             frames.push(frame);
         }
         assert_eq!(told(&frames), ((1..=100).collect::<Vec<_>>(), 0), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_long_brief_does_not_fail_a_registration() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        let mut long = brief();
+        long.prompt = "x".repeat(40 * 1024);
+        let registered = reqwest::Client::new()
+            .post(format!("{}/v1/station/runs", a.base))
+            .bearer_auth(STATION)
+            .json(&json!({
+                "operation_id": "G", "mission_id": "mission-g", "run_id": "run-big",
+                "station": "x", "mission": long,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(registered.status(), 201, "{name}");
+        // The other gateway shows the brief without its prompt.
+        let started = Instant::now();
+        loop {
+            let missions = b.gateway.board_missions().await;
+            if let Some(shown) = missions.iter().find_map(|mission| mission.brief.clone()) {
+                assert_eq!(shown.agent_id, brief().agent_id, "{name}");
+                assert!(shown.prompt.len() < 1024, "{name}");
+                break;
+            }
+            assert!(started.elapsed() < patience(&pair), "{name}: no brief at B");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 

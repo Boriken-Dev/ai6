@@ -704,8 +704,13 @@ impl Gateway {
         mission: &MissionId,
         brief: &LaunchManifest,
     ) -> Result<(), GatewayError> {
+        // What the board shows of a brief at another gateway: the Agent, the name, the Station.
+        // The prompt can be long and stays where the brief was published.
         let wanted = BriefDoc {
-            brief: Some(brief.clone()),
+            brief: Some(LaunchManifest {
+                prompt: String::new(),
+                ..brief.clone()
+            }),
             ended_at: None,
         };
         let Ok(text) = serde_json::to_string(&wanted) else {
