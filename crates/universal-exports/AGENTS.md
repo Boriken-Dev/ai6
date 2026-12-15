@@ -159,7 +159,31 @@ expires}`), spent by `FactorChange::Remove`; `pending_credential_capacity` bound
 The write lease is `gateway-lease/<run>` (`{gateway, connection, expires}`), taken when a writer attaches, refused
 while a live other gateway's unexpired lease stands, and removed when its connection closes; it is not renewed, as the
 local lease is not. A `Sweep` driver removes expired credentials and leases and long-ended documents at each `resync`.
-Every document above is sealed under the relay key (`Relay::doc_get`/`doc_update`, and the mirrors of the run and brief families, open and seal with the family and key as associated data; one that does not open is none), so a Station that can write the Registry cannot forge one. `board_shared` and `mission_claims` list a Run only while `registered_by` or an `ingest` gateway is up (`run_lives`); the `Sweep` driver also ends documents nobody up has touched for a `resync` and those whose Run record closed. A guess at a token or ticket reads first (`take_credential`), and `/v1/attach` and `/v1/socket/{run}` count each try against `[unex.gateway] attach_tries` per address (`Gateway::attach_try`). `open_attachment` reserves the place and, for a writer, `run.lease` before any Registry call (`Reservation`, given back on failure or drop); `Attachment::next_frame` re-subscribes a lagging viewer and tells it the frames after its position from the history (`Gateway::resubscribe`). The brief document has no prompt. Frames: `ingest` keeps value frames in sequence order (`RunRecord::insert`) and `release`s them to the viewers in
+Every document above is sealed under the relay key. `Relay::doc_get`, `doc_update` and the mirrors
+use the family and key as associated data, so a Registry writer without the relay key cannot forge
+a valid document. A spent token or ticket stays spent only while other processes cannot write the
+`gateway-*` Registry rows. Stations can still write those rows until the separate gateway database
+role is deployed.
+
+Every gateway with a Registry needs the same `[unex] relay_key`. Run registration, attach and write
+lease requests answer `503` when the gateway has no key or its key differs from the Registry's.
+`board_shared` and `mission_claims` list a Run while its registering or ingesting gateway is up.
+The sweep removes a Run document after its `ended_at` retention period or when its Run record closes.
+Ingest restores a missing Run document from the gateway's local copy.
+
+A guess at a token or ticket reads first. `/v1/attach` and `/v1/socket/{run}` count each try against
+`[unex.gateway] attach_tries` per gateway process and per client address. Behind a reverse proxy,
+configure `client_address_header` in `[login]` so each client has its own count.
+
+`open_attachment` reserves a viewer place and, for a writer, `run.lease`. Dropping the attachment
+releases them, including when the WebSocket upgrade fails. If the lease take is still in flight,
+cleanup waits for its result before releasing it. `Attachment::next_frame` resubscribes a lagging
+viewer and replays the frames after its last position from the history, with a gap when that
+history has been trimmed. The published brief document omits the prompt. Other gateways read the
+prompt from the Mission's filed brief.
+
+`ingest` keeps value frames in sequence order
+(`RunRecord::insert`) and `release`s them to the viewers in
 order, and offers them to the relay as `run:<run>`; while a Run has a viewer here and another gateway is up, a
 `feed` task watches the stream and `apply_remote` merges what other gateways ingested, holding a frame past a gap
 `[unex.relay] gap_wait`. `attach` first asks the gateways that ingest the Run (`run_wanted` mail to
@@ -1175,8 +1199,7 @@ pub struct AgentInput {
 `Attachment` also carries private internal connection data used by the
 disconnect methods. Its `Debug` output redacts the connection handle.
 `AgentInput::Debug` redacts the terminal frame and reports only its byte count.
-If the broadcast receiver reports `Lagged`, close that viewer and reconnect it
-with the last sequence it processed.
+Use `Attachment::next_frame` to recover from lag and replay missed frames. Dropping the attachment releases the connection.
 
 ## HTTP routes and transport
 
@@ -1391,7 +1414,7 @@ policy rule denies access.
 invalid configuration, authentication, scope, missing Run, capacity
 conflict, oversized/invalid frames, queue backpressure, or an invalid/expired
 credential. Error text is fixed and does not quote request data. HTTP routes
-map these to 400, 401, 403, 404, 409 or 413 responses. The login route also answers
+map these to 400, 401, 403, 404, 409 or 413 responses. A missing or mismatched relay key returns 503 for Run registration and attach. The login route also answers
 `429` with `Retry-After` past its limits.
 
 ## Command line
