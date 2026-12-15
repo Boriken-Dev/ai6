@@ -23,6 +23,15 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Stations: health, roles, capacity and the elected Headquarters Station (HQS).
 - Operations → Missions → Runs, with state filters; queue a Mission on an Operation
   you hold `mission.create` for, and review Agent-proposed Missions.
+- The Tasks page (route `tasks`) lists what Moneypenny or an assistant outside AI6 queued for the person
+  ("Queued for you": the Missions table's rows with a "Queued by" column, from `GET /v1/user/tasks`) and what waits
+  on them ("Waiting on you": the attention rows and each proposal an outside assistant made, from
+  `GET /v1/user/assistant/proposals`). A proposal's card is labelled "Proposed by your assistant, outside AI6",
+  shows its request, what it needs, when it ends, an Exposed mark and, when the gateway says `rechecked: false`,
+  "Not re-checked at Confirm". **Confirm** posts the digest of the card shown; a `changed` answer replaces the
+  card and runs nothing; **Cancel** is `DELETE`. The Missions page has the chips "Mine", "Queued by Moneypenny" and
+  "Queued by an assistant" (route fields `mine=true` and `via`), which ask the gateway. The page reads when opened
+  and on Refresh, never on a timer, and nothing notifies.
 - The Missions page is the queue (with no Mission yet, **New Mission in …** starts the first):
   one row per Mission with its state as a word and icon
   (and why, when the Station says), its Operation and Mission, the Station and Theater of its
@@ -465,7 +474,7 @@ pages and may load what they need.
 ## Layout
 
 A top bar, a rail of pages and the page, Overview after sign-in. The rail groups its pages by
-what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings,
+what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings, Tasks,
 Reports and Sleepers. **Operations and people** holds Operations and Agents, including Agent roles.
 **Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and Secrets.
 **Machines** holds Stations and Theaters. **Administration** holds Access, Compartments, System

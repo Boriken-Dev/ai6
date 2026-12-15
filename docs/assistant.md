@@ -1920,6 +1920,8 @@ own digest. These kinds have no read, so the card says it is **not re-checked at
 compared: access and roster edits, Agent changes by other routes, compartments, Report assessments, library approvals, MCP tool lists, Station
 pairing and the key, link and preference changes. A new Mission or issue and `propose_mission_backfill` act on no existing record.
 
+**Where the person confirms.** Outer Office's **Tasks** page (route `tasks`, in the Work group) lists the proposals under "Waiting on you", each as a card labelled "Proposed by your assistant, outside AI6": what it would do, the request, what it needs, the key or session that proposed it, when it ends, an **Exposed** mark (an outside caller's reads carry no marks, so every card has it) and, when `rechecked` is false, "Not re-checked at Confirm". **Confirm** sends the digest of the card shown; when the answer is `changed`, nothing ran and the card is replaced by the new one, which the next Confirm names. **Cancel** is `DELETE`. The same page lists "Queued for you", the Missions Moneypenny or an assistant queued (`GET /v1/user/tasks`), and the Missions page has the chips "Mine", "Queued by Moneypenny" and "Queued by an assistant" (`mine=true`, `via=moneypenny|assistant`). The bell's `assistant_proposal` item opens the Tasks page. Nothing there notifies or reads on a timer: the page reads when it opens and on **Refresh**. The create-key form offers `assistant.external@config:assistant`.
+
 ## In the app
 
 With `assistant = false` in the `unex` record she is not served: the profile says so
