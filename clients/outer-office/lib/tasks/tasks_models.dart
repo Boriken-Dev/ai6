@@ -122,7 +122,7 @@ class AssistantProposal {
       exposed: json['exposed'] as bool? ?? true,
       expired: json['status'] == 'expired',
       digest: json['digest'] as String,
-      rechecked: json['rechecked'] as bool? ?? true,
+      rechecked: json['rechecked'] as bool? ?? false,
       createdAt: (json['created_at'] as num?)?.toDouble(),
       expiresAt: (json['expires_at'] as num?)?.toDouble(),
     );
@@ -213,7 +213,7 @@ class TasksRead {
     required this.waiting,
     this.queuedOmitted = 0,
     this.waitingOmitted = 0,
-    this.complete = true,
+    this.complete = false,
   });
 
   factory TasksRead.fromJson(Map<String, dynamic> json) => TasksRead(
@@ -230,7 +230,7 @@ class TasksRead {
     ],
     queuedOmitted: json['queued_omitted'] as int? ?? 0,
     waitingOmitted: json['waiting_omitted'] as int? ?? 0,
-    complete: json['complete'] as bool? ?? true,
+    complete: json['complete'] as bool? ?? false,
   );
 
   final List<QueuedTask> queued;

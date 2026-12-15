@@ -15,6 +15,9 @@ class DemoTasks {
     ('L', 'mission-021'): QueuedVia.assistant,
   };
 
+  /// The names of the keys the sample proposals came through, by ID.
+  static const keyNames = {'key-preview-assistant': 'Morning assistant'};
+
   /// The sample, built from the preview board's own Missions.
   factory DemoTasks.of(MissionBoard board) {
     final now = ooClock().millisecondsSinceEpoch / 1000;
@@ -32,6 +35,7 @@ class DemoTasks {
     return DemoTasks._(
       TasksRead(
         queued: queued,
+        complete: true,
         waiting: [
           AttentionEntry(
             id: 'mission_proposal:G:proposal-preview-001',

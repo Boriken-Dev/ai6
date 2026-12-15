@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
+import '../keys/keys_section.dart' show KeysApi;
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/attention_summary.dart';
@@ -83,6 +84,16 @@ class TasksApi {
     }
   }
 
+  /// The person's keys by ID and name, for a card's origin line; none when the keys cannot be
+  /// read, and the card then names the ID alone.
+  Future<Map<String, String>> keyNames() async {
+    try {
+      return {for (final key in await KeysApi(board).list()) key.id: key.name};
+    } on Object {
+      return const {};
+    }
+  }
+
   /// `DELETE /v1/user/assistant/proposals/{id}`.
   Future<void> cancel(AssistantProposal proposal) async {
     final response = await board.accessRequest(
@@ -146,16 +157,22 @@ class _TasksPageState extends State<TasksPage> {
         setState(() {
           _tasks = sample.read;
           _proposals = _demoProposals ??= sample.proposals;
+          _keyNames = DemoTasks.keyNames;
           _loading = false;
         });
         return;
       }
       final api = TasksApi(board);
-      final results = await Future.wait([api.tasks(), api.proposals()]);
+      final results = await Future.wait([
+        api.tasks(),
+        api.proposals(),
+        api.keyNames(),
+      ]);
       if (!mounted) return;
       setState(() {
         _tasks = results[0] as TasksRead;
         _proposals = results[1] as List<AssistantProposal>;
+        _keyNames = results[2] as Map<String, String>;
         _loading = false;
       });
     } on Object catch (error) {
@@ -169,6 +186,20 @@ class _TasksPageState extends State<TasksPage> {
 
   /// The proposals of the preview, kept while the page lives so a Cancel shows.
   List<AssistantProposal>? _demoProposals;
+
+  /// The names of the person's keys, by ID, for the card's origin line.
+  Map<String, String> _keyNames = const {};
+
+  String _originOf(AssistantProposal proposal) {
+    final id = proposal.origin.id;
+    if (proposal.origin.kind == 'session') {
+      return 'Proposed through a session token ($id).';
+    }
+    final name = _keyNames[id];
+    return name == null
+        ? 'Proposed through a key ($id).'
+        : 'Proposed through the key "$name" ($id).';
+  }
 
   void _say(String text) =>
       ScaffoldMessenger.maybeOf(context)
@@ -328,6 +359,7 @@ class _TasksPageState extends State<TasksPage> {
             child: AssistantProposalCard(
               key: ValueKey('proposal-${proposal.id}'),
               proposal: proposal,
+              origin: _originOf(proposal),
               note: _notes[proposal.id],
               secret: _secrets[proposal.id],
               busy: _busy.contains(proposal.id),
@@ -391,11 +423,12 @@ class _WaitingRow extends StatelessWidget {
 /// The summary and the request are the assistant's own words: invisible characters are
 /// shown, and nothing in them is followed. Confirm names this card's digest, so a card the
 /// person has not seen is never confirmed.
-class AssistantProposalCard extends StatelessWidget {
+class AssistantProposalCard extends StatefulWidget {
   const AssistantProposalCard({
     required this.proposal,
     required this.onConfirm,
     required this.onCancel,
+    this.origin = '',
     this.note,
     this.secret,
     this.busy = false,
@@ -406,6 +439,9 @@ class AssistantProposalCard extends StatelessWidget {
   final VoidCallback onConfirm;
   final VoidCallback onCancel;
 
+  /// Which key or session token proposed it, in words.
+  final String origin;
+
   /// What the last Confirm said when it ran nothing, such as why the card changed.
   final String? note;
 
@@ -414,12 +450,47 @@ class AssistantProposalCard extends StatelessWidget {
   final bool busy;
 
   @override
+  State<AssistantProposalCard> createState() => _AssistantProposalCardState();
+}
+
+/// How many lines of a request's body a card shows before the rest waits behind a button.
+const proposalBodyLines = 12;
+
+class _AssistantProposalCardState extends State<AssistantProposalCard> {
+  /// Whether the person opened the rest of a long body.
+  bool _opened = false;
+
+  @override
+  void didUpdateWidget(AssistantProposalCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A new card is read again from its top.
+    if (oldWidget.proposal.digest != widget.proposal.digest) _opened = false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final proposal = widget.proposal;
+    final onConfirm = widget.onConfirm;
+    final onCancel = widget.onCancel;
+    final note = widget.note;
+    final secret = widget.secret;
+    final busy = widget.busy;
     final tokens = OoTokens.of(context);
     final theme = Theme.of(context).textTheme;
-    final body = proposal.body == null
+    final shown = proposal.body == null
         ? null
-        : const JsonEncoder.withIndent('  ').convert(proposal.body);
+        : revealInvisible(
+            const JsonEncoder.withIndent('  ').convert(proposal.body),
+          );
+    final lines = shown?.split('\n') ?? const <String>[];
+    final hidden = lines.length - proposalBodyLines;
+    // Confirm is for a card read to its end.
+    final unread = hidden > 0 && !_opened;
+    final body = shown == null
+        ? null
+        : unread
+        ? lines.take(proposalBodyLines).join('\n')
+        : shown;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -462,9 +533,24 @@ class AssistantProposalCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: SelectableText(
-                  revealInvisible(body),
+                  body,
+                  key: const ValueKey('proposal-body'),
                   style: theme.bodySmall?.copyWith(fontFamily: 'monospace'),
-                  maxLines: 12,
+                ),
+              ),
+            if (unread)
+              TextButton(
+                key: const ValueKey('proposal-more'),
+                onPressed: () => setState(() => _opened = true),
+                child: Text('$hidden more lines'),
+              ),
+            if (widget.origin.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  widget.origin,
+                  key: const ValueKey('proposal-origin'),
+                  style: theme.bodySmall?.copyWith(color: tokens.muted),
                 ),
               ),
             if (proposal.needs.isNotEmpty)
@@ -502,7 +588,7 @@ class AssistantProposalCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  note!,
+                  note,
                   key: const ValueKey('proposal-note'),
                   style: theme.bodyMedium?.copyWith(color: tokens.warning),
                 ),
@@ -518,7 +604,9 @@ class AssistantProposalCard extends StatelessWidget {
               children: [
                 FilledButton(
                   key: const ValueKey('proposal-confirm'),
-                  onPressed: busy || proposal.expired ? null : onConfirm,
+                  onPressed: busy || proposal.expired || unread
+                      ? null
+                      : onConfirm,
                   child: Text(note == null ? 'Confirm' : 'Confirm this card'),
                 ),
                 OutlinedButton(

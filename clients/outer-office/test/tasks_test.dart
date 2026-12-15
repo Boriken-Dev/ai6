@@ -19,9 +19,12 @@ Map<String, Object?> _proposal(
   bool exposed = true,
   String status = 'pending',
   double expiresAt = 1_900_086_400,
+  Map<String, Object?> origin = const {'kind': 'key', 'id': 'key-1'},
+  Object? body = const {'title': 'Look at the build'},
+  bool sendRechecked = true,
 }) => {
   'id': id,
-  'origin': {'kind': 'key', 'id': 'key-1'},
+  'origin': origin,
   'card': {
     'id': id,
     'tool': 'propose_mission',
@@ -29,7 +32,7 @@ Map<String, Object?> _proposal(
     'request': {
       'method': 'POST',
       'path': '/v1/user/operations/G/missions',
-      'body': {'title': 'Look at the build'},
+      'body': body,
     },
     'needs': {'action': 'mission.create', 'on': 'operation:G'},
     'status': status,
@@ -37,7 +40,7 @@ Map<String, Object?> _proposal(
   'exposed': exposed,
   'status': status,
   'digest': digest,
-  'rechecked': rechecked,
+  if (sendRechecked) 'rechecked': rechecked,
   'created_at': 1_900_000_000.0,
   'expires_at': expiresAt,
 };
@@ -74,6 +77,12 @@ class FakeTasksGateway {
   ];
   List<Map<String, Object?>> proposals = [_proposal('p-1')];
 
+  /// Whether /v1/user/tasks says it read every source.
+  bool sendComplete = true;
+
+  /// The status `GET /v1/missions` answers with.
+  int missionsStatus = 200;
+
   /// What the next Confirm answers.
   Map<String, Object?>? confirmAnswer;
 
@@ -94,7 +103,7 @@ class FakeTasksGateway {
         'waiting': waiting,
         'waiting_omitted': 0,
         'coverage': <Object?>[],
-        'complete': true,
+        if (sendComplete) 'complete': true,
       });
     }
     if (path == '/v1/user/assistant/proposals' && request.method == 'GET') {
@@ -108,7 +117,18 @@ class FakeTasksGateway {
       if (confirmAnswer?['status'] == 'done') proposals = [];
       return _json(confirmAnswer);
     }
+    if (path == '/v1/user/keys') {
+      return _json([
+        {
+          'id': 'key-1',
+          'name': 'morning-helper',
+          'scopes': ['assistant.external@config:assistant'],
+          'created_at': 1_900_000_000.0,
+        },
+      ]);
+    }
     if (path == '/v1/missions') {
+      if (missionsStatus != 200) return _json({'error': 'no'}, missionsStatus);
       final via = request.url.queryParameters['via'];
       return _json([
         for (final task in queued)
@@ -322,5 +342,86 @@ void main() {
       board.attention!.items.any((item) => item.kind == 'assistant_proposal'),
       isTrue,
     );
+  });
+
+  testWidgets('a long request body shows how much is hidden, and Confirm waits '
+      'until it is opened', (tester) async {
+    final gateway = FakeTasksGateway()
+      ..proposals = [
+        _proposal(
+          'p-long',
+          body: {
+            'lines': [for (var i = 0; i < 40; i++) 'line-$i'],
+          },
+        ),
+      ];
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+
+    expect(find.byKey(const ValueKey('proposal-more')), findsOneWidget);
+    expect(find.textContaining('more lines'), findsOneWidget);
+    expect(find.textContaining('line-39'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('proposal-confirm')))
+          .onPressed,
+      isNull,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('proposal-more')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('line-39'), findsOneWidget);
+    expect(find.byKey(const ValueKey('proposal-more')), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('proposal-confirm')))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('a card says which key or session proposed it', (tester) async {
+    final gateway = FakeTasksGateway()
+      ..proposals = [
+        _proposal('p-key'),
+        _proposal(
+          'p-session',
+          origin: const {'kind': 'session', 'id': 'sess-7'},
+        ),
+      ];
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    expect(
+      find.text('Proposed through the key "morning-helper" (key-1).'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Proposed through a session token (sess-7).'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('what the gateway leaves unsaid is not taken as checked', (
+    tester,
+  ) async {
+    final gateway = FakeTasksGateway()
+      ..sendComplete = false
+      ..waiting = []
+      ..proposals = [_proposal('p-bare', sendRechecked: false)];
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    expect(find.text('Not re-checked at Confirm'), findsOneWidget);
+
+    gateway.proposals = [];
+    await tester.tap(find.byKey(const ValueKey('tasks-refresh')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('some sources could not be read'),
+      findsOneWidget,
+    );
+    expect(find.text('Nothing waits on you.'), findsNothing);
   });
 }
