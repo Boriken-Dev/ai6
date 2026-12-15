@@ -53,6 +53,8 @@ schemars = { version = "1", default-features = false }
 sha2 = { version = "0.11.1", default-features = false }
 # Universal Exports serving TLS of its own, for client certificates on page requests.
 hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+# Extended_Pictographic, for the emoji a memory may hold with a joiner or a selector.
+icu_properties = "2.4"
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio", "service"] }
 # Images in Moneypenny's messages travel as base64.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }

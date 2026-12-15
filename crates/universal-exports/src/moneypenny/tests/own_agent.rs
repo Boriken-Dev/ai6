@@ -1345,22 +1345,22 @@ async fn a_link_token_files_publishes_and_deletes_only_as_proposals_the_person_c
     let filed = call_tool(
         &served,
         &token,
-        "file_report",
+        "memory_write",
         json!({"scope": "person", "kind": "memory", "title": "A note", "text": "x"}),
     )
     .await;
     let text = said(&filed);
-    assert!(text.contains("Proposed as"), "{text}");
-    assert!(!text.contains("Kept as"), "{text}");
+    assert!(text.contains("\"outcome\":\"proposed\""), "{text}");
+    assert!(!text.contains("\"outcome\":\"kept\""), "{text}");
     // The global scope is never written through a link token, whatever the person may do.
     let global = call_tool(
         &served,
         &token,
-        "file_report",
+        "memory_write",
         json!({"scope": "global", "kind": "memory", "title": "For all", "text": "x"}),
     )
     .await;
-    assert!(!said(&global).contains("Kept as"), "{global}");
+    assert!(!said(&global).contains("\"outcome\":\"kept\""), "{global}");
 
     // Publishing waits: no page until the person confirms.
     let published = call_tool(

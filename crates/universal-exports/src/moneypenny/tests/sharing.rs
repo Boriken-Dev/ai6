@@ -567,7 +567,7 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
         )
     };
     // She starts with the memory an exposed Run wrote in her context, and reads it too.
-    let found = call_tool(&served, token, "reports", json!({"words": "needle"})).await;
+    let found = call_tool(&served, token, "memory_search", json!({"words": "needle"})).await;
     assert_eq!(found["isError"], false, "{found}");
     assert_eq!(offer("After").await["isError"], false);
     let shown = call_tool(

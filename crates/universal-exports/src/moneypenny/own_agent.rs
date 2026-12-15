@@ -138,20 +138,12 @@ pub(crate) async fn send_prompt(
 
     let (full_prompt, session_seed, handle_tx) = {
         let mut desk = assistant.desk();
-        let marks_kept = gateway
-            .registry
-            .as_ref()
-            .map_or(ai6::Limit::UNBOUNDED, |registry| {
-                registry.limits().runs.exposures
-            });
-        let (remembered_reports, marks) = remembered;
         let conversation = desk
             .store
             .owned(conversation_id, &person.id)
             .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
-        conversation.note_memory_marks(marks, marks_kept);
 
-        let seed = build_session_seed(conversation, &cfg, &remembered_reports, settings.as_ref());
+        let seed = build_session_seed(conversation, &cfg, &remembered, settings.as_ref());
         let mut parts = std::mem::take(&mut conversation.notes);
         parts.push(message.to_owned());
         let full_prompt = cut(&parts.join("\n\n"), cfg.limits.message_bytes.or_max());
@@ -663,7 +655,6 @@ fn build_session_seed(
     parts.extend(knowledge::starting_summaries(
         remembered,
         ai6::Limit::at(room),
-        config.gateway.result_chars,
     ));
     parts.join("\n\n")
 }

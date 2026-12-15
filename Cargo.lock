@@ -6985,6 +6985,7 @@ dependencies = [
  "hmac 0.13.0",
  "hyper",
  "hyper-util",
+ "icu_properties",
  "jsonschema",
  "pulldown-cmark",
  "rcgen",

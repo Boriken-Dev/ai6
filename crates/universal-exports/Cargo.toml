@@ -78,6 +78,7 @@ coqui-peer = { workspace = true }
 subtle = { workspace = true }
 base64 = { workspace = true }
 hyper = { workspace = true }
+icu_properties = { workspace = true }
 hyper-util = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }

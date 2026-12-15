@@ -33,8 +33,8 @@ use crate::directorates::registry::knowledge::{ReportQuery, ReportWriteError, ma
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{
-    RETIRED, Report, ReportFiler, ReportProposes, ReportResolution, ReportScope, ReportState,
-    is_known_kind,
+    KNOWN_KINDS, RETIRED, Report, ReportFiler, ReportProposes, ReportResolution, ReportScope,
+    ReportState, is_known_kind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,8 @@ pub const GLOBAL_RESOURCE: &str = "config:memory";
 pub enum KnowledgeRight {
     /// Change them at once.
     Write,
+    /// Change them once the person allows it, asked during the call ([`KnowledgeCaller::ask`]).
+    Ask,
     /// Ask for a verdict.
     Propose,
     /// Nothing.
@@ -99,6 +101,33 @@ pub trait KnowledgeCaller: ReportReader {
     /// The time now, as Unix seconds.
     fn now(&self) -> f64;
 
+    /// The kinds this caller's host keeps; a write of another is refused. A kind outside
+    /// [`KNOWN_KINDS`] is never kept.
+    fn kinds(&self) -> Vec<String> {
+        KNOWN_KINDS.iter().map(|kind| (*kind).to_owned()).collect()
+    }
+
+    /// Whether a forget of `kind` removes it for good; any other kind is retired and stays on
+    /// record.
+    fn forgets(&self, kind: &str) -> bool {
+        kind == "memory"
+    }
+
+    /// The ID of a new memory, or of a proposal when `proposal` is set.
+    fn new_id(&self, _proposal: bool) -> String {
+        new_report_id()
+    }
+
+    /// Asks the person, while the call waits, to allow a change. `change` is what the card
+    /// shows: none for a retirement. Only a caller whose right is [`KnowledgeRight::Ask`] is
+    /// asked; anything but an allow is a refusal and changes nothing.
+    fn ask(&self, _change: Option<&KnowledgeDiff>) -> bool {
+        false
+    }
+
+    /// Shows the person what was changed or proposed, once it is.
+    fn show(&self, _change: &KnowledgeDiff) {}
+
     /// Records `action` on `target` in `scope`, before it happens.
     ///
     /// # Errors
@@ -125,6 +154,8 @@ pub enum KnowledgeRefusal {
         /// The revision it is at.
         revision: u64,
     },
+    /// The person did not allow the change when asked; nothing was done.
+    Declined,
     /// The store or the audit log failed.
     Failed(String),
 }
@@ -137,6 +168,9 @@ impl std::fmt::Display for KnowledgeRefusal {
             | Self::Invalid(reason)
             | Self::Full(reason)
             | Self::Failed(reason) => formatter.write_str(reason),
+            Self::Declined => {
+                formatter.write_str("The person declined the change; nothing was done.")
+            }
             Self::Changed { revision } => write!(
                 formatter,
                 "The report changed since it was read, so nothing was saved: it is at revision \
@@ -198,19 +232,39 @@ fn find(
     Ok(report)
 }
 
-/// The Report `id` of a known kind, when the caller reads it; a mark on it exposes the caller.
+/// The current Report `id` of a known kind, when the caller reads it, without telling them of a
+/// mark. A forgotten, retired or proposed one is not current.
 ///
 /// # Errors
 ///
-/// [`KnowledgeRefusal::Missing`] for one that is not there, is not a known kind, or that the
-/// caller may not read.
-pub fn read_report(
+/// [`KnowledgeRefusal::Missing`], one answer for a Report that is not there, is not current, is
+/// not a known kind, or that the caller may not read.
+pub fn find_current(
     store: &dyn RegistryBackend,
     caller: &dyn KnowledgeCaller,
     rules: &ReportRules<'_>,
     id: &str,
 ) -> Result<Report, KnowledgeRefusal> {
     let report = find(store, caller, rules, id)?;
+    if !report.is_known() || report.state != ReportState::Standing {
+        return Err(KnowledgeRefusal::Missing);
+    }
+    Ok(report)
+}
+
+/// The current Report `id` of a known kind, when the caller reads it; a mark on it exposes the
+/// caller.
+///
+/// # Errors
+///
+/// As [`find_current`].
+pub fn read_report(
+    store: &dyn RegistryBackend,
+    caller: &dyn KnowledgeCaller,
+    rules: &ReportRules<'_>,
+    id: &str,
+) -> Result<Report, KnowledgeRefusal> {
+    let report = find_current(store, caller, rules, id)?;
     note_marks(caller, std::iter::once(&report));
     Ok(report)
 }
@@ -226,10 +280,25 @@ pub fn prior_revisions(
     rules: &ReportRules<'_>,
     id: &str,
 ) -> Result<Vec<Report>, KnowledgeRefusal> {
-    read_report(store, caller, rules, id)?;
+    Ok(read_with_revisions(store, caller, rules, id)?.1)
+}
+
+/// The current Report `id` and its prior revisions, newest first; a mark on either exposes the
+/// caller.
+///
+/// # Errors
+///
+/// As [`read_report`].
+pub fn read_with_revisions(
+    store: &dyn RegistryBackend,
+    caller: &dyn KnowledgeCaller,
+    rules: &ReportRules<'_>,
+    id: &str,
+) -> Result<(Report, Vec<Report>), KnowledgeRefusal> {
+    let current = read_report(store, caller, rules, id)?;
     let versions = store.report_versions(id)?;
     note_marks(caller, versions.iter());
-    Ok(versions)
+    Ok((current, versions))
 }
 
 /// What a search found.
@@ -273,6 +342,24 @@ pub fn search_reports_among(
     limits: &ReportLimits,
     extra: &[Report],
 ) -> Result<KnowledgeSearch, KnowledgeRefusal> {
+    let shipped: Vec<Report> = guides::built_in().iter().chain(extra).cloned().collect();
+    search_shipped(store, caller, rules, query, limits, &shipped)
+}
+
+/// [`search_reports`] over `shipped` as well, in place of the guides the build ships: Reports
+/// that are not stored, read by whoever reads `global`. With none, only what is stored answers.
+///
+/// # Errors
+///
+/// As [`search_reports`].
+pub fn search_shipped(
+    store: &dyn RegistryBackend,
+    caller: &dyn KnowledgeCaller,
+    rules: &ReportRules<'_>,
+    query: &ReportQuery,
+    limits: &ReportLimits,
+    shipped: &[Report],
+) -> Result<KnowledgeSearch, KnowledgeRefusal> {
     if !limits.query_bytes.allows(query.asked_bytes) {
         return Err(KnowledgeRefusal::Invalid(format!(
             "A search asks for at most {} bytes.",
@@ -291,7 +378,7 @@ pub fn search_reports_among(
         .collect();
     let mut candidates = store.report_candidates(&readable_scopes, query)?;
     if caller.reads_known_scope(&ReportScope::Global) {
-        candidates.extend(guides::built_in().iter().chain(extra).cloned());
+        candidates.extend(shipped.iter().cloned());
     }
     let seen: Vec<Report> = candidates
         .into_iter()
@@ -380,6 +467,21 @@ impl KnowledgeChange {
     }
 }
 
+/// What a change shows the person: the text a memory had and the text it has, or has when it is
+/// forgotten (the empty text).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeDiff {
+    /// The scope the memory is in.
+    pub scope: ReportScope,
+    /// The memory's ID; a proposed new memory's own proposal ID.
+    pub id: String,
+    /// The text it replaces, or `None` for a new memory.
+    pub old_text: Option<String>,
+    /// The text it takes, the empty text for a forget.
+    pub new_text: String,
+}
+
 /// A write that happened.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
@@ -463,24 +565,57 @@ fn marks_of(caller: &dyn KnowledgeCaller, held: &[String]) -> Vec<String> {
     exposures
 }
 
-fn is_known(kind: &str) -> Result<(), KnowledgeRefusal> {
-    if is_known_kind(kind) {
-        Ok(())
+/// Whether the scope has room for one more memory (`proposing` false) or proposal.
+fn check_room(
+    store: &dyn RegistryBackend,
+    limits: &ReportLimits,
+    scope: &ReportScope,
+    proposing: bool,
+) -> Result<(), KnowledgeRefusal> {
+    let query = if proposing {
+        ReportQuery::default().in_state(ReportState::Open)
     } else {
-        Err(KnowledgeRefusal::Invalid(
-            "A kind of knowledge is memory, tradecraft, rule or contact.".to_owned(),
-        ))
+        ReportQuery::default()
+    };
+    let held = store
+        .report_candidates(std::slice::from_ref(scope), &query)?
+        .into_iter()
+        .filter(|report| report.is_known())
+        .filter(|report| {
+            if proposing {
+                report.state == ReportState::Open
+            } else {
+                report.state == ReportState::Standing
+            }
+        })
+        .count();
+    if proposing && !limits.proposals.allows(held.saturating_add(1)) {
+        return Err(KnowledgeRefusal::Full(
+            "Too many proposals wait in this scope: ask someone to decide them.".to_owned(),
+        ));
     }
+    if !proposing && !limits.scope_entries.allows(held.saturating_add(1)) {
+        return Err(KnowledgeRefusal::Full(
+            "This scope is full, so nothing was kept: forget something first.".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
-/// Makes `change` as the caller, audited first: kept `standing` at once, or filed `open` as a
-/// proposal when that is all the caller may do. A person's own edit clears a mark, audited;
-/// anyone else's keeps it, and adds how they were exposed.
+/// Makes `change` as the caller, in this order: the Report is found, the caller's right in its
+/// scope is asked, a stale revision is refused, the new record is checked, the scope's room is
+/// checked, the person is asked (right `Ask`), the change is audited, then stored. Kept
+/// `standing` at once, or filed `open` as a proposal when that is all the caller may do. A
+/// proposal is checked as the write would be, the revision included. A person's own edit clears
+/// a mark, audited; anyone else's keeps it, and adds how they were exposed.
 ///
 /// # Errors
 ///
-/// [`KnowledgeRefusal`]: a Report the caller may not read is [`KnowledgeRefusal::Missing`], a scope
-/// they may not write or a compartment they may not set is [`KnowledgeRefusal::Forbidden`].
+/// [`KnowledgeRefusal`]: a Report the caller may not read is [`KnowledgeRefusal::Missing`], a
+/// scope they may not write or a compartment they may not set is
+/// [`KnowledgeRefusal::Forbidden`], a revision that has moved on is
+/// [`KnowledgeRefusal::Changed`] and a person who does not allow it is
+/// [`KnowledgeRefusal::Declined`].
 pub fn write_report(
     store: &dyn RegistryBackend,
     caller: &dyn KnowledgeCaller,
@@ -490,10 +625,7 @@ pub fn write_report(
     let at = caller.now();
     let limits = store.limits().reports.clone();
     let (scope, kind, current, revision) = match &change.target {
-        KnowledgeTarget::New { scope, kind } => {
-            is_known(kind)?;
-            (scope.clone(), kind.clone(), None, None)
-        }
+        KnowledgeTarget::New { scope, kind } => (scope.clone(), kind.clone(), None, None),
         KnowledgeTarget::Existing { id, revision } => {
             let current = find(store, caller, rules, id)?;
             if !current.is_known() || current.state != ReportState::Standing {
@@ -524,16 +656,32 @@ pub fn write_report(
     after.sort();
     after.dedup();
     check_compartments(caller, &before, &after)?;
+    if let (Some(current), Some(revision)) = (&current, revision)
+        && current.revision != revision
+    {
+        return Err(KnowledgeRefusal::Changed {
+            revision: current.revision,
+        });
+    }
+    if !is_known_kind(&kind) || !caller.kinds().contains(&kind) {
+        return Err(KnowledgeRefusal::Invalid(format!(
+            "A kind of knowledge is {}.",
+            caller.kinds().join(", ")
+        )));
+    }
     let held = current
         .as_ref()
         .map(|report| report.exposures.as_slice())
         .unwrap_or_default();
     let exposures = marks_of(caller, held);
+    let proposing = right == KnowledgeRight::Propose;
 
     let mut next = Report::new(
-        current
-            .as_ref()
-            .map_or_else(new_report_id, |report| report.id.clone()),
+        match &current {
+            _ if proposing => caller.new_id(true),
+            Some(report) => report.id.clone(),
+            None => caller.new_id(false),
+        },
         scope.clone(),
         kind,
         Severity::Info,
@@ -547,31 +695,46 @@ pub fn write_report(
     .exposed_by(exposures);
     next.summary = change.summary;
     next.updated_by = Some(caller.by());
+    next.state = if proposing {
+        ReportState::Open
+    } else {
+        ReportState::Standing
+    };
+    next.validate(&limits)
+        .map_err(|error| KnowledgeRefusal::Invalid(error.to_string()))?;
+    if proposing || current.is_none() {
+        check_room(store, &limits, &scope, proposing)?;
+    }
+    let old_text = current.as_ref().map(|report| report.text.clone());
 
-    if right == KnowledgeRight::Propose {
-        next.id = new_report_id();
-        next.state = ReportState::Open;
+    if proposing {
         next.proposes = current
             .as_ref()
-            .map(|report| ReportProposes::rewrite(report.id.clone(), report.revision))
             .zip(revision)
-            .map(|(proposes, revision)| ReportProposes {
-                revision,
-                ..proposes
-            });
-        next.validate(&limits)
-            .map_err(|error| KnowledgeRefusal::Invalid(error.to_string()))?;
+            .map(|(report, revision)| ReportProposes::rewrite(report.id.clone(), revision));
         caller
             .audit(AUDIT_PROPOSED, &scope, &audit_target(&next.id, caller))
             .map_err(KnowledgeRefusal::Failed)?;
         store.file_report(&next)?;
+        caller.show(&KnowledgeDiff {
+            scope,
+            id: current.map_or_else(|| next.id.clone(), |report| report.id),
+            old_text,
+            new_text: next.text.clone(),
+        });
         return Ok(KnowledgeOutcome::Proposed(next));
     }
 
-    next.state = ReportState::Standing;
-    next.validate(&limits)
-        .map_err(|error| KnowledgeRefusal::Invalid(error.to_string()))?;
     let id = next.id.clone();
+    let diff = KnowledgeDiff {
+        scope: scope.clone(),
+        id: id.clone(),
+        old_text: old_text.clone(),
+        new_text: next.text.clone(),
+    };
+    if right == KnowledgeRight::Ask && !caller.ask(Some(&diff)) {
+        return Err(KnowledgeRefusal::Declined);
+    }
     caller
         .audit(AUDIT_WRITE, &scope, &audit_target(&id, caller))
         .map_err(KnowledgeRefusal::Failed)?;
@@ -600,16 +763,20 @@ pub fn write_report(
         }
         Some(revision) => store.write_report(&next, revision)?,
     };
+    if right == KnowledgeRight::Write {
+        caller.show(&diff);
+    }
     Ok(KnowledgeOutcome::Kept(KnowledgeWritten {
         report,
-        before: current.map(|report| report.text),
+        before: old_text,
     }))
 }
 
-/// Forgets or retires the Report `id` as the caller, audited first; `revision`, when given, is
-/// the one it was read at. A memory goes with its revisions; tradecraft, a rule and a contact are
-/// closed with the resolution `retired` and kept. Where the caller may only propose, it is a
-/// proposal.
+/// Forgets or retires the Report `id` as the caller, in the order [`write_report`] checks: found,
+/// the caller's right, a stale `revision` (when given), the scope's room for a proposal, the
+/// person's answer, the audit, then the store. A memory goes with its revisions; any other kind
+/// the caller does not forget is closed with the resolution `retired` and kept. Where the
+/// caller may only propose, it is a proposal.
 ///
 /// # Errors
 ///
@@ -627,63 +794,84 @@ pub fn forget_report(
     }
     let scope = current.scope.clone();
     let limits = store.limits().reports.clone();
-    match caller.writes_scope(&scope) {
-        KnowledgeRight::Refused => Err(KnowledgeRefusal::Forbidden(format!(
+    let right = caller.writes_scope(&scope);
+    if right == KnowledgeRight::Refused {
+        return Err(KnowledgeRefusal::Forbidden(format!(
             "You may not change what is known in {scope}."
-        ))),
-        KnowledgeRight::Propose => {
-            let asked = revision.unwrap_or(current.revision);
-            let mut proposal = Report::new(
-                new_report_id(),
-                scope.clone(),
-                current.kind.clone(),
-                Severity::Info,
-                current.title.clone(),
-                String::new(),
-                caller.filer(),
-                caller.now(),
-            )
-            .exposed_by(marks_of(caller, &[]))
-            .proposing(ReportProposes::forget(current.id.clone(), asked));
-            proposal.summary = current.summary.clone();
-            proposal.updated_by = Some(caller.by());
-            proposal
-                .validate(&limits)
-                .map_err(|error| KnowledgeRefusal::Invalid(error.to_string()))?;
-            caller
-                .audit(AUDIT_PROPOSED, &scope, &audit_target(&proposal.id, caller))
-                .map_err(KnowledgeRefusal::Failed)?;
-            store.file_report(&proposal)?;
-            Ok(KnowledgeForgotten::Proposed(proposal))
-        }
-        KnowledgeRight::Write => {
-            caller
-                .audit(AUDIT_FORGET, &scope, &audit_target(id, caller))
-                .map_err(KnowledgeRefusal::Failed)?;
-            if current.kind == "memory" {
-                return Ok(KnowledgeForgotten::Forgotten(
-                    store.forget_report(id, revision)?,
-                ));
-            }
-            if revision.is_some_and(|revision| revision != current.revision) {
-                return Err(KnowledgeRefusal::Changed {
-                    revision: current.revision,
-                });
-            }
-            let (by, at) = (caller.by(), caller.now());
-            let retired = store.change_report(id, &mut |report| {
-                report.state = ReportState::Closed;
-                let mut resolution = ReportResolution::new(by.clone(), at);
-                resolution.outcome = Some(RETIRED.to_owned());
-                resolution.note = Some("retired".to_owned());
-                report.resolution = Some(resolution);
-                report.updated = at.max(report.created);
-                report.updated_by = Some(by.clone());
-                Ok(())
-            })?;
-            Ok(KnowledgeForgotten::Retired(retired))
-        }
+        )));
     }
+    if revision.is_some_and(|revision| revision != current.revision) {
+        return Err(KnowledgeRefusal::Changed {
+            revision: current.revision,
+        });
+    }
+    let forgets = caller.forgets(&current.kind);
+    let diff = forgets.then(|| KnowledgeDiff {
+        scope: scope.clone(),
+        id: current.id.clone(),
+        old_text: Some(current.text.clone()),
+        new_text: String::new(),
+    });
+    if right == KnowledgeRight::Propose {
+        check_room(store, &limits, &scope, true)?;
+        let mut proposal = Report::new(
+            caller.new_id(true),
+            scope.clone(),
+            current.kind.clone(),
+            Severity::Info,
+            current.title.clone(),
+            String::new(),
+            caller.filer(),
+            caller.now(),
+        )
+        .exposed_by(marks_of(caller, &[]))
+        .proposing(ReportProposes::forget(current.id.clone(), current.revision));
+        proposal.summary = current.summary.clone();
+        proposal.updated_by = Some(caller.by());
+        proposal
+            .validate(&limits)
+            .map_err(|error| KnowledgeRefusal::Invalid(error.to_string()))?;
+        caller
+            .audit(AUDIT_PROPOSED, &scope, &audit_target(&proposal.id, caller))
+            .map_err(KnowledgeRefusal::Failed)?;
+        store.file_report(&proposal)?;
+        if let Some(diff) = &diff {
+            caller.show(diff);
+        }
+        return Ok(KnowledgeForgotten::Proposed(proposal));
+    }
+    if right == KnowledgeRight::Ask && !caller.ask(diff.as_ref()) {
+        return Err(KnowledgeRefusal::Declined);
+    }
+    caller
+        .audit(AUDIT_FORGET, &scope, &audit_target(id, caller))
+        .map_err(KnowledgeRefusal::Failed)?;
+    if forgets {
+        let forgotten = store.forget_report(id, revision)?;
+        if right == KnowledgeRight::Write
+            && let Some(diff) = &diff
+        {
+            caller.show(diff);
+        }
+        return Ok(KnowledgeForgotten::Forgotten(forgotten));
+    }
+    if revision.is_some_and(|revision| revision != current.revision) {
+        return Err(KnowledgeRefusal::Changed {
+            revision: current.revision,
+        });
+    }
+    let (by, at) = (caller.by(), caller.now());
+    let retired = store.change_report(id, &mut |report| {
+        report.state = ReportState::Closed;
+        let mut resolution = ReportResolution::new(by.clone(), at);
+        resolution.outcome = Some(RETIRED.to_owned());
+        resolution.note = Some("retired".to_owned());
+        report.resolution = Some(resolution);
+        report.updated = at.max(report.created);
+        report.updated_by = Some(by.clone());
+        Ok(())
+    })?;
+    Ok(KnowledgeForgotten::Retired(retired))
 }
 
 /// `text` on one line within `limit` bytes, for an audit record.
@@ -783,36 +971,6 @@ pub struct KnowledgeBrief {
     pub exposed: bool,
 }
 
-/// One Report entry inside [`KnowledgeSummaries`].
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KnowledgeSummary {
-    /// The Report's ID.
-    pub id: String,
-    /// What scope it belongs to.
-    pub scope: ReportScope,
-    /// Known kind.
-    pub kind: String,
-    /// One line naming it.
-    pub title: String,
-    /// One line saying what it is for, or `null`.
-    pub summary: Option<String>,
-    /// Current revision number.
-    pub revision: u64,
-    /// Whether an exposed Run wrote it.
-    pub exposed: bool,
-}
-
-/// Starting context summary of standing Reports framed for a model.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KnowledgeSummaries {
-    /// The summaries that fit in the budget.
-    pub reports: Vec<KnowledgeSummary>,
-    /// How many remaining Reports did not fit.
-    pub not_shown: usize,
-}
-
 /// A Report of a known kind as tools and routes show it: its fields and its text. What a reader
 /// may see of an observation is [`report_view`](crate::directorates::m::reports::report_view).
 pub fn knowledge_view(report: &Report) -> KnowledgeView {
@@ -854,42 +1012,6 @@ pub fn knowledge_brief(report: &Report) -> KnowledgeBrief {
     }
 }
 
-/// What a model is given of `reports`, fenced as data, within `bytes`: the first that fit, and how
-/// many did not. `None` when there is nothing to say.
-pub fn summaries_for_a_model(
-    reports: &[Report],
-    bytes: Limit,
-    fence: impl Fn(&KnowledgeSummaries) -> String,
-) -> Option<String> {
-    if reports.is_empty() || bytes == Limit::at(0) {
-        return None;
-    }
-    let mut told: Vec<KnowledgeSummary> = Vec::new();
-    let mut said = None;
-    for report in reports {
-        told.push(KnowledgeSummary {
-            id: report.id.clone(),
-            scope: report.scope.clone(),
-            kind: report.kind.clone(),
-            title: report.title.clone(),
-            summary: report.summary.clone(),
-            revision: report.revision,
-            exposed: !report.exposures.is_empty(),
-        });
-        let more = reports.len() - told.len();
-        let text = fence(&KnowledgeSummaries {
-            reports: told.clone(),
-            not_shown: more,
-        });
-        if !bytes.allows(text.len()) {
-            told.pop();
-            break;
-        }
-        said = Some(text);
-    }
-    said
-}
-
 /// The standing Reports of `scope` the caller reads, newest change first; a mark on one exposes the
 /// caller.
 ///
@@ -897,6 +1019,23 @@ pub fn summaries_for_a_model(
 ///
 /// When the store cannot be read.
 pub fn list_reports(
+    store: &dyn RegistryBackend,
+    caller: &dyn KnowledgeCaller,
+    rules: &ReportRules<'_>,
+    scope: &ReportScope,
+) -> Result<Vec<Report>, KnowledgeRefusal> {
+    let listed = standing_reports(store, caller, rules, scope)?;
+    note_marks(caller, listed.iter());
+    Ok(listed)
+}
+
+/// [`list_reports`] without telling the caller of a mark: what a starting context counts and
+/// leaves out is not shown to the caller, so it exposes nobody.
+///
+/// # Errors
+///
+/// When the store cannot be read.
+pub fn standing_reports(
     store: &dyn RegistryBackend,
     caller: &dyn KnowledgeCaller,
     rules: &ReportRules<'_>,
@@ -911,9 +1050,7 @@ pub fn list_reports(
         .into_iter()
         .filter(|report| readable(caller, rules, report))
         .collect();
-    let listed = matching(seen, &query);
-    note_marks(caller, listed.iter());
-    Ok(listed)
+    Ok(matching(seen, &query))
 }
 
 /// Decides the proposal `id` as someone who assesses its scope: `accept` makes it standing, or

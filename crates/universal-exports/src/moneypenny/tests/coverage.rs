@@ -80,8 +80,8 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("mission"),
     ),
     ("GET", "/v1/runs/{run_id}", Cover::Tool("run")),
-    ("GET", "/v1/reports", Cover::Tool("reports")),
-    ("POST", "/v1/reports", Cover::Tool("file_report")),
+    ("GET", "/v1/reports", Cover::Tool("memory_search")),
+    ("POST", "/v1/reports", Cover::Tool("memory_write")),
     (
         "GET",
         "/v1/reports/clearances",
@@ -109,9 +109,9 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/reports/sources/{key}",
         Cover::Tool("report_source"),
     ),
-    ("DELETE", "/v1/reports/{id}", Cover::Tool("forget_report")),
-    ("GET", "/v1/reports/{id}", Cover::Tool("read_report")),
-    ("PUT", "/v1/reports/{id}", Cover::Tool("file_report")),
+    ("DELETE", "/v1/reports/{id}", Cover::Tool("memory_forget")),
+    ("GET", "/v1/reports/{id}", Cover::Tool("memory_read")),
+    ("PUT", "/v1/reports/{id}", Cover::Tool("memory_write")),
     (
         "PUT",
         "/v1/reports/{id}/assessment",
@@ -131,7 +131,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "GET",
         "/v1/reports/{id}/versions",
-        Cover::Tool("report_versions"),
+        Cover::Tool("memory_versions"),
     ),
     ("GET", "/v1/stations", Cover::Tool("board")),
     (
@@ -1436,7 +1436,7 @@ fn an_outside_assistants_tools_are_the_covered_reads_and_the_proposals() {
                 && !super::super::tools::read_tools()
                     .iter()
                     .any(|tool| tool.name == name.as_str())
-                && name.as_str() != "read_report"
+                && name.as_str() != "memory_read"
         })
         .collect();
     assert!(more.is_empty(), "a tool that is neither: {more:?}");

@@ -97,6 +97,8 @@ pub(crate) struct Her {
     marks: Vec<String>,
     /// The marked Reports this call showed her.
     seen: Mutex<Vec<String>>,
+    /// What this call changed or proposed, for the person to see.
+    shown: Mutex<Vec<knowledge::KnowledgeDiff>>,
     /// Whether everything she writes waits for a person, even in the scope of the person's own:
     /// a person's own agent is not hers.
     propose_all: bool,
@@ -112,6 +114,7 @@ impl Her {
             conversation,
             marks,
             seen: Mutex::default(),
+            shown: Mutex::default(),
             propose_all: false,
             outside: None,
         }
@@ -147,6 +150,19 @@ pub(crate) struct PersonReader {
 }
 
 impl PersonReader {
+    /// What this call changed or proposed in her memory of the person, to show them.
+    pub(crate) fn shown_changes(&self) -> Vec<knowledge::KnowledgeDiff> {
+        self.her
+            .as_ref()
+            .map(|her| {
+                her.shown
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+            })
+            .unwrap_or_default()
+    }
+
     /// The Reports this call showed her that an exposed Run wrote.
     pub(crate) fn seen_marks(&self) -> Vec<String> {
         self.her
@@ -414,6 +430,15 @@ impl KnowledgeCaller for PersonReader {
 
     fn mark_bytes(&self) -> ai6::Limit {
         self.registry.limits().runs.exposure_source_bytes
+    }
+
+    fn show(&self, change: &knowledge::KnowledgeDiff) {
+        if let Some(her) = &self.her {
+            her.shown
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(change.clone());
+        }
     }
 
     fn now(&self) -> f64 {

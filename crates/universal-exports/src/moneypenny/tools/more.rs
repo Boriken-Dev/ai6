@@ -226,13 +226,6 @@ struct ReportSourceArgs {
 
 #[derive(FromValue, Schema)]
 #[map(deny_unknown_fields)]
-struct ReportVersionsArgs {
-    /// The Report's ID.
-    id: String,
-}
-
-#[derive(FromValue, Schema)]
-#[map(deny_unknown_fields)]
 struct RunArgs {
     /// The Run's UID or provider ID.
     run_id: String,
@@ -557,17 +550,6 @@ pub(super) static MORE: &[ReadTool] = &[
         |input, _| read(format!(
             "/v1/reports/sources/{}",
             encode(checked_id(&input.key, "key")?)
-        )),
-        None
-    ),
-    read_tool!(
-        "report_versions",
-        "The prior revisions of one Report, newest first, with who changed it and \
-         when.",
-        ReportVersionsArgs,
-        |input, _| read(format!(
-            "/v1/reports/{}/versions",
-            encode(checked_id(&input.id, "id")?)
         )),
         None
     ),

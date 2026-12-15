@@ -17,6 +17,9 @@ struct Holds {
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
     proposes: BTreeSet<String>,
+    asks: BTreeSet<String>,
+    allows: bool,
+    asked: RefCell<usize>,
     assess: BTreeSet<String>,
     read_in: BTreeSet<String>,
     agent: bool,
@@ -85,6 +88,8 @@ impl KnowledgeCaller for Holds {
     fn writes_scope(&self, scope: &ReportScope) -> KnowledgeRight {
         if self.writes.contains(&scope.to_string()) {
             KnowledgeRight::Write
+        } else if self.asks.contains(&scope.to_string()) {
+            KnowledgeRight::Ask
         } else if self.proposes.contains(&scope.to_string()) {
             KnowledgeRight::Propose
         } else {
@@ -112,6 +117,11 @@ impl KnowledgeCaller for Holds {
 
     fn now(&self) -> f64 {
         100.0
+    }
+
+    fn ask(&self, _change: Option<&KnowledgeDiff>) -> bool {
+        *self.asked.borrow_mut() += 1;
+        self.allows
     }
 
     fn audit(&self, action: &str, scope: &ReportScope, target: &str) -> Result<(), String> {
@@ -372,30 +382,6 @@ fn a_search_past_its_bound_is_refused_and_its_answer_is_cut_after_the_count() {
         ),
         Err(KnowledgeRefusal::Invalid(_))
     ));
-}
-
-#[test]
-fn a_model_is_given_summaries_within_their_bound_and_told_how_many_more() {
-    let (_dir, registry) = store();
-    let (settings, clearances) = rules();
-    let rules = ReportRules::new(&settings, &clearances);
-    let caller = Holds::of(&ana());
-    for index in 0..5 {
-        let change =
-            new_in(&ana(), "n", "the content itself").summarised(format!("summary {index}"));
-        write_report(&registry, &caller, &rules, change).unwrap();
-    }
-    let listed = list_reports(&registry, &caller, &rules, &ana()).unwrap();
-    let fence = |summaries: &KnowledgeSummaries| serde_json::to_string(summaries).unwrap();
-    let all = summaries_for_a_model(&listed, Limit::UNBOUNDED, fence).unwrap();
-    assert!(all.contains("summary 0") && all.contains("summary 4"));
-    assert!(!all.contains("the content itself"), "{all}");
-    assert!(all.contains("\"not_shown\":0"), "{all}");
-    let some = summaries_for_a_model(&listed, Limit::at(all.len() as u64 / 2), fence).unwrap();
-    assert!(some.len() <= all.len() / 2);
-    assert!(!some.contains("\"not_shown\":0"), "{some}");
-    assert_eq!(summaries_for_a_model(&listed, Limit::at(10), fence), None);
-    assert_eq!(summaries_for_a_model(&[], Limit::UNBOUNDED, fence), None);
 }
 
 #[test]
@@ -693,16 +679,17 @@ fn a_proposal_keeps_its_filer_and_only_one_who_assesses_the_scope_decides_it() {
     };
     assert_eq!(current(&agent), 0, "a proposal is not current knowledge");
 
-    // Not a reader who does not assess, nor one who may not read it; the Agent reads its own.
+    // A proposal's ID is not a memory's: nobody reads it as one, not even who made it.
     let reader = Holds {
         reads: [operation.to_string()].into(),
         ..Holds::default()
     };
-    assert!(matches!(
-        read_report(&registry, &reader, &rules, &proposal.id),
-        Err(KnowledgeRefusal::Missing)
-    ));
-    assert!(read_report(&registry, &agent, &rules, &proposal.id).is_ok());
+    for who in [&reader, &agent] {
+        assert!(matches!(
+            read_report(&registry, who, &rules, &proposal.id),
+            Err(KnowledgeRefusal::Missing)
+        ));
+    }
     for who in [&agent, &reader] {
         assert!(decide_proposal(&registry, who, &rules, &proposal.id, true, "yes").is_err());
     }
@@ -940,31 +927,70 @@ fn fixed_json_knowledge_views_match_wire_format() {
         serde_json::to_value(knowledge_brief(&report)).unwrap(),
         expected_brief
     );
+}
 
-    let summary_text = summaries_for_a_model(&[report], Limit::UNBOUNDED, |summaries| {
-        fenced("reports", summaries)
-    })
-    .unwrap();
-    let inner = summary_text
-        .strip_prefix("<ai6-data tool=\"reports\">\n")
-        .unwrap()
-        .strip_suffix("\n</ai6-data>")
-        .unwrap();
-    let parsed: Value = serde_json::from_str(inner).unwrap();
-    let expected_summary: Value = serde_json::from_str(
-        r#"{
-            "reports": [{
-                "id": "k-1",
-                "scope": "global",
-                "kind": "tradecraft",
-                "title": "Writing a brief",
-                "summary": "How to write a brief",
-                "revision": 2,
-                "exposed": true
-            }],
-            "not_shown": 0
-        }"#,
-    )
-    .unwrap();
-    assert_eq!(parsed, expected_summary);
+#[test]
+fn a_stale_write_is_refused_before_it_is_audited_and_so_is_a_stale_proposal() {
+    let (_dir, registry) = store();
+    let (settings, clearances) = rules();
+    let rules = ReportRules::new(&settings, &clearances);
+    let writer = Holds::of(&ana());
+    let first = kept(write_report(&registry, &writer, &rules, new_in(&ana(), "t", "one")).unwrap());
+    kept(write_report(&registry, &writer, &rules, existing(&first.id, 1, "two")).unwrap());
+    let audits = writer.audited.borrow().len();
+    match write_report(&registry, &writer, &rules, existing(&first.id, 1, "three")) {
+        Err(KnowledgeRefusal::Changed { revision: 2 }) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(writer.audited.borrow().len(), audits, "nothing was audited");
+
+    let proposer = Holds {
+        writes: BTreeSet::new(),
+        proposes: [ana().to_string()].into(),
+        ..Holds::of(&ana())
+    };
+    match write_report(&registry, &proposer, &rules, existing(&first.id, 1, "four")) {
+        Err(KnowledgeRefusal::Changed { revision: 2 }) => {}
+        other => panic!("a proposal from an old revision is refused when made: {other:?}"),
+    }
+    match forget_report(&registry, &proposer, &rules, &first.id, Some(1)) {
+        Err(KnowledgeRefusal::Changed { revision: 2 }) => {}
+        other => panic!("{other:?}"),
+    }
+    assert!(proposer.audited.borrow().is_empty());
+}
+
+#[test]
+fn the_right_ask_changes_a_memory_only_when_the_person_allows_it() {
+    let (_dir, registry) = store();
+    let (settings, clearances) = rules();
+    let rules = ReportRules::new(&settings, &clearances);
+    let asker = |allows| Holds {
+        writes: BTreeSet::new(),
+        asks: [ana().to_string()].into(),
+        allows,
+        ..Holds::of(&ana())
+    };
+    let declined = asker(false);
+    assert!(matches!(
+        write_report(&registry, &declined, &rules, new_in(&ana(), "t", "one")),
+        Err(KnowledgeRefusal::Declined)
+    ));
+    assert_eq!(*declined.asked.borrow(), 1);
+    assert!(
+        declined.audited.borrow().is_empty(),
+        "nothing is audited when declined"
+    );
+    assert!(registry.reports(&ReportFilter::all()).unwrap().is_empty());
+
+    let allowing = asker(true);
+    let report =
+        kept(write_report(&registry, &allowing, &rules, new_in(&ana(), "t", "one")).unwrap());
+    assert_eq!(report.revision, 1);
+    assert_eq!(allowing.audited.borrow().len(), 1);
+    assert!(matches!(
+        forget_report(&registry, &declined, &rules, &report.id, Some(1)),
+        Err(KnowledgeRefusal::Declined)
+    ));
+    assert!(registry.report(&report.id).unwrap().is_some());
 }

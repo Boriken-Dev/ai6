@@ -7,8 +7,8 @@ use ai6::directorates::registry::reports::ReportScope;
 use ai6::wire::mcp_tokens::McpToken;
 
 use super::external::{
-    EXTERNAL, external, external_config, external_tool, make_key, mint_session, robot_key,
-    served_with_keys, status_of, text_of,
+    EXTERNAL, external, external_config, external_tool, fenced_value, make_key, mint_session,
+    robot_key, served_with_keys, status_of, text_of,
 };
 use super::*;
 use crate::moneypenny::proposals::FAMILY;
@@ -545,13 +545,19 @@ async fn a_memory_write_from_the_endpoint_is_a_proposal_marked_exposed_in_every_
     let filed = external_tool(
         &served,
         &key,
-        "file_report",
+        "memory_write",
         json!({"title": "Likes tea", "summary": "tea", "text": "Prefers tea."}),
     )
     .await;
     assert_eq!(filed["isError"], false, "{filed}");
-    assert!(text_of(&filed).starts_with("Proposed as"), "{filed}");
-    assert!(text_of(&filed).contains("nothing has changed"), "{filed}");
+    let proposed = fenced_value(&filed, "memory_write");
+    assert_eq!(proposed["outcome"], "proposed", "{filed}");
+    assert_eq!(
+        proposed["id"],
+        Value::Null,
+        "a new memory has no target: {filed}"
+    );
+    assert_eq!(proposed["scope"], "person:operator-007", "{filed}");
 
     // Nothing stands in the person's own memory: only a proposal, carrying the key as the
     // source that exposed it.
@@ -569,25 +575,27 @@ async fn a_memory_write_from_the_endpoint_is_a_proposal_marked_exposed_in_every_
     let kept = call_tool(
         &served,
         &job.mcp_token,
-        "file_report",
+        "memory_write",
         json!({"title": "Drinks", "text": "Coffee."}),
     )
     .await;
     assert_eq!(kept["isError"], false, "{kept}");
-    let kept_id = text_of(&kept)
-        .strip_prefix("Kept as ")
-        .unwrap()
-        .split(' ')
-        .next()
+    let kept_id = fenced_value(&kept, "memory_write")["id"]
+        .as_str()
         .unwrap()
         .to_owned();
-    let forgotten = external_tool(&served, &key, "forget_report", json!({"id": kept_id})).await;
+    let forgotten = external_tool(
+        &served,
+        &key,
+        "memory_forget",
+        json!({"id": kept_id, "revision": 1}),
+    )
+    .await;
     assert_eq!(forgotten["isError"], false, "{forgotten}");
-    assert!(
-        text_of(&forgotten).starts_with("Proposed as"),
-        "{forgotten}"
-    );
-    let read = external_tool(&served, &key, "read_report", json!({"id": kept_id})).await;
+    let proposed = fenced_value(&forgotten, "memory_forget");
+    assert_eq!(proposed["outcome"], "proposed", "{forgotten}");
+    assert_eq!(proposed["id"], kept_id, "{forgotten}");
+    let read = external_tool(&served, &key, "memory_read", json!({"id": kept_id})).await;
     assert_eq!(read["isError"], false, "the memory is still there: {read}");
 }
 
@@ -912,7 +920,7 @@ async fn a_person_who_loses_assistant_external_loses_the_waiting_proposals() {
     external_tool(
         &served,
         &key,
-        "file_report",
+        "memory_write",
         json!({"title": "Tea", "text": "Prefers tea."}),
     )
     .await;
@@ -974,7 +982,7 @@ async fn memory_writes_are_filed_by_the_outside_assistant_and_only_in_the_person
     let filed = external_tool(
         &served,
         &key,
-        "file_report",
+        "memory_write",
         json!({"title": "Likes tea", "text": "Prefers tea."}),
     )
     .await;
@@ -1004,7 +1012,7 @@ async fn memory_writes_are_filed_by_the_outside_assistant_and_only_in_the_person
         let refused = external_tool(
             &served,
             &key,
-            "file_report",
+            "memory_write",
             json!({"title": "Shared", "text": "Everyone reads this.", "scope": scope}),
         )
         .await;
@@ -1023,7 +1031,7 @@ async fn flooding_memory_proposals_stops_at_the_cap_shared_with_the_other_propos
         let filed = external_tool(
             &served,
             &key,
-            "file_report",
+            "memory_write",
             json!({"title": format!("Memory {number}"), "text": "Something."}),
         )
         .await;
@@ -1032,7 +1040,7 @@ async fn flooding_memory_proposals_stops_at_the_cap_shared_with_the_other_propos
     let refused = external_tool(
         &served,
         &key,
-        "file_report",
+        "memory_write",
         json!({"title": "Memory 3", "text": "Something."}),
     )
     .await;
@@ -1052,7 +1060,7 @@ async fn revoking_the_key_or_ending_the_session_closes_its_memory_proposals() {
         let filed = external_tool(
             &served,
             token,
-            "file_report",
+            "memory_write",
             json!({"title": "A memory", "text": "Something."}),
         )
         .await;
@@ -1066,7 +1074,7 @@ async fn revoking_the_key_or_ending_the_session_closes_its_memory_proposals() {
     external_tool(
         &served,
         &session.token,
-        "file_report",
+        "memory_write",
         json!({"title": "From a session", "text": "Something."}),
     )
     .await;

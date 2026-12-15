@@ -250,75 +250,6 @@
     ],
     "additionalProperties": false
   },
-  "file_report": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "description": "The Report to change; leave it out for a new one."
-      },
-      "revision": {
-        "type": "integer",
-        "description": "The revision you read; required with id."
-      },
-      "kind": {
-        "type": "string",
-        "description": "For a new one: memory (the default), tradecraft, rule or contact."
-      },
-      "scope": {
-        "type": "string",
-        "description": "For a new one: person (the default), operation:ID or global."
-      },
-      "title": {
-        "type": "string",
-        "description": "A short title; it may repeat."
-      },
-      "summary": {
-        "type": "string",
-        "description": "One line saying what it is for."
-      },
-      "text": {
-        "type": "string",
-        "description": "The Report's whole new text."
-      },
-      "topics": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Free words a search and a facet use; the whole new list."
-      },
-      "compartments": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Compartments that protect it; the person must be read into each one added or removed. Leave it out to keep them."
-      }
-    },
-    "required": [
-      "title",
-      "text"
-    ],
-    "additionalProperties": false
-  },
-  "forget_report": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "description": "The Report's ID."
-      },
-      "revision": {
-        "type": "integer",
-        "description": "The revision you read, if you want it refused once it has moved on."
-      }
-    },
-    "required": [
-      "id"
-    ],
-    "additionalProperties": false
-  },
   "green_ink": {
     "type": "object",
     "properties": {
@@ -403,6 +334,137 @@
     },
     "required": [
       "station_id"
+    ],
+    "additionalProperties": false
+  },
+  "memory_forget": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The memory's ID."
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The revision you read."
+      }
+    },
+    "required": [
+      "id",
+      "revision"
+    ],
+    "additionalProperties": false
+  },
+  "memory_read": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The memory's ID, as memory_search gave it."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "memory_search": {
+    "type": "object",
+    "properties": {
+      "words": {
+        "type": "string",
+        "description": "Words to look for in the title, summary, topics and text; a memory holding any of them matches, best first. Left out, the newest are listed."
+      },
+      "kind": {
+        "type": "string",
+        "description": "Only memories of this kind."
+      },
+      "topics": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Only memories on each of these topics, whatever their case."
+      },
+      "title": {
+        "type": "string",
+        "description": "Only memories whose title holds each of these words."
+      },
+      "scope": {
+        "type": "string",
+        "description": "Only this scope (person, person:ID, operation:ID or global); left out, every scope you may read."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "memory_versions": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The memory's ID."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "memory_write": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The memory to change; leave it out for a new one."
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The revision you read; required with id, and only with id."
+      },
+      "scope": {
+        "type": "string",
+        "description": "For a new memory, where it goes: person (the default), person:ID, operation:ID or global. With id, only its own scope."
+      },
+      "kind": {
+        "type": "string",
+        "description": "For a new memory, its kind: memory when left out, or tradecraft, rule or contact. With id, only its own kind."
+      },
+      "title": {
+        "type": "string",
+        "description": "A short title; it may repeat."
+      },
+      "summary": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "One line saying what it is for."
+      },
+      "topics": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Free words a search uses; the whole new list."
+      },
+      "text": {
+        "type": "string",
+        "description": "The whole new text."
+      },
+      "compartments": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Compartments that protect it; the person must be read into each one added or removed. Leave it out to keep them."
+      }
+    },
+    "required": [
+      "title",
+      "text"
     ],
     "additionalProperties": false
   },
@@ -2334,19 +2396,6 @@
     "required": [],
     "additionalProperties": false
   },
-  "read_report": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "description": "The Report's ID."
-      }
-    },
-    "required": [
-      "id"
-    ],
-    "additionalProperties": false
-  },
   "record_form": {
     "type": "object",
     "properties": {
@@ -2379,48 +2428,12 @@
     ],
     "additionalProperties": false
   },
-  "report_versions": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "description": "The Report's ID."
-      }
-    },
-    "required": [
-      "id"
-    ],
-    "additionalProperties": false
-  },
   "reports": {
     "type": "object",
     "properties": {
       "operation_id": {
         "type": "string",
         "description": "The Operation, as the board or profile names it."
-      },
-      "words": {
-        "type": "string",
-        "description": "Words to look for in the title, summary, topics and text."
-      },
-      "kind": {
-        "type": "string",
-        "description": "Only this kind: memory, tradecraft, rule, contact or an observation's."
-      },
-      "topics": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Only Reports on each of these topics."
-      },
-      "title": {
-        "type": "string",
-        "description": "Only Reports whose title holds each of these words."
-      },
-      "scope": {
-        "type": "string",
-        "description": "person, person:ID, operation:ID or global; leave it out for everything you may read."
       }
     },
     "required": [],

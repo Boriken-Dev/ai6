@@ -151,7 +151,7 @@ pub(super) async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> 
 pub(super) const EXTERNAL: &str = "assistant.external@config:assistant";
 
 /// A key of the operator that holds `assistant.external` and reads Operation G's Missions.
-async fn operator_key(served: &Served) -> (String, String) {
+pub(super) async fn operator_key(served: &Served) -> (String, String) {
     make_key(
         served,
         &served.operator,
@@ -214,6 +214,25 @@ pub(super) async fn mint_session(served: &Served, bearer: &str) -> reqwest::Resp
 
 pub(super) fn text_of(result: &Value) -> &str {
     result["content"][0]["text"].as_str().unwrap()
+}
+
+/// The value a tool answered inside its `<ai6-data tool="TOOL">` fence.
+pub(super) fn fenced_value(result: &Value, tool: &str) -> Value {
+    let text = text_of(result);
+    let open = format!(
+        "<ai6-data tool=\"{tool}\">
+"
+    );
+    let body = text
+        .strip_prefix(&open)
+        .and_then(|rest| {
+            rest.strip_suffix(
+                "
+</ai6-data>",
+            )
+        })
+        .unwrap_or_else(|| panic!("not fenced as {tool}: {text}"));
+    serde_json::from_str(body).unwrap()
 }
 
 #[tokio::test]
@@ -635,15 +654,20 @@ async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
     assert_eq!(names, sorted);
     for kept in [
         "missions",
-        "read_report",
+        "memory_search",
+        "memory_read",
+        "memory_write",
+        "memory_forget",
+        "memory_versions",
         "reports",
         "board",
         "attention",
         "propose_mission",
-        "file_report",
-        "forget_report",
     ] {
         assert!(names.contains(&kept), "{kept}");
+    }
+    for old in ["read_report", "file_report", "forget_report"] {
+        assert!(!names.contains(&old), "{old}");
     }
     for off in [
         "show",
@@ -663,25 +687,38 @@ async fn the_endpoint_speaks_mcp_and_keeps_conversation_tools_off_its_list() {
 async fn the_memory_reads_run_for_the_key_and_the_memory_writes_wait_for_the_person() {
     let served = served_with_keys(AssistantConfig::default()).await;
     let (_, key) = operator_key(&served).await;
-    let search = external_tool(&served, &key, "reports", json!({"words": "preferences"})).await;
+    let search = external_tool(
+        &served,
+        &key,
+        "memory_search",
+        json!({"words": "preferences"}),
+    )
+    .await;
     assert_eq!(search["isError"], false, "{search}");
     assert!(
-        text_of(&search).starts_with("<ai6-data tool=\"reports\">"),
+        text_of(&search).starts_with("<ai6-data tool=\"memory_search\">"),
         "{search}"
     );
-    let missing = external_tool(&served, &key, "read_report", json!({"id": "nope"})).await;
+    let missing = external_tool(&served, &key, "memory_read", json!({"id": "nope"})).await;
     assert_eq!(missing["isError"], true, "{missing}");
-    assert!(text_of(&missing).starts_with("Not found"), "{missing}");
+    assert!(
+        text_of(&missing).starts_with("{\"error\":\"not_found\""),
+        "{missing}"
+    );
     // A memory write is a proposal, never a change.
     let filed = external_tool(
         &served,
         &key,
-        "file_report",
+        "memory_write",
         json!({"title": "t", "text": "x"}),
     )
     .await;
     assert_eq!(filed["isError"], false, "{filed}");
-    assert!(text_of(&filed).starts_with("Proposed as"), "{filed}");
+    assert_eq!(
+        fenced_value(&filed, "memory_write")["outcome"],
+        "proposed",
+        "{filed}"
+    );
     // All three calls are audited.
     assert_eq!(audits(&served, "assistant.external.mcp").len(), 3);
 }

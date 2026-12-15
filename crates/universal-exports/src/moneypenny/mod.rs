@@ -38,6 +38,7 @@ pub(crate) mod links;
 pub(crate) mod log;
 pub(crate) mod mcp;
 pub(crate) mod mcp_tokens;
+pub(crate) mod memory;
 mod own_agent;
 pub(crate) mod page_tools;
 pub(crate) mod pages;
@@ -1136,7 +1137,7 @@ impl Assistant {
         };
         // Read again for every message, so a permission removed reaches her next turn.
         let cables = cables::grants(gateway, &person, self.config().limits.cable_grants).await;
-        let (remembered, marks) = knowledge::starting_reports(gateway, &person).await;
+        let remembered = knowledge::starting_reports(gateway, &person).await;
         {
             let mut desk = self.desk();
             let conversation = desk
@@ -1180,13 +1181,6 @@ impl Assistant {
                 .store
                 .owned(conversation_id, person_id)
                 .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
-            let marks_kept = gateway
-                .registry
-                .as_ref()
-                .map_or(Limit::UNBOUNDED, |registry| {
-                    registry.limits().runs.exposures
-                });
-            conversation.note_memory_marks(marks, marks_kept);
             let mut context = guide::context();
             let mut recap = conversation.seed_recap.clone();
             if let Some(turn_recap) = self::recap(conversation, &self.config()) {
@@ -1215,11 +1209,7 @@ impl Assistant {
                     .get()
                     .unwrap_or(u64::MAX),
             };
-            context.extend(knowledge::starting_summaries(
-                &remembered,
-                Limit::at(room),
-                self.config().gateway.result_chars,
-            ));
+            context.extend(knowledge::starting_summaries(&remembered, Limit::at(room)));
             let mut parts = std::mem::take(&mut conversation.notes);
             parts.push(invoked.unwrap_or_else(|| message.to_owned()));
             let job = AssistantJob {
