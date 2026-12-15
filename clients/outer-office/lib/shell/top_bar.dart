@@ -77,7 +77,9 @@ String? attentionStatus(OoAttention item) => switch (item.condition) {
   AttentionCondition.unverified => 'Could not confirm it still holds',
 };
 
-OoIconName _iconOf(String kind) => switch (kind) {
+/// The icon of an attention item of [kind].
+OoIconName attentionIcon(String kind) => switch (kind) {
+  'assistant_proposal' => OoIconName.moneypenny,
   'green_ink' => OoIconName.greenInk,
   'held_brief' || 'mission_proposal' => OoIconName.briefings,
   'blocked_run' => OoIconName.interrupt,
@@ -96,7 +98,7 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
   return [
     for (final entry in summary.items)
       OoAttention(
-        icon: _iconOf(entry.kind),
+        icon: attentionIcon(entry.kind),
         color: switch (entry.condition) {
           AttentionCondition.historical => tokens.muted,
           _

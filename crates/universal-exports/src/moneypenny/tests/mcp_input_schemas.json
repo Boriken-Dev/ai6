@@ -668,7 +668,8 @@
               "system_settings",
               "new_mission",
               "profile",
-              "own-agent"
+              "own-agent",
+              "tasks"
             ],
             "description": "The page."
           },
@@ -819,6 +820,19 @@
             "type": "string",
             "enum": [
               "true"
+            ]
+          },
+          "mine": {
+            "type": "string",
+            "enum": [
+              "true"
+            ]
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "moneypenny",
+              "assistant"
             ]
           },
           "compartment": {

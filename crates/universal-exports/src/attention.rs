@@ -1032,7 +1032,7 @@ pub(crate) async fn read(
                             operation_id: None,
                             station_id: None,
                         },
-                        target(Page::Overview, &[]),
+                        target(Page::Tasks, &[]),
                         "person",
                         now,
                         None,

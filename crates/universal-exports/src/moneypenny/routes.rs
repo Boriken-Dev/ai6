@@ -59,6 +59,9 @@ pub(crate) const STATES: [&str; 11] = [
 const MISSION_SORTS: &[&str] = &["updated", "created", "state", "operation", "mission"];
 const RUN_SORTS: &[&str] = &["updated", "created", "state", "operation", "mission", "run"];
 const ORDERS: &[&str] = &["asc", "desc"];
+
+/// Which door a Mission was queued through, as `GET /v1/missions?via=` takes it.
+const MISSION_VIA: &[&str] = &["moneypenny", "assistant"];
 const AGENT_SORTS: &[&str] = &["agent", "handler", "model", "done"];
 const POOL_SORTS: &[&str] = &["pool", "handler", "kind"];
 const TIMELINE_SORTS: &[&str] = &["when", "operation", "event", "action"];
@@ -215,10 +218,11 @@ pub(crate) enum Page {
     NewMission,
     Profile,
     OwnAgent,
+    Tasks,
 }
 
 impl Page {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 29] = [
         Self::Overview,
         Self::Operations,
         Self::Missions,
@@ -247,6 +251,7 @@ impl Page {
         Self::NewMission,
         Self::Profile,
         Self::OwnAgent,
+        Self::Tasks,
     ];
 
     /// The page's name in both forms.
@@ -280,6 +285,7 @@ impl Page {
             Self::NewMission => "new_mission",
             Self::Profile => "profile",
             Self::OwnAgent => "own-agent",
+            Self::Tasks => "tasks",
         }
     }
 
@@ -317,6 +323,8 @@ impl Page {
                 ("compartment", Identifier),
                 ("reviews", OneOf(&["show"])),
                 ("tab", OneOf(MISSION_TABS)),
+                ("mine", OneOf(&["true"])),
+                ("via", OneOf(MISSION_VIA)),
             ],
             Self::Runs => &[
                 ("operation_id", Identifier),
@@ -437,6 +445,11 @@ impl Page {
                 ("tab", OneOf(CHARGE_TABS)),
             ],
             Self::OwnAgent => &[],
+            Self::Tasks => &[
+                ("text", Text),
+                ("sort", OneOf(MISSION_SORTS)),
+                ("order", OneOf(ORDERS)),
+            ],
         }
     }
 

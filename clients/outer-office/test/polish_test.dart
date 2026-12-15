@@ -92,7 +92,7 @@ void main() {
     );
     for (final tooltip in [
       OoSearch.tooltip,
-      'Needs attention: 4',
+      'Needs attention: 5',
       'Your account and settings',
     ]) {
       expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
@@ -127,7 +127,7 @@ void main() {
           .children
           .whereType<NavigationDrawerDestination>()
           .where((entry) => entry.icon is OoTile),
-      hasLength(21),
+      hasLength(22),
     );
     await tester.tap(find.descendant(of: drawer, matching: find.text('Runs')));
     await tester.pumpAndSettle();
@@ -141,8 +141,8 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, const Size(1400, 900));
-    final bell = find.byTooltip('Needs attention: 4');
-    expect(find.descendant(of: bell, matching: find.text('4')), findsOneWidget);
+    final bell = find.byTooltip('Needs attention: 5');
+    expect(find.descendant(of: bell, matching: find.text('5')), findsOneWidget);
     await tester.tap(bell);
     await tester.pumpAndSettle();
     final item = find.descendant(

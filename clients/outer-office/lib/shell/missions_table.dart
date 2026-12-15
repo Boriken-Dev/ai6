@@ -24,6 +24,7 @@ class MissionsTable extends StatelessWidget {
     required this.onRoute,
     required this.onDetails,
     this.open,
+    this.via,
     super.key,
   });
 
@@ -35,6 +36,10 @@ class MissionsTable extends StatelessWidget {
 
   /// The Mission whose detail is open.
   final MissionGroup? open;
+
+  /// Which door each Mission was queued through, by (Operation, Mission); a "Queued by"
+  /// column when given.
+  final Map<(String, String), String>? via;
 
   String _id(MissionGroup mission) =>
       '${mission.operationId}/${mission.missionId}';
@@ -125,6 +130,16 @@ class MissionsTable extends StatelessWidget {
             ],
           ),
         ),
+        if (via case final via?)
+          OoColumn(
+            id: 'queued_by',
+            label: 'Queued by',
+            flex: 2,
+            cell: (context, mission) => Text(
+              via[(mission.operationId, mission.missionId)] ?? '',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         OoColumn(
           id: 'agent',
           label: 'Agent and role',

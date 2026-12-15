@@ -224,7 +224,7 @@ async fn a_text_id_stays_a_text_and_a_number_a_number() {
 /// of two entries, each in canonical form; the members of an entry in the order they are written.
 const SUMMARY: &str = r#"104 tools
 names 9227e23387f18e634a0c20f4d85f9460529306e87e05719deec73386139bb716
-listing a46064ea77d17ca17f811e9ebb49460da606cbe1df4ccf56810034e3be5054de
+listing e8a7d32755862d4b4ab93344cc42d90ca625a5961d0827fb9fe9b8127516ed09
 ui_catalog 24f76ea80272fdf70d9600469719b6d26c7dcfe0c6c0bd145e216f6a4594c50d
 propose_green_ink 2a53e1d6a0bedd2ef24d752213152d2bbd9c7f55f6e434941181d989353a169f
 keys ["name", "description", "inputSchema", "annotations"]"#;

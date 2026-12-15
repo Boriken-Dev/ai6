@@ -81,7 +81,13 @@ void main() {
         scrollable: entries,
       );
     }
-    expect(find.textContaining('outside AI6'), findsNothing);
+    expect(
+      find.descendant(
+        of: entries,
+        matching: find.textContaining('outside AI6'),
+      ),
+      findsNothing,
+    );
     await tester.scrollUntilVisible(
       find.text('The board by Station'),
       -120,

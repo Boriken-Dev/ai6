@@ -1,0 +1,326 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/main.dart';
+import 'package:outer_office/shell/attention_summary.dart';
+
+import 'attention_fake.dart';
+import 'routes_test.dart' show locations;
+import 'work_views_test.dart' show openAt;
+
+Map<String, Object?> _proposal(
+  String id, {
+  String digest = 'digest-1',
+  String summary = 'Queue a Mission in Operation G',
+  bool rechecked = true,
+  bool exposed = true,
+  String status = 'pending',
+  double expiresAt = 1_900_086_400,
+}) => {
+  'id': id,
+  'origin': {'kind': 'key', 'id': 'key-1'},
+  'card': {
+    'id': id,
+    'tool': 'propose_mission',
+    'summary': summary,
+    'request': {
+      'method': 'POST',
+      'path': '/v1/user/operations/G/missions',
+      'body': {'title': 'Look at the build'},
+    },
+    'needs': {'action': 'mission.create', 'on': 'operation:G'},
+    'status': status,
+  },
+  'exposed': exposed,
+  'status': status,
+  'digest': digest,
+  'rechecked': rechecked,
+  'created_at': 1_900_000_000.0,
+  'expires_at': expiresAt,
+};
+
+Map<String, Object?> _queued(String id, String via) => {
+  'mission': {
+    'operation_id': 'G',
+    'mission_id': id,
+    'handle': id,
+    'runs': <Object?>[],
+    'history': <Object?>[],
+    'pending': {'state': 'queued', 'kind': 'queued', 'failures': 0},
+  },
+  'state': 'queued',
+  'updated': 1_900_000_000.0,
+  'via': via,
+};
+
+/// A gateway that serves the Tasks page and the Missions list, keeping every request.
+class FakeTasksGateway {
+  final requests = <http.Request>[];
+  List<Map<String, Object?>> queued = [
+    _queued('mission-from-her', 'moneypenny'),
+    _queued('mission-from-outside', 'assistant'),
+  ];
+  List<Map<String, Object?>> waiting = [
+    attentionEntry(
+      id: 'green_ink:G:ink-1',
+      kind: 'green_ink',
+      title: 'Agent 007 waits for green ink in Operation G',
+      route: {'page': 'green_ink', 'operation_id': 'G'},
+      scope: 'operation:G',
+    ),
+  ];
+  List<Map<String, Object?>> proposals = [_proposal('p-1')];
+
+  /// What the next Confirm answers.
+  Map<String, Object?>? confirmAnswer;
+
+  http.Response _json(Object? body, [int status = 200]) => http.Response(
+    jsonEncode(body),
+    status,
+    headers: {'content-type': 'application/json'},
+  );
+
+  Future<http.Response> handle(http.Request request) async {
+    requests.add(request);
+    final path = request.url.path;
+    if (path == '/v1/user/tasks') {
+      return _json({
+        'checked_at': 1_900_000_000.0,
+        'queued': queued,
+        'queued_omitted': 0,
+        'waiting': waiting,
+        'waiting_omitted': 0,
+        'coverage': <Object?>[],
+        'complete': true,
+      });
+    }
+    if (path == '/v1/user/assistant/proposals' && request.method == 'GET') {
+      return _json(proposals);
+    }
+    if (path.startsWith('/v1/user/assistant/proposals/')) {
+      if (request.method == 'DELETE') {
+        proposals = [];
+        return _json({'id': path.split('/').last});
+      }
+      if (confirmAnswer?['status'] == 'done') proposals = [];
+      return _json(confirmAnswer);
+    }
+    if (path == '/v1/missions') {
+      final via = request.url.queryParameters['via'];
+      return _json([
+        for (final task in queued)
+          if (via == null || task['via'] == via) task['mission'],
+      ]);
+    }
+    return http.Response('[]', 404);
+  }
+
+  http.Request? last(String method, String suffix) => requests
+      .where((r) => r.method == method && r.url.path.endsWith(suffix))
+      .lastOrNull;
+}
+
+MissionBoard tasksBoard(FakeTasksGateway gateway) {
+  final board = MissionBoard(
+    apiOrigin: Uri.parse('https://oo.example'),
+    pollInterval: null,
+    client: MockClient(gateway.handle),
+  );
+  board.accessToken = 'user-token';
+  board.loading = false;
+  board.userSession = const UserSessionSummary(
+    personId: 'ana',
+    name: 'ana',
+    displayName: null,
+    groups: [],
+    expiresAt: 1_900_000_000,
+    operations: [
+      UserOperationAccess(
+        operationId: 'G',
+        actions: ['mission.read', 'mission.create'],
+      ),
+    ],
+  );
+  return board;
+}
+
+void main() {
+  testWidgets('the Tasks page lists what was queued and what waits on you', (
+    tester,
+  ) async {
+    final gateway = FakeTasksGateway();
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+
+    expect(find.text('QUEUED FOR YOU'), findsOneWidget);
+    expect(find.text('Mission mission-from-her'), findsOneWidget);
+    expect(find.text('Mission mission-from-outside'), findsOneWidget);
+    expect(find.text('Moneypenny'), findsOneWidget);
+    expect(find.text('An assistant outside AI6'), findsOneWidget);
+
+    expect(find.text('WAITING ON YOU'), findsOneWidget);
+    expect(
+      find.textContaining('Agent 007 waits for green ink'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Proposed by your assistant, outside AI6'),
+      findsOneWidget,
+    );
+    expect(find.text('Queue a Mission in Operation G'), findsOneWidget);
+    expect(find.byKey(const ValueKey('proposal-exposed')), findsOneWidget);
+    expect(find.byKey(const ValueKey('proposal-not-rechecked')), findsNothing);
+    expect(find.textContaining('Expires'), findsWidgets);
+  });
+
+  testWidgets('a card that is not re-checked at Confirm says so', (
+    tester,
+  ) async {
+    final gateway = FakeTasksGateway()
+      ..proposals = [_proposal('p-9', rechecked: false)];
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    expect(find.text('Not re-checked at Confirm'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Confirm names the digest shown, and a changed card replaces it',
+    (tester) async {
+      final gateway = FakeTasksGateway()
+        ..confirmAnswer = {
+          'status': 'changed',
+          'proposal': _proposal(
+            'p-1',
+            digest: 'digest-2',
+            summary: 'Queue a Mission in Operation G, now with a new brief',
+          ),
+          'result':
+              'What confirming does is not what the card showed any more.',
+        };
+      final board = tasksBoard(gateway);
+      addTearDown(board.dispose);
+      await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+
+      await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
+      await tester.pumpAndSettle();
+
+      final first = gateway.last('POST', '/p-1/confirm')!;
+      expect(jsonDecode(first.body), {'digest': 'digest-1'});
+      expect(
+        find.text('Queue a Mission in Operation G, now with a new brief'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('not what the card showed any more'),
+        findsOneWidget,
+      );
+
+      // Nothing ran: the next Confirm applies the card now shown, so it names its digest.
+      gateway.confirmAnswer = {
+        'status': 'done',
+        'proposal': _proposal('p-1', digest: 'digest-2'),
+      };
+      await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
+      await tester.pumpAndSettle();
+      final second = gateway.last('POST', '/p-1/confirm')!;
+      expect(jsonDecode(second.body), {'digest': 'digest-2'});
+      expect(find.byKey(const ValueKey('proposal-p-1')), findsNothing);
+    },
+  );
+
+  testWidgets('Cancel sends DELETE and the card goes', (tester) async {
+    final gateway = FakeTasksGateway();
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    await tester.tap(find.byKey(const ValueKey('proposal-cancel')));
+    await tester.pumpAndSettle();
+    expect(gateway.last('DELETE', '/p-1'), isNotNull);
+    expect(find.byKey(const ValueKey('proposal-p-1')), findsNothing);
+  });
+
+  testWidgets('an expired card cannot be confirmed', (tester) async {
+    final gateway = FakeTasksGateway()
+      ..proposals = [_proposal('p-2', status: 'expired')];
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    expect(find.byKey(const ValueKey('proposal-expired')), findsOneWidget);
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('proposal-confirm')),
+    );
+    expect(confirm.onPressed, isNull);
+  });
+
+  testWidgets('the bell item of an assistant proposal opens Tasks', (
+    tester,
+  ) async {
+    final gateway = FakeTasksGateway();
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    board.attention = AttentionSummary.fromJson(
+      attentionBody(
+        items: [
+          attentionEntry(
+            id: 'assistant_proposal:p-1',
+            kind: 'assistant_proposal',
+            title: 'An assistant outside AI6 proposes: Queue a Mission',
+            route: {'page': 'tasks'},
+            scope: 'person',
+          ),
+        ],
+      ),
+    );
+    final reported = await openAt(
+      tester,
+      board,
+      '/',
+      size: const Size(1400, 2400),
+    );
+    await tester.tap(find.byTooltip('Needs attention: 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MenuItemButton),
+        matching: find.textContaining('An assistant outside AI6 proposes'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(locations(reported).last.$1, '/tasks');
+    expect(find.text('QUEUED FOR YOU'), findsOneWidget);
+  });
+
+  testWidgets('the preview shows sample tasks, proposals and a bell item', (
+    tester,
+  ) async {
+    final board = MissionBoard(
+      apiOrigin: Uri.parse('https://oo.example'),
+      demo: true,
+      pollInterval: null,
+    );
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    expect(find.text('Mission mission-007'), findsOneWidget);
+    expect(find.text('Mission mission-021'), findsOneWidget);
+    expect(
+      find.text('Proposed by your assistant, outside AI6'),
+      findsNWidgets(2),
+    );
+    expect(find.text('Not re-checked at Confirm'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('proposal-cancel')).first);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Proposed by your assistant, outside AI6'),
+      findsOneWidget,
+    );
+    expect(
+      board.attention!.items.any((item) => item.kind == 'assistant_proposal'),
+      isTrue,
+    );
+  });
+}

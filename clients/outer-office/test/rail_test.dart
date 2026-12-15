@@ -196,6 +196,8 @@ void main() {
             matching: find.byType(Scrollable),
           ),
         );
+        await tester.ensureVisible(heading);
+        await tester.pumpAndSettle();
         expect(heading.hitTestable(), findsOneWidget, reason: group);
       }
       final audit = find.descendant(of: drawer, matching: find.text('Audit'));
@@ -248,7 +250,7 @@ void main() {
       final drawer = tester.widget<NavigationDrawer>(
         find.byType(NavigationDrawer),
       );
-      expect(drawer.selectedIndex, 16);
+      expect(drawer.selectedIndex, 17);
     });
   });
 

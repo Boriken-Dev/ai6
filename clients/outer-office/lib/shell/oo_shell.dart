@@ -19,6 +19,14 @@ enum OoPage {
     OoIconName.missions,
     'Each Mission is one brief of work under an Operation.',
   ),
+
+  /// What an assistant queued for the person and what waits on them.
+  tasks(
+    'tasks',
+    'Tasks',
+    OoIconName.briefings,
+    'Missions Moneypenny or an outside assistant queued for you, and what waits for your decision.',
+  ),
   runs(
     'runs',
     'Runs',
@@ -187,6 +195,7 @@ enum OoRailGroup {
     OoPage.charges,
     OoPage.greenInk,
     OoPage.briefings,
+    OoPage.tasks,
     OoPage.reports,
     OoPage.sleepers,
   ]),

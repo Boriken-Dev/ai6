@@ -89,6 +89,7 @@ void main() {
           'Charges',
           'Green Ink',
           'Briefings',
+          'Tasks',
           'Reports',
           'Sleepers',
         ],

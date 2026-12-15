@@ -113,6 +113,9 @@ const _missionSorts = ['updated', 'created', 'state', 'operation', 'mission'];
 const _runSorts = [..._missionSorts, 'run'];
 const _orders = ['asc', 'desc'];
 
+/// Which door a Mission was queued through, as `GET /v1/missions?via=` takes it.
+const _missionVia = ['moneypenny', 'assistant'];
+
 /// The columns each table page sorts by; a table's column ids are these.
 const _agentSorts = ['agent', 'handler', 'model', 'done'];
 const _poolSorts = ['pool', 'handler', 'kind'];
@@ -189,6 +192,8 @@ const _fields = <OoPage, List<_Field>>{
     _Field('compartment', _Kind.identifier),
     _Field('reviews', _Kind.oneOf, ['show']),
     _Field('tab', _Kind.oneOf, missionHubTabWords),
+    _Field('mine', _Kind.oneOf, ['true']),
+    _Field('via', _Kind.oneOf, _missionVia),
   ],
   OoPage.runs: [
     _Field('operation_id', _Kind.identifier),
@@ -342,6 +347,11 @@ const _fields = <OoPage, List<_Field>>{
     _Field('tab', _Kind.oneOf, ['live', 'decisions', 'logbook']),
   ],
   OoPage.ownAgent: [],
+  OoPage.tasks: [
+    _Field('text', _Kind.text),
+    _Field('sort', _Kind.oneOf, _missionSorts),
+    _Field('order', _Kind.oneOf, _orders),
+  ],
 };
 
 /// Whether [rune] is a control character (Unicode category Cc), as Rust's `char::is_control`.
