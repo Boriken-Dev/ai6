@@ -415,6 +415,11 @@ pub struct UnexTimelineLimits {
     #[schema(title = "Past conditions the attention summary shows")]
     #[map(default = UnexTimelineLimits::default().attention_history)]
     pub attention_history: TimeLimit,
+    /// Missions whose briefs one brief or tasks read looks at, the ones that changed last first;
+    /// the rest are counted and the answer says it is incomplete.
+    #[schema(title = "Mission briefs read for a brief")]
+    #[map(default = UnexTimelineLimits::default().attention_reads)]
+    pub attention_reads: Limit,
 }
 
 impl Default for UnexTimelineLimits {
@@ -427,6 +432,7 @@ impl Default for UnexTimelineLimits {
             max_audit_page: Limit::at(500),
             attention_items: Limit::at(100),
             attention_history: TimeLimit::secs(7 * DAY),
+            attention_reads: Limit::at(500),
         }
     }
 }
@@ -862,6 +868,7 @@ const PACE: &[&str] = &[
     "audit_page",
     "attention_items",
     "attention_history",
+    "attention_reads",
     "document_board_wait",
     "station_link_heartbeat",
     "station_link_heartbeat_misses",

@@ -14,7 +14,7 @@ use ai6::wire::assistant_events::RouteView;
 
 use crate::attention::{self, Coverage, Item};
 use crate::moneypenny::routes::{Field, Page};
-use crate::queued::Via;
+use crate::queued::{self, Via};
 use crate::{ApiError, BoardMission, Gateway, MissionsQuery, bearer, resolve_user, unix_timestamp};
 
 /// One Mission queued through Moneypenny or an assistant outside AI6.
@@ -40,8 +40,21 @@ pub(crate) struct QueuedTask {
 /// The Missions queued through an assistant, newest change first, within a bound.
 pub(crate) struct Queued {
     pub(crate) tasks: Vec<QueuedTask>,
-    /// Missions found past `[timeline] attention_items`, left out.
+    /// Missions left out: past `[timeline] attention_items`, or not looked at (`unread`).
     pub(crate) omitted: usize,
+    /// Missions whose briefs were looked at.
+    pub(crate) read: usize,
+    /// Missions not looked at, past `[timeline] attention_reads`: the newest are read first.
+    pub(crate) unread: usize,
+    /// Briefs that could not be read.
+    pub(crate) failed: usize,
+}
+
+impl Queued {
+    /// Whether every Mission was looked at and every brief read.
+    pub(crate) fn complete(&self) -> bool {
+        self.unread == 0 && self.failed == 0
+    }
 }
 
 /// Where a Mission stands and since when, from the board.
@@ -63,24 +76,51 @@ fn standing(mission: &BoardMission) -> (String, Option<f64>) {
 
 /// The caller's own Missions that were queued through Moneypenny or an assistant outside AI6,
 /// as the caller may read them, and with `since` only those that changed at or after it.
+///
+/// What bounds the work: a Mission whose board time is before `since` is dropped before its brief
+/// is read, and at most `[timeline] attention_reads` briefs are read, those of the Missions that
+/// changed last first. The rest are counted in `unread`, so the answer says it is incomplete.
 pub(crate) async fn queued(
     gateway: &Gateway,
     headers: &HeaderMap,
     since: Option<f64>,
 ) -> Result<Queued, ApiError> {
-    let (missions, entries) = crate::listed_missions(
-        gateway,
-        headers,
-        MissionsQuery {
-            mine: true,
-            ..MissionsQuery::default()
-        },
-    )
-    .await?;
+    let person = resolve_user(gateway, bearer(headers)?).await?;
+    let (missions, _) = crate::listed_missions(gateway, headers, MissionsQuery::default()).await?;
+    let timeline = &gateway.config.unex().timeline;
+    // A Mission with no time on the board has not started: it is the newest.
+    let mut candidates: Vec<(f64, BoardMission)> = missions
+        .into_iter()
+        .filter_map(|mission| {
+            let at = standing(&mission).1;
+            if since.is_some_and(|since| at.is_some_and(|at| at < since)) {
+                return None;
+            }
+            Some((at.unwrap_or(f64::MAX), mission))
+        })
+        .collect();
+    candidates.sort_by(|left, right| {
+        right
+            .0
+            .total_cmp(&left.0)
+            .then_with(|| left.1.mission_id.cmp(&right.1.mission_id))
+    });
+    let reads = timeline.attention_reads;
+    let mut unread = 0;
+    if !reads.allows(candidates.len()) {
+        unread = candidates.len() - reads.or_max();
+        candidates.truncate(reads.or_max());
+    }
+    let missions: Vec<BoardMission> = candidates.into_iter().map(|(_, mission)| mission).collect();
+    let looked_at = missions.len();
+    let read = queued::entries(gateway, &person, &missions).await?;
     let mut found: Vec<(f64, Via, String, BoardMission)> = missions
         .into_iter()
         .filter_map(|mission| {
-            let entry = entries.get(&mission.mission_id)?;
+            let entry = read.found.get(&mission.mission_id)?;
+            if !entry.mine {
+                return None;
+            }
             let via = entry.via?;
             let (state, at) = standing(&mission);
             let updated = [at, entry.received_at]
@@ -98,10 +138,10 @@ pub(crate) async fn queued(
             .total_cmp(&left.0)
             .then_with(|| left.3.mission_id.cmp(&right.3.mission_id))
     });
-    let limit = gateway.config.unex().timeline.attention_items;
-    let mut omitted = 0;
+    let limit = timeline.attention_items;
+    let mut omitted = unread;
     if !limit.allows(found.len()) {
-        omitted = found.len() - limit.or_max();
+        omitted += found.len() - limit.or_max();
         found.truncate(limit.or_max());
     }
     let (marks, missions): (Vec<_>, Vec<_>) = found
@@ -130,7 +170,13 @@ pub(crate) async fn queued(
             }
         })
         .collect();
-    Ok(Queued { tasks, omitted })
+    Ok(Queued {
+        tasks,
+        omitted,
+        read: looked_at,
+        unread,
+        failed: read.failed,
+    })
 }
 
 /// What `GET /v1/user/tasks` answers.
@@ -140,15 +186,16 @@ pub(crate) struct Tasks {
     checked_at: f64,
     /// Missions queued through Moneypenny or an assistant, newest change first.
     queued: Vec<QueuedTask>,
-    /// Missions past the bound, left out.
+    /// Missions left out: past the bound, or not looked at.
     queued_omitted: usize,
     /// What waits for the person: attention's current and unverified items.
     waiting: Vec<Item>,
     /// Items past the bound, left out.
     waiting_omitted: usize,
-    /// How each source of `waiting` was read.
+    /// How each source was read, the queued Missions included.
     coverage: Vec<Coverage>,
-    /// Whether every source was read: only then is an empty `waiting` a fact.
+    /// Whether every source was read and every queued Mission looked at: only then is an empty
+    /// `waiting` or `queued` a fact.
     complete: bool,
 }
 
@@ -161,13 +208,21 @@ pub(crate) async fn read(
     let checked_at = unix_timestamp()?;
     let queued = queued(&gateway, &headers, None).await?;
     let waiting = attention::summary(&gateway, &headers).await?.keep(None);
+    let mut coverage = waiting.coverage;
+    coverage.push(Coverage::queued_reads(
+        checked_at,
+        queued.read,
+        queued.unread,
+        queued.failed,
+    ));
+    let complete = waiting.complete && queued.complete();
     Ok(Json(Tasks {
         checked_at,
         queued: queued.tasks,
         queued_omitted: queued.omitted,
         waiting: waiting.items,
         waiting_omitted: waiting.omitted,
-        coverage: waiting.coverage,
-        complete: waiting.complete,
+        coverage,
+        complete,
     }))
 }

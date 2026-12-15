@@ -94,15 +94,27 @@ pub(crate) struct Entry {
     pub(crate) received_at: Option<f64>,
 }
 
-/// The entry of each Mission in `missions`, by Mission ID, read from the briefs the Registry
-/// keeps. A Mission whose brief is gone has none.
+/// What reading the briefs of some Missions found.
+pub(crate) struct Entries {
+    /// The entry of each Mission whose brief was read, by Mission ID. A Mission whose brief is
+    /// gone has none.
+    pub(crate) found: HashMap<String, Entry>,
+    /// Reads that failed: a brief or the queue that could not be read. The Mission is not
+    /// known to be anything, so the answer says it is incomplete.
+    pub(crate) failed: usize,
+}
+
+/// The entry of each Mission in `missions`, read from the briefs the Registry keeps.
 pub(crate) async fn entries(
     gateway: &Gateway,
     person: &Person,
     missions: &[BoardMission],
-) -> Result<HashMap<String, Entry>, ApiError> {
+) -> Result<Entries, ApiError> {
     let Some(registry) = gateway.registry.clone() else {
-        return Ok(HashMap::new());
+        return Ok(Entries {
+            found: HashMap::new(),
+            failed: 0,
+        });
     };
     let keys: Vec<String> = missions
         .iter()
@@ -113,48 +125,90 @@ pub(crate) async fn entries(
         // A directory Registry reads a queued or claimed brief's provenance with the queue, not
         // with the filed brief: ask the queue for those, once.
         let mut queue: Option<HashMap<String, Brief>> = None;
-        keys.into_iter()
-            .filter_map(|key| {
-                let filed = registry.filed_brief(&key).ok()??;
-                let mut brief = filed.brief;
-                if brief.provenance.is_none() {
-                    match filed.state.as_str() {
-                        "new" => {
-                            let queued = queue.get_or_insert_with(|| {
-                                registry
-                                    .list_new()
-                                    .unwrap_or_default()
+        let (mut found, mut failed) = (HashMap::new(), 0);
+        for key in keys {
+            let filed = match registry.filed_brief(&key) {
+                Ok(Some(filed)) => filed,
+                Ok(None) => continue,
+                Err(_) => {
+                    failed += 1;
+                    continue;
+                }
+            };
+            let mut brief = filed.brief;
+            if brief.provenance.is_none() {
+                match filed.state.as_str() {
+                    "new" => {
+                        if queue.is_none() {
+                            queue = Some(match registry.list_new() {
+                                Ok(briefs) => briefs
                                     .into_iter()
                                     .map(|brief| (brief.key(), brief))
-                                    .collect()
+                                    .collect(),
+                                Err(_) => {
+                                    failed += 1;
+                                    HashMap::new()
+                                }
                             });
-                            if let Some(found) = queued.get(&key) {
-                                brief = found.clone();
-                            }
                         }
-                        "claimed" => {
-                            if let Ok(Some(found)) = registry.read_claimed(&key) {
-                                brief = found;
-                            }
+                        if let Some(found) = queue.as_ref().and_then(|queue| queue.get(&key)) {
+                            brief = found.clone();
                         }
-                        _ => {}
                     }
+                    "claimed" => match registry.read_claimed(&key) {
+                        Ok(Some(claimed)) => brief = claimed,
+                        Ok(None) => {}
+                        Err(_) => failed += 1,
+                    },
+                    _ => {}
                 }
-                let provenance = brief.provenance.as_ref();
-                let entry = Entry {
+            }
+            let provenance = brief.provenance.as_ref();
+            found.insert(
+                key,
+                Entry {
                     via: via_of(&brief),
                     received_at: provenance.map(|provenance| provenance.received_at as f64),
                     mine: provenance.is_some_and(|provenance| {
                         provenance.origin == Origin::Operator
                             && provenance.principal.as_deref() == Some(caller.as_str())
                     }),
-                };
-                Some((key, entry))
-            })
-            .collect()
+                },
+            );
+        }
+        Entries { found, failed }
     })
     .await
     .map_err(|_| ApiError::internal())
+}
+
+/// Keeps of a provenance reference that names a credential or a conversation only the
+/// principal's part: another person with `mission.read` sees which door it came through, and
+/// not the key, token or conversation behind it.
+pub(crate) fn redact_reference(provenance: &mut ai6::Provenance, caller: &str) {
+    if provenance.principal.as_deref() == Some(caller) {
+        return;
+    }
+    if let Some(reference) = provenance.reference.as_mut()
+        && let Some(via) = [Via::Moneypenny, Via::Assistant]
+            .into_iter()
+            .find(|via| reference.starts_with(via.prefix()))
+    {
+        *reference = via.prefix().to_owned();
+    }
+}
+
+/// [`redact_reference`] for what a Mission's published brief says of where it came from.
+pub(crate) fn redact_missions(missions: &mut [BoardMission], caller: &str) {
+    for mission in missions {
+        if let Some(provenance) = mission
+            .brief
+            .as_mut()
+            .and_then(|brief| brief.provenance.as_mut())
+        {
+            redact_reference(provenance, caller);
+        }
+    }
 }
 
 /// `missions` narrowed to the caller's own (`mine`) and to those queued through `via`, with
@@ -166,7 +220,7 @@ pub(crate) async fn narrow(
     mine: bool,
     via: Option<Via>,
 ) -> Result<(Vec<BoardMission>, HashMap<String, Entry>), ApiError> {
-    let found = entries(gateway, person, &missions).await?;
+    let found = entries(gateway, person, &missions).await?.found;
     let kept = missions
         .into_iter()
         .filter(|mission| {

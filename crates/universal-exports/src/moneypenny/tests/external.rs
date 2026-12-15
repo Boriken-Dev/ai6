@@ -118,6 +118,7 @@ pub(super) async fn served_with_keys(config: AssistantConfig) -> Served {
         page_authenticator: None,
         public_origin: None,
         keys: Some(Arc::new(Keys::default())),
+        unex: None,
     })
     .await
 }
@@ -940,4 +941,18 @@ async fn a_key_reads_its_person_s_transcripts_only_with_run_context_on_her_recor
         let (status, _) = get(session.clone(), path.clone()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
+}
+
+/// A gateway whose people may hold keys, under the `unex` limits `limits`.
+pub(super) async fn served_with_limits(limits: ai6::UnexLimits) -> Served {
+    served_setup(Setup {
+        config: AssistantConfig::default(),
+        roster: None,
+        own_origin: false,
+        page_authenticator: None,
+        public_origin: None,
+        keys: Some(Arc::new(Keys::default())),
+        unex: Some(limits),
+    })
+    .await
 }

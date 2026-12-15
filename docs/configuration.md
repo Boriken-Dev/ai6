@@ -1265,6 +1265,7 @@ pending_per_station = 8
 | `max_audit_page` | 500 | **Most audit records a page may ask for.** The most records a page of the audit log may ask for. |
 | `attention_items` | 100 | **Attention items listed.** Items the attention summary lists; past it the oldest go, and the summary says so. |
 | `attention_history` | 604,800 (7 days) | **Past conditions the attention summary shows.** How far back, in seconds, the attention summary looks for a condition that has since passed, such as a refused configuration a later revision replaced. `"none"` looks as far as the audit log goes. |
+| `attention_reads` | 500 | **Mission briefs read for a brief.** Missions whose briefs one brief or tasks read looks at, the ones that changed last first; the rest are counted and the answer says it is incomplete. |
 <!-- schema:record.unex.timeline:end -->
 
 `[search]`: searching Missions ([Missions](missions.md#searching-missions)).

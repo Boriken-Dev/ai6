@@ -175,6 +175,32 @@ impl Coverage {
         self.unavailable.push(scope);
     }
 
+    /// How the Missions queued through an assistant were read: `read` were looked at, `left` were not, being
+    /// past `[timeline] attention_reads`, and the briefs of `failed` could not be read.
+    pub(crate) fn queued_reads(now: f64, read: usize, left: usize, failed: usize) -> Self {
+        let mut coverage = Self::new(
+            "queued_missions",
+            "Missions queued through an assistant",
+            now,
+        );
+        if left == 0 && failed == 0 {
+            coverage.checked.push("all".to_owned());
+        } else if read > failed {
+            coverage.checked.push("newest".to_owned());
+        }
+        if left > 0 {
+            coverage
+                .unavailable
+                .push(format!("{left} Mission(s) past the reads bound"));
+        }
+        if failed > 0 {
+            coverage
+                .unavailable
+                .push(format!("{failed} brief(s) that could not be read"));
+        }
+        coverage.settle()
+    }
+
     fn settle(mut self) -> Self {
         self.status = match (
             self.checked.is_empty(),

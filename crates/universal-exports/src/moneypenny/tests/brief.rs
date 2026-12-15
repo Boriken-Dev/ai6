@@ -21,14 +21,14 @@ async fn brief_at(served: &Served, bearer: &str, query: &str) -> reqwest::Respon
         .unwrap()
 }
 
-async fn brief_of(served: &Served, bearer: &str, query: &str) -> Value {
+pub(super) async fn brief_of(served: &Served, bearer: &str, query: &str) -> Value {
     let response = brief_at(served, bearer, query).await;
     assert_eq!(response.status(), StatusCode::OK, "{query}");
     response.json().await.unwrap()
 }
 
 /// The kinds and entity IDs of a brief's items.
-fn item_ids(brief: &Value) -> Vec<String> {
+pub(super) fn item_ids(brief: &Value) -> Vec<String> {
     brief["items"]
         .as_array()
         .unwrap()
@@ -38,7 +38,7 @@ fn item_ids(brief: &Value) -> Vec<String> {
 }
 
 /// The IDs of the Missions a brief lists as queued through an assistant.
-fn queued_ids(brief: &Value) -> Vec<String> {
+pub(super) fn queued_ids(brief: &Value) -> Vec<String> {
     let mut ids: Vec<String> = brief["queued"]
         .as_array()
         .unwrap()
@@ -71,7 +71,13 @@ fn hold(served: &Served, title: &str, at: f64) -> String {
 
 /// Files a Mission of `operation` for `principal`, queued through an assistant `age` seconds
 /// ago, as the gateway files one from a confirmed proposal.
-fn file_queued(served: &Served, operation: &str, title: &str, principal: &str, age: f64) -> String {
+pub(super) fn file_queued(
+    served: &Served,
+    operation: &str,
+    title: &str,
+    principal: &str,
+    age: f64,
+) -> String {
     let entered = served
         .registry
         .allot_mission_id(&ai6::MissionEntry::person(Some(operation)))
@@ -96,7 +102,7 @@ fn file_queued(served: &Served, operation: &str, title: &str, principal: &str, a
 }
 
 /// Records a Run of `mission` in `operation`, in `state`, closed when `ended`.
-fn run_in(served: &Served, mission: &str, operation: &str, state: &str, ended: bool) {
+pub(super) fn run_in(served: &Served, mission: &str, operation: &str, state: &str, ended: bool) {
     let opened = served
         .registry
         .open_run(

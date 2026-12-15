@@ -398,3 +398,154 @@ async fn a_brief_another_source_wrote_never_counts_as_queued_through_an_assistan
             .is_empty()
     );
 }
+
+/// Publishes the brief of a live Mission `mission` of G that was queued by `principal` through
+/// the key or conversation named in `reference`.
+async fn published_with(served: &Served, mission: &str, principal: &str, reference: &str) {
+    let (operation, mission_id, run) = (
+        ai6_diptel::OperationId::new("G").unwrap(),
+        ai6_diptel::MissionId::new(mission).unwrap(),
+        ai6_diptel::RunId::new(format!("run-{mission}")).unwrap(),
+    );
+    let brief: ai6::Brief = serde_json::from_value(json!({
+        "title": mission, "id": mission, "operation": "G", "source": "universal-exports",
+    }))
+    .unwrap();
+    served
+        .gateway
+        .register_run(STATION_TOKEN, operation.clone(), mission_id.clone(), run)
+        .await
+        .unwrap();
+    served
+        .gateway
+        .publish_mission_brief(
+            STATION_TOKEN,
+            operation,
+            mission_id,
+            crate::LaunchManifest {
+                name: None,
+                prompt: "Do it.".to_owned(),
+                agent_id: None,
+                role_id: None,
+                handler_provider: "claude".to_owned(),
+                terminal_provider: "pty".to_owned(),
+                working_directory: "/work".to_owned(),
+                model: None,
+                effort: None,
+                environment_keys: Vec::new(),
+                station_id: "worker".to_owned(),
+                theater_id: None,
+                mode: ai6::ExecutionMode::Field,
+                provenance: Some(
+                    Provenance::new(Origin::Operator, &brief, "universal-exports", 1)
+                        .principal(principal)
+                        .reference(reference),
+                ),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn reference_seen(served: &Served, bearer: &str, path: &str, list: bool) -> Value {
+    let response = reqwest::Client::new()
+        .get(format!("{}{path}", served.base))
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let body: Value = response.json().await.unwrap();
+    if list {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|mission| mission["mission_id"] == "m-theirs")
+            .unwrap()["brief"]["provenance"]["reference"]
+            .clone()
+    } else {
+        body["brief"]["provenance"]["reference"].clone()
+    }
+}
+
+#[tokio::test]
+async fn another_persons_key_or_conversation_is_not_shown_only_the_door() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    published_with(
+        &served,
+        "m-theirs",
+        "operator-007",
+        "assistant:key-ABC:proposal-1",
+    )
+    .await;
+    published_with(
+        &served,
+        "m-hers",
+        "operator-007",
+        "moneypenny:conv-XYZ:proposal-2",
+    )
+    .await;
+    let list = "/v1/missions?operation=G";
+    let detail = "/v1/operations/G/missions/m-theirs";
+    // The person who asked sees the whole reference.
+    assert_eq!(
+        reference_seen(&served, &served.operator, list, true).await,
+        "assistant:key-ABC:proposal-1"
+    );
+    assert_eq!(
+        reference_seen(&served, &served.operator, detail, false).await,
+        "assistant:key-ABC:proposal-1"
+    );
+    // Someone else who may read the Mission sees the door and nothing behind it.
+    assert_eq!(
+        reference_seen(&served, &served.viewer, list, true).await,
+        "assistant:"
+    );
+    assert_eq!(
+        reference_seen(&served, &served.viewer, detail, false).await,
+        "assistant:"
+    );
+    let hers = reqwest::Client::new()
+        .get(format!("{}/v1/operations/G/missions/m-hers", served.base))
+        .bearer_auth(&served.viewer)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(hers["brief"]["provenance"]["reference"], "moneypenny:");
+    assert!(!hers.to_string().contains("conv-XYZ"), "{hers}");
+    // The document of the Mission says no more.
+    let key = super::brief::file_queued(&served, "G", "Doc", "operator-007", 5.0);
+    published_with(
+        &served,
+        &key,
+        "operator-007",
+        "assistant:key-DOC:proposal-3",
+    )
+    .await;
+    let document_of = |bearer: String| {
+        let (base, key) = (served.base.clone(), key.clone());
+        async move {
+            let response = reqwest::Client::new()
+                .get(format!("{base}/v1/user/operations/G/missions/{key}/brief"))
+                .bearer_auth(bearer)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            response.text().await.unwrap()
+        }
+    };
+    assert!(
+        document_of(served.operator.clone())
+            .await
+            .contains("key-DOC")
+    );
+    let seen = document_of(served.viewer.clone()).await;
+    assert!(
+        !seen.contains("key-DOC") && seen.contains("assistant:"),
+        "{seen}"
+    );
+}

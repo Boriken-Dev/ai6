@@ -960,7 +960,9 @@ a request extension, which no client request has, and the create's body takes no
 a Sleeper or a trial case that spells the same text does not. `GET /v1/missions` takes `mine=true` (Missions the caller asked for,
 typed or confirmed: the provenance's `principal` is the caller) and `via=moneypenny` or `via=assistant` (the Missions queued through
 that door; anything else is `400`); both are read from the briefs the Registry keeps, as the caller, with no index of their own.
-`GET /v1/user/tasks` lists the caller's Missions queued through an assistant and what waits on them.
+`GET /v1/user/tasks` lists the caller's Missions queued through an assistant and what waits on them. Only the person who asked
+sees the whole `reference`: anyone else who may read the Mission (its list, detail and document) sees `moneypenny:` or `assistant:`
+and not the conversation, key or token behind it.
 
 Distributed Registry placement is not implemented. A Run runs on its Station's host,
 or, for a Theater reached only through a transport, on the Station in remote-hands mode

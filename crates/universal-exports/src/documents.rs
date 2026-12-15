@@ -1547,7 +1547,10 @@ pub(crate) async fn brief(
             .with("effort", manifest.effort.clone())
             .with("environment_names", manifest.environment_keys.clone());
         if let Some(provenance) = manifest.provenance.as_ref() {
-            let origin = MetaValue::from_serialize(provenance).without_keys(&["digest"]);
+            // Another person's key or conversation is not shown, only the door it came through.
+            let mut provenance = provenance.clone();
+            crate::queued::redact_reference(&mut provenance, &person.id);
+            let origin = MetaValue::from_serialize(&provenance).without_keys(&["digest"]);
             draft = draft.with("origin", origin);
         }
     } else if let Some(filed) = &filed {

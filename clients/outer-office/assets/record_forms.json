@@ -9382,6 +9382,26 @@
               "title": "Past conditions the attention summary shows",
               "description": "How far back, in seconds, the attention summary looks for a condition that has since passed, such as a refused configuration a later revision replaced. `\"none\"` looks as far as the audit log goes.",
               "default": 604800.0
+            },
+            "attention_reads": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Mission briefs read for a brief",
+              "description": "Missions whose briefs one brief or tasks read looks at, the ones that changed last first; the rest are counted and the answer says it is incomplete.",
+              "default": 500
             }
           },
           "additionalProperties": false,
@@ -9394,7 +9414,8 @@
             "audit_page": 100,
             "max_audit_page": 500,
             "attention_items": 100,
-            "attention_history": 604800.0
+            "attention_history": 604800.0,
+            "attention_reads": 500
           }
         },
         "search": {

@@ -220,3 +220,147 @@ async fn what_waits_on_the_person_is_in_tasks_and_an_assistant_is_not_told_of_pr
     assert!(!text_of(&told).contains("assistant_proposal"), "{told}");
     assert!(!text_of(&told).contains("Waiting"), "{told}");
 }
+
+use super::brief::{brief_of, file_queued, queued_ids, run_in};
+use super::external::served_with_limits;
+
+/// Limits that let one call read the briefs of `reads` Missions.
+fn reads_of(reads: usize) -> ai6::UnexLimits {
+    let mut limits = ai6::UnexLimits::default();
+    limits.timeline.attention_reads = ai6::Limit::at(reads as u64);
+    limits
+}
+
+/// Four Missions queued through an assistant for the operator, each with a Run that ended a
+/// second after the one before it; the first and the time after the second.
+async fn four_in_a_row(served: &Served) -> (Vec<String>, f64) {
+    let (mut ids, mut between) = (Vec::new(), 0.0);
+    for (at, title) in ["One", "Two", "Three", "Four"].into_iter().enumerate() {
+        let id = file_queued(served, "G", title, "operator-007", 60.0);
+        run_in(served, &id, "G", "done", true);
+        ids.push(id);
+        if at == 1 {
+            between = now() + 0.5;
+        }
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+    }
+    (ids, between)
+}
+
+fn gap_of(told: &Value) -> Option<&Value> {
+    told["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|read| read["source"] == "queued_missions")
+}
+
+#[tokio::test]
+async fn more_missions_than_the_reads_bound_gives_the_newest_and_an_incomplete_answer() {
+    let served = served_with_limits(reads_of(3)).await;
+    let (ids, _) = four_in_a_row(&served).await;
+
+    let told = tasks_of(&served, &served.operator).await;
+    let listed: Vec<&str> = told["queued"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["mission"]["mission_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, [ids[3].as_str(), ids[2].as_str()], "{told}");
+    assert_eq!(told["complete"], false, "{told}");
+    assert_eq!(told["queued_omitted"], 2, "{told}");
+    assert_eq!(gap_of(&told).unwrap()["status"], "partial", "{told}");
+
+    // The brief says the same, and never calls it clear.
+    let brief = brief_of(&served, &served.operator, "?since=0").await;
+    assert_eq!(queued_ids(&brief).len(), 2, "{brief}");
+    assert_eq!(brief["complete"], false);
+    assert_eq!(brief["clear"], false);
+    assert_eq!(brief["queued_omitted"], 2);
+    assert!(
+        brief["headline"]
+            .as_str()
+            .unwrap()
+            .contains("could not be read")
+    );
+}
+
+#[tokio::test]
+async fn a_bound_that_holds_every_mission_reads_them_all_and_is_complete() {
+    let served = served_with_limits(reads_of(5)).await;
+    let (ids, _) = four_in_a_row(&served).await;
+    let told = tasks_of(&served, &served.operator).await;
+    assert_eq!(
+        told["queued"].as_array().unwrap().len(),
+        ids.len(),
+        "{told}"
+    );
+    assert_eq!(told["queued_omitted"], 0);
+    assert_eq!(told["complete"], true, "{told}");
+    assert_eq!(gap_of(&told).unwrap()["status"], "checked");
+}
+
+#[tokio::test]
+async fn since_drops_missions_before_their_briefs_are_read_so_it_bounds_the_work() {
+    // Five Missions (the fixture's among them, not started and so newest) would pass the bound
+    // of three; the three that did not change before `since` do not.
+    let served = served_with_limits(reads_of(3)).await;
+    let (ids, between) = four_in_a_row(&served).await;
+    let told = brief_of(&served, &served.operator, &format!("?since={between}")).await;
+    assert_eq!(
+        queued_ids(&told),
+        {
+            let mut both = vec![ids[2].clone(), ids[3].clone()];
+            both.sort();
+            both
+        },
+        "{told}"
+    );
+    assert_eq!(told["queued_omitted"], 0, "{told}");
+    assert_eq!(gap_of(&told).unwrap()["status"], "checked", "{told}");
+    assert_eq!(told["complete"], true, "{told}");
+}
+
+#[tokio::test]
+async fn a_brief_that_cannot_be_read_makes_the_answer_incomplete() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let good = file_queued(&served, "G", "Fine", "operator-007", 60.0);
+    run_in(&served, &good, "G", "done", true);
+    let bad = file_queued(&served, "G", "Broken", "operator-007", 60.0);
+    served
+        .registry
+        .claim_with_lease(
+            Some(&bad),
+            "worker",
+            Duration::from_secs(600),
+            ai6::LeaseMeta::default(),
+        )
+        .unwrap()
+        .unwrap();
+    run_in(&served, &bad, "G", "working", false);
+    std::fs::write(
+        served
+            ._directory
+            .path()
+            .join("claimed")
+            .join(format!("{bad}.json")),
+        b"{ not a brief",
+    )
+    .unwrap();
+
+    let told = tasks_of(&served, &served.operator).await;
+    // What could be read is listed; what could not is said, and the answer is incomplete.
+    assert_eq!(told["queued"].as_array().unwrap().len(), 1, "{told}");
+    assert_eq!(told["queued"][0]["mission"]["mission_id"], good);
+    assert_eq!(told["complete"], false, "{told}");
+    let gap = gap_of(&told).unwrap();
+    assert_eq!(gap["status"], "partial", "{told}");
+    assert!(
+        gap["unavailable"][0]
+            .as_str()
+            .unwrap()
+            .contains("could not be read"),
+        "{told}"
+    );
+}

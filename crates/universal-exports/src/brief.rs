@@ -86,12 +86,20 @@ pub(crate) async fn read(
         .keep(Some(since));
     let queued = tasks::queued(&gateway, &headers, Some(since)).await?;
     let waiting = kept.items.iter().filter(|item| item.is_waiting()).count();
+    let mut coverage = kept.coverage;
+    coverage.push(Coverage::queued_reads(
+        now,
+        queued.read,
+        queued.unread,
+        queued.failed,
+    ));
+    let complete = kept.complete && queued.complete();
     let headline = format!(
         "Since {since:.0}: {waiting} item(s) wait for the person, {} passed or began since, and \
          {} Mission(s) queued through an assistant changed.{}",
         kept.items.len() - waiting,
         queued.tasks.len(),
-        if kept.complete {
+        if complete {
             ""
         } else {
             " Some sources could not be read: do not call this clear."
@@ -105,9 +113,9 @@ pub(crate) async fn read(
         omitted: kept.omitted,
         queued: queued.tasks,
         queued_omitted: queued.omitted,
-        coverage: kept.coverage,
-        complete: kept.complete,
-        clear: kept.clear,
+        coverage,
+        complete,
+        clear: kept.clear && complete,
         headline,
     }))
 }

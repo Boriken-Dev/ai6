@@ -306,6 +306,8 @@ struct Setup {
     public_origin: Option<String>,
     /// A key provider, when the gateway's people may hold API keys.
     keys: Option<Arc<external::Keys>>,
+    /// The gateway's `unex` limits, when a test changes them.
+    unex: Option<ai6::UnexLimits>,
 }
 
 /// A test gateway over `registry`, keeping pages in `pages_dir`; with `pages_origin` its pages
@@ -340,23 +342,24 @@ fn test_gateway(
             keys.clone(),
         ));
     }
-    let gateway = Gateway::with_registry(
-        GatewayConfig::new(
-            setup
-                .public_origin
-                .as_deref()
-                .unwrap_or("https://localhost"),
-            STATION_TOKEN,
-            GatewayLimits::default(),
-            Duration::from_secs(30),
-            Duration::from_secs(30),
-        )
-        .unwrap(),
-        Arc::new(registry.clone()),
+    let mut config = GatewayConfig::new(
+        setup
+            .public_origin
+            .as_deref()
+            .unwrap_or("https://localhost"),
+        STATION_TOKEN,
+        GatewayLimits::default(),
+        Duration::from_secs(30),
+        Duration::from_secs(30),
     )
-    .access_providers(access)
-    .assistant_config(setup.config.clone())
-    .relay_key(crate::controls::tests::test_relay_key());
+    .unwrap();
+    if let Some(limits) = &setup.unex {
+        config = config.unex_limits(limits.clone());
+    }
+    let gateway = Gateway::with_registry(config, Arc::new(registry.clone()))
+        .access_providers(access)
+        .assistant_config(setup.config.clone())
+        .relay_key(crate::controls::tests::test_relay_key());
     let pages = match pages_origin {
         Some((origin, listen)) => crate::PagesConfig::new(pages_dir).origin(origin, listen),
         None => crate::PagesConfig::new(pages_dir),
@@ -517,6 +520,7 @@ async fn served_full(
         page_authenticator: own_origin.then(|| Arc::new(TestViewer) as Arc<dyn Authenticator>),
         public_origin: None,
         keys: None,
+        unex: None,
     })
     .await
 }

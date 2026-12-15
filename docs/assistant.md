@@ -1862,10 +1862,16 @@ neither is a schedule: AI6 keeps no last-brief time, no time zone and no timer, 
   `updated`, `via` and `link`) that changed at or after `since`. `since` is Unix seconds; `since` is moved up to `[timeline]
   attention_history` ago (seven days), and the answer says so (`capped`), so a `since` far in the past is not read without bound, and left
   out it starts there. Items are bounded by `[timeline] attention_items`, the Missions by the same, each saying what it left out
-  (`omitted`, `queued_omitted`). A value that is not a time is `400`. `coverage`, `complete` and `clear` are the attention summary's: a
+  (`omitted`, `queued_omitted`). The work is bounded too: a Mission whose board time is before `since` is dropped before its brief is read,
+  and at most `[timeline] attention_reads` (500) briefs are read, those of the Missions that changed last first. The ones past it are
+  counted in `queued_omitted`, named in the `queued_missions` coverage entry, and make `complete` and `clear` false; so does a brief
+  that could not be read. A value that is not a time is `400`. `coverage`, `complete` and `clear` are the attention summary's: a
   source that could not be read is named, and nothing is called clear while one is missing.
 - **`tasks`** (`GET /v1/user/tasks`): the caller's own Missions queued through Moneypenny or an assistant, newest change first, and
   `waiting`, the attention items that wait for the person.
+
+A Mission's `provenance.reference` names the key, token or conversation behind it only to the person who asked; anyone else who may read
+the Mission sees `assistant:` or `moneypenny:` alone.
 
 Both are derived on each request with the caller's own credential, so a key's scopes narrow them as they narrow `/v1/missions` and
 `/v1/user/attention`: a key scoped `assistant.external@config:assistant` and `mission.read@operation:G` is told of G alone. The proposals

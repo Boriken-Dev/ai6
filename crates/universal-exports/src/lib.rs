@@ -3424,8 +3424,11 @@ async fn missions(
     headers: HeaderMap,
     Query(query): Query<MissionsQuery>,
 ) -> Result<Json<Vec<BoardMission>>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let (missions, _) = listed_missions(&gateway, &headers, query).await?;
-    Ok(Json(gateway.enrich_missions(missions).await))
+    let mut missions = gateway.enrich_missions(missions).await;
+    queued::redact_missions(&mut missions, &person.id);
+    Ok(Json(missions))
 }
 
 /// The Missions `query` names that the caller may read, as the board lists them (not yet
@@ -3593,6 +3596,14 @@ async fn mission_detail(
         })
         .await
         .map_err(|_| ApiError::internal())?;
+    }
+    let caller = resolve_user(&gateway, bearer(&headers)?).await?;
+    if let Some(provenance) = mission
+        .brief
+        .as_mut()
+        .and_then(|brief| brief.provenance.as_mut())
+    {
+        queued::redact_reference(provenance, &caller.id);
     }
     Ok(Json(mission))
 }

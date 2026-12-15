@@ -75,6 +75,7 @@ async fn pages_browser_a_signed_in_browser_opens_a_page_by_itself_and_another_ge
         page_authenticator: None,
         public_origin: Some(origin.clone()),
         keys: None,
+        unex: None,
     })
     .await;
     let gateway = served.gateway.clone();
