@@ -355,7 +355,8 @@ fn test_gateway(
         Arc::new(registry.clone()),
     )
     .access_providers(access)
-    .assistant_config(setup.config.clone());
+    .assistant_config(setup.config.clone())
+    .relay_key(crate::controls::tests::test_relay_key());
     let pages = match pages_origin {
         Some((origin, listen)) => crate::PagesConfig::new(pages_dir).origin(origin, listen),
         None => crate::PagesConfig::new(pages_dir),

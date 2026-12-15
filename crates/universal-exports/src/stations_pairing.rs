@@ -6,9 +6,13 @@
 //! Station-to-gateway long-poll channel. Invitation secrets and pairing PINs returned by
 //! `invite` / `pin` or sent to `submit` never enter audit logs or Moneypenny's chat tools.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
+use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::directorates::registry::factors::FactorChange;
 use ai6::wire::OpaqueJson;
 use ai6::wire::pairing::{ApproveBody, DeviceBody, InviteBody, SubmitBody};
 use ai6::wire::refusal::Refusal;
@@ -21,32 +25,88 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header::CACHE_CONTROL};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use tokio::sync::{Notify, oneshot};
-
+use crate::relay::{MailBody, Relay, RelayError};
 use crate::station_auth::StationCaller;
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed};
 
-/// Queued pairing requests waiting for the addressed Station, and callers waiting for answers.
-#[derive(Default)]
-pub(crate) struct StationPairing {
-    state: std::sync::Mutex<Book>,
-    queued: Notify,
+/// The family of the one document that says which requests wait for an answer, whichever gateway
+/// each came from.
+const OPEN_FAMILY: &str = "pairing-open";
+const OPEN_KEY: &str = "waiting";
+
+/// The kind of mail a request is, and the kind its answer is.
+const REQUEST_KIND: &str = "pairing";
+const ANSWER_KIND: &str = "pairing_answer";
+
+/// Seconds a request stays in the document past its wait, for a gateway that stopped before it
+/// could take its request out.
+const OPEN_GRACE: f64 = 10.0;
+
+/// The post of the requests for `station`.
+fn post_of(station: &str) -> String {
+    format!("pairing:{station}")
 }
 
-#[derive(Default)]
-struct Book {
-    queue: VecDeque<PairingRequest>,
-    waiting: HashMap<String, Waiting>,
+/// The pairing requests waiting for an answer, in the Registry, so the bounds on them hold for
+/// the site and not for one gateway. It holds who asked and of which Station, never a secret.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Open {
+    waiting: BTreeMap<String, Entry>,
 }
 
-struct Waiting {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Entry {
     station: String,
     person: String,
-    action: &'static str,
+    action: String,
+    /// Whether the Station took the request: only then is its answer accepted.
     delivered: bool,
-    sender: oneshot::Sender<PairingAnswer>,
+    /// When the entry is dropped if nobody took it out, in Unix seconds.
+    expires: f64,
+}
+
+impl Open {
+    /// Drops the entries past their time, and says whether any was.
+    fn prune(&mut self, now: f64) -> bool {
+        let before = self.waiting.len();
+        self.waiting.retain(|_, entry| entry.expires > now);
+        self.waiting.len() != before
+    }
+}
+
+/// Runs `change` on the document of waiting requests as one step in the Registry, from what is
+/// held there now: it answers what to return and whether the document changed. The document is
+/// the Registry's alone to keep; a gateway keeps no copy.
+async fn with_open<T: Send + 'static>(
+    relay: &Relay,
+    registry: Arc<dyn RegistryBackend>,
+    mut change: impl FnMut(&mut Open) -> (T, bool) + Send + 'static,
+) -> io::Result<T> {
+    relay.stats().write();
+    tokio::task::spawn_blocking(move || {
+        let mut outcome = None;
+        registry.factor_update(OPEN_FAMILY, OPEN_KEY, &mut |held| {
+            let mut open: Open = held
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default();
+            let (value, changed) = change(&mut open);
+            outcome = Some(value);
+            if !changed {
+                return Ok(FactorChange::Keep);
+            }
+            if open.waiting.is_empty() {
+                return Ok(FactorChange::Remove);
+            }
+            serde_json::to_string(&open)
+                .map(FactorChange::Put)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        })?;
+        outcome.ok_or_else(|| io::Error::other("the change did not run"))
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 fn action_label(action: &PairingAction) -> &'static str {
@@ -71,7 +131,7 @@ fn subject_id(payload: &OpaqueJson) -> Option<String> {
     payload.clone().decode::<Identified>().ok()?.id
 }
 
-fn result_audit_target(action: &'static str, answer: &PairingAnswer) -> String {
+fn result_audit_target(action: &str, answer: &PairingAnswer) -> String {
     let id = &answer.id;
     let status = answer.status;
     if !(200..300).contains(&status) {
@@ -103,117 +163,246 @@ enum AskError {
     StationFull,
     PersonFull,
     Timeout,
+    /// The Registry cannot carry the request, so it is not asked.
+    Unavailable,
 }
 
-/// Dropping the operator request, including cancellation, releases its queue slot.
-struct Pending<'a> {
-    pairing: &'a StationPairing,
+/// Takes the operator's request out of the Registry when its caller stops waiting without an
+/// answer (its time ran out, or it was dropped): its place among the waiting, and the request
+/// itself when no Station took it.
+struct Pending {
+    relay: Arc<Relay>,
+    registry: Arc<dyn RegistryBackend>,
     id: String,
+    armed: bool,
 }
 
-impl Drop for Pending<'_> {
+impl Drop for Pending {
     fn drop(&mut self) {
-        let mut book = self.pairing.book();
-        book.waiting.remove(&self.id);
-        book.queue.retain(|queued| queued.id != self.id);
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (relay, registry, id) = (
+            Arc::clone(&self.relay),
+            Arc::clone(&self.registry),
+            std::mem::take(&mut self.id),
+        );
+        // A failure leaves both to expire.
+        drop(runtime.spawn(async move {
+            let gone = id.clone();
+            let _ = with_open(&relay, registry, move |open| {
+                ((), open.waiting.remove(&gone).is_some())
+            })
+            .await;
+            let _ = relay.withdraw(&id).await;
+        }));
     }
 }
+
+/// Pairing requests: the waiting ones are in the Registry, the requests and answers are mail.
+#[derive(Default)]
+pub(crate) struct StationPairing;
 
 impl StationPairing {
-    fn book(&self) -> std::sync::MutexGuard<'_, Book> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
+    /// Mails `request` to its Station and waits for the answer, which may come back through any
+    /// gateway. At most `limits.pending_per_station` requests wait for one Station and
+    /// `limits.pending_per_person` for one person, counted over every gateway.
     async fn ask(
         &self,
+        gateway: &Gateway,
         request: PairingRequest,
         person_id: &str,
         limits: &UnexPairingLimits,
     ) -> Result<PairingAnswer, AskError> {
+        let (Some(relay), Some(registry)) = (gateway.relay(), gateway.registry.clone()) else {
+            return Err(AskError::Unavailable);
+        };
         let id = request.id.clone();
-        let (sender, answered) = oneshot::channel();
-        {
-            let mut book = self.book();
-            let station_waiting = book
-                .waiting
-                .values()
-                .filter(|waiting| waiting.station == request.station)
-                .count();
-            if !limits.pending_per_station.allows(station_waiting + 1) {
-                return Err(AskError::StationFull);
+        let now = crate::unix_timestamp().map_err(|_| AskError::Unavailable)?;
+        let entry = Entry {
+            station: request.station.clone(),
+            person: person_id.to_owned(),
+            action: action_label(&request.action).to_owned(),
+            delivered: false,
+            expires: now + limits.wait.0.as_secs_f64() + OPEN_GRACE,
+        };
+        let (station_most, person_most) = (limits.pending_per_station, limits.pending_per_person);
+        let admitted = {
+            let (id, entry) = (id.clone(), entry.clone());
+            with_open(relay, registry.clone(), move |open| {
+                let pruned = open.prune(now);
+                let station_waiting = open
+                    .waiting
+                    .values()
+                    .filter(|waiting| waiting.station == entry.station)
+                    .count();
+                if !station_most.allows(station_waiting + 1) {
+                    return (Err(AskError::StationFull), pruned);
+                }
+                let person_waiting = open
+                    .waiting
+                    .values()
+                    .filter(|waiting| waiting.person == entry.person)
+                    .count();
+                if !person_most.allows(person_waiting + 1) {
+                    return (Err(AskError::PersonFull), pruned);
+                }
+                open.waiting.insert(id.clone(), entry.clone());
+                (Ok(()), true)
+            })
+            .await
+        };
+        match admitted {
+            Ok(Ok(())) => {}
+            Ok(Err(refused)) => return Err(refused),
+            Err(error) => {
+                tracing::warn!("a pairing request cannot be kept in the Registry: {error}");
+                return Err(AskError::Unavailable);
             }
-            let person_waiting = book
-                .waiting
-                .values()
-                .filter(|waiting| waiting.person == person_id)
-                .count();
-            if !limits.pending_per_person.allows(person_waiting + 1) {
-                return Err(AskError::PersonFull);
-            }
-            book.waiting.insert(
-                id.clone(),
-                Waiting {
-                    station: request.station.clone(),
-                    person: person_id.to_owned(),
-                    action: action_label(&request.action),
-                    delivered: false,
-                    sender,
-                },
-            );
-            book.queue.push_back(request);
         }
-        let _pending = Pending { pairing: self, id };
-        self.queued.notify_waiters();
-        match tokio::time::timeout(limits.wait.0, answered).await {
-            Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(_)) | Err(_) => Err(AskError::Timeout),
+        let mut pending = Pending {
+            relay: Arc::clone(relay),
+            registry,
+            id: id.clone(),
+            armed: true,
+        };
+        let station = request.station.clone();
+        let body = MailBody::Pairing { request };
+        if let Err(error) = relay
+            .send_as(&id, &post_of(&station), &body, usize::MAX)
+            .await
+        {
+            tracing::warn!("a pairing request cannot be mailed: {error}");
+            return Err(match error {
+                RelayError::Full => AskError::StationFull,
+                _ => AskError::Unavailable,
+            });
+        }
+        match relay.wait_answer(&id, &[ANSWER_KIND], limits.wait.0).await {
+            Ok(Some(MailBody::PairingAnswer { answer })) => {
+                // The answer took the request's place among the waiting when it was accepted.
+                pending.armed = false;
+                Ok(answer)
+            }
+            Ok(_) => Err(AskError::Timeout),
+            Err(error) => {
+                tracing::warn!("a pairing answer cannot be awaited: {error}");
+                Err(AskError::Unavailable)
+            }
         }
     }
 
-    async fn take(&self, station: &str, wait: Duration) -> Option<PairingRequest> {
+    /// The next request for `station`, waiting up to `wait` for one. It is marked as handed over
+    /// before it is returned, so the Station's answer is accepted; a request whose caller gave
+    /// up is left behind.
+    async fn take(
+        &self,
+        gateway: &Gateway,
+        station: &str,
+        wait: Duration,
+    ) -> Result<Option<PairingRequest>, ApiError> {
+        let (Some(relay), Some(registry)) = (gateway.relay(), gateway.registry.clone()) else {
+            return Err(ApiError::unavailable());
+        };
+        let post = post_of(station);
         let deadline = tokio::time::Instant::now() + wait;
         loop {
-            let notified = self.queued.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let mut book = self.book();
-                if let Some(index) = book
-                    .queue
-                    .iter()
-                    .position(|request| request.station == station)
-                    && let Some(request) = book.queue.remove(index)
-                    && let Some(waiting) = book.waiting.get_mut(&request.id)
-                {
-                    waiting.delivered = true;
-                    return Some(request);
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let taken = relay
+                .take(&post, &[REQUEST_KIND], left)
+                .await
+                .map_err(|error| {
+                    tracing::warn!("a pairing request cannot be taken: {error}");
+                    ApiError::unavailable()
+                })?;
+            let Some(MailBody::Pairing { request }) = taken.map(|delivered| delivered.body) else {
+                return Ok(None);
+            };
+            let (id, wanted) = (request.id.clone(), station.to_owned());
+            let delivered = with_open(relay, registry.clone(), move |open| {
+                match open.waiting.get_mut(&id) {
+                    Some(entry) if entry.station == wanted => {
+                        entry.delivered = true;
+                        (true, true)
+                    }
+                    _ => (false, false),
                 }
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return None;
+            })
+            .await
+            .map_err(|error| {
+                tracing::warn!("a pairing request cannot be marked handed over: {error}");
+                ApiError::unavailable()
+            })?;
+            if delivered {
+                return Ok(Some(request));
             }
         }
     }
 
-    fn admits_answer(&self, answer: &PairingAnswer) -> Result<&'static str, ApiError> {
-        let book = self.book();
-        let waiting = book
-            .waiting
-            .get(&answer.id)
+    /// The action of the handed-over request `answer` answers, once `answer` comes from the Station
+    /// it was handed to.
+    async fn admits_answer(
+        &self,
+        gateway: &Gateway,
+        answer: &PairingAnswer,
+    ) -> Result<String, ApiError> {
+        let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+        if let Some(relay) = gateway.relay() {
+            relay.stats().read();
+        }
+        let id = answer.id.clone();
+        let held = tokio::task::spawn_blocking(move || registry.factor_get(OPEN_FAMILY, OPEN_KEY))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::unavailable())?;
+        let entry = held
+            .and_then(|text| serde_json::from_str::<Open>(&text).ok())
+            .and_then(|mut open| open.waiting.remove(&id))
             .ok_or_else(ApiError::not_found)?;
-        if waiting.station != answer.station_id || !waiting.delivered {
+        if entry.station != answer.station_id || !entry.delivered {
             return Err(ApiError::forbidden());
         }
-        Ok(waiting.action)
+        Ok(entry.action)
     }
 
-    fn answer(&self, answer: PairingAnswer) -> bool {
-        self.book()
-            .waiting
-            .remove(&answer.id)
-            .is_some_and(|entry| entry.sender.send(answer).is_ok())
+    /// Takes `answer`'s request out of the waiting, and sends the answer to its caller. Of any
+    /// number of answers to one request, at any gateways, one is sent. False when no request
+    /// waits for it.
+    async fn answer(&self, gateway: &Gateway, answer: PairingAnswer) -> Result<bool, ApiError> {
+        let (Some(relay), Some(registry)) = (gateway.relay(), gateway.registry.clone()) else {
+            return Err(ApiError::unavailable());
+        };
+        let (id, station) = (answer.id.clone(), answer.station_id.clone());
+        let claimed = with_open(relay, registry, move |open| {
+            let ours = open
+                .waiting
+                .get(&id)
+                .is_some_and(|entry| entry.delivered && entry.station == station);
+            if ours {
+                open.waiting.remove(&id);
+            }
+            (ours, ours)
+        })
+        .await
+        .map_err(|error| {
+            tracing::warn!("a pairing answer cannot be claimed: {error}");
+            ApiError::unavailable()
+        })?;
+        if !claimed {
+            return Ok(false);
+        }
+        let id = answer.id.clone();
+        relay
+            .answer(&id, &MailBody::PairingAnswer { answer })
+            .await
+            .map_err(|error| {
+                tracing::warn!("a pairing answer cannot be mailed: {error}");
+                ApiError::unavailable()
+            })?;
+        Ok(true)
     }
 }
 
@@ -384,7 +573,11 @@ async fn relay(
         actor: Some(person_id.clone()),
         action,
     };
-    let answer = match gateway.pairing.ask(request, &person_id, &limits).await {
+    let answer = match gateway
+        .pairing
+        .ask(gateway, request, &person_id, &limits)
+        .await
+    {
         Ok(answer) => answer,
         Err(AskError::StationFull) => {
             return Ok((
@@ -407,6 +600,7 @@ async fn relay(
             )
                 .into_response());
         }
+        Err(AskError::Unavailable) => return Err(ApiError::unavailable()),
     };
     // This route is also read by Moneypenny. Accept only the non-secret status fields
     // from the Station and keep its arbitrary error text off that surface.
@@ -691,7 +885,7 @@ pub(crate) async fn next(
     authorize_relay(&gateway, &caller, &station)?;
     let most = crate::moneypenny::gateway_limits(&gateway).max_wait.0;
     let wait = Duration::from_millis(query.wait_ms.unwrap_or_default()).min(most);
-    let Some(request) = gateway.pairing.take(&station, wait).await else {
+    let Some(request) = gateway.pairing.take(&gateway, &station, wait).await? else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     audit_relay(
@@ -732,8 +926,8 @@ pub(crate) async fn result(
     {
         return Err(ApiError::forbidden());
     }
-    let action = gateway.pairing.admits_answer(&answer)?;
-    let outcome = result_audit_target(action, &answer);
+    let action = gateway.pairing.admits_answer(&gateway, &answer).await?;
+    let outcome = result_audit_target(&action, &answer);
     audit_relay(
         &gateway,
         &caller,
@@ -742,7 +936,7 @@ pub(crate) async fn result(
         &outcome,
     )
     .await?;
-    if gateway.pairing.answer(answer) {
+    if gateway.pairing.answer(&gateway, answer).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())

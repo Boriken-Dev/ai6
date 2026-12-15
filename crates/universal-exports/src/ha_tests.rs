@@ -13,7 +13,7 @@ use ai6::directorates::registry::backend::*;
 use ai6::{TimeLimit, access_from_text};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::controls::tests::People;
 use crate::relay::{MailBody, Presence, Relay, RelayError, RelayKey};
@@ -37,6 +37,27 @@ pub(crate) const ROLES: &str = r#"
     subject = "person:operator-007"
     scope = "operation:G"
     role = "operator"
+
+    [role.mcp-reader]
+    actions = ["config.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:mcp"
+    role = "mcp-reader"
+
+    [role.enroller]
+    actions = ["station.read", "station.enroll"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "station:x"
+    role = "enroller"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "station:y"
+    role = "enroller"
 "#;
 
 /// The Registry a pair shares.
@@ -129,6 +150,15 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
         ai6::Limit::UNBOUNDED,
     )
     .unwrap();
+    // The roster the MCP servers are configured in, which a case keeps to its end.
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("loadouts.toml"),
+        "[mcp.files]\ncommand = [\"mcp-files\"]\n",
+    )
+    .unwrap();
+    let roster = Arc::new(ai6::FileProvider::new(directory.path()));
+    std::mem::forget(directory);
     let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://localhost",
@@ -149,6 +179,11 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
         Arc::new(People),
         Arc::new(authorizer),
     ))
+    .roster(roster)
+    .station_auth(
+        crate::SharedStationToken::Allowed,
+        crate::DEFAULT_REPLAY_ENTRIES,
+    )
     .relay_key(key);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2272,5 +2307,829 @@ async fn ha_a_restarted_station_is_handed_again_what_the_registry_says_it_was_ha
                 .is_none(),
             "{name}"
         );
+    }
+}
+
+// ---- Tracker reads, MCP tool listings and pairing ----
+
+/// What a Station at `base` is told by `path`: the request, or nothing within the `wait_ms` the
+/// path names.
+async fn polled(base: &str, path: &str) -> Option<Value> {
+    let response = reqwest::Client::new()
+        .get(format!("{base}{path}"))
+        .bearer_auth(crate::controls::tests::STATION_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    match response.status().as_u16() {
+        200 => Some(response.json().await.unwrap()),
+        204 => None,
+        other => panic!("{path} answered {other}"),
+    }
+}
+
+/// A Station's reply to a request, posted at `base`.
+async fn replied(base: &str, path: &str, body: &Value) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .bearer_auth(crate::controls::tests::STATION_TOKEN)
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// What the operator asks of the gateway at `base`, as the status it answers.
+fn ask_status(
+    pair: &Pair,
+    base: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> tokio::task::JoinHandle<u16> {
+    let (url, operator) = (format!("{base}{path}"), pair.operator.clone());
+    tokio::spawn(async move {
+        let request = reqwest::Client::new()
+            .request(method, url)
+            .bearer_auth(operator);
+        let response = match body {
+            Some(body) => request.json(&body).send().await.unwrap(),
+            None => request.send().await.unwrap(),
+        };
+        response.status().as_u16()
+    })
+}
+
+/// The mail waiting in the post `addressee`: what a case looks at without taking it.
+fn waiting_in(pair: &Pair, addressee: &str) -> Vec<ai6::MailHead> {
+    pair.registry
+        .mail_since(0, 1_000)
+        .unwrap()
+        .into_iter()
+        .filter(|head| head.addressee == addressee)
+        .collect()
+}
+
+/// Waits until `addressee` has mail waiting.
+async fn wait_for_mail(pair: &Pair, addressee: &str) {
+    let started = Instant::now();
+    while waiting_in(pair, addressee).is_empty() {
+        assert!(
+            started.elapsed() < patience(pair),
+            "{}: nothing came to {addressee}",
+            pair.backing.name()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn tracker_item(id: &str, title: &str) -> Value {
+    json!({"tracker": "github", "id": id, "title": title, "state": "open", "labels": [],
+           "assignees": [], "updated": "2026-01-02T03:04:05Z"})
+}
+
+const ITEMS: &str = "/v1/user/operations/G/source-items?tracker=github";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_tracker_read_asked_at_a_is_answered_by_the_station_polling_at_b() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        // A listing far past what a piece of mail could hold before the Registry had a limit of
+        // its own for mail.
+        let long = "t".repeat(400);
+        let items: Vec<Value> = (0..300)
+            .map(|n| tracker_item(&format!("o/r#{n}"), &format!("{long}{n}")))
+            .collect();
+        assert!(serde_json::to_vec(&items).unwrap().len() > 100_000);
+        // The first read is answered at the gateway the Station polled, the second at the one
+        // the person asked at.
+        for (round, answers_at) in [&pair.b, &pair.a].into_iter().enumerate() {
+            let (polls, answers) = (pair.b.base.clone(), answers_at.base.clone());
+            let items = items.clone();
+            let station = tokio::spawn(async move {
+                let read = polled(
+                    &polls,
+                    "/v1/station/source-reads/next?station=hq&wait_ms=20000",
+                )
+                .await
+                .expect("a read for the Station");
+                assert_eq!(read["operation"], "G");
+                let id = read["id"].as_str().unwrap().to_owned();
+                let result = replied(
+                    &answers,
+                    &format!("/v1/station/source-reads/{id}/result?station=hq"),
+                    &json!({"items": items}),
+                )
+                .await;
+                assert_eq!(result.status(), 204);
+            });
+            let listed = reqwest::Client::new()
+                .get(format!("{}{ITEMS}", pair.a.base))
+                .bearer_auth(&pair.operator)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(listed.status(), 200, "{name} round {round}");
+            let body: Value = listed.json().await.unwrap();
+            assert_eq!(
+                body["items"].as_array().unwrap().len(),
+                300,
+                "{name} round {round}"
+            );
+            station.await.unwrap();
+        }
+        // Each read was taken once, and nothing waits for a taker that will not come.
+        assert!(waiting_in(&pair, "source-reads:").is_empty(), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_an_mcp_tools_listing_asked_at_a_is_answered_by_the_station_it_names_polling_at_b() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let answer = |station: &str| {
+            json!({"server": "files", "station_id": station, "at": 1.0,
+                   "tools": [{"name": "read", "description": "Reads a file.",
+                              "input_schema": {"type": "object",
+                                               "properties": {"path": {"type": "string"}}}}]})
+        };
+        // A request naming Station x.
+        let asking = {
+            let (base, operator) = (pair.a.base.clone(), pair.operator.clone());
+            tokio::spawn(async move {
+                reqwest::Client::new()
+                    .post(format!("{base}/v1/user/mcp/files/tools"))
+                    .bearer_auth(operator)
+                    .json(&json!({"station_id": "x"}))
+                    .send()
+                    .await
+                    .unwrap()
+            })
+        };
+        wait_for_mail(&pair, "mcp-tools:x").await;
+        // Another Station is not handed it, at either gateway.
+        for node in [&pair.a, &pair.b] {
+            assert!(
+                polled(
+                    &node.base,
+                    "/v1/station/mcp-tools/next?station=y&wait_ms=200"
+                )
+                .await
+                .is_none(),
+                "{name}: Station y was handed Station x's request"
+            );
+        }
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/mcp-tools/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the request for Station x");
+        assert_eq!(request["server"], "files", "{name}");
+        let id = request["id"].as_str().unwrap();
+        // The answer is posted at the gateway the person asked at.
+        let result = replied(
+            &pair.a.base,
+            &format!("/v1/station/mcp-tools/{id}/result"),
+            &answer("x"),
+        )
+        .await;
+        assert_eq!(result.status(), 204, "{name}");
+        let listed = asking.await.unwrap();
+        assert_eq!(listed.status(), 200, "{name}");
+        let listed: Value = listed.json().await.unwrap();
+        assert_eq!(listed["tools"][0]["name"], "read", "{name}");
+        assert_eq!(listed["station_id"], "x", "{name}");
+
+        // A request naming no Station is taken by whichever Station asks, at the other gateway.
+        let asking = {
+            let (base, operator) = (pair.a.base.clone(), pair.operator.clone());
+            tokio::spawn(async move {
+                reqwest::Client::new()
+                    .post(format!("{base}/v1/user/mcp/files/tools"))
+                    .bearer_auth(operator)
+                    .send()
+                    .await
+                    .unwrap()
+            })
+        };
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/mcp-tools/next?station=z&wait_ms=20000",
+        )
+        .await
+        .expect("the request any Station may take");
+        let id = request["id"].as_str().unwrap();
+        let result = replied(
+            &pair.b.base,
+            &format!("/v1/station/mcp-tools/{id}/result"),
+            &answer("z"),
+        )
+        .await;
+        assert_eq!(result.status(), 204, "{name}");
+        let listed: Value = asking.await.unwrap().json().await.unwrap();
+        assert_eq!(listed["station_id"], "z", "{name}");
+        assert!(waiting_in(&pair, "mcp-tools:").is_empty(), "{name}");
+        assert!(waiting_in(&pair, "mcp-tools:x").is_empty(), "{name}");
+    }
+}
+
+/// What a case that reads the mail the Registry holds saw of one piece: its post, its kind and
+/// its body as stored.
+type Tapped = Vec<(String, String, String)>;
+
+/// Reads each piece of mail for a pairing request or its answer once, as whoever can read the
+/// Registry would, and puts it back for its taker.
+fn tap(pair: &Pair) -> Tap {
+    let seen = Arc::new(std::sync::Mutex::new(Tapped::new()));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let registry = pair.registry.clone();
+    let (kept, stopped) = (Arc::clone(&seen), Arc::clone(&stop));
+    let task = tokio::task::spawn_blocking(move || {
+        let mut cursor = 0;
+        let mut done = std::collections::HashSet::new();
+        // A case that fails before it stops this does not leave it running for ever.
+        let give_up = Instant::now() + Duration::from_secs(180);
+        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < give_up {
+            let Ok(heads) = registry.mail_since(cursor, 100) else {
+                break;
+            };
+            for head in heads {
+                cursor = cursor.max(head.revision);
+                let ours =
+                    head.addressee.starts_with("pairing:") || head.addressee.starts_with("answer:");
+                if !ours || !done.insert(head.mail_id.clone()) {
+                    continue;
+                }
+                if let Ok(Some(mail)) = registry.mail_take(&head.mail_id) {
+                    kept.lock().unwrap().push((
+                        mail.addressee.clone(),
+                        mail.kind.clone(),
+                        mail.body.clone(),
+                    ));
+                    let _ = registry.mail_put(&mail, 100);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    Tap { seen, stop, task }
+}
+
+/// A reader of the Registry's mail that a case stops when it has seen enough.
+struct Tap {
+    seen: Arc<std::sync::Mutex<Tapped>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Tap {
+    /// What it saw, once it has stopped.
+    async fn finish(self) -> Tapped {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.task.await.unwrap();
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_pairing_invite_and_pin_asked_at_a_are_answered_by_the_station_polling_at_b_and_no_secret_is_in_the_registry()
+ {
+    // The asking gateway reads slowly, so what is left for it is there to be looked at.
+    let mut limits = test_limits();
+    limits.relay.poll = ai6::Seconds(Duration::from_millis(250));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let spy = tap(&pair);
+        let secret = "invitation-secret-4f8d2c91";
+        let pin = "482913";
+
+        // An invitation.
+        let asking = {
+            let (base, operator) = (pair.a.base.clone(), pair.operator.clone());
+            tokio::spawn(async move {
+                reqwest::Client::new()
+                    .post(format!("{base}/v1/user/stations/pairing/invite"))
+                    .bearer_auth(operator)
+                    .json(&json!({"station_id": "x", "uses": 1}))
+                    .send()
+                    .await
+                    .unwrap()
+            })
+        };
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/pairing/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the invitation request");
+        assert_eq!(request["action"]["kind"], "invite", "{name}");
+        assert_eq!(request["actor"], "operator-007", "{name}");
+        let id = request["id"].as_str().unwrap();
+        let result = replied(
+            &pair.b.base,
+            &format!("/v1/station/pairing/{id}/result?station=x"),
+            &json!({"id": id, "station_id": "x", "status": 200,
+                    "payload": {"id": "inv-1", "secret": secret,
+                                "link": format!("ai6-join:{secret}@h")}}),
+        )
+        .await;
+        assert_eq!(result.status(), 204, "{name}");
+        let invited = asking.await.unwrap();
+        assert_eq!(invited.status(), 200, "{name}");
+        let invited: Value = invited.json().await.unwrap();
+        assert_eq!(invited["secret"], secret, "{name}: the person is given it");
+
+        // A PIN the person read off a joining Station.
+        let asking = ask_status(
+            &pair,
+            &pair.a.base,
+            reqwest::Method::POST,
+            "/v1/user/stations/pairing/submit",
+            Some(json!({"station_id": "x", "pin": pin})),
+        );
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/pairing/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the PIN request");
+        assert_eq!(
+            request["action"]["pin"], pin,
+            "{name}: the Station is given it"
+        );
+        let id = request["id"].as_str().unwrap();
+        let result = replied(
+            &pair.b.base,
+            &format!("/v1/station/pairing/{id}/result?station=x"),
+            &json!({"id": id, "station_id": "x", "status": 204}),
+        )
+        .await;
+        assert_eq!(result.status(), 204, "{name}");
+        assert_eq!(asking.await.unwrap(), 204, "{name}");
+
+        // Two requests and two answers went through the Registry, and none of them shows a word
+        // of what it said.
+        let held = spy.finish().await;
+        let kinds: Vec<&str> = held.iter().map(|(_, kind, _)| kind.as_str()).collect();
+        for kind in ["pairing", "pairing_answer"] {
+            assert_eq!(
+                kinds.iter().filter(|seen| **seen == kind).count(),
+                2,
+                "{name}: {kinds:?}"
+            );
+        }
+        for (post, kind, body) in &held {
+            for word in [secret, pin, "ai6-join", "invite", "secret", "operator-007"] {
+                assert!(
+                    !body.contains(word),
+                    "{name}: {kind} mail to {post} shows {word}: {body}"
+                );
+            }
+        }
+        // Nor does the record of who waits.
+        for (_, text) in pair.registry.factor_documents("pairing-open").unwrap() {
+            assert!(!text.contains(secret) && !text.contains(pin), "{name}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_pairing_requests_waiting_are_counted_over_both_gateways() {
+    // Two for one Station, three for one person: each bound is the site's, not a gateway's.
+    let mut limits = test_limits();
+    limits.pairing.pending_per_station = ai6::Limit::at(2);
+    limits.pairing.pending_per_person = ai6::Limit::at(3);
+    limits.pairing.wait = ai6::Seconds(Duration::from_secs(6));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        known_station(&pair, "y");
+        let status_of = |node: &Node, station: &str| {
+            ask_status(
+                &pair,
+                &node.base,
+                reqwest::Method::GET,
+                &format!("/v1/user/stations/pairing?station={station}"),
+                None,
+            )
+        };
+        // Two wait for Station x, one asked at each gateway, nobody polling: a third is refused
+        // whichever gateway it is asked at.
+        let first = [status_of(&pair.a, "x"), status_of(&pair.b, "x")];
+        let started = Instant::now();
+        while waiting_in(&pair, "pairing:x").len() < 2 {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: two do not wait"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            status_of(&pair.a, "x").await.unwrap(),
+            429,
+            "{name}: the Station's third, at A"
+        );
+        assert_eq!(
+            status_of(&pair.b, "x").await.unwrap(),
+            429,
+            "{name}: the Station's third, at B"
+        );
+        for waiting in first {
+            assert_eq!(waiting.await.unwrap(), 504, "{name}");
+        }
+        // The person's fourth is refused, whichever Station it is for, with the first three
+        // asked at alternate gateways.
+        let mut pending = Vec::new();
+        for (round, station) in ["x", "y", "x", "y", "y"].into_iter().enumerate() {
+            let node = if round % 2 == 0 { &pair.a } else { &pair.b };
+            pending.push(status_of(node, station));
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        let mut statuses = Vec::new();
+        for waiting in pending {
+            statuses.push(waiting.await.unwrap());
+        }
+        statuses.sort_unstable();
+        // Of five asked: the third in line for one Station or the fourth for the person is
+        // refused, and so is every one after it.
+        assert_eq!(
+            statuses.iter().filter(|status| **status == 429).count(),
+            2,
+            "{name}: {statuses:?}"
+        );
+        // Nothing is left of what timed out.
+        let started = Instant::now();
+        while !waiting_in(&pair, "pairing:x").is_empty()
+            || !waiting_in(&pair, "pairing:y").is_empty()
+            || !pair
+                .registry
+                .factor_documents("pairing-open")
+                .unwrap()
+                .is_empty()
+        {
+            assert!(started.elapsed() < patience(&pair), "{name}: left behind");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_pairing_answer_is_taken_from_the_station_it_was_handed_to_once() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let asking = ask_status(
+            &pair,
+            &pair.a.base,
+            reqwest::Method::DELETE,
+            "/v1/user/stations/pairing/pin?station=x",
+            None,
+        );
+        wait_for_mail(&pair, "pairing:x").await;
+        let answer =
+            |id: &str, station: &str| json!({"id": id, "station_id": station, "status": 204});
+        // Nothing was handed to any Station yet, so nothing may be answered, at either gateway.
+        let id = waiting_in(&pair, "pairing:x")[0].mail_id.clone();
+        for node in [&pair.a, &pair.b] {
+            let early = replied(
+                &node.base,
+                &format!("/v1/station/pairing/{id}/result?station=x"),
+                &answer(&id, "x"),
+            )
+            .await;
+            assert_eq!(
+                early.status(),
+                403,
+                "{name}: answered before it was handed over"
+            );
+        }
+        // Station x takes it at B.
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/pairing/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the request");
+        assert_eq!(request["id"], id.as_str(), "{name}");
+        // Station y polling anywhere is handed nothing of x's.
+        for node in [&pair.a, &pair.b] {
+            assert!(
+                polled(&node.base, "/v1/station/pairing/next?station=y&wait_ms=100")
+                    .await
+                    .is_none(),
+                "{name}"
+            );
+        }
+        // An answer that names another Station is refused, at either gateway.
+        for node in [&pair.a, &pair.b] {
+            let wrong = replied(
+                &node.base,
+                &format!("/v1/station/pairing/{id}/result?station=y"),
+                &answer(&id, "y"),
+            )
+            .await;
+            assert_eq!(wrong.status(), 403, "{name}: another Station's answer");
+        }
+        // The right one is taken once, at whichever gateway comes first.
+        let path = format!("/v1/station/pairing/{id}/result?station=x");
+        let right = answer(&id, "x");
+        let (first, second) = tokio::join!(
+            replied(&pair.a.base, &path, &right),
+            replied(&pair.b.base, &path, &right),
+        );
+        let mut statuses = [first.status().as_u16(), second.status().as_u16()];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [204, 404], "{name}: one answer wins");
+        assert_eq!(asking.await.unwrap(), 204, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_station_takes_only_the_requests_it_reads_and_leaves_the_rest_in_its_posts() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let posts = ["source-reads:", "mcp-tools:x", "mcp-tools:", "pairing:x"];
+        // Mail of other kinds, older than the request, in the posts the Station polls.
+        for post in posts {
+            pair.a
+                .relay()
+                .send(post, &note("not a request"))
+                .await
+                .unwrap();
+            pair.registry
+                .mail_put(
+                    &ai6::GatewayMail::new(format!("odd-{post}"), post, "frobnicate", "x", far()),
+                    8,
+                )
+                .unwrap();
+        }
+        // A read, an MCP request and a pairing request, asked at A and taken at B.
+        let asking = ask_status(&pair, &pair.a.base, reqwest::Method::GET, ITEMS, None);
+        let read = polled(
+            &pair.b.base,
+            "/v1/station/source-reads/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the read, past the mail ahead of it");
+        let id = read["id"].as_str().unwrap();
+        replied(
+            &pair.b.base,
+            &format!("/v1/station/source-reads/{id}/result"),
+            &json!({"items": []}),
+        )
+        .await;
+        assert_eq!(asking.await.unwrap(), 200, "{name}");
+
+        let asking = ask_status(
+            &pair,
+            &pair.a.base,
+            reqwest::Method::POST,
+            "/v1/user/mcp/files/tools",
+            Some(json!({"station_id": "x"})),
+        );
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/mcp-tools/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the request, past the mail ahead of it");
+        let id = request["id"].as_str().unwrap();
+        replied(
+            &pair.b.base,
+            &format!("/v1/station/mcp-tools/{id}/result"),
+            &json!({"server": "files", "station_id": "x", "at": 1.0}),
+        )
+        .await;
+        assert_eq!(asking.await.unwrap(), 200, "{name}");
+
+        let asking = ask_status(
+            &pair,
+            &pair.a.base,
+            reqwest::Method::DELETE,
+            "/v1/user/stations/pairing/pin?station=x",
+            None,
+        );
+        let request = polled(
+            &pair.b.base,
+            "/v1/station/pairing/next?station=x&wait_ms=20000",
+        )
+        .await
+        .expect("the request, past the mail ahead of it");
+        let id = request["id"].as_str().unwrap();
+        replied(
+            &pair.b.base,
+            &format!("/v1/station/pairing/{id}/result?station=x"),
+            &json!({"id": id, "station_id": "x", "status": 204}),
+        )
+        .await;
+        assert_eq!(asking.await.unwrap(), 204, "{name}");
+
+        // What the three takers do not read is where it was.
+        let mut left: Vec<String> = pair
+            .registry
+            .mail_since(0, 100)
+            .unwrap()
+            .into_iter()
+            .map(|head| format!("{} {}", head.addressee, head.kind))
+            .collect();
+        left.sort();
+        let mut want: Vec<String> = posts
+            .into_iter()
+            .flat_map(|post| [format!("{post} frobnicate"), format!("{post} probe")])
+            .collect();
+        want.sort();
+        assert_eq!(left, want, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_post_a_gateway_asks_into_is_bounded_by_unexpired_mail_only() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let bound = 32;
+        // Mail that already expired fills no place.
+        for n in 0..bound {
+            pair.registry
+                .mail_put(
+                    &ai6::GatewayMail::new(
+                        format!("old-{n}"),
+                        "source-reads:",
+                        "source_read",
+                        "x",
+                        1.0,
+                    ),
+                    1_000,
+                )
+                .unwrap();
+        }
+        let asking = ask_status(&pair, &pair.a.base, reqwest::Method::GET, ITEMS, None);
+        let read = polled(
+            &pair.b.base,
+            "/v1/station/source-reads/next?station=hq&wait_ms=20000",
+        )
+        .await
+        .expect("the read, with only expired mail ahead of it");
+        let id = read["id"].as_str().unwrap();
+        replied(
+            &pair.b.base,
+            &format!("/v1/station/source-reads/{id}/result"),
+            &json!({"items": []}),
+        )
+        .await;
+        assert_eq!(asking.await.unwrap(), 200, "{name}");
+        // Mail that has not fills them: the read is refused at once, and leaves nothing.
+        for n in 0..bound {
+            pair.registry
+                .mail_put(
+                    &ai6::GatewayMail::new(
+                        format!("new-{n}"),
+                        "source-reads:",
+                        "source_read",
+                        "x",
+                        far(),
+                    ),
+                    1_000,
+                )
+                .unwrap();
+        }
+        let started = Instant::now();
+        let refused = ask_status(&pair, &pair.b.base, reqwest::Method::GET, ITEMS, None)
+            .await
+            .unwrap();
+        assert_eq!(refused, 504, "{name}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{name}: refused after {:?}",
+            started.elapsed()
+        );
+        assert_eq!(waiting_in(&pair, "source-reads:").len(), bound, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_request_nobody_took_is_taken_back_when_its_caller_stops_waiting() {
+    let mut limits = test_limits();
+    limits.pairing.wait = ai6::Seconds(Duration::from_secs(1));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        let status = ask_status(
+            &pair,
+            &pair.a.base,
+            reqwest::Method::GET,
+            "/v1/user/stations/pairing?station=x",
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 504, "{name}");
+        // The request is out of the post, so a Station that polls later is not handed it, and its
+        // place among the waiting is free.
+        let started = Instant::now();
+        while !waiting_in(&pair, "pairing:x").is_empty()
+            || !pair
+                .registry
+                .factor_documents("pairing-open")
+                .unwrap()
+                .is_empty()
+        {
+            assert!(started.elapsed() < patience(&pair), "{name}: left behind");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            polled(
+                &pair.b.base,
+                "/v1/station/pairing/next?station=x&wait_ms=200"
+            )
+            .await
+            .is_none(),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_the_load_of_a_tracker_read_an_mcp_listing_and_a_pairing_request_is_a_few_writes_each() {
+    // The settings as shipped, so the idle load is the one an operator has.
+    for pair in pairs(UnexLimits::default()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        known_station(&pair, "x");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let rounds = 10u64;
+        for (what, method, ask_path, poll_path, result_path) in [
+            (
+                "tracker read",
+                reqwest::Method::GET,
+                ITEMS,
+                "/v1/station/source-reads/next?station=x&wait_ms=20000",
+                "/v1/station/source-reads",
+            ),
+            (
+                "MCP listing",
+                reqwest::Method::POST,
+                "/v1/user/mcp/files/tools",
+                "/v1/station/mcp-tools/next?station=x&wait_ms=20000",
+                "/v1/station/mcp-tools",
+            ),
+            (
+                "pairing request",
+                reqwest::Method::GET,
+                "/v1/user/stations/pairing?station=x",
+                "/v1/station/pairing/next?station=x&wait_ms=20000",
+                "/v1/station/pairing",
+            ),
+        ] {
+            let (before_a, before_b) = (counters(a), counters(b));
+            let started = Instant::now();
+            for _ in 0..rounds {
+                let asking = ask_status(&pair, &a.base, method.clone(), ask_path, None);
+                let request = polled(&b.base, poll_path).await.expect(what);
+                let id = request["id"].as_str().unwrap();
+                let body = match what {
+                    "tracker read" => json!({"items": []}),
+                    "MCP listing" => json!({"server": "files", "station_id": "x", "at": 1.0}),
+                    _ => json!({"id": id, "station_id": "x", "status": 200, "payload": {
+                        "station_id": "x", "listening": true,
+                        "options": {"invitation": true, "device": true, "pin": false,
+                                    "pin_attempts": 1},
+                        "pin": null, "slots": []}}),
+                };
+                let posted = replied(
+                    &b.base,
+                    &format!("{result_path}/{id}/result?station=x"),
+                    &body,
+                )
+                .await;
+                assert_eq!(posted.status(), 204, "{name}: {what}");
+                assert_eq!(asking.await.unwrap(), 200, "{name}: {what}");
+            }
+            let seconds = started.elapsed().as_secs_f64();
+            let (reads_a, writes_a) = (counters(a).0 - before_a.0, counters(a).1 - before_a.1);
+            let (reads_b, writes_b) = (counters(b).0 - before_b.0, counters(b).1 - before_b.1);
+            eprintln!(
+                "load of {rounds} {what}s in {seconds:.2}s, {name}: A {reads_a} reads {writes_a} \
+                 writes ({:.1} writes each), B {reads_b} reads {writes_b} writes ({:.1} writes each)",
+                writes_a as f64 / rounds as f64,
+                writes_b as f64 / rounds as f64,
+            );
+            // The asker puts the request, takes the answer and records the take; the Station's
+            // gateway takes the request, records it and puts the answer; a pairing request also
+            // takes its place among the waiting, marks it handed over and takes it out. The
+            // presence write is the only other.
+            let most_each = if what == "pairing request" { 6 } else { 3 };
+            let slack = (seconds / 5.0).ceil() as u64 + 2;
+            assert!(
+                writes_a <= rounds * most_each + slack,
+                "{name}: {what}: A wrote {writes_a}"
+            );
+            assert!(
+                writes_b <= rounds * most_each + slack,
+                "{name}: {what}: B wrote {writes_b}"
+            );
+        }
     }
 }

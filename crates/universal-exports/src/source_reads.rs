@@ -1,13 +1,17 @@
-//! Live reads of an Operation's trackers. The gateway holds no tracker token: a read waits here
-//! until the Headquarters Station takes it (`GET /v1/station/source-reads/next`) and answers it
-//! through the Operation's own providers (`POST /v1/station/source-reads/{id}/result`).
+//! Live reads of an Operation's trackers. The gateway holds no tracker token: a read waits in the
+//! Registry until the Headquarters Station takes it (`GET /v1/station/source-reads/next`, at any
+//! gateway) and answers it through the Operation's own providers (`POST
+//! /v1/station/source-reads/{id}/result`, at any gateway), so the person's request and the
+//! Station's poll need not meet at one gateway.
 //!
 //! Reading needs `mission.read` on the Operation. Titles, bodies and comments are the tracker's
 //! text, written by anyone who can write there: untrusted.
 
-use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::relay::{MailBody, Relay, RelayError, Waiting};
+use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user};
 use ai6::directorates::registry::mission_issues::LinkState;
 use ai6::wire::refusal::Refusal;
 use ai6::{SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem};
@@ -18,78 +22,47 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, oneshot};
 
-use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user};
+/// The post the Headquarters Station takes reads from, on whichever gateway it asks.
+const POST: &str = "source-reads:";
 
-/// Reads waiting for the Headquarters Station, and the callers waiting for their answers.
+/// The kind of mail a read is, and the kind its answer is.
+const READ_KIND: &str = "source_read";
+const ANSWER_KIND: &str = "source_read_answer";
+
+/// The reads this gateway has sent and waits for. A read waits in the Registry, in the post of
+/// the Headquarters Station, until that Station takes it at any gateway; its answer comes back
+/// the same way.
 #[derive(Default)]
 pub(crate) struct SourceReads {
-    state: std::sync::Mutex<Book>,
-    queued: Notify,
-}
-
-#[derive(Default)]
-struct Book {
-    queue: VecDeque<SourceRead>,
-    waiting: HashMap<String, oneshot::Sender<SourceReadAnswer>>,
+    waiting: Waiting,
 }
 
 impl SourceReads {
-    fn book(&self) -> std::sync::MutexGuard<'_, Book> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Queues `read` and waits up to `wait` for its answer; `None` when the queue is full or
-    /// nothing answered in time.
+    /// Mails `read` and waits up to `wait` for its answer; `None` when too many reads wait (here,
+    /// or in the Station's post) or nothing answered in time.
     async fn ask(
         &self,
+        relay: &Arc<Relay>,
         read: SourceRead,
         most: ai6::Limit,
         wait: Duration,
     ) -> Option<SourceReadAnswer> {
+        let _slot = self.waiting.admit(most)?;
         let id = read.id.clone();
-        let (answer, answered) = oneshot::channel();
+        let body = MailBody::SourceRead { read };
+        match relay
+            .ask_as(&id, POST, &body, most.or_max(), &[ANSWER_KIND], wait)
+            .await
         {
-            let mut book = self.book();
-            if !most.allows(book.waiting.len() + 1) {
-                return None;
-            }
-            book.waiting.insert(id.clone(), answer);
-            book.queue.push_back(read);
-        }
-        self.queued.notify_waiters();
-        let answered = tokio::time::timeout(wait, answered).await;
-        let mut book = self.book();
-        book.waiting.remove(&id);
-        book.queue.retain(|queued| queued.id != id);
-        answered.ok()?.ok()
-    }
-
-    /// The oldest read nobody took, waiting up to `wait` for one.
-    async fn take(&self, wait: Duration) -> Option<SourceRead> {
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            let notified = self.queued.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Some(read) = self.book().queue.pop_front() {
-                return Some(read);
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return None;
+            Ok(MailBody::SourceReadAnswer { answer }) => Some(answer),
+            Ok(_) => None,
+            Err(RelayError::Timeout | RelayError::Full) => None,
+            Err(error) => {
+                tracing::warn!("a tracker read cannot be mailed: {error}");
+                None
             }
         }
-    }
-
-    /// Hands `answer` to whoever waits for read `id`; false when nobody does.
-    fn answer(&self, id: &str, answer: SourceReadAnswer) -> bool {
-        self.book()
-            .waiting
-            .remove(id)
-            .is_some_and(|waiting| waiting.send(answer).is_ok())
     }
 }
 
@@ -121,9 +94,22 @@ async fn reader(
 /// Asks the Headquarters Station for `read` and answers the caller with what it found.
 async fn relayed(gateway: &Gateway, read: SourceRead) -> Result<SourceReadAnswer, Box<Response>> {
     let limits = crate::moneypenny::gateway_limits(gateway);
+    let Some(relay) = gateway.relay() else {
+        return Err(Box::new(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(Refusal {
+                    error: Some(
+                        "this gateway has no Registry to relay tracker reads through".to_owned(),
+                    ),
+                }),
+            )
+                .into_response(),
+        ));
+    };
     let answer = gateway
         .source_reads
-        .ask(read, limits.source_reads, limits.source_wait.0)
+        .ask(relay, read, limits.source_reads, limits.source_wait.0)
         .await;
     let Some(answer) = answer else {
         return Err(Box::new(
@@ -187,6 +173,9 @@ pub(crate) async fn boards(gateway: &Gateway, operation: &str) -> Vec<ai6::Sourc
     if elected.is_none() {
         return Vec::new();
     }
+    let Some(relay) = gateway.relay() else {
+        return Vec::new();
+    };
     let limits = crate::moneypenny::gateway_limits(gateway);
     let read = SourceRead {
         id: uuid::Uuid::new_v4().to_string(),
@@ -201,6 +190,7 @@ pub(crate) async fn boards(gateway: &Gateway, operation: &str) -> Vec<ai6::Sourc
     gateway
         .source_reads
         .ask(
+            relay,
             read,
             limits.source_reads,
             gateway.config.unex().text.document_board_wait.0,
@@ -315,9 +305,18 @@ pub(crate) async fn next(
         .map_err(|_| ApiError::unauthorized())?;
     let most = crate::moneypenny::gateway_limits(&gateway).max_wait.0;
     let wait = Duration::from_millis(query.wait_ms.unwrap_or_default()).min(most);
-    Ok(match gateway.source_reads.take(wait).await {
-        Some(read) => Json(read).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
+    let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
+    // Only the reads of this post: what else comes to be left there is for its own taker.
+    let taken = relay
+        .take(POST, &[READ_KIND], wait)
+        .await
+        .map_err(|error| {
+            tracing::warn!("a tracker read cannot be taken: {error}");
+            ApiError::unavailable()
+        })?;
+    Ok(match taken.map(|delivered| delivered.body) {
+        Some(MailBody::SourceRead { read }) => Json(read).into_response(),
+        _ => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
@@ -338,9 +337,14 @@ pub(crate) async fn result(
         .map_err(|_| ApiError::payload_too_large())?;
     let answer: SourceReadAnswer =
         serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
-    if gateway.source_reads.answer(&id, answer) {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::not_found())
-    }
+    let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
+    // The asker, at whichever gateway it is, takes the answer from its own address.
+    relay
+        .answer(&id, &MailBody::SourceReadAnswer { answer })
+        .await
+        .map_err(|error| {
+            tracing::warn!("a tracker answer cannot be mailed: {error}");
+            ApiError::unavailable()
+        })?;
+    Ok(StatusCode::NO_CONTENT)
 }

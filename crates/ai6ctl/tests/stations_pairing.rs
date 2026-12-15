@@ -23,6 +23,7 @@ use universal_exports::{
 };
 
 const TOKEN: &str = "exports-test-credential-with-more-than-32-bytes";
+const RELAY_KEY: &str = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk";
 
 struct PolicyAuth;
 
@@ -105,6 +106,8 @@ async fn start_gateway(
         Arc::new(PolicyAuth),
     ))
     .roster(Arc::new(MemoryProvider::new(roster)))
+    // Input for a Station is mailed through the Registry, whose mail is sealed with the relay key.
+    .relay_key(universal_exports::relay::RelayKey::parse(RELAY_KEY).unwrap())
     .station_auth(SharedStationToken::Allowed, 1_000);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

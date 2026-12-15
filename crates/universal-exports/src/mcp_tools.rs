@@ -1,17 +1,19 @@
 //! An MCP server's tools, listed on request, and the overlays each Station holds.
 //!
-//! The gateway starts no server and holds no secret: a person's request waits here until a
-//! Station takes it (`GET /v1/station/mcp-tools/next`), starts the `[mcp.<name>]` command as a
+//! The gateway starts no server and holds no secret: a person's request waits in the Registry
+//! until a Station takes it, at any gateway (`GET /v1/station/mcp-tools/next`), starts the `[mcp.<name>]` command as a
 //! Run would with the loadout secrets leased for the listing alone, and answers
-//! (`POST /v1/station/mcp-tools/{id}/result`). The answer holds the server's own words about its
+//! (`POST /v1/station/mcp-tools/{id}/result`, at any gateway). The answer holds the server's own words about its
 //! tools, which are data written by whoever wrote the server, and no secret value.
 //!
 //! Both user routes need `config.read`: on `config:mcp` to list a server's tools, on
 //! `config:overlay` to read the overlays the Stations hold.
 
-use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::relay::{MailBody, Relay, RelayError, Waiting};
+use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed};
 use ai6::wire::quartermaster::{McpToolsAsk, OverlaysHeld, StationOverlays};
 use ai6::wire::refusal::Refusal;
 use ai6::{McpToolsAnswer, McpToolsRequest};
@@ -21,87 +23,56 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tokio::sync::{Notify, oneshot};
 
-use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed};
+/// The post of the requests any Station may take, and the start of a Station's own post.
+const ANY_POST: &str = "mcp-tools:";
 
-/// Requests waiting for a Station, and the callers waiting for their answers.
-#[derive(Default)]
-pub(crate) struct McpTools {
-    state: std::sync::Mutex<Book>,
-    queued: Notify,
+/// The kind of mail a request is, and the kind its answer is.
+const REQUEST_KIND: &str = "mcp_tools";
+const ANSWER_KIND: &str = "mcp_tools_answer";
+
+/// The post of the requests that name `station`.
+fn post_of(station: &str) -> String {
+    format!("{ANY_POST}{station}")
 }
 
+/// The requests this gateway has sent and waits for. A request waits in the Registry, in the post
+/// of the Station it names (or the post any Station takes from), until that Station takes it at
+/// any gateway; the answer comes back the same way.
 #[derive(Default)]
-struct Book {
-    queue: VecDeque<McpToolsRequest>,
-    waiting: HashMap<String, oneshot::Sender<McpToolsAnswer>>,
+pub(crate) struct McpTools {
+    waiting: Waiting,
 }
 
 impl McpTools {
-    fn book(&self) -> std::sync::MutexGuard<'_, Book> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Queues `request` and waits up to `wait` for its answer; `None` when the queue is full or
-    /// no Station answered in time.
+    /// Mails `request` and waits up to `wait` for its answer; `None` when too many requests wait
+    /// (here, or in one post) or no Station answered in time.
     async fn ask(
         &self,
+        relay: &Arc<Relay>,
         request: McpToolsRequest,
         most: ai6::Limit,
         wait: Duration,
     ) -> Option<McpToolsAnswer> {
+        let _slot = self.waiting.admit(most)?;
         let id = request.id.clone();
-        let (answer, answered) = oneshot::channel();
+        let post = request
+            .station
+            .as_deref()
+            .map_or_else(|| ANY_POST.to_owned(), post_of);
+        let body = MailBody::McpTools { request };
+        match relay
+            .ask_as(&id, &post, &body, most.or_max(), &[ANSWER_KIND], wait)
+            .await
         {
-            let mut book = self.book();
-            if !most.allows(book.waiting.len() + 1) {
-                return None;
-            }
-            book.waiting.insert(id.clone(), answer);
-            book.queue.push_back(request);
-        }
-        self.queued.notify_waiters();
-        let answered = tokio::time::timeout(wait, answered).await;
-        let mut book = self.book();
-        book.waiting.remove(&id);
-        book.queue.retain(|queued| queued.id != id);
-        answered.ok()?.ok()
-    }
-
-    /// The oldest request `station` may take, waiting up to `wait` for one.
-    async fn take(&self, station: &str, wait: Duration) -> Option<McpToolsRequest> {
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            let notified = self.queued.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let mut book = self.book();
-                let found = book.queue.iter().position(|request| {
-                    request
-                        .station
-                        .as_deref()
-                        .is_none_or(|asked| asked == station)
-                });
-                if let Some(request) = found.and_then(|index| book.queue.remove(index)) {
-                    return Some(request);
-                }
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return None;
+            Ok(MailBody::McpToolsAnswer { answer }) => Some(answer),
+            Ok(_) => None,
+            Err(RelayError::Timeout | RelayError::Full) => None,
+            Err(error) => {
+                tracing::warn!("an MCP tools request cannot be mailed: {error}");
+                None
             }
         }
-    }
-
-    /// Hands `answer` to whoever waits for request `id`; false when nobody does.
-    fn answer(&self, id: &str, answer: McpToolsAnswer) -> bool {
-        self.book()
-            .waiting
-            .remove(id)
-            .is_some_and(|waiting| waiting.send(answer).is_ok())
     }
 }
 
@@ -186,9 +157,10 @@ pub(crate) async fn tools(
         server: name,
         station: asked.station_id,
     };
+    let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
     let answer = gateway
         .mcp_tools
-        .ask(request, limits.source_reads, limits.source_wait.0)
+        .ask(relay, request, limits.source_reads, limits.source_wait.0)
         .await;
     Ok(match answer {
         Some(answer) => Json(answer).into_response(),
@@ -282,9 +254,24 @@ pub(crate) async fn next(
     let station = query.station.ok_or_else(ApiError::bad_request)?;
     let most = crate::moneypenny::gateway_limits(&gateway).max_wait.0;
     let wait = Duration::from_millis(query.wait_ms.unwrap_or_default()).min(most);
-    Ok(match gateway.mcp_tools.take(&station, wait).await {
-        Some(request) => Json(request).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
+    if !ai6::ConfigScope::is_plain(&station) {
+        return Err(ApiError::bad_request());
+    }
+    let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
+    // The Station's own post first, then the one any Station may take from; only requests, so
+    // what else comes to be left in either is for its own taker.
+    let posts = [post_of(&station), ANY_POST.to_owned()];
+    let posts: Vec<&str> = posts.iter().map(String::as_str).collect();
+    let taken = relay
+        .take_any(&posts, &[REQUEST_KIND], wait)
+        .await
+        .map_err(|error| {
+            tracing::warn!("an MCP tools request cannot be taken: {error}");
+            ApiError::unavailable()
+        })?;
+    Ok(match taken.map(|delivered| delivered.body) {
+        Some(MailBody::McpTools { request }) => Json(request).into_response(),
+        _ => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
@@ -305,9 +292,13 @@ pub(crate) async fn result(
         .map_err(|_| ApiError::payload_too_large())?;
     let answer: McpToolsAnswer =
         serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
-    if gateway.mcp_tools.answer(&id, answer) {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::not_found())
-    }
+    let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
+    relay
+        .answer(&id, &MailBody::McpToolsAnswer { answer })
+        .await
+        .map_err(|error| {
+            tracing::warn!("an MCP tools answer cannot be mailed: {error}");
+            ApiError::unavailable()
+        })?;
+    Ok(StatusCode::NO_CONTENT)
 }

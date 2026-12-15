@@ -325,6 +325,39 @@ pub enum MailBody {
         #[serde(with = "frame_text")]
         frame: Vec<u8>,
     },
+    /// A live read of an Operation's trackers, for the Headquarters Station: mailed to the post
+    /// `source-reads:`.
+    SourceRead {
+        /// What to read.
+        read: ai6::SourceRead,
+    },
+    /// What the Headquarters Station found, for the gateway that asked.
+    SourceReadAnswer {
+        /// What it found, or why it could not read.
+        answer: ai6::SourceReadAnswer,
+    },
+    /// A request for an MCP server's tools, for the Station asked or any Station: mailed to
+    /// `mcp-tools:<station>` or to `mcp-tools:`.
+    McpTools {
+        /// The server and the Station asked.
+        request: ai6::McpToolsRequest,
+    },
+    /// A Station's listing of a server's tools, for the gateway that asked.
+    McpToolsAnswer {
+        /// What the Station found.
+        answer: ai6::McpToolsAnswer,
+    },
+    /// An operator's pairing request for a Station: mailed to `pairing:<station>`. Its action
+    /// holds invitation secrets and PINs, which are in the Registry only inside the sealed body.
+    Pairing {
+        /// What the person asked of the Station.
+        request: ai6::PairingRequest,
+    },
+    /// A Station's answer to a pairing request, for the gateway that asked.
+    PairingAnswer {
+        /// The answer, which may hold an invitation secret or a PIN.
+        answer: ai6::PairingAnswer,
+    },
     /// A note a case sends.
     #[cfg(test)]
     Probe {
@@ -342,18 +375,48 @@ pub enum MailBody {
 impl MailBody {
     /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
     /// that does.
+    ///
+    /// A taker of a post that holds several kinds names the ones it reads, never this list: the
+    /// whole list would take what another taker of the post is there for.
     #[cfg(test)]
-    pub const KINDS: &'static [&'static str] = &["agent_input", "probe", "echo"];
+    pub const KINDS: &'static [&'static str] = &[
+        "agent_input",
+        "source_read",
+        "source_read_answer",
+        "mcp_tools",
+        "mcp_tools_answer",
+        "pairing",
+        "pairing_answer",
+        "probe",
+        "echo",
+    ];
     /// The kinds of mail this gateway knows; mail of any other kind stays in the post for a gateway
     /// that does.
+    ///
+    /// A taker of a post that holds several kinds names the ones it reads, never this list: the
+    /// whole list would take what another taker of the post is there for.
     #[cfg(not(test))]
-    pub const KINDS: &'static [&'static str] = &["agent_input"];
+    pub const KINDS: &'static [&'static str] = &[
+        "agent_input",
+        "source_read",
+        "source_read_answer",
+        "mcp_tools",
+        "mcp_tools_answer",
+        "pairing",
+        "pairing_answer",
+    ];
 
     /// The word the mail is filed under.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match *self {
             Self::AgentInput { .. } => "agent_input",
+            Self::SourceRead { .. } => "source_read",
+            Self::SourceReadAnswer { .. } => "source_read_answer",
+            Self::McpTools { .. } => "mcp_tools",
+            Self::McpToolsAnswer { .. } => "mcp_tools_answer",
+            Self::Pairing { .. } => "pairing",
+            Self::PairingAnswer { .. } => "pairing_answer",
             #[cfg(test)]
             Self::Probe { .. } => "probe",
             #[cfg(test)]
@@ -382,6 +445,65 @@ impl Delivered {
 
 fn answer_address(id: &str) -> String {
     format!("answer:{id}")
+}
+
+/// Takes a request back out of the post when the caller that sent it stops waiting (its time ran
+/// out, or it was dropped), so no taker is handed what nobody waits for.
+struct Withdraw {
+    relay: Arc<Relay>,
+    id: String,
+    armed: bool,
+}
+
+impl Drop for Withdraw {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (relay, id) = (Arc::clone(&self.relay), std::mem::take(&mut self.id));
+        // A failure leaves the request to expire with its mail.
+        drop(runtime.spawn_blocking(move || {
+            relay.stats.write();
+            let _ = relay.registry.mail_take(&id);
+        }));
+    }
+}
+
+/// How many requests a gateway has sent and is still waiting for the answers of: held in memory by
+/// this process, so its bound is per gateway.
+#[derive(Debug, Default)]
+pub(crate) struct Waiting(AtomicU64);
+
+/// One place among a gateway's waiting requests, given back when dropped.
+#[derive(Debug)]
+pub(crate) struct WaitingSlot<'a>(&'a AtomicU64);
+
+impl Waiting {
+    /// A place for one more request, or `None` when `most` are already waiting.
+    pub(crate) fn admit(&self, most: ai6::Limit) -> Option<WaitingSlot<'_>> {
+        let mut seen = self.0.load(Ordering::Acquire);
+        loop {
+            if !most.allows(seen.saturating_add(1)) {
+                return None;
+            }
+            match self
+                .0
+                .compare_exchange(seen, seen + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Some(WaitingSlot(&self.0)),
+                Err(now) => seen = now,
+            }
+        }
+    }
+}
+
+impl Drop for WaitingSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// What a gateway says of itself in the Registry.
@@ -468,11 +590,11 @@ impl RelayStats {
         self.frames_reads.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn read(&self) {
+    pub(crate) fn read(&self) {
         self.reads.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn write(&self) {
+    pub(crate) fn write(&self) {
         self.writes.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -991,7 +1113,13 @@ impl Relay {
         Ok(id)
     }
 
-    async fn send_as(
+    /// As [`send_bounded`](Self::send_bounded), for mail of the identity `id`, which must not be in
+    /// use: a caller that keeps a record of its request keys it by the mail.
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
+    pub async fn send_as(
         self: &Arc<Self>,
         id: &str,
         to: &str,
@@ -1203,11 +1331,87 @@ impl Relay {
         wait: Duration,
     ) -> Result<MailBody, RelayError> {
         let id = uuid::Uuid::new_v4().to_string();
-        self.send_as(&id, to, body, usize::MAX).await?;
-        self.take(&answer_address(&id), MailBody::KINDS, wait)
+        self.ask_as(&id, to, body, usize::MAX, MailBody::KINDS, wait)
+            .await
+    }
+
+    /// As [`ask`](Self::ask) for mail of the identity `id` (so a caller that keeps a record of its
+    /// request can key it by the mail), with at most `most` pieces left waiting for `to` when the
+    /// limit `[unex.relay] mail_per_addressee` is higher, and an answer of one of `answers`. A
+    /// request nobody took when the wait ends, or when the caller gives up, is taken back out of
+    /// the post, so no Station is handed what nobody waits for.
+    ///
+    /// # Errors
+    ///
+    /// As [`ask`](Self::ask).
+    pub async fn ask_as(
+        self: &Arc<Self>,
+        id: &str,
+        to: &str,
+        body: &MailBody,
+        most: usize,
+        answers: &[&str],
+        wait: Duration,
+    ) -> Result<MailBody, RelayError> {
+        self.send_as(id, to, body, most).await?;
+        let mut withdraw = Withdraw {
+            relay: Arc::clone(self),
+            id: id.to_owned(),
+            armed: true,
+        };
+        let answered = self
+            .wait_answer(id, answers, wait)
             .await?
-            .map(|delivered| delivered.body)
-            .ok_or(RelayError::Timeout)
+            .ok_or(RelayError::Timeout)?;
+        // An answer means the request was taken: there is nothing to take back.
+        withdraw.armed = false;
+        Ok(answered)
+    }
+
+    /// Takes the answer of one of `answers` that was sent to the mail `id`, waiting up to `wait` for
+    /// it; `None` when none came. For a caller that sent its request with
+    /// [`send_as`](Self::send_as) and keeps a record of it beside the wait.
+    ///
+    /// # Errors
+    ///
+    /// As [`take`](Self::take).
+    pub async fn wait_answer(
+        self: &Arc<Self>,
+        id: &str,
+        answers: &[&str],
+        wait: Duration,
+    ) -> Result<Option<MailBody>, RelayError> {
+        Ok(self
+            .take(&answer_address(id), answers, wait)
+            .await?
+            .map(|delivered| delivered.body))
+    }
+
+    /// Sends `body` as the answer to the mail `id`, to whoever [`ask_as`](Self::ask_as)s for it:
+    /// at this gateway or another.
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
+    pub async fn answer(self: &Arc<Self>, id: &str, body: &MailBody) -> Result<(), RelayError> {
+        self.send(&answer_address(id), body).await.map(|_| ())
+    }
+
+    /// Takes the mail `id` back out of its post when nobody took it, and says whether it did.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub async fn withdraw(self: &Arc<Self>, id: &str) -> Result<bool, RelayError> {
+        let (relay, id) = (Arc::clone(self), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            relay.stats.write();
+            relay.registry.mail_take(&id)
+        })
+        .await
+        .map_err(|error| RelayError::Registry(io::Error::other(error)))?
+        .map(|taken| taken.is_some())
+        .map_err(RelayError::from)
     }
 
     /// Has the poller keep `driver` current: it asks the Registry for what is new as often as the
