@@ -11,6 +11,7 @@ impl ai6_api::tracker::Tracker for ai6_source_github::Github
 pub fn ai6_source_github::Github::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn ai6_source_github::Github::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6_source_github::Github::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_source_github::Github::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn ai6_source_github::Github::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6_source_github::Github::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
 pub fn ai6_source_github::Github::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>

@@ -272,6 +272,17 @@ pub ai6_api::tracker::IssueSpec::labels: alloc::vec::Vec<alloc::string::String>
 pub ai6_api::tracker::IssueSpec::parent: core::option::Option<alloc::string::String>
 pub ai6_api::tracker::IssueSpec::priority: core::option::Option<alloc::string::String>
 pub ai6_api::tracker::IssueSpec::title: alloc::string::String
+pub struct ai6_api::tracker::LandedAnswer
+pub ai6_api::tracker::LandedAnswer::landings: alloc::vec::Vec<ai6_api::tracker::Landing>
+pub ai6_api::tracker::LandedAnswer::unchecked: alloc::vec::Vec<alloc::string::String>
+pub struct ai6_api::tracker::LandedRequest
+pub ai6_api::tracker::LandedRequest::branch: alloc::string::String
+pub ai6_api::tracker::LandedRequest::item: alloc::string::String
+pub struct ai6_api::tracker::Landing
+pub ai6_api::tracker::Landing::detail: alloc::string::String
+pub ai6_api::tracker::Landing::proof: alloc::string::String
+pub ai6_api::tracker::Landing::reference: alloc::string::String
+pub ai6_api::tracker::Landing::url: core::option::Option<alloc::string::String>
 pub struct ai6_api::tracker::PostedComment
 pub ai6_api::tracker::PostedComment::id: alloc::string::String
 pub ai6_api::tracker::PostedComment::url: core::option::Option<alloc::string::String>
@@ -376,11 +387,15 @@ pub ai6_api::tracker::TrackerUpdate::remove_assignees: alloc::vec::Vec<alloc::st
 pub ai6_api::tracker::TrackerUpdate::remove_labels: alloc::vec::Vec<alloc::string::String>
 pub ai6_api::tracker::TrackerUpdate::state: core::option::Option<alloc::string::String>
 pub ai6_api::tracker::TrackerUpdate::transition: core::option::Option<alloc::string::String>
+pub const ai6_api::tracker::LANDING_CLOSED_COMPLETED: &str
+pub const ai6_api::tracker::LANDING_COMMIT: &str
+pub const ai6_api::tracker::LANDING_MERGED_PULL: &str
 pub const ai6_api::tracker::REVIEW_REPLY_PREFIX: &str
 pub trait ai6_api::tracker::Tracker: core::marker::Send + core::marker::Sync
 pub fn ai6_api::tracker::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -390,6 +405,7 @@ impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn a
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -399,8 +415,10 @@ impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::closes_issue(&str, &str, u64) -> bool
