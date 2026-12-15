@@ -182,6 +182,13 @@ field Run's first request carries 16.5k tokens, not 29.4k (Claude Code 2.1.330, 
 are unchanged, so a deferred `mcp__ai6-cables` tool is called under the same rule. A Run in remote-hands mode keeps the
 Theater's tools loaded, and an Agent whose `denied_tools` names `ToolSearch` keeps everything loaded.
 
+What AI6 tells a Run itself is ordered for a cache: first what is the same for every Run of the Agent and role (the Cable
+instructions, the Agent's context, its role's purpose and policy, the Theater's instructions, the overlays' rules), then
+the routing lines for the skills the harness does not load, then the Run's own part (a plan-stage notice, a hand-off, the
+start request's context, the briefing, a notice of what was withheld, the history a started Run replays, what a Sleeper's
+window gained). The Cable instructions name only the tool groups the Run has: the issue tools while the Mission is
+linked to an issue, the compartment tools while it holds a compartment, `propose_mission` for a `00` Agent.
+
 `PowerShell` is allowed but only there when Claude Code has it on: set
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` in the Agent's `env`. [Green ink](missions.md#green-ink) stays
 the check on commands: its hook decides each `Bash` and `PowerShell` call of a gated Run, under
