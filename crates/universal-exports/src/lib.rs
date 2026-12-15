@@ -10363,6 +10363,7 @@ mod tests {
             .proxy_secret(PROXY_TEST_SECRET, 32)
             .unwrap(),
         )
+        .relay_key(crate::controls::tests::test_relay_key())
         .degraded(vec![ai6::Degradation::new(
             "config-record",
             "operation H",

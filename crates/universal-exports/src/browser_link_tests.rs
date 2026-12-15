@@ -158,6 +158,7 @@ fn application_with(
     )
     .unwrap();
     Gateway::with_registry(config, registry)
+        .relay_key(crate::controls::tests::test_relay_key())
         .access_providers(AccessProviders::new(
             directory.clone(),
             directory,
