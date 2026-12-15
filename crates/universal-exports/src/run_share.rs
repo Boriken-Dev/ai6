@@ -153,22 +153,6 @@ pub(crate) struct LeaseDoc {
     expires: f64,
 }
 
-/// What a gateway ingesting a frame has to tell the Registry of it.
-#[derive(Debug, Default)]
-pub(crate) struct Noted {
-    /// This gateway has not yet said it ingests the Run.
-    pub(crate) announce: bool,
-    /// A schema frame of a channel that the Registry may not hold.
-    pub(crate) schema: Option<(u64, Vec<u8>)>,
-    pub(crate) lifecycle: Option<LifecycleNote>,
-}
-
-impl Noted {
-    pub(crate) fn nothing(&self) -> bool {
-        !self.announce && self.schema.is_none() && self.lifecycle.is_none()
-    }
-}
-
 /// What one gateway keeps beside its copy of the Runs: the mirrors of the Runs and briefs, and
 /// what it has written.
 pub(crate) struct RunShare {
@@ -199,10 +183,8 @@ impl RunShare {
     }
 }
 
-/// Removes, at each full read, what nothing will read again: spent credentials that expired, leases
-/// that ran out, the documents of Runs and briefs that ended long ago, and the documents of Runs
-/// that no gateway up has touched for a `resync` or whose Run record has closed. What does not open
-/// under the relay key is no document and is left where it is.
+/// Removes expired credentials and leases, documents of Runs and briefs that ended long ago,
+/// and documents whose Run record has closed. Documents that fail to open are left in place.
 struct Sweep {
     due: Mutex<Option<Instant>>,
     config: Arc<GatewayConfig>,
@@ -233,7 +215,6 @@ impl Driver for Sweep {
         let limits = self.config.unex().relay.clone();
         let now = unix_now();
         let ended_for = 4.0 * limits.watch_ttl.0.as_secs_f64();
-        let untouched_for = limits.resync.0.as_secs_f64();
         let mut records: HashMap<String, Vec<ai6::RunRecord>> = HashMap::new();
         for family in [
             ATTACH_FAMILY,
@@ -253,12 +234,7 @@ impl Driver for Sweep {
                     LEASE_FAMILY => serde_json::from_str::<LeaseDoc>(&plain)
                         .map_or(true, |doc| doc.expires < now),
                     RUN_FAMILY => serde_json::from_str::<RunDoc>(&plain).is_ok_and(|doc| {
-                        let touched = doc
-                            .lifecycle
-                            .as_ref()
-                            .map_or(doc.registered_at, |note| note.at.max(doc.registered_at));
                         doc.ended_at.is_some_and(|at| at + ended_for < now)
-                            || (!run_lives(&relay, &doc) && touched + untouched_for < now)
                             || (doc.ended_at.is_none() && {
                                 let held =
                                     records.entry(doc.mission.clone()).or_insert_with(|| {
@@ -333,8 +309,37 @@ impl RunRecord {
             active_clients: 0,
             watching: 0,
             feeding: false,
-            announced: false,
+            announced: None,
             schema_looked: None,
+        }
+    }
+
+    /// What this gateway can restore to the shared document from the frames it holds.
+    pub(crate) fn ingest_doc(&self, instance: &str) -> RunDoc {
+        RunDoc {
+            operation: self.operation_id.to_string(),
+            mission: self.mission_id.to_string(),
+            station: self.station.clone(),
+            registered_at: unix_now(),
+            registered_by: instance.to_owned(),
+            lifecycle: self
+                .lifecycle_state
+                .as_ref()
+                .zip(self.lifecycle_at)
+                .map(|(state, at)| LifecycleNote {
+                    state: state.clone(),
+                    reason: self.lifecycle_reason.clone(),
+                    sequence: self.lifecycle_sequence,
+                    at,
+                }),
+            ended_at: None,
+            ingest: vec![instance.to_owned()],
+            schemas: self
+                .schemas
+                .iter()
+                .map(|(channel, frame)| (channel.to_string(), STANDARD.encode(frame)))
+                .collect(),
+            high: self.lifecycle_sequence,
         }
     }
 
@@ -426,7 +431,7 @@ impl Gateway {
     }
 
     /// The relay and the mirrors of this gateway, when it shares a Registry.
-    fn sharing(&self) -> Option<(&Arc<Relay>, &Arc<RunShare>)> {
+    pub(crate) fn sharing(&self) -> Option<(&Arc<Relay>, &Arc<RunShare>)> {
         Some((self.relay.as_ref()?, self.shared.as_ref()?))
     }
 
@@ -650,36 +655,44 @@ impl Gateway {
     pub(crate) async fn note_ingest(
         &self,
         run_id: &RunId,
-        noted: Noted,
+        local: RunDoc,
+        schema: Option<u64>,
     ) -> Result<(), GatewayError> {
-        let Some(relay) = self.relay.clone() else {
-            return Ok(());
-        };
-        if noted.nothing() {
-            return Ok(());
-        }
-        let instance = relay.instance().to_owned();
+        let schema = schema.map(|channel| channel.to_string());
         self.update_doc(RUN_FAMILY, run_id.to_string(), move |held| {
             let Some(mut doc) = held.and_then(|text| serde_json::from_str::<RunDoc>(text).ok())
             else {
-                return (FactorChange::Keep, ());
+                return (
+                    serde_json::to_string(&local).map_or(FactorChange::Keep, FactorChange::Put),
+                    (),
+                );
             };
-            if doc.ended_at.is_some() {
+            if doc.ended_at.is_some()
+                || doc.operation != local.operation
+                || doc.mission != local.mission
+                || (doc.station.is_some()
+                    && local.station.is_some()
+                    && doc.station != local.station)
+            {
                 return (FactorChange::Keep, ());
             }
             let mut changed = false;
-            if noted.announce && !doc.ingest.contains(&instance) {
-                doc.ingest.push(instance.clone());
+            if doc.station.is_none() && local.station.is_some() {
+                doc.station.clone_from(&local.station);
                 changed = true;
             }
-            if let Some((channel, frame)) = &noted.schema {
-                let (channel, text) = (channel.to_string(), STANDARD.encode(frame));
-                if doc.schemas.get(&channel) != Some(&text) {
-                    doc.schemas.insert(channel, text);
+            if !doc.ingest.contains(&local.registered_by) {
+                doc.ingest.push(local.registered_by.clone());
+                changed = true;
+            }
+            for (channel, text) in &local.schemas {
+                let held = doc.schemas.get(channel);
+                if held.is_none() || (schema.as_ref() == Some(channel) && held != Some(text)) {
+                    doc.schemas.insert(channel.clone(), text.clone());
                     changed = true;
                 }
             }
-            if let Some(lifecycle) = &noted.lifecycle
+            if let Some(lifecycle) = &local.lifecycle
                 && doc
                     .lifecycle
                     .as_ref()

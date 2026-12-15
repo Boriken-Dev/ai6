@@ -4021,6 +4021,120 @@ async fn ha_run_a_long_brief_does_not_fail_a_registration() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_the_sweep_keeps_a_live_run_after_its_registering_gateway_lapses() {
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(150));
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_millis(500));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        let registering = a.gateway.relay().unwrap().instance();
+        let sweeping = b.gateway.relay().unwrap();
+        assert_eq!(register_run(a, "run-live", Some("x")).await.status(), 201);
+        let started = Instant::now();
+        while !sweeping.is_up(registering) {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: A never came up"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut paused = pair.limits.clone();
+        paused.relay.presence_every = ai6::Seconds(Duration::from_secs(3_600));
+        a.gateway.config.set_unex_limits(paused);
+        let started = Instant::now();
+        while sweeping.is_up(registering) {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: A never lapsed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(pair.limits.relay.presence_ttl.0).await;
+        assert!(
+            pair.registry
+                .factor_get(ai6::RUN_FAMILY, "run-live")
+                .unwrap()
+                .is_some(),
+            "{name}: the sweep deleted a live Run"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_ingest_restores_a_missing_document_from_the_live_copy() {
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(200));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        let run = "run-repair";
+        let grant = grant_of(run);
+        assert_eq!(register_run(a, run, Some("x")).await.status(), 201);
+        output(a, run, 1).await;
+        a.gateway
+            .publish_lifecycle(
+                STATION,
+                LifecycleEvent {
+                    operation_id: grant.operation_id,
+                    mission_id: grant.mission_id,
+                    run_id: grant.run_id,
+                    state: RunState::Working,
+                    reason: None,
+                    sequence: 2,
+                },
+            )
+            .await
+            .unwrap();
+        let relay = a.gateway.relay().unwrap();
+        let share = a.gateway.shared.as_ref().unwrap();
+        let started = Instant::now();
+        while !share
+            .runs
+            .peek(run, |doc| {
+                doc.ingest.iter().any(|id| id == relay.instance())
+            })
+            .unwrap_or(false)
+        {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: the mirror missed A's announcement"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        pair.registry
+            .factor_retain(ai6::RUN_FAMILY, &mut |key, _| key != run)
+            .unwrap();
+        let started = Instant::now();
+        while share.runs.peek(run, |_| ()).is_some() {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: the mirror still holds the Run"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        output(a, run, 3).await;
+        let text = relay
+            .doc_get(ai6::RUN_FAMILY, run)
+            .unwrap()
+            .expect("ingest restored the Run document");
+        let doc: crate::run_share::RunDoc = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (&*doc.operation, &*doc.mission, doc.station.as_deref()),
+            ("G", "mission-g", Some("x")),
+            "{name}"
+        );
+        assert_eq!(doc.ingest, [relay.instance()], "{name}");
+        assert_eq!(
+            doc.schemas.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["1", "2"],
+            "{name}"
+        );
+        assert_eq!(doc.lifecycle.unwrap().sequence, 2, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {
     let mut limits = test_limits();
     limits.relay.resync = ai6::Seconds(Duration::from_secs(1));
@@ -4042,13 +4156,15 @@ async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {
         crate::board_tests::record(&*pair.registry, "m-sw", "G", "done", ai6::RunStatus::Ended);
         let started = Instant::now();
         loop {
-            let held = pair.registry.factor_documents("gateway-run").unwrap().len();
-            if held == 1 {
+            let held = pair.registry.factor_documents("gateway-run").unwrap();
+            if held.len() == 1 {
+                assert_eq!(held[0].0, "run-m-keep", "{name}");
                 break;
             }
             assert!(
                 started.elapsed() < patience(&pair),
-                "{name}: {held} run documents"
+                "{name}: {} run documents",
+                held.len()
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

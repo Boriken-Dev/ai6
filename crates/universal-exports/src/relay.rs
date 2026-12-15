@@ -680,11 +680,21 @@ struct MirrorInner<T> {
     sealed: Option<Arc<OnceLock<RelayKey>>>,
     map: Mutex<BTreeMap<String, T>>,
     cursor: AtomicU64,
+    resyncs: AtomicU64,
     ready: AtomicBool,
     due: Mutex<Option<Instant>>,
 }
 
 impl<T> Mirror<T> {
+    /// The delta cursor and the number of full reads. A full read can detect deletions
+    /// even when the delta cursor has stayed the same.
+    pub(crate) fn version(&self) -> (u64, u64) {
+        (
+            self.inner.cursor.load(Ordering::SeqCst),
+            self.inner.resyncs.load(Ordering::SeqCst),
+        )
+    }
+
     /// What `look` makes of the document under `key`, without a copy of it.
     pub(crate) fn peek<R>(&self, key: &str, look: impl FnOnce(&T) -> R) -> Option<R> {
         locked(&self.inner.map).get(key).map(look)
@@ -808,6 +818,7 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
                 map.insert(key, value);
             }
         }
+        self.resyncs.fetch_add(1, Ordering::SeqCst);
         self.ready.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -970,6 +981,7 @@ impl Relay {
                 sealed: None,
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
+                resyncs: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 due: Mutex::new(None),
             }),
@@ -1532,6 +1544,7 @@ impl Relay {
                 sealed: sealed.then(|| Arc::clone(&self.key)),
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
+                resyncs: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 due: Mutex::new(None),
             }),

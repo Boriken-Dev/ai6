@@ -1073,8 +1073,8 @@ struct RunRecord {
     watching: usize,
     /// Whether the task that brings those frames is running.
     feeding: bool,
-    /// Whether the Registry was told this gateway ingests frames of the Run.
-    announced: bool,
+    /// The mirror version at which this gateway last announced its ingest.
+    announced: Option<(u64, u64)>,
     /// When the Registry's document was last read for a schema this copy lacks.
     schema_looked: Option<Instant>,
 }
@@ -1085,8 +1085,8 @@ struct Ingested {
     transition: Option<timeline::Transition>,
     /// Whether the frame was a value frame, which other gateways may be shown.
     value: bool,
-    /// What the Registry is to be told.
-    noted: run_share::Noted,
+    schema: Option<u64>,
+    lifecycle: bool,
 }
 
 struct WriteLease {
@@ -2092,14 +2092,34 @@ impl Gateway {
         self.ensure_run(run_id).await?;
         let mut inner = self.inner.lock().await;
         let ingested = self.ingest_locked(&mut inner, run_id, sequence, frame.clone())?;
+        let note = self.sharing().and_then(|(relay, share)| {
+            let version = share.runs.version();
+            let announced = share.runs.peek(run_id.as_str(), |doc| {
+                doc.ingest
+                    .iter()
+                    .any(|instance| instance == relay.instance())
+            });
+            let run = inner.runs.get_mut(run_id)?;
+            if announced == Some(true) {
+                run.announced = None;
+            }
+            let reannounce = announced != Some(true) && run.announced != Some(version);
+            if !reannounce && ingested.schema.is_none() && !ingested.lifecycle {
+                return None;
+            }
+            Some((version, run.ingest_doc(relay.instance())))
+        });
         drop(inner);
         if let Some(relay) = &self.relay {
             // Offered to the gateways that show the Run; written to the Registry only while one does.
             if ingested.value {
                 relay.publish(&run_share::stream_of(run_id.as_str()), sequence, frame);
             }
-            if !ingested.noted.nothing() {
-                self.note_ingest(run_id, ingested.noted).await?;
+            if let Some((version, note)) = note {
+                self.note_ingest(run_id, note, ingested.schema).await?;
+                if let Some(run) = self.inner.lock().await.runs.get_mut(run_id) {
+                    run.announced = Some(version);
+                }
             }
         }
         if let Some(transition) = ingested.transition {
@@ -2188,20 +2208,17 @@ impl Gateway {
             }
             _ => None,
         };
-        let mut noted = run_share::Noted::default();
+        let mut schema = None;
+        let lifecycle = lifecycle_state.is_some();
         match received {
             guatiao::value::wire::channel::Received::Schema(_) => {
                 run.schemas.insert(channel, frame.clone());
-                noted.schema = Some((channel, frame.clone()));
+                schema = Some(channel);
             }
             guatiao::value::wire::channel::Received::Closed(_) => {
                 run.schemas.remove(&channel);
             }
             guatiao::value::wire::channel::Received::Value { .. } => {}
-        }
-        if !run.announced {
-            run.announced = true;
-            noted.announce = true;
         }
         let mut transition = None;
         if is_value {
@@ -2220,12 +2237,6 @@ impl Gateway {
                         at,
                     });
                 }
-                noted.lifecycle = Some(run_share::LifecycleNote {
-                    state: state.clone(),
-                    reason: reason.clone(),
-                    sequence,
-                    at,
-                });
                 run.lifecycle_state = Some(state);
                 run.lifecycle_reason = reason;
                 run.lifecycle_sequence = sequence;
@@ -2252,7 +2263,8 @@ impl Gateway {
         Ok(Ingested {
             transition,
             value: is_value,
-            noted,
+            schema,
+            lifecycle,
         })
     }
 
