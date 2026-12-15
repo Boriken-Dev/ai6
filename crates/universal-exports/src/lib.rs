@@ -1955,6 +1955,12 @@ impl Gateway {
     }
 
     async fn enrich_missions(&self, mut missions: Vec<BoardMission>) -> Vec<BoardMission> {
+        {
+            let inner = self.inner.lock().await;
+            for mission in &mut missions {
+                mission.brief = self.brief_of(&inner, &mission.operation_id, &mission.mission_id);
+            }
+        }
         if let Some(registry) = self.registry.clone() {
             missions = tokio::task::spawn_blocking(move || {
                 let mut attempts = registry.runs().map(runs_by_mission).unwrap_or_default();
@@ -1971,15 +1977,18 @@ impl Gateway {
                     {
                         mission.handle = found.handle;
                     }
+                    if let Some(brief) = &mut mission.brief
+                        && brief.prompt.is_empty()
+                        && let Ok(Some(filed)) = registry.filed_brief(&mission.mission_id)
+                        && filed.brief.operation.as_deref() == Some(mission.operation_id.as_str())
+                    {
+                        brief.prompt = filed.brief.prompt();
+                    }
                 }
                 missions
             })
             .await
             .unwrap_or_default();
-        }
-        let inner = self.inner.lock().await;
-        for mission in &mut missions {
-            mission.brief = self.brief_of(&inner, &mission.operation_id, &mission.mission_id);
         }
         missions
     }

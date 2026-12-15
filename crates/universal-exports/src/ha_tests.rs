@@ -4201,6 +4201,60 @@ async fn ha_run_lag_recovery_survives_cancelling_next_frame_in_select() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_remote_board_brief_gets_its_prompt_from_the_filed_mission() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        let filed: ai6::Brief = serde_json::from_value(json!({
+            "title": "Inspect the test stand",
+            "body": "Read the sensor history.",
+            "operation": "G",
+        }))
+        .unwrap();
+        let filed = pair
+            .registry
+            .enter_brief(&filed, &ai6::MissionEntry::person(Some("G")))
+            .unwrap();
+        let mission = filed.key();
+        let mut launch = brief();
+        launch.prompt = filed.prompt();
+        let registered = reqwest::Client::new()
+            .post(format!("{}/v1/station/runs", a.base))
+            .bearer_auth(STATION)
+            .json(&json!({
+                "operation_id": "G",
+                "mission_id": mission,
+                "run_id": "run-prompt",
+                "station": "x",
+                "mission": launch,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(registered.status(), 201, "{name}");
+        let started = Instant::now();
+        loop {
+            if let Some(shown) = b
+                .gateway
+                .board_missions()
+                .await
+                .into_iter()
+                .find(|shown| shown.mission_id == mission)
+                .and_then(|shown| shown.brief)
+            {
+                assert_eq!(shown.prompt, filed.prompt(), "{name}: B's filed prompt");
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: B did not list the brief"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_long_brief_does_not_fail_a_registration() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
