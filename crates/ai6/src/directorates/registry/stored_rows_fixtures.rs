@@ -93,7 +93,7 @@ const LEASE_META: &str = r#"{"agent":"007","mission_id":"m-1","operation":"G","r
 
 /// A filed outcome per kind of filer: its name, whether it was filed done, the file Registry's text,
 /// the SQL Registry's text, and the product another Operation reads of the Mission.
-const OUTCOMES: [(&str, bool, &str, &str, &str); 7] = [
+const OUTCOMES: [(&str, bool, &str, &str, &str); 8] = [
     (
         "done",
         true,
@@ -218,5 +218,24 @@ const OUTCOMES: [(&str, bool, &str, &str, &str); 7] = [
 }"#,
         r#"{"state":"withdrawn","mission_id":"m-7","reason":"withdrawn by ops","withdrawn_by":"ops","withdrawn_at":13.0}"#,
         r#"{"mission":"mission-withdrawn","operation":"G","state":"failed","role":"developer","agent":null,"attempts":0,"created":"2026-12-01T00:00:00Z","outcome_untrusted":{"state":"withdrawn","reason":"withdrawn by ops"}}"#,
+    ),
+    (
+        "already_implemented",
+        true,
+        r#"{
+  "state": "already_implemented",
+  "mission_id": "m-8",
+  "branch": "main",
+  "by": "agent",
+  "reason": "already on main: commit abc adds it",
+  "evidence": "commit abc adds it",
+  "agent": "007",
+  "run_ids": [
+    "r-1"
+  ],
+  "station": "hq"
+}"#,
+        r#"{"state":"already_implemented","mission_id":"m-8","branch":"main","by":"agent","reason":"already on main: commit abc adds it","evidence":"commit abc adds it","agent":"007","run_ids":["r-1"],"station":"hq"}"#,
+        r#"{"mission":"mission-already_implemented","operation":"G","state":"done","role":"developer","agent":"007","attempts":0,"created":"2026-12-01T00:00:00Z","outcome_untrusted":{"state":"already_implemented","reason":"already on main: commit abc adds it"}}"#,
     ),
 ];

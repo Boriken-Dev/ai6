@@ -1404,6 +1404,12 @@ pub(crate) fn compose_report(disclosure: Disclosure, finished: &FinishedSourceBr
     if let Some(branch) = &branch {
         lines.push(format!("Branch: `{branch}`"));
     }
+    // Nothing was done for it: the report says what was already there.
+    if disclosure != Disclosure::Hidden
+        && let MissionOutcome::AlreadyImplemented(settled) = &finished.outcome
+    {
+        lines.push(format!("No work was needed: {}", settled.reason));
+    }
     let denials: Vec<String> = finished
         .outcome
         .as_ended()
@@ -4239,6 +4245,34 @@ title = \"Update dependencies\"
         assert_eq!(full.body, "AI6 could not start a Mission for this item.");
     }
 
+    #[test]
+    fn a_report_of_a_brief_already_implemented_says_why_no_work_was_needed() {
+        let mut entry = finished(true);
+        entry.outcome = crate::MissionOutcome::AlreadyImplemented(crate::AlreadyImplemented {
+            mission_id: "m-9".to_owned(),
+            branch: "main".to_owned(),
+            by: crate::SettledBy::Tracker,
+            reason: "already on main: pull request 9 was merged into main".to_owned(),
+            proofs: Vec::new(),
+            evidence: None,
+            agent: None,
+            run_ids: Vec::new(),
+            station: None,
+        });
+        for disclosure in [Disclosure::Assisted, Disclosure::Full] {
+            let report = compose_report(disclosure, &entry);
+            assert!(
+                report
+                    .body
+                    .contains("No work was needed: already on main: pull request 9"),
+                "{}",
+                report.body
+            );
+            assert_eq!(report.outcome, "already_implemented");
+        }
+        let hidden = compose_report(Disclosure::Hidden, &entry).body;
+        assert!(!hidden.contains("pull request"), "{hidden}");
+    }
     #[test]
     fn a_report_says_what_the_harness_refused_unless_the_cover_is_hidden() {
         let mut entry = finished(true);

@@ -45,6 +45,20 @@ async fn stand_in(
                 .into_response()
             }
         }
+        ("GET", "/v1/missions/search") if uri.query().is_some_and(|q| q.contains("text=fixed")) => {
+            axum::Json(json!({
+                "missions": [
+                    {"mission_id": "u-4", "handle": "G-4", "operation_id": "G", "state": "done",
+                     "title": "already fixed", "runs": 0, "attempts": 1,
+                     "created": "2026-01-01T00:00:00Z", "outcome": "already_implemented"},
+                    {"mission_id": "u-5", "handle": "G-5", "operation_id": "G", "state": "failed",
+                     "title": "fixed twice", "runs": 1, "attempts": 1,
+                     "created": "2026-01-01T00:00:00Z"},
+                ],
+                "more": false,
+            }))
+            .into_response()
+        }
         ("GET", "/v1/missions/search") => axum::Json(json!({
             "missions": [
                 {"mission_id": "u-1", "handle": "G-1", "operation_id": "G", "state": "failed",
@@ -283,4 +297,25 @@ async fn a_purge_with_yes_deletes_and_fails_when_one_is_refused() {
     )
     .await;
     assert!(!ok && err.contains("cannot be used"), "{err}");
+}
+
+#[tokio::test]
+async fn a_search_tells_an_already_implemented_brief_from_a_done_one() {
+    let (server, _) = serve().await;
+    let (ok, out, err) = ai6ctl(
+        &server,
+        &["missions", "search", "--operation", "G", "--text", "fixed"],
+    )
+    .await;
+    assert!(ok, "{err}");
+    let row = |handle: &str| {
+        out.lines()
+            .find(|line| line.starts_with(handle))
+            .unwrap_or_else(|| panic!("no row for {handle}: {out}"))
+    };
+    assert_eq!(
+        row("G-4"),
+        "G-4\tdone\tG\talready fixed\talready_implemented"
+    );
+    assert_eq!(row("G-5"), "G-5\tfailed\tG\tfixed twice");
 }

@@ -1134,3 +1134,55 @@ async fn requests_waiting_on_the_agent_are_omitted_and_questions_are_shown_under
     assert_eq!(viewer_asked.len(), 1, "{viewer_summary}");
     assert_eq!(viewer_asked[0]["entity"]["id"], question.id);
 }
+
+/// A brief settled because its change was already on the branch has nothing left for a person
+/// to do: it is not a held brief, and no Run of it is blocked.
+#[tokio::test]
+async fn a_brief_settled_as_already_implemented_is_not_waiting_for_anyone() {
+    let fixture = fixture().await;
+    let brief: ai6::Brief = serde_json::from_value(json!({
+        "title": "Crash on save",
+        "body": "the work is on main",
+        "id": "org/repo#1",
+        "source": "source:github",
+        "operation": "G",
+    }))
+    .unwrap();
+    fixture.served.registry.submit_brief(&brief).unwrap();
+    let claim = fixture
+        .served
+        .registry
+        .claim_new(Some(&brief.key()))
+        .unwrap()
+        .unwrap();
+    fixture
+        .served
+        .registry
+        .finish(
+            &claim,
+            &ai6::MissionOutcome::AlreadyImplemented(ai6::AlreadyImplemented {
+                mission_id: brief.key(),
+                branch: "main".to_owned(),
+                by: ai6::SettledBy::Tracker,
+                reason: "already on main: pull request 9 was merged".to_owned(),
+                proofs: Vec::new(),
+                evidence: None,
+                agent: None,
+                run_ids: Vec::new(),
+                station: None,
+            }),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+
+    let summary = fixture.summary(&fixture.served.viewer).await;
+    assert_eq!(coverage(&summary, "held_briefs")["status"], "checked");
+    assert!(items(&summary, "held_brief").is_empty(), "{summary}");
+    assert!(items(&summary, "blocked_run").is_empty(), "{summary}");
+    assert!(
+        !summary.to_string().contains("Crash on save"),
+        "nothing about it is waiting: {summary}"
+    );
+}

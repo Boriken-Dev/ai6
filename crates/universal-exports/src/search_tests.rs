@@ -344,3 +344,91 @@ async fn a_compartment_covering_one_mission_shows_it_and_the_crossing_is_audited
         Some(format!("mission:{}", secret.key()).as_str())
     );
 }
+
+#[tokio::test]
+async fn a_brief_already_implemented_is_told_apart_from_a_done_one() {
+    let served = served_with_roster(ROLES, None).await;
+    let (build, guide, _) = seed(&served);
+    let claimed = served
+        .registry
+        .claim_new(Some(&guide.key()))
+        .unwrap()
+        .unwrap();
+    served
+        .registry
+        .finish(
+            &claimed,
+            &ai6::MissionOutcome::AlreadyImplemented(ai6::AlreadyImplemented {
+                mission_id: guide.key(),
+                branch: "main".to_owned(),
+                by: ai6::SettledBy::Tracker,
+                reason: "already on main: pull request 9 was merged".to_owned(),
+                proofs: vec![ai6::Proof {
+                    kind: "merged_pull".to_owned(),
+                    reference: "o/r#9".to_owned(),
+                    url: None,
+                    detail: "pull request 9 was merged into main".to_owned(),
+                }],
+                evidence: None,
+                agent: None,
+                run_ids: Vec::new(),
+                station: None,
+            }),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+
+    let (status, page) = search(&served, &served.viewer, "?state=done").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let outcomes: std::collections::BTreeMap<String, String> = page["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mission| {
+            (
+                mission["handle"].as_str().unwrap().to_owned(),
+                mission["outcome"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(outcomes[&build.shown_handle()], "done");
+    assert_eq!(outcomes[&guide.shown_handle()], "already_implemented");
+    // Its outcome's words are searched too, as any outcome's are.
+    let (_, page) = search(&served, &served.viewer, "?text=already_implemented").await;
+    assert_eq!(handles(&page), [guide.shown_handle()]);
+    let (_, page) = search(&served, &served.viewer, "?state=new").await;
+    assert!(
+        page["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|mission| mission.get("outcome").is_none()),
+        "a brief nobody finished has no outcome"
+    );
+
+    // Its Mission view says so too: nothing ran, and why.
+    let detail: Value = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/operations/G/missions/{}",
+            served.base,
+            guide.shown_handle()
+        ))
+        .bearer_auth(&served.viewer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["pending"]["state"], "done", "{detail}");
+    assert_eq!(detail["pending"]["kind"], "already_implemented", "{detail}");
+    assert!(
+        detail["pending"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("already on main"),
+        "{detail}"
+    );
+}

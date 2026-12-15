@@ -169,6 +169,19 @@ void main() {
     expect(of('unplaced').describe(now), 'Waiting for a Station to take it');
     expect(of('queued').describe(now), 'Queued');
     expect(of('failed').describe(now), 'Failed before it started');
+    // A brief settled because its change was already on its branch ran nothing.
+    expect(
+      PendingMission(
+        state: 'done',
+        kind: 'already_implemented',
+        reason: 'already on main: pull request 9 was merged',
+      ).describe(now),
+      'Already implemented: already on main: pull request 9 was merged',
+    );
+    expect(
+      PendingMission(state: 'done', kind: 'already_implemented').describe(now),
+      'Already implemented',
+    );
   });
 
   testWidgets('the table gives each its state, the retry and the reason', (

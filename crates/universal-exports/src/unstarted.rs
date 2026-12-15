@@ -257,9 +257,19 @@ pub(crate) async fn filed_mission(
             .and_then(ai6::MissionOutcome::as_ended)
             .and_then(|ended| ended.placement)
             .unwrap_or(false);
+        let kind = if placement {
+            "failed"
+        } else if outcome
+            .as_ref()
+            .is_some_and(ai6::MissionOutcome::is_already_implemented)
+        {
+            "already_implemented"
+        } else {
+            "filed"
+        };
         let pending = BoardPending {
             state: state.to_owned(),
-            kind: if placement { "failed" } else { "filed" }.to_owned(),
+            kind: kind.to_owned(),
             reason: outcome
                 .as_ref()
                 .and_then(ai6::MissionOutcome::reason)

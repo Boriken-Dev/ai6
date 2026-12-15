@@ -145,6 +145,11 @@ pub struct FoundMission {
     pub ticket: Option<String>,
     /// When the brief was filed.
     pub created: String,
+    /// How the Registry filed it as ended, when it did: `done`, `failed`, `blown`, `abandoned`,
+    /// `lost`, `refused`, `withdrawn`, or `already_implemented` for a brief whose change was
+    /// already on its branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
     /// How many times a Station claimed it.
     pub attempts: u32,
     /// How many Run records it has.

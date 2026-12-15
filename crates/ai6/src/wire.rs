@@ -485,7 +485,8 @@ pub struct BoardPending {
     pub state: String,
     /// `unplaced` (no Station has taken its brief), `waiting` (held back, with the reason),
     /// `retrying` (a start failed and will be tried again), `recovering` (waiting to be resumed
-    /// after a restart), `queued`, or `failed`.
+    /// after a restart), `queued`, `failed`, `filed` (a finished brief that ran no Run) or
+    /// `already_implemented` (settled because its change was already on its branch).
     pub kind: String,
     /// Why it waits, why its last start failed, or why it failed.
     pub reason: Option<String>,

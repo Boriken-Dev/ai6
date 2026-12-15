@@ -2311,8 +2311,15 @@ async fn run() -> Result<(), String> {
                 access::exchange_typed(&client, &token, Method::GET, url, None, None::<&()>)
                     .await?;
             for mission in &found.missions {
+                // How it ended, as the Registry filed it, when it did: `already_implemented` is
+                // told apart from `done` here.
+                let ended = mission
+                    .outcome
+                    .as_deref()
+                    .map(|outcome| format!("\t{}", plain(outcome)))
+                    .unwrap_or_default();
                 println!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}{ended}",
                     plain(&mission.handle),
                     plain(&mission.state),
                     plain(&mission.operation_id),

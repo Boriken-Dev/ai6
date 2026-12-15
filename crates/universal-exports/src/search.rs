@@ -74,6 +74,10 @@ fn found_of(filed: &FiledBrief, runs: usize) -> Found {
         url: brief.url.clone(),
         ticket,
         created: brief.created.clone(),
+        outcome: filed
+            .outcome
+            .as_ref()
+            .map(|outcome| outcome.state().to_owned()),
         attempts: filed.runs,
         runs,
     }

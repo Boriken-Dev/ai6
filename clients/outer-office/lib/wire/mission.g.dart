@@ -749,7 +749,7 @@ class WireBoardMissionPending {
   /// `queued` (waiting for a Station to start it) or `failed` (it failed before a harness started).
   final String state;
 
-  /// `unplaced` (no Station has taken its brief), `waiting` (held back, with the reason), `retrying` (a start failed and will be tried again), `recovering` (waiting to be resumed after a restart), `queued`, or `failed`.
+  /// `unplaced` (no Station has taken its brief), `waiting` (held back, with the reason), `retrying` (a start failed and will be tried again), `recovering` (waiting to be resumed after a restart), `queued`, `failed`, `filed` (a finished brief that ran no Run) or `already_implemented` (settled because its change was already on its branch).
   final String kind;
 
   /// Why it waits, why its last start failed, or why it failed.

@@ -166,7 +166,8 @@ origin leaves the public roots alone.
   per Mission (a refused one on stderr, exit `1`); `--dry-run` and `--yes` conflict.
 - `ai6ctl missions search [--operation O] [--agent A] [--state new|held|claimed|done|failed]
   [--handle H] [--ticket K] [--text WORDS] [--limit N]` gets `/v1/missions/search` and prints
-  `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, then a line saying more matched.
+  `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, and `<TAB>OUTCOME` after a finished one (how the
+  Registry filed it: `done`, `failed`, `already_implemented`, ...), then a line saying more matched.
 - `ai6ctl missions backfill --operation ID` posts to `/v1/user/operations/ID/missions/backfill`
   under `mission.control` on that Operation. It prints counts for scanned Missions, new Reports,
   added links and unfilled records, followed by each unfilled Mission, Report and reason.

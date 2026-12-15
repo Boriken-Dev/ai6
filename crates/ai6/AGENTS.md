@@ -2142,7 +2142,8 @@ pub struct LeaseMeta { pub adopt: Option<String>, pub agent: Option<String>, pub
     pub operation: Option<String>, pub role: Kept<String> }   // Default; mission(id); merged(other); role() -> Option<&str>
 pub type Kept<T> = Option<Option<T>>;   // absent, null, or set: a key an outcome or lease had as null stays null
 #[derive(Deserialize)] #[serde(tag = "state", rename_all = "lowercase")]
-pub enum MissionOutcome { Done(Ended), Failed(Ended), Blown(Ended), Abandoned(Ended), Lost(Lost), Refused(Refused), Withdrawn(Withdrawn) }
+pub enum MissionOutcome { Done(Ended), Failed(Ended), Blown(Ended), Abandoned(Ended), Lost(Lost), Refused(Refused), Withdrawn(Withdrawn),
+    AlreadyImplemented(AlreadyImplemented) /* state "already_implemented" */ }
                              // ended(MissionState, Ended), bare(ok), failed(reason), lost(reason, by); state(), as_ended(), reason(), agent(),
                              // branch(), final_report(), mission_id(), starting_commit(), trial_passed(), is_lost/is_withdrawn/is_refused,
                              // to_text() (compact, sorted keys: what revisions hash), to_pretty(), from_text(&[u8]) (refuses an unknown state)
@@ -2152,6 +2153,9 @@ pub struct Ended { agent, branch, cancel_requested_at, denials: Option<Vec<Denia
 pub struct Lost { pub reason: String, pub recovered_by: String }
 pub struct Refused { pub mission_id, pub reason, pub refused_at: Option<f64>, pub refused_by: Option<String>, pub vetting: Vetting }
 pub struct Withdrawn { pub mission_id, pub reason, pub withdrawn_at: f64, pub withdrawn_by: String }
+pub struct AlreadyImplemented { pub mission_id, pub branch, pub by: SettledBy /* Tracker, Agent */, pub reason, pub proofs: Vec<Proof>,
+    pub evidence: Option<String>, pub agent: Option<String>, pub run_ids: Vec<RunId>, pub station: Option<String> }   // filed done; is_already_implemented()
+pub struct Proof { pub kind: String /* closed_completed, merged_pull, commit */, pub reference, pub url: Option<String>, pub detail }
 
 pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcomes (store.rs); a stored outcome that is no known state is an InvalidData error
                              // filed_brief(key), filed_briefs(operation, limit) -> FiledBrief { brief, state, runs, outcome: Option<MissionOutcome> }

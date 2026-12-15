@@ -7326,7 +7326,8 @@ class PendingMission {
   /// `queued` or `failed`.
   final String state;
 
-  /// `unplaced`, `waiting`, `retrying`, `recovering`, `queued` or `failed`.
+  /// `unplaced`, `waiting`, `retrying`, `recovering`, `queued`, `failed`, `filed` or
+  /// `already_implemented`.
   final String kind;
 
   /// Why it waits, why its last start failed, or why it failed. Text of a Station or an
@@ -7377,6 +7378,8 @@ class PendingMission {
     'recovering' => 'Waiting to be resumed after a restart',
     'failed' => 'Failed before it started',
     'filed' => name ?? stateLine(state, reason),
+    'already_implemented' =>
+      reason == null ? 'Already implemented' : 'Already implemented: $reason',
     _ => 'Queued',
   };
 

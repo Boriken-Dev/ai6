@@ -44,6 +44,9 @@ pub enum MissionOutcome {
     Refused(Refused),
     /// An operator withdrew the brief before any Station took it.
     Withdrawn(Withdrawn),
+    /// The brief's change was already on its target branch, so no work was done for it.
+    #[serde(rename = "already_implemented")]
+    AlreadyImplemented(AlreadyImplemented),
 }
 
 /// The outcome of a Mission that ran, or that a person or a Station settled by hand. Which keys
@@ -169,6 +172,58 @@ pub struct Withdrawn {
     pub withdrawn_at: f64,
 }
 
+/// What settled a brief as already implemented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettledBy {
+    /// The tracker proved it before any Run started.
+    Tracker,
+    /// The Agent said so in the deciding first turn of its Run.
+    Agent,
+}
+
+/// One thing a tracker found that proves a change is on a branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    /// `closed_completed`, `merged_pull` or `commit`.
+    pub kind: String,
+    /// The pull or merge request's ID, the commit's hash, or the issue's ID.
+    pub reference: String,
+    /// A link to it, when the tracker gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// One line of what was found. Untrusted text from the tracker.
+    pub detail: String,
+}
+
+/// A brief whose change was already on its target branch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlreadyImplemented {
+    /// The Mission's ID.
+    pub mission_id: String,
+    /// The branch the work was for; empty for the repository's default.
+    pub branch: String,
+    /// Who settled it.
+    pub by: SettledBy,
+    /// Why, in a line.
+    pub reason: String,
+    /// What the tracker found, for a brief it settled; empty when the Agent did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proofs: Vec<Proof>,
+    /// What the Agent gave as evidence, in its own words, for a brief it settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    /// The Agent that decided, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The Runs of the Mission, oldest first; none when no Run started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run_ids: Vec<RunId>,
+    /// The Station that settled it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<String>,
+}
+
 impl MissionOutcome {
     /// An outcome of `state` for a Mission that ended: `Done`, `Blown` or `Abandoned` as such
     /// and every other state as `Failed`. A Station files only the four states that end one.
@@ -218,6 +273,7 @@ impl MissionOutcome {
             Self::Lost(_) => "lost",
             Self::Refused(_) => "refused",
             Self::Withdrawn(_) => "withdrawn",
+            Self::AlreadyImplemented(_) => "already_implemented",
         }
     }
 
@@ -253,11 +309,15 @@ impl MissionOutcome {
             Self::Lost(lost) => Some(&lost.reason),
             Self::Refused(refused) => Some(&refused.reason),
             Self::Withdrawn(withdrawn) => Some(&withdrawn.reason),
+            Self::AlreadyImplemented(settled) => Some(&settled.reason),
         }
     }
 
     /// The Agent that ran it, when it says.
     pub fn agent(&self) -> Option<&str> {
+        if let Self::AlreadyImplemented(settled) = self {
+            return settled.agent.as_deref();
+        }
         self.as_ended()?.agent.as_ref()?.as_deref()
     }
 
@@ -280,6 +340,7 @@ impl MissionOutcome {
             | Self::Abandoned(ended) => ended.mission_id.as_deref(),
             Self::Refused(refused) => Some(&refused.mission_id),
             Self::Withdrawn(withdrawn) => Some(&withdrawn.mission_id),
+            Self::AlreadyImplemented(settled) => Some(&settled.mission_id),
             Self::Lost(_) => None,
         }
     }
@@ -307,6 +368,11 @@ impl MissionOutcome {
     /// Whether it is a refusal's.
     pub fn is_refused(&self) -> bool {
         matches!(self, Self::Refused(_))
+    }
+
+    /// Whether it is the outcome of a brief whose change was already on its branch.
+    pub fn is_already_implemented(&self) -> bool {
+        matches!(self, Self::AlreadyImplemented(_))
     }
 
     /// The outcome as compact JSON: what a revision hashes and what a reader shown the outcome
