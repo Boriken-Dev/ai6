@@ -143,7 +143,11 @@ fn key_of(byte: u8) -> RelayKey {
     RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
 }
 
-async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: RelayKey) -> Node {
+async fn node(
+    registry: Arc<dyn RegistryBackend>,
+    limits: &UnexLimits,
+    key: impl Into<Option<RelayKey>>,
+) -> Node {
     let authorizer = access_from_text(
         ai6::bootstrap::format::Format::Toml,
         ROLES,
@@ -186,8 +190,11 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
     .station_auth(
         crate::SharedStationToken::Allowed,
         crate::DEFAULT_REPLAY_ENTRIES,
-    )
-    .relay_key(key);
+    );
+    let gateway = match key.into() {
+        Some(key) => gateway.relay_key(key),
+        None => gateway,
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let router = gateway.clone().router();
@@ -3634,6 +3641,47 @@ async fn ha_run_the_load_of_registering_publishing_and_attaching_is_a_few_writes
 
 fn far_future() -> f64 {
     4_000_000_000.0
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_registration_and_attach_answer_503_without_a_relay_key() {
+    for pair in pairs(test_limits()).await {
+        let unkeyed = node(pair.registry.clone(), &pair.limits, None).await;
+        assert_run_relay_unavailable(&unkeyed, pair.backing.name()).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_registration_and_attach_answer_503_with_a_different_relay_key() {
+    for pair in pairs(test_limits()).await {
+        pair.a.relay().check_key().unwrap();
+        let mismatched = node(pair.registry.clone(), &pair.limits, key_of(9)).await;
+        assert_run_relay_unavailable(&mismatched, pair.backing.name()).await;
+    }
+}
+
+async fn assert_run_relay_unavailable(node: &Node, name: &str) {
+    assert_eq!(
+        register_run(node, "run-key-status", Some("x"))
+            .await
+            .status(),
+        503,
+        "{name}: registration"
+    );
+    assert_eq!(exchange_over_http(node).await, 503, "{name}: attach");
+}
+
+async fn exchange_over_http(node: &Node) -> u16 {
+    reqwest::Client::new()
+        .post(format!("{}/v1/attach", node.base))
+        .header("origin", "https://localhost")
+        .header("x-forwarded-proto", "https")
+        .json(&json!({"token": "nope"}))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
 }
 
 #[tokio::test(flavor = "multi_thread")]

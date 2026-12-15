@@ -1090,7 +1090,7 @@ impl Relay {
 
     /// [`sealing_key`](Self::sealing_key) from an async caller: a check still to make runs on a
     /// blocking thread.
-    async fn ready(self: &Arc<Self>) -> Result<(), RelayError> {
+    pub(crate) async fn ready(self: &Arc<Self>) -> Result<(), RelayError> {
         let unchecked = *locked(&self.key_state) == KeyState::Unchecked;
         let relay = Arc::clone(self);
         if unchecked {

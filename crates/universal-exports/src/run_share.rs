@@ -273,7 +273,10 @@ fn run_lives(relay: &Relay, doc: &RunDoc) -> bool {
 /// Why a document call failed, as the gateway says it.
 fn unsaid(error: &RelayError) -> GatewayError {
     tracing::warn!("a Run's document cannot be kept in the Registry: {error}");
-    GatewayError::InvalidConfiguration
+    match error {
+        RelayError::NoKey | RelayError::KeyMismatch(_) => GatewayError::RelayUnavailable,
+        _ => GatewayError::InvalidConfiguration,
+    }
 }
 
 /// How the person's Run is told apart from another's across gateways.
@@ -411,6 +414,12 @@ impl RunRecord {
 }
 
 impl Gateway {
+    pub(crate) async fn require_run_relay(&self) -> Result<(), GatewayError> {
+        if let Some(relay) = &self.relay {
+            relay.ready().await.map_err(|error| unsaid(&error))?;
+        }
+        Ok(())
+    }
     /// Says in the Registry that the gateway `instance` ingests frames of the Run, for a case.
     #[cfg(test)]
     pub(crate) async fn plant_ingestor(&self, run_id: &RunId, instance: &str) {
@@ -967,6 +976,7 @@ impl Gateway {
         family: &'static str,
         secret: &str,
     ) -> Result<CredentialDoc, GatewayError> {
+        self.require_run_relay().await?;
         let (_, share) = self.sharing().ok_or(GatewayError::InvalidConfiguration)?;
         let key = digest(secret);
         locked(&share.minted).remove(&key);
@@ -1000,6 +1010,7 @@ impl Gateway {
         &self,
         grant: AttachGrant,
     ) -> Result<String, GatewayError> {
+        self.require_run_relay().await?;
         let (_, share) = self.sharing().ok_or(GatewayError::InvalidConfiguration)?;
         let identity = self
             .identity_of(&grant.run_id)
@@ -1147,6 +1158,7 @@ impl Gateway {
         timed: TimedGrant,
         after_sequence: u64,
     ) -> Result<Attachment, GatewayError> {
+        self.require_run_relay().await?;
         let run_id = timed.grant.run_id.clone();
         self.ensure_run(&run_id).await?;
         let shared = self.sharing().is_some();

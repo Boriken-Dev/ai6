@@ -683,6 +683,7 @@ async fn open_run(
     request: RunRequest,
 ) -> Result<Attachment, ApiError> {
     let person = binding.person(gateway).await?;
+    gateway.require_run_relay().await?;
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let (operation_id, mission_id) = gateway
         .run_identity(&run_id)

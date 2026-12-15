@@ -902,6 +902,8 @@ impl fmt::Debug for Attachment {
 pub enum GatewayError {
     /// A required setting is absent or outside its accepted bound.
     InvalidConfiguration,
+    /// The Registry relay has no key or its key differs from the Registry's.
+    RelayUnavailable,
     /// The caller did not authenticate as a Station.
     Unauthorized,
     /// A grant does not match the registered Station, Mission or Run.
@@ -929,6 +931,7 @@ impl fmt::Display for GatewayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
             Self::InvalidConfiguration => "gateway configuration is invalid",
+            Self::RelayUnavailable => "gateway relay is unavailable",
             Self::Unauthorized => "Station authentication is required",
             Self::Forbidden => "the grant does not authorize this Station and Run",
             Self::NotFound => "the Station or Run was not found",
@@ -5902,6 +5905,7 @@ async fn authorize_attachment(
     person: Person,
     grant: &AttachGrant,
 ) -> Result<(), ApiError> {
+    gateway.require_run_relay().await?;
     // A Run registered at another gateway is as much this one's to attach to.
     let run = gateway
         .run_identity(&grant.run_id)
@@ -7649,7 +7653,9 @@ impl From<GatewayError> for ApiError {
             GatewayError::Conflict | GatewayError::Backpressure | GatewayError::NoStation => {
                 StatusCode::CONFLICT
             }
-            GatewayError::StationAway => StatusCode::SERVICE_UNAVAILABLE,
+            GatewayError::StationAway | GatewayError::RelayUnavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             GatewayError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             GatewayError::InvalidFrame | GatewayError::InvalidConfiguration => {
                 StatusCode::BAD_REQUEST
