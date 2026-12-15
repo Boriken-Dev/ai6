@@ -92,6 +92,11 @@ pub universal_exports::relay::MailBody::Pairing
 pub universal_exports::relay::MailBody::Pairing::request: ai6::station::pairing_wire::PairingRequest
 pub universal_exports::relay::MailBody::PairingAnswer
 pub universal_exports::relay::MailBody::PairingAnswer::answer: ai6::station::pairing_wire::PairingAnswer
+pub universal_exports::relay::MailBody::RunHave
+pub universal_exports::relay::MailBody::RunHave::last: u64
+pub universal_exports::relay::MailBody::RunHave::run: alloc::string::String
+pub universal_exports::relay::MailBody::RunWanted
+pub universal_exports::relay::MailBody::RunWanted::run: alloc::string::String
 pub universal_exports::relay::MailBody::SourceRead
 pub universal_exports::relay::MailBody::SourceRead::read: ai6_api::tracker::SourceRead
 pub universal_exports::relay::MailBody::SourceReadAnswer
@@ -140,8 +145,12 @@ pub async fn universal_exports::relay::Relay::ask_as(&alloc::sync::Arc<Self>, &s
 pub fn universal_exports::relay::Relay::check_key(&self) -> core::result::Result<(), universal_exports::relay::RelayError>
 pub fn universal_exports::relay::Relay::gateways(&self) -> alloc::vec::Vec<universal_exports::relay::Presence>
 pub fn universal_exports::relay::Relay::instance(&self) -> &str
+pub fn universal_exports::relay::Relay::is_up(&self, &str) -> bool
 pub fn universal_exports::relay::Relay::key_fault(&self) -> core::option::Option<alloc::string::String>
 pub fn universal_exports::relay::Relay::mirror<T>(&self, &str, core::option::Option<core::time::Duration>) -> universal_exports::relay::Mirror<T> where T: serde_core::de::DeserializeOwned + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+pub fn universal_exports::relay::Relay::mirror_by<T>(&self, &str, core::option::Option<core::time::Duration>, core::option::Option<fn(&ai6::directorates::registry::gateway_relay::RelayHeads) -> u64>, bool) -> universal_exports::relay::Mirror<T> where T: serde_core::de::DeserializeOwned + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+pub fn universal_exports::relay::Relay::offer_history(&self, &str, alloc::vec::Vec<(u64, alloc::vec::Vec<u8>)>)
+pub fn universal_exports::relay::Relay::others_up(&self) -> usize
 pub fn universal_exports::relay::Relay::publish(&self, &str, u64, alloc::vec::Vec<u8>)
 pub async fn universal_exports::relay::Relay::send(&alloc::sync::Arc<Self>, &str, &universal_exports::relay::MailBody) -> core::result::Result<alloc::string::String, universal_exports::relay::RelayError>
 pub async fn universal_exports::relay::Relay::send_as(&alloc::sync::Arc<Self>, &str, &str, &universal_exports::relay::MailBody, usize) -> core::result::Result<(), universal_exports::relay::RelayError>
@@ -197,6 +206,7 @@ pub universal_exports::GatewayError::InvalidCredential
 pub universal_exports::GatewayError::InvalidFrame
 pub universal_exports::GatewayError::NoStation
 pub universal_exports::GatewayError::NotFound
+pub universal_exports::GatewayError::RelayUnavailable
 pub universal_exports::GatewayError::StationAway
 pub universal_exports::GatewayError::TooLarge
 pub universal_exports::GatewayError::Unauthorized
@@ -287,6 +297,8 @@ pub struct universal_exports::Attachment
 pub universal_exports::Attachment::events: tokio::sync::broadcast::Receiver<alloc::vec::Vec<u8>>
 pub universal_exports::Attachment::mode: universal_exports::AttachMode
 pub universal_exports::Attachment::replay: alloc::vec::Vec<alloc::vec::Vec<u8>>
+impl universal_exports::Attachment
+pub async fn universal_exports::Attachment::next_frame(&mut self, &universal_exports::Gateway) -> core::option::Option<alloc::vec::Vec<u8>>
 impl core::fmt::Debug for universal_exports::Attachment
 pub fn universal_exports::Attachment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct universal_exports::BoardAccount

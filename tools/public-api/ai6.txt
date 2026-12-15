@@ -3425,6 +3425,7 @@ pub fn ai6::directorates::m::unex_limits::UnexAttachLimits::default() -> Self
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::access_token_max_ttl: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::access_token_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::attach_token_ttl: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::attach_tries: u64
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::board_runs: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_keys_per_sign_in: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_links: ai6::bounds::Limit
@@ -3486,9 +3487,11 @@ pub ai6::directorates::m::unex_limits::UnexPairingLimits::wait: ai6::bounds::Sec
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexPairingLimits
 pub fn ai6::directorates::m::unex_limits::UnexPairingLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexRelayLimits
+pub ai6::directorates::m::unex_limits::UnexRelayLimits::catch_up: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::frames_bytes: u64
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::frames_flush: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::frames_rows: u64
+pub ai6::directorates::m::unex_limits::UnexRelayLimits::gap_wait: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::hold_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::mail_page: u64
 pub ai6::directorates::m::unex_limits::UnexRelayLimits::mail_per_addressee: u64
@@ -7357,6 +7360,7 @@ pub fn ai6::directorates::registry::backend::RunStore::final_report(&self, &str)
 pub fn ai6::directorates::registry::backend::RunStore::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::backend::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -7373,6 +7377,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::final_report(&self, &str) 
 pub fn ai6::directorates::registry::sql::SqlRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -7389,6 +7394,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::final_report(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -8340,8 +8346,12 @@ pub ai6::directorates::registry::gateway_relay::MailHead::revision: u64
 impl ai6::directorates::registry::gateway_relay::MailHead
 pub fn ai6::directorates::registry::gateway_relay::MailHead::new(&ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::gateway_relay::RelayHeads
+pub ai6::directorates::registry::gateway_relay::RelayHeads::briefs: u64
 pub ai6::directorates::registry::gateway_relay::RelayHeads::controls: u64
 pub ai6::directorates::registry::gateway_relay::RelayHeads::mail: u64
+pub ai6::directorates::registry::gateway_relay::RelayHeads::runs: u64
+pub const ai6::directorates::registry::gateway_relay::BRIEF_FAMILY: &str
+pub const ai6::directorates::registry::gateway_relay::RUN_FAMILY: &str
 pub trait ai6::directorates::registry::gateway_relay::GatewayRelayStore
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_forget(&self, &str) -> core::io::error::Result<usize>
@@ -9998,6 +10008,7 @@ pub fn ai6::directorates::registry::runs::RunStore::final_report(&self, &str) ->
 pub fn ai6::directorates::registry::runs::RunStore::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::runs::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -10014,6 +10025,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::final_report(&self, &str) 
 pub fn ai6::directorates::registry::sql::SqlRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -10030,6 +10042,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::final_report(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -10545,6 +10558,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::final_report(&self, &str) 
 pub fn ai6::directorates::registry::sql::SqlRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -10976,6 +10990,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::final_report(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -18157,6 +18172,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::final_report(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -19441,8 +19457,10 @@ impl ai6::directorates::m::config::RegistryRecord
 pub fn ai6::directorates::m::config::RegistryRecord::apply_to(&self, &dyn ai6::directorates::registry::backend::Limited)
 pub fn ai6::directorates::m::config::RegistryRecord::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::RelayHeads
+pub ai6::RelayHeads::briefs: u64
 pub ai6::RelayHeads::controls: u64
 pub ai6::RelayHeads::mail: u64
+pub ai6::RelayHeads::runs: u64
 #[non_exhaustive] pub struct ai6::RenewalLease
 pub ai6::RenewalLease::station: alloc::string::String
 pub ai6::RenewalLease::until: f64
@@ -20515,6 +20533,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::final_report(&self, &str) 
 pub fn ai6::directorates::registry::sql::SqlRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -21123,6 +21142,7 @@ pub fn ai6::directorates::m::unex_limits::UnexAttachLimits::default() -> Self
 pub ai6::UnexGatewayLimits::access_token_max_ttl: ai6::bounds::TimeLimit
 pub ai6::UnexGatewayLimits::access_token_ttl: ai6::bounds::Seconds
 pub ai6::UnexGatewayLimits::attach_token_ttl: ai6::bounds::Seconds
+pub ai6::UnexGatewayLimits::attach_tries: u64
 pub ai6::UnexGatewayLimits::board_runs: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::browser_keys_per_sign_in: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::browser_links: ai6::bounds::Limit
@@ -21226,9 +21246,11 @@ pub fn ai6::directorates::m::config::UnexRecord::weakenings(&self) -> alloc::vec
 impl core::default::Default for ai6::directorates::m::config::UnexRecord
 pub fn ai6::directorates::m::config::UnexRecord::default() -> Self
 #[non_exhaustive] pub struct ai6::UnexRelayLimits
+pub ai6::UnexRelayLimits::catch_up: ai6::bounds::Seconds
 pub ai6::UnexRelayLimits::frames_bytes: u64
 pub ai6::UnexRelayLimits::frames_flush: ai6::bounds::Seconds
 pub ai6::UnexRelayLimits::frames_rows: u64
+pub ai6::UnexRelayLimits::gap_wait: ai6::bounds::Seconds
 pub ai6::UnexRelayLimits::hold_ttl: ai6::bounds::Seconds
 pub ai6::UnexRelayLimits::mail_page: u64
 pub ai6::UnexRelayLimits::mail_per_addressee: u64
@@ -21448,6 +21470,7 @@ pub const ai6::ASSISTANT_MCP_URL_ENV: &str
 pub const ai6::ASSISTANT_PUBLISH_PAGE_TOOL: &str
 pub const ai6::ASSISTANT_SHARED_CHANGE_TOOL: &str
 pub const ai6::AUTOMATIC_HOLD: &str
+pub const ai6::BRIEF_FAMILY: &str
 pub const ai6::BRIEF_REGISTRY_DROP: &str
 pub const ai6::BRIEF_SOURCE: &str
 pub const ai6::BUILTIN_KINDS: [&str; 9]
@@ -21540,6 +21563,7 @@ pub const ai6::RESERVED_ROLES: [&str; 4]
 pub const ai6::RESERVED_SERVERS: [&str; 2]
 pub const ai6::REVIEW: &str
 pub const ai6::REVIEW_SOURCE: &str
+pub const ai6::RUN_FAMILY: &str
 pub const ai6::SAFE_HOUSE_DELETE: &str
 pub const ai6::SCOPE_KINDS: [&str; 5]
 pub const ai6::SCRIPT_ENVIRONMENT: [&str; 14]
@@ -22253,6 +22277,7 @@ pub fn ai6::RunStore::final_report(&self, &str) -> core::io::error::Result<core:
 pub fn ai6::RunStore::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -22269,6 +22294,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::final_report(&self, &str) 
 pub fn ai6::directorates::registry::sql::SqlRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -22285,6 +22311,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::final_report(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::latest_run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::lose_run(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
