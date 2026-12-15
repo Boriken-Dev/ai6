@@ -6598,6 +6598,63 @@ mod tests {
         run.close().unwrap();
     }
 
+    /// The developer instructions of a thread begin with the stable part (the same for every Run of
+    /// the Agent and role), then the routing lines, and end with the Run's own part: two Runs of
+    /// one Agent get instructions that are byte-identical up to it, so the prefix a cache keys on
+    /// runs on past Codex's own base prompt.
+    #[test]
+    fn the_developer_instructions_lead_with_the_stable_part_and_end_with_the_runs_own() {
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex-overlay-fixture".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        let skill = ai6::OverlaySkill {
+            name: "review".to_owned(),
+            overlay: "tools".to_owned(),
+            description: "Reviews a change.".to_owned(),
+            path: "/store/tools/skills/review".to_owned(),
+            native: true,
+        };
+        let mut told = Vec::new();
+        for own in ["hand-off of the first Run", "a request unlike the first's"] {
+            let mut start = assistant_start(AssistantMode::moneypenny(), "Do it.");
+            start.assistant = None;
+            start.clearance = "field".to_owned();
+            start.initial_context = vec![
+                "Cable instructions".to_owned(),
+                "You are 007.".to_owned(),
+                own.to_owned(),
+            ];
+            start.overlays.skills.push(skill.clone());
+            start.overlays.routing_after = Some(2);
+            let run = handler
+                .start(start, ProcessTerminal::new().into_object())
+                .unwrap();
+            let events = read_to_completion(&run);
+            told.push(
+                reported_policy(&events)["developerInstructions"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+            run.close().unwrap();
+        }
+        let routing = ai6::RunOverlays {
+            skills: vec![skill],
+            ..ai6::RunOverlays::default()
+        }
+        .routing(false)
+        .unwrap();
+        let lead = format!("Cable instructions\n\nYou are 007.\n\n{routing}\n\n");
+        for text in &told {
+            assert!(text.starts_with(&lead), "{text}");
+        }
+        assert!(told[0].ends_with("hand-off of the first Run"));
+        assert!(told[1].ends_with("a request unlike the first's"));
+        assert_eq!(told[0][..lead.len()], told[1][..lead.len()]);
+    }
+
     /// Opens a Mission thread with `applied` on the fixture app server, which reports the policy.
     fn open_with_loadout(
         terminal: &ProcessTerminal,

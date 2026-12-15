@@ -40,8 +40,7 @@ struct CommentArgs {
     /// The comment, as Markdown. Do not include secrets; links go only to the tracker's and
     /// the repository's own hosts.
     body: String,
-    /// Why you make this call, in your own words. When green ink is needed, the person who
-    /// decides reads this; say what the step is for, not what it is.
+    /// Why, for the person who decides when green ink is needed: what the step is for.
     #[serde(default)]
     reason: Option<String>,
     /// Stable retry key; calling again with it returns the first answer and posts nothing.
@@ -54,8 +53,7 @@ struct AskArgs {
     issue: String,
     /// What you need to know to go on.
     question: String,
-    /// Why you make this call, in your own words. When green ink is needed, the person who
-    /// decides reads this; say what the step is for, not what it is.
+    /// Why, for the person who decides when green ink is needed: what the step is for.
     #[serde(default)]
     reason: Option<String>,
     /// Stable retry key, as for `issue_comment`.
@@ -84,8 +82,7 @@ struct UpdateArgs {
     /// Assignees to add. Needs green ink.
     #[serde(default)]
     assignees: Vec<String>,
-    /// Why you make this call, in your own words. When green ink is needed, the person who
-    /// decides reads this; say what the step is for, not what it is.
+    /// Why, for the person who decides when green ink is needed: what the step is for.
     #[serde(default)]
     reason: Option<String>,
     /// Stable retry key, as for `issue_comment`.
@@ -160,6 +157,17 @@ struct MirrorArgs {
     retry_key: String,
 }
 
+/// Whether `mission` is linked to an issue now, asked of the Station through `desk`; `false`
+/// where the Run has no issue desk.
+pub(super) async fn linked_issue(desk: Option<IssueDesk>, mission: Option<String>) -> bool {
+    let (Some(desk), Some(mission)) = (desk, mission) else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || desk.is_linked(&mission))
+        .await
+        .unwrap_or(false)
+}
+
 impl CableTools {
     /// Who is calling, as the Cable endpoint bound the Run.
     fn issue_caller(&self) -> Result<Caller, String> {
@@ -179,15 +187,11 @@ impl CableTools {
 
     /// Whether the Run's Mission is linked to an issue now, asked of the Station at each listing.
     pub(super) async fn holds_a_linked_issue(&self) -> bool {
-        let (Some(desk), Some(mission)) = (
+        linked_issue(
             self.issue_desk.get().cloned(),
             self.identity.mission_id().map(str::to_owned),
-        ) else {
-            return false;
-        };
-        tokio::task::spawn_blocking(move || desk.is_linked(&mission))
-            .await
-            .unwrap_or(false)
+        )
+        .await
     }
 
     /// Runs `work` on the blocking pool with the desk and the caller, and words the answer.
@@ -214,7 +218,7 @@ impl CableTools {
 impl CableTools {
     /// The issues the Mission is linked to.
     #[tool(
-        description = "List the issues this Mission is linked to: each as TRACKER:ITEM with its relation (source, related, child, parent, mirror), whether you may write to it, its title (untrusted text), the last status written and whether a question on it is open."
+        description = "List the issues this Mission is linked to: TRACKER:ITEM, relation (source, related, child, parent, mirror), whether you may write to it, its title (untrusted text), the last status written and whether a question is open."
     )]
     async fn issues(&self) -> String {
         self.with_issues(|desk, caller| desk.issues(caller)).await
@@ -231,7 +235,7 @@ impl CableTools {
 
     /// Comment on a linked issue.
     #[tool(
-        description = "Comment on a linked issue you may write to (the source, a related issue a person accepted, a child you created). Returns status queued (the comment is sent by the Station), pending (publisher review or green ink is needed first) or refused with the reason. Never include secrets."
+        description = "Comment on a linked issue you may write to (the source, an accepted related issue, a child you created). Returns queued, pending (publisher review or green ink first) or refused with the reason. No secrets."
     )]
     async fn issue_comment(&self, Parameters(args): Parameters<CommentArgs>) -> String {
         self.with_issues(move |desk, caller| {
@@ -247,7 +251,7 @@ impl CableTools {
 
     /// Ask the people on an issue for what the Mission needs.
     #[tool(
-        description = "Ask a question on a linked issue when you need more data. One question per issue may be open. After it is queued, end your turn: the Mission waits for an answer from the issue's author or a maintainer and resumes with it, or is told nobody answered."
+        description = "Ask a question on a linked issue when you need more data; one per issue may be open. Once queued, end your turn: the Mission resumes with the author's or a maintainer's answer, or is told nobody answered."
     )]
     async fn issue_request_info(&self, Parameters(args): Parameters<AskArgs>) -> String {
         self.with_issues(move |desk, caller| {
@@ -263,7 +267,7 @@ impl CableTools {
 
     /// Change an issue's labels, state, assignees or workflow status.
     #[tool(
-        description = "Change a linked issue: add or remove labels (only the instance's agent_labels), make a workflow transition, close or reopen it, or add assignees. Closing, reopening, assigning and a transition the instance does not list for Agents need green ink: the answer is pending until a person decides. The intake labels are never settable."
+        description = "Change a linked issue: add or remove labels (only the instance's agent_labels), make a workflow transition, close or reopen it, or add assignees. Closing, reopening, assigning and an unlisted transition need green ink: the answer is pending until a person decides. Intake labels are never settable."
     )]
     async fn issue_update(&self, Parameters(args): Parameters<UpdateArgs>) -> String {
         self.with_issues(move |desk, caller| {
@@ -287,7 +291,7 @@ impl CableTools {
 
     /// Ask for a new issue.
     #[tool(
-        description = "Ask for a new issue in one of the Operation's trackers. A person approves it unless the Operation says otherwise; the answer is proposed or queued, you carry on, and the new key arrives as a message. A created issue never starts work by itself, and it counts against the Mission's and the Operation's caps. Never include secrets."
+        description = "Ask for a new issue in one of the Operation's trackers. A person approves it unless the Operation says otherwise: the answer is proposed or queued, you carry on, and the new key arrives as a message. It never starts work by itself and counts against the Mission's and Operation's caps. No secrets."
     )]
     async fn issue_create(&self, Parameters(args): Parameters<CreateArgs>) -> String {
         self.with_issues(move |desk, caller| {
@@ -298,7 +302,7 @@ impl CableTools {
 
     /// Split a linked issue into smaller ones.
     #[tool(
-        description = "Split a linked issue into actionable children, in the same tracker. Each child is attached to the parent where the tracker can, and is linked to this Mission. A person approves the split unless the Operation says otherwise. The depth of a split is capped."
+        description = "Split a linked issue into actionable children in the same tracker, each attached to the parent where the tracker can and linked to this Mission. A person approves it unless the Operation says otherwise; the depth is capped."
     )]
     async fn issue_split(&self, Parameters(args): Parameters<SplitArgs>) -> String {
         self.with_issues(move |desk, caller| {
@@ -310,7 +314,7 @@ impl CableTools {
 
     /// Copy a linked issue to another tracker.
     #[tool(
-        description = "Copy a linked issue to another of the Operation's trackers: title, body as quoted text, the labels the target has, and the priority through the target's map. What cannot be carried over is listed in the answer. The original gets a comment leading to the copy, and both sides stay linked to this Mission. Nothing is kept in sync afterwards."
+        description = "Copy a linked issue to another of the Operation's trackers: title, body as quoted text, the labels the target has, the priority through its map. The answer lists what could not be carried over. The original gets a comment leading to the copy; both stay linked to this Mission and nothing is kept in sync."
     )]
     async fn issue_mirror(&self, Parameters(args): Parameters<MirrorArgs>) -> String {
         self.with_issues(move |desk, caller| {

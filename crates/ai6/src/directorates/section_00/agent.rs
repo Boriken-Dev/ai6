@@ -231,6 +231,12 @@ pub struct RunOverlays {
     #[map(default)]
     #[serde(default)]
     pub hooks: Vec<RunHook>,
+    /// How many leading parts of the Run's initial context the routing lines follow: the part
+    /// that is the same for every Run of the Agent and role, so what the harness is told starts
+    /// with text that does not change from Run to Run and a cache reads it. `None` puts the
+    /// routing lines after all of the context.
+    #[serde(default)]
+    pub routing_after: Option<u64>,
 }
 
 /// One overlay hook that is on for a Run: what runs it and what it is told, resolved by the
@@ -276,7 +282,7 @@ impl RunOverlays {
             .filter(|skill| !(loads_skills && skill.native))
             .map(|skill| {
                 format!(
-                    "- Skill `{}` (overlay `{}`): {} Read {}/SKILL.md when the task calls for it.",
+                    "- Skill `{}` (overlay `{}`): {} Read {}/SKILL.md.",
                     skill.name,
                     skill.overlay,
                     skill.description.trim(),
@@ -284,15 +290,28 @@ impl RunOverlays {
                 )
             })
             .collect();
-        (!lines.is_empty()).then(|| format!("Skills you can use:\n{}", lines.join("\n")))
+        (!lines.is_empty()).then(|| {
+            format!(
+                "Skills you can use (read one's SKILL.md when the task calls for it):\n{}",
+                lines.join("\n")
+            )
+        })
     }
 
-    /// `context` with the routing lines for the skills a handler does not load itself, after it.
+    /// `context` with the routing lines for the skills a handler does not load itself: after the
+    /// first [`routing_after`](Self::routing_after) parts, or after all of it when that is unset.
     pub fn routed_context(&self, context: &[String], loads_skills: bool) -> Vec<String> {
-        context
+        let at = self.routing_after.map_or(context.len(), |after| {
+            usize::try_from(after)
+                .unwrap_or(usize::MAX)
+                .min(context.len())
+        });
+        let (stable, rest) = context.split_at(at);
+        stable
             .iter()
             .cloned()
             .chain(self.routing(loads_skills))
+            .chain(rest.iter().cloned())
             .collect()
     }
 }

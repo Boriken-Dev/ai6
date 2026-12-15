@@ -267,8 +267,8 @@ thread stays read-only with approval `never`, so `apply_patch` is refused withou
 mcp_servers.ai6-theater.disabled_tools=["theater_run","theater_write"]` takes those two out of `exec`
 (same measurement). `field` and `00` get a field Run as above, with no tool check.
 
-An overlay's skill (`AgentStart::overlays`) is a routing line naming its `SKILL.md`, after
-`initial_context` in the developer instructions: Codex 0.164.0 lists the skills of `CODEX_HOME/skills`,
+An overlay's skill (`AgentStart::overlays`) is a routing line naming its `SKILL.md`, after the stable
+part of `initial_context` (at `RunOverlays::routing_after`) in the developer instructions: Codex 0.164.0 lists the skills of `CODEX_HOME/skills`,
 the project's own skill directories and what it ships, took no other root through
 `skills.config`, `skills.paths`, `skills.roots`, `skills.extra_roots` or `skills/list`'s
 `perCwdExtraUserRoots` (measured with `codex debug prompt-input` and the app server, no model), and

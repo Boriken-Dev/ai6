@@ -6186,7 +6186,10 @@ async fn start_mission(
         )
         .map_err(configuration_error)?
     };
-    let mut initial_context = standing_context(&agent.context, role.as_ref());
+    // What is the same for every Run of this Agent and role comes first, so the prompt a harness
+    // is given begins with text that does not change from Run to Run; the Run's own part follows.
+    let mut stable_context = standing_context(&agent.context, role.as_ref());
+    let mut initial_context: Vec<String> = Vec::new();
     if plan_stage {
         initial_context.push(review::PLAN_CONTEXT.to_owned());
     }
@@ -6304,7 +6307,7 @@ async fn start_mission(
         );
         environment = delivered.environment;
         theater_environment = delivered.theater_environment;
-        initial_context.extend(delivered.context);
+        stable_context.extend(delivered.context);
         issued_overlays = delivered.overlays;
         issued_digests = delivered.digests;
         issued_knowledge = delivered.knowledge;
@@ -6385,7 +6388,10 @@ async fn start_mission(
         }
         endpoint.add_environment(&mut environment);
         gate_environment(&state, &mut environment);
-        initial_context.push(cables_mcp::INSTRUCTIONS.to_owned());
+        // Nothing for a Run held to its plan, whose one tool says what it is for.
+        if !plan_stage {
+            stable_context.insert(0, cables_mcp::instructions(endpoint.groups().await));
+        }
         endpoint.instructions_come_with_the_context();
         Some(endpoint)
     } else {
@@ -6425,7 +6431,7 @@ async fn start_mission(
         )
         .await
         .map_err(configuration_error)?;
-        initial_context.extend(instructions);
+        stable_context.extend(instructions);
         Some(endpoint)
     } else {
         None
@@ -6680,6 +6686,11 @@ async fn start_mission(
         tracker_secrets.redact(&preflight::prompt(&state, &mission))
     } else {
         tracker_secrets.redact(&mission.task())
+    };
+    issued_overlays.routing_after = Some(stable_context.len() as u64);
+    let mut initial_context = {
+        stable_context.extend(initial_context);
+        stable_context
     };
     for text in &mut initial_context {
         *text = tracker_secrets.redact(text);

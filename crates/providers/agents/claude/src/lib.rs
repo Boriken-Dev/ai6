@@ -8824,6 +8824,84 @@ denied_tools = [\"Bash(rm *)\"]
         assert!(!context[1].contains("review"), "{context:?}");
     }
 
+    /// What the Station hands a Run is its stable part first (the same for every Run of the Agent
+    /// and role), then the routing lines, then the Run's own part: two Runs of one Agent that
+    /// differ only in the last get a context file that is byte-identical up to it.
+    #[test]
+    fn the_context_file_leads_with_the_stable_part_and_ends_with_the_runs_own() {
+        let stable = ["Cable instructions".to_owned(), "You are 007.".to_owned()];
+        let overlays = RunOverlays {
+            roots: vec!["/store/tools".to_owned()],
+            skills: vec![overlay_skill("audit", false)],
+            routing_after: Some(stable.len() as u64),
+            ..RunOverlays::default()
+        };
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-process-fixture".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let terminal = ProcessTerminal::new();
+        for (index, own) in [
+            "hand-off of the first Run",
+            "a request that is not the first's",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut context = stable.to_vec();
+            context.push(own.to_owned());
+            let started = handler
+                .start(
+                    AgentStart {
+                        mission_id: format!("mission-stable-{index}").parse().unwrap(),
+                        agent_id: "007".to_owned(),
+                        prompt: "work".to_owned(),
+                        initial_context: context,
+                        working_directory: std::env::current_dir()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                        clearance: "field".to_owned(),
+                        environment: BTreeMap::from([(
+                            "CLAUDE_FIXTURE_RUN_ID".to_owned(),
+                            format!("stable-{index}"),
+                        )]),
+                        model: None,
+                        effort: None,
+                        max_cost_micro_usd: None,
+                        project_settings: false,
+                        project_mcp: false,
+                        answer_only: false,
+                        assistant: None,
+                        overlays: overlays.clone(),
+                        loadout: Default::default(),
+                        web: Default::default(),
+                        ledger: None,
+                        cache_lifetime: Default::default(),
+                    },
+                    terminal.clone().into_object(),
+                )
+                .unwrap();
+            read_to_completion(&started);
+            started.close().unwrap();
+        }
+        let files: Vec<String> = terminal
+            .contexts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|file| file.clone().expect("a context file"))
+            .collect();
+        let routing = overlays.routing(true).unwrap();
+        let lead = format!("Cable instructions\n\nYou are 007.\n\n{routing}\n\n");
+        assert!(files[0].starts_with(&lead), "{}", files[0]);
+        assert!(files[1].starts_with(&lead), "{}", files[1]);
+        assert!(files[0].ends_with("hand-off of the first Run"));
+        assert!(files[1].ends_with("a request that is not the first's"));
+        assert_eq!(files[0][..lead.len()], files[1][..lead.len()]);
+    }
+
     fn overlay_hook(event: &str, refuse: bool) -> ai6::RunHook {
         ai6::RunHook {
             overlay: "guard".to_owned(),

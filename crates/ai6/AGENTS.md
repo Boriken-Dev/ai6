@@ -5705,7 +5705,8 @@ pub struct AgentEvent { pub kind: String, pub text: Option<String>, pub data: Op
 // `disabled` otherwise.
 // AgentStart and AgentResume carry `overlays: RunOverlays` (default empty), what a Run's
 // overlays hand its harness beside their environment and `initial_context`:
-pub struct RunOverlays { pub roots: Vec<String>, pub skills: Vec<OverlaySkill>, pub plugin_dir: Option<String>, pub hooks: Vec<RunHook> }
+pub struct RunOverlays { pub roots: Vec<String>, pub skills: Vec<OverlaySkill>, pub plugin_dir: Option<String>, pub hooks: Vec<RunHook>,
+    pub routing_after: Option<u64> /* the routing lines follow this many leading parts of the context: the stable part the Station put first; None = after all of it */ }
 pub struct RunHook { pub overlay: String, pub event: String, pub argv: Vec<String>, pub root: String, pub state: String, pub session: String,
     pub select: Option<Vec<String>>, pub sets: Vec<String>, pub timeout: u64, pub refuse: bool }   // an overlay hook that is on; Claude Code runs them through `ai6 overlay-hook` (`section_00::overlay_hook`)
 pub struct OverlaySkill { pub name: String, pub overlay: String, pub description: String,
@@ -5715,7 +5716,11 @@ impl RunOverlays {
     pub fn routed_context(&self, context: &[String], loads_skills: bool) -> Vec<String>;
 }
 // `plugin_dir` lays the `native` skills out as `skills/<name>/` and `.claude-plugin/plugin.json` naming
-// the plugin `ai6`. A handler that does not load skills calls `routed_context(.., false)`.
+// the plugin `ai6`. A handler that does not load skills calls `routed_context(.., false)`. The Station orders a
+// Mission's `initial_context` stable-first (the Cable instructions, the Agent's context, its role's purpose and
+// policy, the Theater's instructions, the overlays' rules), then the Run's own part (plan-stage notice, hand-off,
+// the request's context, briefing, withheld-credential notice, started history, window changes), and sets
+// `routing_after` to the length of the first part, so every handler's text starts with what a cache can read again.
 // AgentStart and AgentResume carry `max_cost_micro_usd: Option<u64>`: a spend ceiling a
 // harness may enforce itself (Claude Code gets `--max-budget-usd`); AI6 enforces budgets anyway.
 // They also carry `project_settings: bool` and `project_mcp: bool` (serde default false):

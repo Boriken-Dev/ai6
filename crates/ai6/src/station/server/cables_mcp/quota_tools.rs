@@ -48,7 +48,7 @@ impl Unavailable<'_> {
 impl CableTools {
     /// Ask what your own account has left.
     #[rmcp::tool(
-        description = "Check how much of your own provider quota is left: each window of the account this Run draws on, with how much is used, when it resets and the models it covers, and whether the Station read it just now or a moment ago. Use it before a long step, or when a limit looks near; it is cheap and changes nothing. A Run that draws on no pool account is told so."
+        description = "Check how much of your own provider quota is left: each window of your account with its use, reset time and models, and whether the Station read it just now. Cheap; use it before a long step or when a limit looks near. A Run that draws on no pool account is told so."
     )]
     async fn check_quota(&self) -> String {
         let Some(desk) = self.quota_desk.get().cloned() else {

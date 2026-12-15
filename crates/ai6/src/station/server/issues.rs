@@ -3610,13 +3610,136 @@ mod tests {
             .expect("the handler was started")
             .initial_context
             .join("\n");
-        assert_eq!(
-            context
-                .matches(crate::station::server::cables_mcp::INSTRUCTIONS)
-                .count(),
-            1
+        // A Mission linked to issues is told about the issue tools, once.
+        let told = crate::station::server::cables_mcp::instructions(
+            crate::station::server::cables_mcp::Groups {
+                issues: true,
+                ..Default::default()
+            },
         );
+        assert_eq!(context.matches(&told).count(), 1);
         assert_eq!(endpoint_instructions(&state, &mission).await, None);
+        state.stopping.store(true, Ordering::Release);
+    }
+
+    /// A Mission with a bare Operation: no issue is linked.
+    fn bare_mission(state: &DaemonState, name: &str) -> String {
+        let id = format!("issues-{name}-{}", std::process::id());
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                MissionId::try_new(&id).unwrap(),
+                Some("G".to_owned()),
+                "no issue".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap();
+        id
+    }
+
+    /// Starts `mission` as a start request with `context` of its own.
+    async fn start_with_context(state: &DaemonState, mission: &str, context: &[&str]) {
+        let _ = crate::station::server::start_mission(
+            State(state.clone()),
+            Path(mission.to_owned()),
+            Json(crate::station::server::StartMission {
+                working_directory: None,
+                initial_context: context.iter().map(|text| (*text).to_owned()).collect(),
+                environment: std::collections::BTreeMap::new(),
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("start failed: {:?}", error.1.0.error));
+    }
+
+    fn recorded_start(mission: &str) -> crate::AgentStart {
+        use super::super::tests::RECORDED_STARTS;
+        RECORDED_STARTS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|start| start.mission_id.as_str() == mission)
+            .expect("the handler was started")
+            .clone()
+    }
+
+    /// What is the same for every Run of an Agent comes first in a Mission's context (the Cable
+    /// instructions, then the Agent's own context) and the harness's routing lines follow it: two
+    /// Missions of one Agent get a byte-identical stable part, and the part that is each Run's
+    /// own (here the context its start request carries) follows.
+    #[tokio::test]
+    async fn a_missions_stable_context_leads_and_is_the_same_for_every_run_of_its_agent() {
+        const AGENT: &str = "[agent.007]\nhandler = \"mock-recorder\"\nclearance = \"field\"\n\
+                             context = \"You are 007, a field Agent.\"\n\
+                             [agent.007.limits]\nstall_timeout = 120\n";
+        let root = tempfile::tempdir().unwrap();
+        let (state, _linked, _desk) = issue_station(root.path(), "stable", "", AGENT);
+        let notes = [
+            "Look at the failing test first.",
+            "A second request, unlike the first.",
+        ];
+        let mut starts = Vec::new();
+        for (name, note) in [("one", notes[0]), ("two", notes[1])] {
+            let id = bare_mission(&state, name);
+            start_with_context(&state, &id, &[note]).await;
+            wait_for_state(&state, &id, MissionState::Blocked).await;
+            starts.push(recorded_start(&id));
+        }
+        let told = crate::station::server::cables_mcp::instructions(Default::default());
+        let stable_of = |start: &crate::AgentStart| -> Vec<String> {
+            let after = start
+                .overlays
+                .routing_after
+                .expect("the Station says where the routing goes") as usize;
+            start.initial_context[..after].to_vec()
+        };
+        assert_eq!(
+            stable_of(&starts[0]),
+            [told, "You are 007, a field Agent.".to_owned()]
+        );
+        assert_eq!(stable_of(&starts[0]), stable_of(&starts[1]));
+        for (start, note) in starts.iter().zip(notes) {
+            let own = &start.initial_context[stable_of(start).len()..];
+            assert!(own.iter().any(|text| text == note), "{own:?}");
+            assert!(!stable_of(start).iter().any(|text| text.contains(note)));
+            // The routing lines a harness adds sit between the two.
+            let mut overlays = start.overlays.clone();
+            overlays.skills.push(crate::OverlaySkill {
+                name: "audit".to_owned(),
+                overlay: "tools".to_owned(),
+                description: "Audits.".to_owned(),
+                path: "/store/tools/skills/audit".to_owned(),
+                native: false,
+            });
+            let routed = overlays.routed_context(&start.initial_context, true);
+            assert!(routed[2].starts_with("Skills you can use"), "{routed:?}");
+            assert_eq!(routed[3..], start.initial_context[2..]);
+        }
+        state.stopping.store(true, Ordering::Release);
+    }
+
+    /// The instructions a Mission is given list the tool groups it has: one linked to issues is
+    /// told about the issue tools, one that is not is not, and neither is told about tools it
+    /// cannot call (no compartment held, no right to propose Missions).
+    #[tokio::test]
+    async fn a_missions_cable_instructions_list_only_the_groups_it_has() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, linked, _desk) = live(root.path(), "groups", "").await;
+        let bare = bare_mission(&state, "groups-bare");
+        start_mission_by_id(&state, &bare).await;
+        wait_for_state(&state, &bare, MissionState::Blocked).await;
+        let with = recorded_start(&linked).initial_context.join("\n");
+        let without = recorded_start(&bare).initial_context.join("\n");
+        assert!(with.contains("issue_comment") && with.contains("issue_create"));
+        assert!(!without.contains("issue_comment") && !without.contains("issue_create"));
+        for context in [&with, &without] {
+            assert!(context.contains("request_approval") && context.contains("file_report"));
+            assert!(!context.contains("missions_in") && !context.contains("propose_mission"));
+        }
+        assert!(without.len() < with.len());
         state.stopping.store(true, Ordering::Release);
     }
 

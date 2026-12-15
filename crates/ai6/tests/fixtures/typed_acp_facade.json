@@ -46,7 +46,8 @@
           "roots": [],
           "skills": [],
           "plugin_dir": null,
-          "hooks": []
+          "hooks": [],
+          "routing_after": null
         },
         "loadout": {
           "mcp_servers": [],
