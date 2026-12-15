@@ -78,6 +78,7 @@ mod roster;
 mod run_attach;
 #[cfg(test)]
 mod run_attach_tests;
+mod run_share;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -930,6 +931,8 @@ pub struct Gateway {
     station_notes: Option<relay::Mirror<station_link::LinkUp>>,
     /// What this gateway last read of the Stations' check-ins.
     check_ins: Arc<std::sync::Mutex<station_link::CheckIns>>,
+    /// What the gateways sharing the Registry know of each other's Runs; none without a Registry.
+    shared: Option<Arc<run_share::RunShare>>,
 }
 
 /// A bearer the gateway makes for itself to read, in this process, as a person who proved who
@@ -998,12 +1001,36 @@ struct RunRecord {
     lifecycle_reason: Option<String>,
     lifecycle_sequence: u64,
     lifecycle_at: Option<f64>,
+    /// The value frames held, in sequence order: those ingested here and those other gateways did.
     history: VecDeque<(u64, Vec<u8>)>,
     schemas: HashMap<u64, Vec<u8>>,
+    /// The highest sequence number held.
     last_sequence: u64,
+    /// The highest sequence number the viewers were told; frames after it wait for a missing one.
+    delivered: u64,
+    /// Since when the first frame not told has waited for the one before it.
+    holding_since: Option<Instant>,
     events: broadcast::Sender<Vec<u8>>,
     lease: Option<WriteLease>,
     active_clients: usize,
+    /// Viewers connected or on their way to be, which keep the frames of other gateways coming.
+    watching: usize,
+    /// Whether the task that brings those frames is running.
+    feeding: bool,
+    /// Whether the Registry was told this gateway ingests frames of the Run.
+    announced: bool,
+    /// When the Registry's document was last read for a schema this copy lacks.
+    schema_looked: Option<Instant>,
+}
+
+/// What ingesting a frame made of a Run, for what happens after the Run's copy is let go.
+#[derive(Default)]
+struct Ingested {
+    transition: Option<timeline::Transition>,
+    /// Whether the frame was a value frame, which other gateways may be shown.
+    value: bool,
+    /// What the Registry is to be told.
+    noted: run_share::Noted,
 }
 
 struct WriteLease {
@@ -1114,6 +1141,7 @@ impl Gateway {
             relay: None,
             station_notes: None,
             check_ins: Arc::default(),
+            shared: None,
         }
     }
 
@@ -1189,6 +1217,7 @@ impl Gateway {
             station_link::LINK_UP_FAMILY,
             Some(gateway.config.unex().relay.presence_every.0),
         ));
+        gateway.shared = Some(run_share::RunShare::start(&relay, &gateway.config));
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         gateway
@@ -1527,6 +1556,12 @@ impl Gateway {
         station: Option<&str>,
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
+        // The Registry holds the one registration of a Run, whichever gateway it came to.
+        if self.shared.is_some() {
+            self.serve_history();
+            self.register_shared(&run_id, &operation_id, &mission_id, station)
+                .await?;
+        }
         let mut inner = self.inner.lock().await;
         if let Some(record) = inner.runs.get_mut(&run_id) {
             if record.operation_id != operation_id || record.mission_id != mission_id {
@@ -1542,24 +1577,14 @@ impl Gateway {
         if inner.runs.len() >= self.config.limits.max_runs {
             return Err(GatewayError::Conflict);
         }
-        let (events, _) = broadcast::channel(self.config.limits.fanout_capacity);
         inner.runs.insert(
             run_id.clone(),
-            RunRecord {
+            RunRecord::new(
                 operation_id,
                 mission_id,
-                station: station.map(str::to_owned),
-                lifecycle_state: None,
-                lifecycle_reason: None,
-                lifecycle_sequence: 0,
-                lifecycle_at: None,
-                history: VecDeque::new(),
-                schemas: HashMap::new(),
-                last_sequence: 0,
-                events,
-                lease: None,
-                active_clients: 0,
-            },
+                station.map(str::to_owned),
+                self.config.limits.fanout_capacity,
+            ),
         );
         Ok(())
     }
@@ -1571,9 +1596,19 @@ impl Gateway {
         run_id: &RunId,
     ) -> Result<u64, GatewayError> {
         self.authenticate_station(station_token)?;
+        self.ensure_run(run_id).await?;
+        // A gateway that did not ingest the latest frames learns the lifecycle ones from the Registry.
+        let known = match &self.shared {
+            Some(share) => share
+                .runs
+                .peek(run_id.as_str(), |doc| doc.high)
+                .unwrap_or(0),
+            None => 0,
+        };
         let inner = self.inner.lock().await;
         let run = inner.runs.get(run_id).ok_or(GatewayError::NotFound)?;
         run.last_sequence
+            .max(known)
             .checked_add(1)
             .ok_or(GatewayError::Conflict)
     }
@@ -1587,18 +1622,27 @@ impl Gateway {
     /// closed. Records past `[gateway] board_runs`, the least recently updated, are left out.
     pub async fn board_runs(&self) -> Vec<BoardRun> {
         let (mut live, briefs) = {
-            let inner = self.inner.lock().await;
-            let briefs: HashMap<(String, String), String> = inner
-                .missions
-                .iter()
-                .filter_map(|((operation, mission), brief)| {
-                    Some((
-                        (operation.to_string(), mission.to_string()),
-                        brief.agent_id.clone()?,
-                    ))
-                })
+            let mut inner = self.inner.lock().await;
+            // What the other gateways registered and published is listed with this one's, and what
+            // was ended at one is gone from all.
+            let (shared_runs, _ended) = self.board_shared(&mut inner);
+            let mut briefs: HashMap<(String, String), String> = self
+                .briefs_shared()
+                .into_iter()
+                .filter_map(|(key, brief)| Some((key, brief.agent_id?)))
                 .collect();
-            let live: BTreeMap<String, BoardRun> = inner
+            briefs.extend(
+                inner
+                    .missions
+                    .iter()
+                    .filter_map(|((operation, mission), brief)| {
+                        Some((
+                            (operation.to_string(), mission.to_string()),
+                            brief.agent_id.clone()?,
+                        ))
+                    }),
+            );
+            let mut live: BTreeMap<String, BoardRun> = inner
                 .runs
                 .iter()
                 .map(|(run_id, run)| {
@@ -1624,6 +1668,27 @@ impl Gateway {
                     )
                 })
                 .collect();
+            for (run_id, mut shared_run) in shared_runs {
+                shared_run.agent = briefs
+                    .get(&(
+                        shared_run.operation_id.clone(),
+                        shared_run.mission_id.clone(),
+                    ))
+                    .cloned();
+                match live.get_mut(&run_id) {
+                    // The newer lifecycle event, wherever it was ingested.
+                    Some(held) if shared_run.sequence > held.sequence => {
+                        held.state = shared_run.state;
+                        held.reason = shared_run.reason;
+                        held.sequence = shared_run.sequence;
+                        held.updated_at = shared_run.updated_at;
+                    }
+                    Some(_) => {}
+                    None => {
+                        live.insert(run_id, shared_run);
+                    }
+                }
+            }
             (live, briefs)
         };
         let keep = self.config.unex().gateway.board_runs.or_max();
@@ -1727,6 +1792,8 @@ impl Gateway {
         inner
             .missions
             .retain(|(station, id), _| station.as_str() != operation || id.as_str() != mission);
+        drop(inner);
+        self.end_mission(operation, mission).await;
     }
 
     async fn publish_mission_brief(
@@ -1737,6 +1804,9 @@ impl Gateway {
         brief: LaunchManifest,
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
+        if self.shared.is_some() {
+            self.note_brief(&operation_id, &mission_id, &brief).await?;
+        }
         let mut inner = self.inner.lock().await;
         // AI6 is authoritative: a resumed operation can publish a refreshed manifest.
         inner.missions.insert((operation_id, mission_id), brief);
@@ -1768,10 +1838,7 @@ impl Gateway {
         }
         let inner = self.inner.lock().await;
         for mission in &mut missions {
-            mission.brief = inner.missions.iter().find_map(|((station, id), brief)| {
-                (station.as_str() == mission.operation_id && id.as_str() == mission.mission_id)
-                    .then(|| brief.clone())
-            });
+            mission.brief = self.brief_of(&inner, &mission.operation_id, &mission.mission_id);
         }
         missions
     }
@@ -1836,6 +1903,9 @@ impl Gateway {
     }
 
     async fn store_attach_token(&self, grant: AttachGrant) -> Result<String, GatewayError> {
+        if self.shared.is_some() {
+            return self.store_attach_token_shared(grant).await;
+        }
         let mut inner = self.inner.lock().await;
         let run = inner
             .runs
@@ -1863,6 +1933,9 @@ impl Gateway {
 
     /// Exchanges an attach token for a cookie-only, one-connection ticket.
     pub async fn exchange_attach_token(&self, token: &str) -> Result<String, GatewayError> {
+        if self.shared.is_some() {
+            return self.exchange_attach_token_shared(token).await;
+        }
         let mut inner = self.inner.lock().await;
         prune_expired(&mut inner);
         if inner.attach_tokens.len() + inner.connection_tickets.len()
@@ -1891,82 +1964,20 @@ impl Gateway {
         ticket: &str,
         after_sequence: u64,
     ) -> Result<Attachment, GatewayError> {
-        let mut inner = self.inner.lock().await;
-        prune_expired(&mut inner);
-        let timed = inner
-            .connection_tickets
-            .remove(ticket)
-            .ok_or(GatewayError::InvalidCredential)?;
+        let timed = if self.shared.is_some() {
+            self.take_ticket_shared(ticket).await?
+        } else {
+            let mut inner = self.inner.lock().await;
+            prune_expired(&mut inner);
+            inner
+                .connection_tickets
+                .remove(ticket)
+                .ok_or(GatewayError::InvalidCredential)?
+        };
         if &timed.grant.run_id != run_id {
             return Err(GatewayError::Forbidden);
         }
-        self.activate_attachment(&mut inner, timed, after_sequence)
-    }
-
-    fn activate_attachment(
-        &self,
-        inner: &mut Inner,
-        timed: TimedGrant,
-        after_sequence: u64,
-    ) -> Result<Attachment, GatewayError> {
-        let run_id = &timed.grant.run_id;
-        let run = inner.runs.get_mut(run_id).ok_or(GatewayError::NotFound)?;
-        if run.operation_id != timed.grant.operation_id || run.mission_id != timed.grant.mission_id
-        {
-            return Err(GatewayError::Forbidden);
-        }
-        if run.active_clients >= self.config.limits.max_clients_per_run {
-            return Err(GatewayError::Conflict);
-        }
-        let now = Instant::now();
-        if timed.grant.mode == AttachMode::Write
-            && run.lease.as_ref().is_some_and(|lease| lease.expires > now)
-        {
-            return Err(GatewayError::Conflict);
-        }
-        let connection_id = Uuid::new_v4().simple().to_string();
-        let connection_expires = timed.expires;
-        let lease_expires = (now + self.config.write_lease_ttl()).min(connection_expires);
-        if timed.grant.mode == AttachMode::Write {
-            run.lease = Some(WriteLease {
-                connection_id: connection_id.clone(),
-                expires: lease_expires,
-            });
-        }
-        let mut replay: Vec<_> = run.schemas.values().cloned().collect();
-        let mut position = after_sequence;
-        for (sequence, frame) in run
-            .history
-            .iter()
-            .filter(|(sequence, _)| *sequence > after_sequence)
-        {
-            if let Some([schema, gap]) = gap_between(run_id, position, *sequence)? {
-                replay.extend([schema, gap]);
-            }
-            replay.push(frame.clone());
-            position = *sequence;
-        }
-        let events = run.events.subscribe();
-        run.active_clients += 1;
-        inner.connections.insert(
-            connection_id.clone(),
-            ActiveConnection {
-                run_id: run_id.clone(),
-                mode: timed.grant.mode,
-                expires: connection_expires,
-                input_window_started: now,
-                input_window_count: 0,
-                last_input_sequence: 0,
-            },
-        );
-        Ok(Attachment {
-            mode: timed.grant.mode,
-            replay,
-            events,
-            run_id: run_id.clone(),
-            connection_id,
-            expires: connection_expires,
-        })
+        self.open_attachment(timed, after_sequence).await
     }
 
     /// Validates and records a Station-originated guatiao frame, then fans it out.
@@ -1981,23 +1992,35 @@ impl Gateway {
         if frame.len() > self.config.limits.max_frame_bytes {
             return Err(GatewayError::TooLarge);
         }
+        // A Run registered at another gateway is this one's to take frames of too.
+        self.ensure_run(run_id).await?;
         let mut inner = self.inner.lock().await;
-        let transition = self.ingest_locked(&mut inner, run_id, sequence, frame)?;
+        let ingested = self.ingest_locked(&mut inner, run_id, sequence, frame.clone())?;
         drop(inner);
-        if let Some(transition) = transition {
+        if let Some(relay) = &self.relay {
+            // Offered to the gateways that show the Run; written to the Registry only while one does.
+            if ingested.value {
+                relay.publish(&run_share::stream_of(run_id.as_str()), sequence, frame);
+            }
+            if !ingested.noted.nothing() {
+                self.note_ingest(run_id, ingested.noted).await?;
+            }
+        }
+        if let Some(transition) = ingested.transition {
             timeline::record_transition(self, transition).await;
         }
         Ok(())
     }
 
-    /// Validates, records and fans out one frame; returns the lifecycle transition it made.
+    /// Validates, records and fans out one frame; says what it made of the Run.
     fn ingest_locked(
         &self,
         inner: &mut Inner,
         run_id: &RunId,
         sequence: u64,
         frame: Vec<u8>,
-    ) -> Result<Option<timeline::Transition>, GatewayError> {
+    ) -> Result<Ingested, GatewayError> {
+        let hold = inner.runs.get(run_id).and_then(|run| self.hold_for(run));
         let run = inner.runs.get_mut(run_id).ok_or(GatewayError::NotFound)?;
         let mut receiver = guatiao::value::wire::channel::Receiver::new();
         for schema in run.schemas.values() {
@@ -2030,7 +2053,7 @@ impl Gateway {
             guatiao::value::wire::channel::Received::Schema(_)
         ) && run.schemas.get(&channel) == Some(&frame)
         {
-            return Ok(None);
+            return Ok(Ingested::default());
         }
         match &received {
             guatiao::value::wire::channel::Received::Value { channel: 1, value } => {
@@ -2069,25 +2092,23 @@ impl Gateway {
             }
             _ => None,
         };
+        let mut noted = run_share::Noted::default();
         match received {
             guatiao::value::wire::channel::Received::Schema(_) => {
                 run.schemas.insert(channel, frame.clone());
+                noted.schema = Some((channel, frame.clone()));
             }
             guatiao::value::wire::channel::Received::Closed(_) => {
                 run.schemas.remove(&channel);
             }
             guatiao::value::wire::channel::Received::Value { .. } => {}
         }
+        if !run.announced {
+            run.announced = true;
+            noted.announce = true;
+        }
         let mut transition = None;
         if is_value {
-            // A viewer that is past the gap's start ignores it, so there is no need to know here
-            // what each has seen.
-            if let Some(frames) = gap_between(run_id, run.last_sequence, sequence)? {
-                for frame in frames {
-                    let _ = run.events.send(frame);
-                }
-            }
-            run.last_sequence = sequence;
             if let Some((state, reason)) = lifecycle_state {
                 let at = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -2103,17 +2124,25 @@ impl Gateway {
                         at,
                     });
                 }
+                noted.lifecycle = Some(run_share::LifecycleNote {
+                    state: state.clone(),
+                    reason: reason.clone(),
+                    sequence,
+                    at,
+                });
                 run.lifecycle_state = Some(state);
                 run.lifecycle_reason = reason;
                 run.lifecycle_sequence = sequence;
                 run.lifecycle_at = Some(at);
             }
-            run.history.push_back((sequence, frame.clone()));
-            while run.history.len() > self.config.limits.scrollback_events {
-                run.history.pop_front();
-            }
+            // Held in sequence order beside the frames of other gateways, and told to the viewers
+            // in that order: a viewer past a gap's start ignores it, so there is no need to know
+            // here what each has seen.
+            run.insert(sequence, frame, self.config.limits.scrollback_events);
+            run.release(run_id, hold, Instant::now())?;
+        } else {
+            let _ = run.events.send(frame);
         }
-        let _ = run.events.send(frame);
         if let Some(transition) = &mut transition {
             transition.station = inner
                 .missions
@@ -2124,7 +2153,11 @@ impl Gateway {
                 })
                 .map(|(_, brief)| brief.station_id.clone());
         }
-        Ok(transition)
+        Ok(Ingested {
+            transition,
+            value: is_value,
+            noted,
+        })
     }
 
     /// Queues one browser frame for the Station after confirming an active write lease.
@@ -2181,12 +2214,21 @@ impl Gateway {
             run: run_id.to_string(),
             frame,
         };
+        let held = run.station.clone();
+        drop(inner);
+        // The Station may have named itself at another gateway since this one took its copy.
+        let named = match (held, &self.shared) {
+            (None, Some(share)) => share
+                .runs
+                .peek(run_id.as_str(), |doc| doc.station.clone())
+                .flatten(),
+            (held, _) => held,
+        };
         // A Run no Station is known to hold has nobody to take what is typed into it.
-        let Some(station) = run.station.clone() else {
+        let Some(station) = named else {
             return Err(GatewayError::NoStation);
         };
         let post = format!("{INPUT_POST}{station}");
-        drop(inner);
         if !self.station_reachable(&station).await {
             return Err(GatewayError::StationAway);
         }
@@ -2222,20 +2264,7 @@ impl Gateway {
 
     /// Releases an active connection by its non-secret internal handle.
     pub async fn disconnect_connection(&self, run_id: &RunId, connection_id: &str) {
-        let mut inner = self.inner.lock().await;
-        if inner.connections.remove(connection_id).is_none() {
-            return;
-        }
-        if let Some(run) = inner.runs.get_mut(run_id) {
-            run.active_clients = run.active_clients.saturating_sub(1);
-            if run
-                .lease
-                .as_ref()
-                .is_some_and(|lease| lease.connection_id == connection_id)
-            {
-                run.lease = None;
-            }
-        }
+        self.close_connection(run_id, connection_id).await;
     }
 
     /// Waits for the next terminal input of a Run no Station is known to hold: for a caller that

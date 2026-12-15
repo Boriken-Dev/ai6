@@ -685,12 +685,8 @@ async fn open_run(
     let person = binding.person(gateway).await?;
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let (operation_id, mission_id) = gateway
-        .inner
-        .lock()
+        .run_identity(&run_id)
         .await
-        .runs
-        .get(&run_id)
-        .map(|run| (run.operation_id.clone(), run.mission_id.clone()))
         .ok_or_else(ApiError::not_found)?;
     let grant = AttachGrant {
         operation_id,
@@ -714,9 +710,7 @@ async fn open_run(
         grant,
         expires: Instant::now() + gateway.config.attach_token_ttl(),
     };
-    let mut inner = gateway.inner.lock().await;
-    prune_expired(&mut inner);
-    Ok(gateway.activate_attachment(&mut inner, timed, request.after)?)
+    Ok(gateway.open_attachment(timed, request.after).await?)
 }
 
 pub(crate) type AppSender = Pin<Box<dyn Sink<Message, Error = ()> + Send>>;

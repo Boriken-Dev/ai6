@@ -842,11 +842,9 @@ fn control_target(
         live.as_ref()
             .is_none_or(|live| live.iter().any(|s| s == station))
     };
-    let records: Vec<_> = match registry.runs() {
-        Ok(runs) => runs
-            .into_iter()
-            .filter(|record| record.mission_id == mission_id)
-            .collect(),
+    // Only this Mission's records are read: a control request does not read every Run.
+    let records: Vec<_> = match registry.mission_runs(mission_id) {
+        Ok(runs) => runs,
         // A cancel ends work and starts none, so it must not depend on the record that wedged
         // the Mission; it goes by the brief's claim.
         Err(error) if action == ControlAction::Cancel => {
@@ -1083,18 +1081,12 @@ pub(crate) async fn request_control(
         return Ok((StatusCode::ACCEPTED, Json(status)));
     }
     let on_board = {
-        let inner = gateway.inner.lock().await;
-        let elsewhere = inner
-            .runs
-            .values()
-            .any(|run| run.mission_id == mission && run.operation_id != operation);
-        if elsewhere {
+        // Whichever gateway a Station registered the Run at, it is on this one's board.
+        let (by_run, by_brief) = gateway.mission_claims(mission.as_str()).await;
+        if by_run.iter().any(|held| held != operation.as_str()) {
             return Err(ApiError::not_found());
         }
-        inner.runs.values().any(|run| run.mission_id == mission)
-            || inner
-                .missions
-                .contains_key(&(operation.clone(), mission.clone()))
+        !by_run.is_empty() || by_brief.iter().any(|held| held == operation.as_str())
     };
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let lookup = registry.clone();

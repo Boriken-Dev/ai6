@@ -165,6 +165,9 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
             crate::controls::tests::STATION_TOKEN,
             GatewayLimits {
                 max_input_frames_per_second: 1_000,
+                // A viewer is told a hundred frames at a time when a gap is filled.
+                fanout_capacity: 1_024,
+                buffer_budget_bytes: ai6::Limit::UNBOUNDED,
                 ..GatewayLimits::default()
             },
             Duration::from_secs(30),
@@ -3131,5 +3134,491 @@ async fn ha_the_load_of_a_tracker_read_an_mcp_listing_and_a_pairing_request_is_a
                 "{name}: {what}: B wrote {writes_b}"
             );
         }
+    }
+}
+
+// Runs across gateways: registrations, briefs, tokens, tickets, the write lease and frames.
+
+use ai6_diptel::{FrameReceiver, IncomingFrame, LifecycleEvent, RunState};
+
+const STATION: &str = crate::controls::tests::STATION_TOKEN;
+
+fn run_id(run: &str) -> ai6_diptel::RunId {
+    ai6_diptel::RunId::new(run).unwrap()
+}
+
+/// A read or write attachment to `run` at `node`: a token minted at `minted`, exchanged at
+/// `exchanged` and the ticket spent at `node`.
+async fn attach_at(
+    minted: &Node,
+    exchanged: &Node,
+    node: &Node,
+    run: &str,
+    mode: AttachMode,
+) -> Result<Attachment, crate::GatewayError> {
+    let token = minted
+        .gateway
+        .issue_attach_token(
+            STATION,
+            AttachGrant {
+                mode,
+                ..grant_of(run)
+            },
+        )
+        .await?;
+    let ticket = exchanged.gateway.exchange_attach_token(&token).await?;
+    node.gateway.attach(&run_id(run), &ticket, 0).await
+}
+
+/// Publishes terminal output `sequence` of `run` at `node`, its bytes the sequence.
+async fn output(node: &Node, run: &str, sequence: u64) {
+    node.gateway
+        .publish_terminal_output(
+            STATION,
+            run_id(run),
+            sequence,
+            sequence.to_be_bytes().to_vec(),
+        )
+        .await
+        .unwrap();
+}
+
+/// The output sequences in `frames`, in order, and how many gaps were told.
+fn told(frames: &[Vec<u8>]) -> (Vec<u64>, usize) {
+    let mut receiver = FrameReceiver::new();
+    let (mut sequences, mut gaps) = (Vec::new(), 0);
+    for frame in frames {
+        match receiver.accept(frame).unwrap() {
+            Some(IncomingFrame::Terminal(data)) => sequences.push(data.sequence()),
+            Some(IncomingFrame::Gap(_)) => gaps += 1,
+            _ => {}
+        }
+    }
+    (sequences, gaps)
+}
+
+/// Reads the frames of `attachment` as they come, as a socket does: its replay, then what comes
+/// live until `count` outputs were seen or `within` ran out.
+fn reading(
+    mut attachment: Attachment,
+    count: usize,
+    within: Duration,
+) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
+    tokio::spawn(async move {
+        let mut frames = attachment.replay.clone();
+        let started = Instant::now();
+        while told(&frames).0.len() < count && started.elapsed() < within {
+            if let Ok(Ok(frame)) =
+                tokio::time::timeout(Duration::from_millis(100), attachment.events.recv()).await
+            {
+                frames.push(frame);
+            }
+        }
+        frames
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_run_registered_and_published_at_a_is_viewed_at_either_gateway_through_credentials_of_any()
+ {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-v", Some("x")).await.status(), 201);
+        for sequence in 1..=20 {
+            output(a, "run-v", sequence).await;
+        }
+        // A token minted at A, exchanged at B, the ticket spent at A.
+        let at_a = attach_at(a, b, a, "run-v", AttachMode::Read).await.unwrap();
+        let (history, gaps) = told(&at_a.replay);
+        assert_eq!((history, gaps), ((1..=20).collect::<Vec<_>>(), 0), "{name}");
+        let reader_a = reading(at_a, 30, patience(&pair));
+        // Another gateway's viewer is given the history A holds, then what is live.
+        let at_b = attach_at(b, a, b, "run-v", AttachMode::Read).await.unwrap();
+        assert_eq!(
+            told(&at_b.replay).0,
+            (1..=20).collect::<Vec<_>>(),
+            "{name}: B is given A's history"
+        );
+        let reader_b = reading(at_b, 30, patience(&pair));
+        for sequence in 21..=30 {
+            output(a, "run-v", sequence).await;
+        }
+        let frames = reader_a.await.unwrap();
+        assert_eq!(
+            told(&frames),
+            ((1..=30).collect::<Vec<_>>(), 0),
+            "{name}: at A"
+        );
+        let frames = reader_b.await.unwrap();
+        assert_eq!(
+            told(&frames),
+            ((1..=30).collect::<Vec<_>>(), 0),
+            "{name}: at B"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_station_alternating_its_publishes_between_the_gateways_is_seen_whole_and_in_order_at_both()
+ {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-alt", Some("x")).await.status(), 201);
+        output(a, "run-alt", 1).await;
+        let at_a = attach_at(a, a, a, "run-alt", AttachMode::Read)
+            .await
+            .unwrap();
+        let at_b = attach_at(a, b, b, "run-alt", AttachMode::Read)
+            .await
+            .unwrap();
+        let readers = [
+            ("A", reading(at_a, 100, patience(&pair))),
+            ("B", reading(at_b, 100, patience(&pair))),
+        ];
+        for sequence in 2..=100 {
+            let node = if sequence % 2 == 0 { b } else { a };
+            output(node, "run-alt", sequence).await;
+        }
+        for (node, reader) in readers {
+            let frames = reader.await.unwrap();
+            assert_eq!(
+                told(&frames),
+                ((1..=100).collect::<Vec<_>>(), 0),
+                "{name}: the viewer at {node} is told each once, in order, with no gap"
+            );
+        }
+    }
+}
+
+fn brief() -> crate::LaunchManifest {
+    crate::LaunchManifest {
+        name: None,
+        prompt: "Review the requested change".to_owned(),
+        agent_id: Some("technical-officer".to_owned()),
+        role_id: None,
+        handler_provider: "claude".to_owned(),
+        terminal_provider: "pty".to_owned(),
+        working_directory: "/work".to_owned(),
+        model: None,
+        effort: None,
+        environment_keys: Vec::new(),
+        station_id: "x".to_owned(),
+        theater_id: None,
+        mode: ai6::ExecutionMode::RemoteHands,
+        provenance: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_the_board_at_b_shows_what_a_registered_and_forgetting_at_b_removes_it_at_a() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-board", Some("x")).await.status(), 201);
+        a.gateway
+            .publish_mission_brief(
+                STATION,
+                ai6_diptel::OperationId::new("G").unwrap(),
+                ai6_diptel::MissionId::new("mission-g").unwrap(),
+                brief(),
+            )
+            .await
+            .unwrap();
+        a.gateway
+            .publish_lifecycle(
+                STATION,
+                LifecycleEvent {
+                    operation_id: ai6_diptel::OperationId::new("G").unwrap(),
+                    mission_id: ai6_diptel::MissionId::new("mission-g").unwrap(),
+                    run_id: run_id("run-board"),
+                    state: RunState::Working,
+                    reason: None,
+                    sequence: 1,
+                },
+            )
+            .await
+            .unwrap();
+        let started = Instant::now();
+        loop {
+            let runs = b.gateway.board_runs().await;
+            let missions = b.gateway.board_missions().await;
+            let shown = runs.iter().any(|run| {
+                run.run_id == "run-board"
+                    && run.state.as_deref() == Some("working")
+                    && run.sequence == 1
+            }) && missions
+                .iter()
+                .any(|mission| mission.brief.as_ref().is_some_and(|held| *held == brief()));
+            if shown {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(1) + patience(&pair) / 5,
+                "{name}: B shows {runs:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        eprintln!(
+            "board at B, {name}: {:?} after the frame at A",
+            started.elapsed()
+        );
+        b.gateway.forget_mission("G", "mission-g").await;
+        let started = Instant::now();
+        loop {
+            let runs = a.gateway.board_runs().await;
+            let missions = a.gateway.board_missions().await;
+            if runs.iter().all(|run| run.run_id != "run-board")
+                && missions.iter().all(|mission| mission.brief.is_none())
+            {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: A still shows {runs:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_writer_at_b_is_refused_while_a_connection_at_a_holds_the_lease_and_granted_after_it_closes()
+ {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-w", Some("x")).await.status(), 201);
+        let writer = attach_at(a, b, a, "run-w", AttachMode::Write)
+            .await
+            .unwrap();
+        let refused = attach_at(b, a, b, "run-w", AttachMode::Write).await;
+        assert_eq!(
+            refused.unwrap_err(),
+            crate::GatewayError::Conflict,
+            "{name}"
+        );
+        // A reader is not a writer.
+        assert!(
+            attach_at(b, b, b, "run-w", AttachMode::Read).await.is_ok(),
+            "{name}"
+        );
+        a.gateway.disconnect(writer).await;
+        let granted = attach_at(b, b, b, "run-w", AttachMode::Write).await;
+        assert!(granted.is_ok(), "{name}: {:?}", granted.err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_token_or_ticket_spent_at_one_gateway_is_refused_at_the_other() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-t", Some("x")).await.status(), 201);
+        let token = a
+            .gateway
+            .issue_attach_token(STATION, grant_of("run-t"))
+            .await
+            .unwrap();
+        let ticket = a.gateway.exchange_attach_token(&token).await.unwrap();
+        for node in [a, b] {
+            assert_eq!(
+                node.gateway
+                    .exchange_attach_token(&token)
+                    .await
+                    .unwrap_err(),
+                crate::GatewayError::InvalidCredential,
+                "{name}: a token is spent once"
+            );
+        }
+        let attached = b.gateway.attach(&run_id("run-t"), &ticket, 0).await;
+        assert!(attached.is_ok(), "{name}: a ticket made at A is spent at B");
+        for node in [a, b] {
+            assert_eq!(
+                node.gateway
+                    .attach(&run_id("run-t"), &ticket, 0)
+                    .await
+                    .unwrap_err(),
+                crate::GatewayError::InvalidCredential,
+                "{name}: a ticket is spent once"
+            );
+        }
+        // The Registry holds the digests, never the token.
+        for (family, secret) in [("gateway-attach", &token), ("gateway-ticket", &ticket)] {
+            let held = pair.registry.factor_documents(family).unwrap();
+            assert!(
+                held.iter()
+                    .all(|(key, text)| key != secret && !text.contains(secret.as_str())),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_gateway_alone_with_a_viewer_writes_no_frame_rows_and_a_run_ended_is_refused() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        assert_eq!(register_run(a, "run-s", Some("x")).await.status(), 201);
+        let _viewer = attach_at(a, a, a, "run-s", AttachMode::Read).await.unwrap();
+        for sequence in 1..=100 {
+            output(a, "run-s", sequence).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            pair.registry
+                .frames_since(&["run:run-s"], 0, 1_000)
+                .unwrap()
+                .is_empty(),
+            "{name}: nobody else shows the Run, so nothing was written"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_registration_conflicts_across_gateways() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-c", Some("x")).await.status(), 201);
+        // B holds no copy of the Run: only the Registry says it is X's.
+        assert_eq!(
+            register_run(b, "run-c", Some("y")).await.status(),
+            409,
+            "{name}: another Station's"
+        );
+        let other = reqwest::Client::new()
+            .post(format!("{}/v1/station/runs", b.base))
+            .bearer_auth(STATION)
+            .json(&json!({"operation_id": "L", "mission_id": "mission-g", "run_id": "run-c"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(other.status(), 409, "{name}: another Operation's");
+        assert_eq!(
+            register_run(b, "run-c", Some("x")).await.status(),
+            201,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_control_finds_a_mission_a_station_registered_at_the_other_gateway() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-c", Some("x")).await.status(), 201);
+        // The Mission is on the board at B, which a cancel there needs to be asked of at all.
+        let started = Instant::now();
+        let mut status;
+        loop {
+            status = ask_as_cancel(&pair, b, "cancel-c").await;
+            if status != 404 || started.elapsed() > patience(&pair) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_ne!(
+            status, 404,
+            "{name}: B knows the Mission a Station registered at A"
+        );
+    }
+}
+
+async fn ask_as_cancel(pair: &Pair, node: &Node, key: &str) -> u16 {
+    reqwest::Client::new()
+        .post(format!(
+            "{}/v1/user/operations/G/missions/mission-g/actions",
+            node.base
+        ))
+        .bearer_auth(&pair.operator)
+        .json(&json!({"action": "cancel", "idempotency_key": key}))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_the_load_of_registering_publishing_and_attaching_is_a_few_writes_each() {
+    for pair in pairs(UnexLimits::default()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let idle = Instant::now();
+        let (idle_a, idle_b) = (counters(a), counters(b));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let took = idle.elapsed();
+        eprintln!(
+            "run load at idle, {name}: A {:?}/s B {:?}/s (reads, writes)",
+            load_since(a, idle_a, took),
+            load_since(b, idle_b, took)
+        );
+        let (before_a, before_b) = (counters(a), counters(b));
+        assert_eq!(register_run(a, "run-l", Some("x")).await.status(), 201);
+        a.gateway
+            .publish_mission_brief(
+                STATION,
+                ai6_diptel::OperationId::new("G").unwrap(),
+                ai6_diptel::MissionId::new("mission-g").unwrap(),
+                brief(),
+            )
+            .await
+            .unwrap();
+        let (after_register_a, after_register_b) = (counters(a), counters(b));
+        eprintln!(
+            "registering and a brief, {name}: A {} writes, B {} writes",
+            after_register_a.1 - before_a.1,
+            after_register_b.1 - before_b.1
+        );
+        assert!(after_register_a.1 - before_a.1 <= 2 + 1, "{name}");
+        let before = (counters(a), counters(b));
+        let _writer = attach_at(a, b, a, "run-l", AttachMode::Write)
+            .await
+            .unwrap();
+        let after = (counters(a), counters(b));
+        eprintln!(
+            "token, ticket, attach with the lease, {name}: A {} reads {} writes, B {} reads {} writes",
+            after.0.0 - before.0.0,
+            after.0.1 - before.0.1,
+            after.1.0 - before.1.0,
+            after.1.1 - before.1.1
+        );
+        assert!(
+            after.0.1 - before.0.1 + after.1.1 - before.1.1 <= 6 + 2,
+            "{name}"
+        );
+        let at_b = attach_at(b, b, b, "run-l", AttachMode::Read).await.unwrap();
+        let reader = reading(at_b, 100, patience(&pair));
+        let before = (counters(a), counters(b));
+        let started = Instant::now();
+        for sequence in 1..=100 {
+            let node = if sequence % 2 == 0 { b } else { a };
+            output(node, "run-l", sequence).await;
+        }
+        let frames = reader.await.unwrap();
+        assert_eq!(told(&frames).0.len(), 100, "{name}");
+        let seconds = started.elapsed().as_secs_f64();
+        let after = (counters(a), counters(b));
+        eprintln!(
+            "100 frames alternating, a viewer at B, {name} in {seconds:.2}s: A {} reads {} writes, B {} reads {} writes",
+            after.0.0 - before.0.0,
+            after.0.1 - before.0.1,
+            after.1.0 - before.1.0,
+            after.1.1 - before.1.1
+        );
+        // Frames are written in batches, one write per flush while somebody watches, not one each.
+        assert!(
+            after.0.1 - before.0.1 < 100,
+            "{name}: A wrote a row batch per frame"
+        );
+        assert!(
+            after.1.1 - before.1.1 < 100,
+            "{name}: B wrote a row batch per frame"
+        );
     }
 }

@@ -358,6 +358,19 @@ pub enum MailBody {
         /// The answer, which may hold an invitation secret or a PIN.
         answer: ai6::PairingAnswer,
     },
+    /// A gateway that shows a Run asks the gateways that ingest its frames to offer what they
+    /// hold of them: mailed to `gateway:<instance>`.
+    RunWanted {
+        /// The Run whose frames are wanted.
+        run: String,
+    },
+    /// What a gateway holds of a Run's frames, for the gateway that asked.
+    RunHave {
+        /// The Run.
+        run: String,
+        /// The highest sequence number it holds; 0 when none.
+        last: u64,
+    },
     /// A note a case sends.
     #[cfg(test)]
     Probe {
@@ -387,6 +400,8 @@ impl MailBody {
         "mcp_tools_answer",
         "pairing",
         "pairing_answer",
+        "run_wanted",
+        "run_have",
         "probe",
         "echo",
     ];
@@ -404,6 +419,8 @@ impl MailBody {
         "mcp_tools_answer",
         "pairing",
         "pairing_answer",
+        "run_wanted",
+        "run_have",
     ];
 
     /// The word the mail is filed under.
@@ -417,6 +434,8 @@ impl MailBody {
             Self::McpToolsAnswer { .. } => "mcp_tools_answer",
             Self::Pairing { .. } => "pairing",
             Self::PairingAnswer { .. } => "pairing_answer",
+            Self::RunWanted { .. } => "run_wanted",
+            Self::RunHave { .. } => "run_have",
             #[cfg(test)]
             Self::Probe { .. } => "probe",
             #[cfg(test)]
@@ -644,10 +663,27 @@ struct MirrorInner<T> {
     every: Option<Duration>,
     /// Whether it asks as often as gateways say they are up, instead of as often as `poll`.
     paced_by_presence: bool,
+    /// What the Registry says of the newest write of the family, when it says: a copy that has
+    /// read up to it asks nothing.
+    head: Option<fn(&ai6::RelayHeads) -> u64>,
     map: Mutex<BTreeMap<String, T>>,
     cursor: AtomicU64,
     ready: AtomicBool,
     due: Mutex<Option<Instant>>,
+}
+
+impl<T> Mirror<T> {
+    /// What `look` makes of the document under `key`, without a copy of it.
+    pub(crate) fn peek<R>(&self, key: &str, look: impl FnOnce(&T) -> R) -> Option<R> {
+        locked(&self.inner.map).get(key).map(look)
+    }
+
+    /// Shows every document, by key, to `look`, without a copy of any.
+    pub(crate) fn visit(&self, mut look: impl FnMut(&str, &T)) {
+        for (key, value) in &*locked(&self.inner.map) {
+            look(key, value);
+        }
+    }
 }
 
 impl<T: Clone> Mirror<T> {
@@ -700,6 +736,16 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
 
     fn due(&self) -> &Mutex<Option<Instant>> {
         &self.due
+    }
+
+    fn wants(&self, heads: Option<&ai6::RelayHeads>) -> bool {
+        match (self.head, heads) {
+            (Some(head), Some(heads)) => {
+                head(heads) > self.cursor.load(Ordering::SeqCst)
+                    || !self.ready.load(Ordering::SeqCst)
+            }
+            _ => true,
+        }
     }
 
     fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool> {
@@ -889,6 +935,7 @@ impl Relay {
                 family: PRESENCE_FAMILY.to_owned(),
                 every: None,
                 paced_by_presence: true,
+                head: None,
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
@@ -1428,11 +1475,27 @@ impl Relay {
     where
         T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
     {
+        self.mirror_by(family, every, None)
+    }
+
+    /// As [`mirror`](Self::mirror) for a family whose newest write the Registry reports in
+    /// [`ai6::RelayHeads`] (`head` reads it): a copy that has read up to it asks nothing, so an idle
+    /// family costs no read of its own.
+    pub fn mirror_by<T>(
+        &self,
+        family: &str,
+        every: Option<Duration>,
+        head: Option<fn(&ai6::RelayHeads) -> u64>,
+    ) -> Mirror<T>
+    where
+        T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+    {
         let mirror = Mirror {
             inner: Arc::new(MirrorInner {
                 family: family.to_owned(),
                 every,
                 paced_by_presence: false,
+                head,
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
@@ -1442,6 +1505,59 @@ impl Relay {
         locked(&self.drivers).push(mirror.inner.clone());
         self.kick.kick();
         mirror
+    }
+
+    /// The document under `key` in `family`, read from the Registry (not from a mirror).
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn doc_get(&self, family: &str, key: &str) -> Result<Option<String>, RelayError> {
+        self.stats.read();
+        Ok(self.registry.factor_get(family, key)?)
+    }
+
+    /// Changes the document under `key` in `family` from what is held there, as one step, for a
+    /// caller that keeps what it learns of it in `edit`'s captures.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn doc_update(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut ai6::directorates::registry::factors::FactorEdit<'_>,
+    ) -> Result<(), RelayError> {
+        self.stats.write();
+        Ok(self.registry.factor_update(family, key, edit)?)
+    }
+
+    /// Whether the gateway `instance` is one that said it was up within `presence_ttl`. A note a
+    /// gateway left in a document holds only while the gateway does.
+    #[must_use]
+    pub fn is_up(&self, instance: &str) -> bool {
+        if instance == self.instance {
+            return true;
+        }
+        let ttl = self.limits().relay.presence_ttl.0.as_secs_f64();
+        self.presence
+            .get(instance)
+            .is_some_and(|presence| unix_now() - presence.seen <= ttl)
+    }
+
+    /// How many gateways other than this one said they were up within `presence_ttl`.
+    #[must_use]
+    pub fn others_up(&self) -> usize {
+        let ttl = self.limits().relay.presence_ttl.0.as_secs_f64();
+        let now = unix_now();
+        self.presence
+            .entries()
+            .into_iter()
+            .filter(|(_, presence)| {
+                presence.instance != self.instance && now - presence.seen <= ttl
+            })
+            .count()
     }
 
     /// The gateways that said they were up within `presence_ttl`, this one included, oldest start
@@ -1539,6 +1655,27 @@ impl Relay {
             frames.looking_until = Instant::now().checked_add(limits.watch_ttl.0);
         }
         self.kick.kick();
+    }
+
+    /// Offers what this gateway holds of `stream`, which it ingests, to a gateway that starts to show it: when
+    /// the offer was forgotten (a stream nothing was offered to for long), `frames` are offered
+    /// again; either way the gateway looks at the watches as it does after a frame. A gateway
+    /// that shows a quiet stream is thus given its history at the pace of a poll.
+    pub fn offer_history(&self, stream: &str, frames: Vec<(u64, Vec<u8>)>) {
+        let held = locked(&self.frames).published.contains_key(stream);
+        if held {
+            let mut frames = locked(&self.frames);
+            frames.looking_until = Instant::now().checked_add(self.limits().relay.watch_ttl.0);
+            if let Some(published) = frames.published.get_mut(stream) {
+                published.last = Instant::now();
+            }
+            drop(frames);
+            self.kick.kick();
+        } else {
+            for (seq, bytes) in frames {
+                self.publish(stream, seq, bytes);
+            }
+        }
     }
 
     /// Ends the offer of `stream`: what the Registry holds of it is removed. Whatever ingests a

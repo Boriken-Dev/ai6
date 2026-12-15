@@ -192,7 +192,9 @@ async fn live_frames_win_over_a_record_unless_it_has_closed() {
     assert_eq!(live.sequence, 4);
     assert_eq!(live.station_id.as_deref(), Some("worker"));
     assert_eq!(find("run-m-ended").state.as_deref(), Some("done"));
-    assert_eq!(board.len(), 3, "one entry per Run, however it is known");
+    // The Run of Operation L that `served` registered is live at the gateway it started, which
+    // the Registry still says registered it: this one lists it too.
+    assert_eq!(board.len(), 4, "one entry per Run, however it is known");
 }
 
 #[tokio::test]
@@ -203,7 +205,9 @@ async fn the_board_keeps_the_most_recently_updated_records_within_its_bound() {
     limits.gateway.board_runs = ai6::Limit::at(1);
     let again = restarted_with(&served, limits).await;
 
-    assert_eq!(again.gateway.board_runs().await.len(), 1);
+    // One record, within the bound; and the two Runs `served` registered, which are live at the
+    // gateway that took them and so are always listed.
+    assert_eq!(again.gateway.board_runs().await.len(), 1 + 2);
 }
 
 #[tokio::test]
