@@ -7014,6 +7014,7 @@ mod page_tokens;
 mod pool_frames;
 mod privacy;
 mod proposals;
+mod provenance;
 mod relay;
 mod sharing;
 mod sources;

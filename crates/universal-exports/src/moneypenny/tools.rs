@@ -500,6 +500,10 @@ struct MissionsArgs {
     agent: Option<String>,
     /// Only Missions whose Operation, Mission, Run IDs or brief contain this, in any case.
     text: Option<String>,
+    /// Only Missions the person asked for, typed or confirmed from a proposal.
+    mine: Option<bool>,
+    /// Only Missions queued through Moneypenny, or through an assistant outside AI6.
+    via: Option<ViaChoice>,
 }
 
 #[derive(FromValue, Schema)]
@@ -614,6 +618,11 @@ text_choice!(
     "a guide topic"
 );
 text_choice!(BoardState, routes::STATES.into_iter(), "a board state");
+text_choice!(
+    ViaChoice,
+    ["moneypenny", "assistant"].into_iter(),
+    "moneypenny or assistant"
+);
 text_choice!(
     RosterKind,
     super::actions::ROSTER_KINDS.into_iter(),
@@ -915,13 +924,27 @@ static READ_TOOLS: &[ReadTool] = &[
                       attempts, filtered as the Missions page filters them: by Operation, by \
                       the state of their latest Run, then by the Station or Agent of any \
                       of their Runs and by text in the Operation, Mission, Run IDs or \
-                      brief.",
+                      brief. `mine` keeps the ones asked for by the person (typed, or \
+                      confirmed from a proposal); `via` the ones queued through Moneypenny \
+                      or through an assistant outside AI6.",
         MissionsArgs,
         |input, limits| {
             missions_route(input, limits)?;
+            let mut query = Vec::new();
+            if input.mine == Some(true) {
+                query.push("mine=true".to_owned());
+            }
+            if let Some(via) = &input.via {
+                query.push(format!("via={}", via.0));
+            }
+            let query = if query.is_empty() {
+                String::new()
+            } else {
+                format!("?{}", query.join("&"))
+            };
             Ok(Plan::Read(vec![(
                 "result",
-                Call::get("/v1/missions".to_owned()),
+                Call::get(format!("/v1/missions{query}")),
             )]))
         },
         Some(|value, input, limits| match missions_route(input, limits) {
@@ -1319,11 +1342,23 @@ pub(crate) async fn route(
     bearer: &str,
     call: &Call,
 ) -> Result<(StatusCode, OpaqueJson), String> {
+    route_through(gateway, bearer, call, None).await
+}
+
+/// [`route`], for a request the person confirmed from a proposal of Moneypenny's or of an
+/// assistant outside AI6: `through` rides on the request as an extension, which only the gateway's
+/// own in-process request can have, and a Mission create records it in its provenance.
+pub(crate) async fn route_through(
+    gateway: &Gateway,
+    bearer: &str,
+    call: &Call,
+    through: Option<crate::queued::QueuedThrough>,
+) -> Result<(StatusCode, OpaqueJson), String> {
     let body = match &call.body {
         Some(body) => Body::from(serde_json::to_vec(body).map_err(|error| error.to_string())?),
         None => Body::empty(),
     };
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(call.method.clone())
         .uri(&call.path)
         .header(TOOL_CALL_HEADER, "1")
@@ -1331,6 +1366,9 @@ pub(crate) async fn route(
         .header(CONTENT_TYPE, "application/json")
         .body(body)
         .map_err(|error| error.to_string())?;
+    if let Some(through) = through {
+        request.extensions_mut().insert(through);
+    }
     let response = gateway
         .clone()
         .router()

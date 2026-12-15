@@ -14,7 +14,7 @@ use super::*;
 use crate::moneypenny::proposals::FAMILY;
 
 /// A key of the operator that may make proposals about Operation G's Missions.
-async fn proposing_key(served: &Served) -> (String, String) {
+pub(super) async fn proposing_key(served: &Served) -> (String, String) {
     make_key(
         served,
         &served.operator,
@@ -28,7 +28,7 @@ async fn proposing_key(served: &Served) -> (String, String) {
     .await
 }
 
-async fn propose_mission(served: &Served, token: &str, title: &str) -> Value {
+pub(super) async fn propose_mission(served: &Served, token: &str, title: &str) -> Value {
     external_tool(
         served,
         token,
@@ -39,7 +39,7 @@ async fn propose_mission(served: &Served, token: &str, title: &str) -> Value {
 }
 
 /// The ID a proposal tool answered.
-fn proposed_id(result: &Value) -> String {
+pub(super) fn proposed_id(result: &Value) -> String {
     assert_eq!(result["isError"], false, "{result}");
     text_of(result)
         .strip_prefix("Proposed as ")
@@ -93,12 +93,12 @@ async fn confirm_at(served: &Served, base: &str, bearer: &str, id: &str) -> reqw
     confirm_with(base, bearer, id, &card_digest(served, id)).await
 }
 
-async fn confirm_proposal(served: &Served, bearer: &str, id: &str) -> reqwest::Response {
+pub(super) async fn confirm_proposal(served: &Served, bearer: &str, id: &str) -> reqwest::Response {
     confirm_at(served, &served.base, bearer, id).await
 }
 
 /// A sign-in of `person` that did not exist when the proposal was made.
-async fn fresh_sign_in(served: &Served, person: &str) -> String {
+pub(super) async fn fresh_sign_in(served: &Served, person: &str) -> String {
     crate::issue_access_token_record(
         Arc::new(served.registry.clone()),
         person.to_owned(),

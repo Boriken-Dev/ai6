@@ -993,7 +993,12 @@ pub(crate) async fn confirm(
         }
         return Ok(unchanged(&stored, format!("Nothing was run: {why}")));
     }
-    let outcome = assistant.run_confirmed(&gateway, token, &proposal).await;
+    // A Mission it queues says so in its provenance, with the key or session that proposed it.
+    let through = (stored.tool == "propose_mission")
+        .then(|| crate::queued::QueuedThrough::assistant(&stored.origin.id, &id));
+    let outcome = assistant
+        .run_confirmed(&gateway, token, &proposal, through)
+        .await;
     let (status, shown_status, result, secret, receipt) = match outcome {
         Ok(executed) if executed.held => (
             ProposalConfirmStatus::Held,

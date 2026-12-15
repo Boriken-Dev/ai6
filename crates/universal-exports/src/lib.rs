@@ -66,6 +66,7 @@ mod purge;
 #[cfg(test)]
 mod purge_tests;
 mod quarantines;
+mod queued;
 mod refused;
 pub mod relay;
 #[cfg(test)]
@@ -3407,6 +3408,11 @@ struct MissionsQuery {
     compartment: Option<String>,
     /// One Mission: its UID or any handle it had.
     mission: Option<String>,
+    /// Only Missions the caller asked for: typed, or confirmed from a proposal.
+    #[serde(default)]
+    mine: bool,
+    /// Only Missions queued through Moneypenny or through an assistant outside AI6.
+    via: Option<queued::Via>,
 }
 
 async fn missions(
@@ -3414,23 +3420,35 @@ async fn missions(
     headers: HeaderMap,
     Query(query): Query<MissionsQuery>,
 ) -> Result<Json<Vec<BoardMission>>, ApiError> {
-    let mut runs = authorized_board_runs(&gateway, &headers).await?;
+    let (missions, _) = listed_missions(&gateway, &headers, query).await?;
+    Ok(Json(gateway.enrich_missions(missions).await))
+}
+
+/// The Missions `query` names that the caller may read, as the board lists them (not yet
+/// enriched), with how each came in when the query asked for `mine` or `via`.
+async fn listed_missions(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    query: MissionsQuery,
+) -> Result<(Vec<BoardMission>, HashMap<String, queued::Entry>), ApiError> {
+    let (mine, via) = (query.mine, query.via);
+    let mut runs = authorized_board_runs(gateway, headers).await?;
     // Missions no Run has been recorded for are listed beside the others, unless a
     // compartment narrows the list: it covers Missions by what they are, which these are not yet.
     let mut unstarted = if query.compartment.is_some() {
         Vec::new()
     } else {
-        let person = resolve_user(&gateway, bearer(&headers)?).await?;
-        unstarted::unstarted_missions(&gateway, person).await?
+        let person = resolve_user(gateway, bearer(headers)?).await?;
+        unstarted::unstarted_missions(gateway, person).await?
     };
     if let Some(mission) = &query.mission {
-        let uid = mission_key(&gateway, mission).await?;
+        let uid = mission_key(gateway, mission).await?;
         runs.retain(|run| run.mission_id == uid);
         unstarted.retain(|pending| pending.mission_id == uid);
     }
     if let Some(operation) = &query.operation {
         let tree = if query.subtree {
-            operation_tree(&gateway).await?
+            operation_tree(gateway).await?
         } else {
             OperationTree::default()
         };
@@ -3438,7 +3456,7 @@ async fn missions(
         unstarted.retain(|pending| tree.in_subtree(&pending.operation_id, operation));
     }
     if let Some(compartment) = query.compartment {
-        let person = resolve_user(&gateway, bearer(&headers)?).await?;
+        let person = resolve_user(gateway, bearer(headers)?).await?;
         let access = gateway.probing_authorizer()?;
         runs = tokio::task::spawn_blocking(move || {
             let compiled = access.compiled();
@@ -3478,7 +3496,11 @@ async fn missions(
     missions.extend(unstarted.into_iter().filter(|pending| {
         !started.contains(&(pending.operation_id.clone(), pending.mission_id.clone()))
     }));
-    Ok(Json(gateway.enrich_missions(missions).await))
+    if mine || via.is_some() {
+        let person = resolve_user(gateway, bearer(headers)?).await?;
+        return queued::narrow(gateway, &person, missions, mine, via).await;
+    }
+    Ok((missions, HashMap::new()))
 }
 
 async fn mission_detail(
@@ -3615,8 +3637,12 @@ async fn create_user_mission(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
+    // Set only by the gateway's own in-process request when the person confirms a proposal; a
+    // client's request has no extensions, and the body takes no such field.
+    through: Option<Extension<queued::QueuedThrough>>,
     Json(request): Json<CreateMission>,
 ) -> Result<(StatusCode, Json<MissionCreated>), ApiError> {
+    let through = through.map(|Extension(through)| through);
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     if !mission_text_fits(&request.title, &request.prompt, &gateway.config.unex().text)
@@ -3752,8 +3778,14 @@ async fn create_user_mission(
         provenance: None,
     };
     if let Some(create) = request.create_issue {
-        return create_with_issue(&gateway, registry, (&person, &operation_id), create, brief)
-            .await;
+        return create_with_issue(
+            &gateway,
+            registry,
+            (&person, &operation_id),
+            create,
+            (brief, through.as_ref()),
+        )
+        .await;
     }
     let book = registry.clone();
     let entry = match &request.issue {
@@ -3783,10 +3815,12 @@ async fn create_user_mission(
     brief.id = entered.mission_id.clone();
     brief.mission_id = Some(entered.mission_id);
     brief.handle = Some(entered.handle.clone());
-    brief.provenance = Some(
-        Provenance::new(Origin::Operator, &brief, GATEWAY_RECEIVER, received_at)
-            .principal(actor_id.clone()),
-    );
+    brief.provenance = Some(operator_provenance(
+        &brief,
+        &actor_id,
+        received_at,
+        through.as_ref(),
+    ));
     let mission_id = MissionId::new(brief.key()).map_err(|_| ApiError::internal())?;
     let audit = AuditRecord {
         id: Uuid::new_v4().to_string(),
@@ -3839,6 +3873,22 @@ async fn create_user_mission(
     ))
 }
 
+/// The provenance of a Mission the gateway takes from a person: who asked, and through
+/// Moneypenny or an outside assistant when the gateway's own request says so.
+fn operator_provenance(
+    brief: &Brief,
+    person: &str,
+    received_at: i64,
+    through: Option<&queued::QueuedThrough>,
+) -> Provenance {
+    let provenance = Provenance::new(Origin::Operator, brief, GATEWAY_RECEIVER, received_at)
+        .principal(person.to_owned());
+    match through {
+        Some(through) => provenance.reference(through.reference()),
+        None => provenance,
+    }
+}
+
 /// The rest of a Mission create that asks for its issue: the issue goes to the Headquarters
 /// Station as an approved creation carrying the brief, and the Mission enters, numbered by the
 /// issue, once it exists. Needs `issue.create` as well.
@@ -3847,22 +3897,19 @@ async fn create_with_issue(
     registry: Arc<dyn RegistryBackend>,
     (person, operation_id): (&Person, &OperationId),
     create: NewMissionIssue,
-    mut brief: Brief,
+    (mut brief, through): (Brief, Option<&queued::QueuedThrough>),
 ) -> Result<(StatusCode, Json<MissionCreated>), ApiError> {
     if create.tracker.trim().is_empty() || create.tracker.len() > 256 {
         return Err(ApiError::bad_request());
     }
     authorize_operation_action(gateway, person.clone(), operation_id, "issue.create").await?;
     let received_at = unix_timestamp()?;
-    brief.provenance = Some(
-        Provenance::new(
-            Origin::Operator,
-            &brief,
-            GATEWAY_RECEIVER,
-            received_at as i64,
-        )
-        .principal(person.id.clone()),
-    );
+    brief.provenance = Some(operator_provenance(
+        &brief,
+        &person.id,
+        received_at as i64,
+        through,
+    ));
     let title = create.title.unwrap_or_else(|| brief.title.clone());
     let body = create.body.unwrap_or_else(|| brief.body.clone());
     let proposal = issues::create_for_mission(

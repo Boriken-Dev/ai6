@@ -2227,18 +2227,23 @@ impl Assistant {
             &target,
         )
         .await?;
-        self.run_confirmed(gateway, token, proposal).await
+        // A Mission she queued says so in its provenance.
+        let through = (proposal.tool == "propose_mission")
+            .then(|| crate::queued::QueuedThrough::moneypenny(conversation_id, &proposal.id));
+        self.run_confirmed(gateway, token, proposal, through).await
     }
 
     /// Sends a confirmed proposal's request as the person, after it was audited: what AI6
-    /// answered, wrapped as data, or why it did not run.
+    /// answered, wrapped as data, or why it did not run. `through` says which assistant's
+    /// proposal a queued Mission came from.
     async fn run_confirmed(
         &self,
         gateway: &Gateway,
         token: &str,
         proposal: &actions::Proposal,
+        through: Option<crate::queued::QueuedThrough>,
     ) -> Result<Executed, String> {
-        match tools::route(gateway, token, &proposal.draft.call).await {
+        match tools::route_through(gateway, token, &proposal.draft.call, through).await {
             Ok((status, value)) if status.is_success() => {
                 let mut answer = value.clone().decode::<tools::Fields>().ok();
                 // A password made for an account goes to the person's app only, never into

@@ -599,6 +599,18 @@
       "text": {
         "type": "string",
         "description": "Only Missions whose Operation, Mission, Run IDs or brief contain this, in any case."
+      },
+      "mine": {
+        "type": "boolean",
+        "description": "Only Missions the person asked for, typed or confirmed from a proposal."
+      },
+      "via": {
+        "type": "string",
+        "enum": [
+          "moneypenny",
+          "assistant"
+        ],
+        "description": "Only Missions queued through Moneypenny, or through an assistant outside AI6."
       }
     },
     "required": [],
