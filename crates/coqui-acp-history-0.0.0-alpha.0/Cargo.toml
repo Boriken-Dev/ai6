@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-history at bde10628917f91e0bc69b8cdc1ba718b5eac3113, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-history at 78e4690317ff8d13936a9eb435579706300a3312, with what it inherits written out.
 example = [{ name = "history", required-features = ["cli"] }]
 [package]
 name = "coqui-acp-history"
@@ -36,11 +36,11 @@ default-features = false
 features = ["alloc"]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "8b0bee8e0c9f76741deab1b45ec8a36b7940ee79"
+rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
 features = ["derive"]
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "8b0bee8e0c9f76741deab1b45ec8a36b7940ee79"
+rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
 default-features = false
 features = ["json"]
 [dependencies.regex]

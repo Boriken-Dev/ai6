@@ -1,4 +1,4 @@
-# bohio/crates/bohio at 3bf45c1fe006eda5ddefe55c57d0b9e642744609, with what it inherits written out.
+# bohio/crates/bohio at ea01e83eeb21b8c9efeb8f7deca3d2eef3b66e3b, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -44,11 +44,11 @@ path = "providers/ssh"
 optional = true
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "8b0bee8e0c9f76741deab1b45ec8a36b7940ee79"
+rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
 features = ["provider"]
 [dependencies.guatiao-source-remote]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "8b0bee8e0c9f76741deab1b45ec8a36b7940ee79"
+rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
 default-features = false
 optional = true
 [dependencies.bohio-proto]
