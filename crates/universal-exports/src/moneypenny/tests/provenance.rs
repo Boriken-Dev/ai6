@@ -245,11 +245,11 @@ async fn via_lists_only_what_came_through_that_door_and_mine_only_the_callers() 
     };
     assert_eq!(
         listed(&served, operator, "operation=G&via=assistant").await,
-        [keyed.clone()]
+        vec![keyed.clone()]
     );
     assert_eq!(
         listed(&served, operator, "operation=G&via=moneypenny").await,
-        [hers.clone()]
+        vec![hers.clone()]
     );
     let mine = listed(&served, operator, "operation=G&mine=true").await;
     for own in [&typed_id, &hers, &keyed] {
@@ -261,7 +261,7 @@ async fn via_lists_only_what_came_through_that_door_and_mine_only_the_callers() 
     );
     assert_eq!(
         listed(&served, operator, "operation=G&mine=true&via=assistant").await,
-        [keyed.clone()]
+        vec![keyed.clone()]
     );
     // Without a filter the board lists them all.
     let all = listed(&served, operator, "operation=G").await;
@@ -352,10 +352,13 @@ async fn a_key_narrowed_to_one_operation_filters_only_what_it_may_read() {
         by_person.contains(&in_g) && by_person.contains(&in_l),
         "{by_person:?}"
     );
-    assert_eq!(listed(&served, &key, "via=assistant").await, [in_g.clone()]);
+    assert_eq!(
+        listed(&served, &key, "via=assistant").await,
+        vec![in_g.clone()]
+    );
     assert_eq!(
         listed(&served, &key, "via=assistant&mine=true").await,
-        [in_g.clone()]
+        vec![in_g.clone()]
     );
     // The tool says the same, under the same narrowing.
     let told = external_tool(&served, &key, "missions", json!({"via": "assistant"})).await;

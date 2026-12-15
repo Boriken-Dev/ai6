@@ -141,7 +141,7 @@ async fn the_brief_lists_a_held_brief_and_a_mission_done_since_and_an_earlier_si
         "{brief}"
     );
     // The Mission done since is listed, and the one that changed before is not.
-    assert_eq!(queued_ids(&brief), [newer.clone()], "{brief}");
+    assert_eq!(queued_ids(&brief), vec![newer.clone()], "{brief}");
     assert_eq!(brief["queued"][0]["state"], "done");
     assert_eq!(brief["queued"][0]["via"], "assistant");
     assert_eq!(brief["capped"], false);
@@ -208,7 +208,7 @@ async fn a_key_narrowed_to_one_operation_is_briefed_only_of_it() {
         !ids.iter().any(|id| id.contains(":L:")),
         "the key read something of L: {ids:?}"
     );
-    assert_eq!(queued_ids(&narrowed), [in_g.clone()], "{narrowed}");
+    assert_eq!(queued_ids(&narrowed), vec![in_g.clone()], "{narrowed}");
     assert!(!narrowed.to_string().contains("In L"), "{narrowed}");
 
     // The tool answers the same as the route, for the same key.
