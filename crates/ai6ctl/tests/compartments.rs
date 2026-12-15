@@ -166,6 +166,11 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
         .unwrap(),
         Arc::new(registry.clone()),
     )
+    // Every gateway with a Registry seals its Run documents under one shared key.
+    .relay_key(
+        universal_exports::relay::RelayKey::parse("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
+            .unwrap(),
+    )
     .access_providers(AccessProviders::new(
         Arc::new(Everyone),
         Arc::new(Everyone),

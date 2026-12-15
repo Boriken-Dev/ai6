@@ -99,8 +99,14 @@ async fn start_gateway() -> (String, oneshot::Sender<()>, String, tempfile::Temp
             .unwrap(),
         )
         .unwrap();
-    let gateway =
-        Gateway::with_registry(config, Arc::new(registry)).access_providers(AccessProviders::new(
+    let gateway = Gateway::with_registry(config, Arc::new(registry))
+        .relay_key(
+            universal_exports::relay::RelayKey::parse(
+                "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+            )
+            .unwrap(),
+        )
+        .access_providers(AccessProviders::new(
             Arc::new(TestAuthenticator),
             Arc::new(TestDirectory),
             Arc::new(TestAuthorizer),
@@ -1785,6 +1791,11 @@ async fn start_tree_gateway() -> (String, oneshot::Sender<()>, String, tempfile:
         )
         .unwrap(),
         Arc::new(registry),
+    )
+    // Every gateway with a Registry seals its Run documents under one shared key.
+    .relay_key(
+        universal_exports::relay::RelayKey::parse("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
+            .unwrap(),
     )
     .access_providers(AccessProviders::new(
         Arc::new(TestAuthenticator),
