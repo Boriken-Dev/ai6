@@ -95,8 +95,8 @@ shared token is still accepted if it enrolled the key, and the copy is younger t
 every clone. `DELETE /v1/user/stations/{id}/link` (`config.manage` on the Station) removes the
 enrolment (audited `station.link.remove`; `404` when there is none). `Gateway::record_link_key()`
 records this gateway's link key under its host and answers the other hosts' gateways that recorded a
-different one (`main` reports a `gateway-link-key` degradation). Still per process: Run
-registrations and viewer connections. `Gateway::register_run_for(token, op, mission, run,
+different one (`main` reports a `gateway-link-key` degradation). Still per process: viewer
+connections (the socket). `Gateway::register_run_for(token, op, mission, run,
 Some(station))` ties a Run to its Station, and the input typed into it is mail (`MailBody::AgentInput`)
 to `station:<id>`, sealed under the relay key: the Station's link or poll takes it at whichever gateway
 it is, once and in the order typed. Input for a Run no Station holds is refused (`GatewayError::NoStation`,
@@ -141,9 +141,35 @@ Registry's frames of a stream nothing wrote to for four `watch_ttl` are swept at
 gateway's own copy. `check_key()` compares the gateway's key with `gateway-relay/key-check`, a text
 sealed under the key that the first gateway to look writes: a gateway whose key differs reports
 `key_fault()` (the command adds a `gateway-relay-key` degradation), keeps running and relays nothing.
-`MailBody` is one tagged enum; its kinds are `agent_input` (a person's terminal input for a Station: mail to `station:<id>`) and, in this crate's own cases only, `Probe` and `Echo`. A phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`; a taker names the kinds it reads (`Relay::take(to, kinds, wait)`), and mail of other kinds stays in the post. Per gateway the Registry is asked at the defaults, four times a second, for the newest revision of the mail and of the controls (`GatewayRelayStore::relay_heads`: one statement over two indexes), and for the new mail or controls themselves only when one is newer than what the gateway has read; for who else is up every 5 s, and is written to every 5 s; nothing else while idle (about 4.6 reads a second). Each input is one write where it was typed and, where it was taken, one read, one write that deletes it and one that records the take. A control's id comes from its idempotency key (the actor, Operation, Mission and key), and a control is created only when the Registry holds none under it: the same key at two gateways at once is one control (`200` for the same ask, `409` for another).
+`MailBody` is one tagged enum; its kinds are `agent_input` (a person's terminal input for a Station: mail to `station:<id>`), `run_wanted` and `run_have` (a gateway asks another for the frames it holds of a Run, and is told the highest sequence: mail to `gateway:<instance>`) and, in this crate's own cases only, `Probe` and `Echo`. A phase that moves more state through mail adds variants and lists them in `MailBody::KINDS`; a taker names the kinds it reads (`Relay::take(to, kinds, wait)`), and mail of other kinds stays in the post. Per gateway the Registry is asked at the defaults, four times a second, for the newest revision of the mail and of the controls (`GatewayRelayStore::relay_heads`: one statement over the mail, the controls and the run and brief families), and for the new mail or controls themselves only when one is newer than what the gateway has read; for who else is up every 5 s, and is written to every 5 s; nothing else while idle (about 4.6 reads a second). Each input is one write where it was typed and, where it was taken, one read, one write that deletes it and one that records the take. A control's id comes from its idempotency key (the actor, Operation, Mission and key), and a control is created only when the Registry holds none under it: the same key at two gateways at once is one control (`200` for the same ask, `409` for another).
 `GET /v1/user/gateways` lists the gateways that are up (`instance`, `started_at`, `seen`, `public_origin`,
 `key_fingerprint`, `this`); it needs `config.read` on `config:unex`.
+
+Runs across gateways (`run_share.rs`; every function is local without a Registry). A Run is `gateway-run/<run>`
+(`RunDoc`: Operation, Mission, Station, `lifecycle`, `ended_at`, `ingest` (the instances that ingested a frame),
+`schemas` (base64 by channel), `high`); `register_run_for` writes it by one `factor_update` that refuses another
+Operation, Mission or Station (`Conflict`), then makes this gateway's copy (`RunRecord`: history, schemas, the viewers'
+broadcast). A Run registered at another gateway is looked up in the mirror, then by `factor_get`, and copied
+on first use (`ensure_run`: `ingest`, `attach`, `next_sequence`, tokens). `gateway-brief/<operation>~<mission>` holds
+the brief. Both families are mirrored (`RunShare.runs`, `.briefs`); `RelayHeads::{runs, briefs}` say when there is
+anything newer, so an idle mirror makes no read. `board_runs` lists the mirror's Runs with this gateway's and keeps the
+newer lifecycle event; `forget_mission` ends the documents (`ended_at`; a gateway drops its copy when it sees it). Attach
+tokens and tickets are `gateway-attach/<sha256>` and `gateway-ticket/<sha256>` (`{operation, mission, run, mode,
+expires}`), spent by `FactorChange::Remove`; `pending_credential_capacity` bounds the unexpired ones this gateway wrote.
+The write lease is `gateway-lease/<run>` (`{gateway, connection, expires}`), taken when a writer attaches, refused
+while a live other gateway's unexpired lease stands, and removed when its connection closes; it is not renewed, as the
+local lease is not. A `Sweep` driver removes expired credentials and leases and long-ended documents at each `resync`.
+Frames: `ingest` keeps value frames in sequence order (`RunRecord::insert`) and `release`s them to the viewers in
+order, and offers them to the relay as `run:<run>`; while a Run has a viewer here and another gateway is up, a
+`feed` task watches the stream and `apply_remote` merges what other gateways ingested, holding a frame past a gap
+`[unex.relay] gap_wait`. `attach` first asks the gateways that ingest the Run (`run_wanted` mail to
+`gateway:<instance>`, answered `run_have {last}`) to offer their frames and waits `catch_up` for them; the answering task
+(`serve_history`) re-offers a stream the relay forgot (`Relay::offer_history`). Schema frames travel in the Run's
+document, not as frames. A note naming a gateway (`ingest`, a lease) counts only while `Relay::is_up` says it is.
+`mission_claims` tells the Operations a Mission is named by on any gateway's board (controls, issues);
+`RunStore::mission_runs` reads one Mission's records. Not shared: `max_runs`, `max_clients_per_run` and the viewer sockets
+(per gateway), and `next_sequence` after a re-registration at a gateway that did not ingest the latest terminal
+frames (only the lifecycle sequence is in the document).
 
 `KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.relay_key(path)`) names the key files the gateway keeps
 (`[unex] relay_key`, `[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
