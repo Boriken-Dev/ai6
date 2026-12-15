@@ -305,7 +305,8 @@ fn full_example(record: ConfigRecord) -> Value {
             "distinct_models": 2,
             "rounds": 2,
             "redo_limit": 2,
-            "on_no_agreement": "refuse",
+            "on_no_agreement": "arbiter",
+            "arbiter": {"role": "chief"},
             "max_turns": 12,
             "max_tokens": 100000,
             "reviewer_timeout_secs": 600
@@ -489,7 +490,7 @@ fn a_full_example_reads_through_the_type_and_through_its_schema() {
             // A key holding another arm of what the record already sets.
             !matches!(
                 key.as_str(),
-                ".harness.pin" | ".promotion.00.max_failure_rate"
+                ".harness.pin" | ".promotion.00.max_failure_rate" | ".arbiter.agent"
             ) && (record == ConfigRecord::Operation || !key.starts_with(".budget."))
                 && !key.starts_with(".views.")
                 && !key.starts_with(".limits.")

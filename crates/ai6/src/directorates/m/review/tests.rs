@@ -1168,3 +1168,250 @@ fn a_brief_names_a_policy_in_its_data_and_a_bad_shape_is_refused() {
     assert!(data(serde_json::json!("two")).is_err());
     assert!(data(serde_json::json!({ "output": 7 })).is_err());
 }
+
+fn arbitrated(arbiter: ArbiterSeat) -> ReviewPolicy {
+    ReviewPolicy {
+        on_no_agreement: OnNoAgreement::Arbiter,
+        arbiter: Some(arbiter),
+        ..panel(&[1, 1])
+    }
+}
+
+#[test]
+fn an_arbiter_is_named_exactly_when_the_policy_asks_for_one() {
+    let refused = |policy: ReviewPolicy, word: &str| {
+        let reason = policy.validate().unwrap_err();
+        assert!(reason.contains(word), "{reason}");
+    };
+    assert_eq!(arbitrated(ArbiterSeat::agent("chief")).validate(), Ok(()));
+    assert_eq!(arbitrated(ArbiterSeat::role("chief")).validate(), Ok(()));
+    refused(
+        ReviewPolicy {
+            arbiter: None,
+            ..arbitrated(ArbiterSeat::agent("chief"))
+        },
+        "arbiter must name",
+    );
+    refused(
+        ReviewPolicy {
+            arbiter: Some(ArbiterSeat::agent("chief")),
+            ..panel(&[1])
+        },
+        "is not arbiter",
+    );
+    let mut both = ArbiterSeat::agent("chief");
+    both.role = Some("chief".to_owned());
+    refused(arbitrated(both), "not both");
+    refused(arbitrated(ArbiterSeat::agent("  ")), "not both");
+    refused(arbitrated(ArbiterSeat::agent("a0")), "vote twice");
+}
+
+#[test]
+fn an_arbiter_is_no_weakening_and_a_record_reads_it_as_written() {
+    let policy = arbitrated(ArbiterSeat::role("chief"));
+    assert!(policy.weakenings().is_empty(), "{:?}", policy.weakenings());
+    let policies = policies_from_records([(
+        "arb".to_owned(),
+        crate::directorates::m::config::stored::json!({
+            "panel": [{ "agent": "a" }, { "agent": "b" }],
+            "on_no_agreement": "arbiter",
+            "arbiter": { "role": "chief" },
+        }),
+    )])
+    .unwrap();
+    assert_eq!(policies["arb"].on_no_agreement, OnNoAgreement::Arbiter);
+    assert_eq!(policies["arb"].arbiter, Some(ArbiterSeat::role("chief")));
+}
+
+#[test]
+fn a_person_deciding_is_stricter_than_an_arbiter_who_can_pass_a_deadlock() {
+    let arbiter = arbitrated(ArbiterSeat::agent("chief"));
+    let person = ReviewPolicy {
+        on_no_agreement: OnNoAgreement::Person,
+        arbiter: None,
+        ..arbiter.clone()
+    };
+    let refusing = ReviewPolicy {
+        on_no_agreement: OnNoAgreement::Refuse,
+        arbiter: None,
+        ..arbiter.clone()
+    };
+    assert!(person.at_least_as_strict_as(&arbiter));
+    assert!(refusing.at_least_as_strict_as(&arbiter));
+    assert!(
+        !arbiter.at_least_as_strict_as(&person),
+        "an arbiter can pass"
+    );
+    assert!(!arbiter.at_least_as_strict_as(&refusing));
+    assert!(arbiter.at_least_as_strict_as(&arbiter));
+    assert!(
+        !arbitrated(ArbiterSeat::agent("other")).at_least_as_strict_as(&arbiter),
+        "another arbiter is not the same review"
+    );
+}
+
+#[test]
+fn no_agreement_asks_the_arbiter_whose_vote_then_decides() {
+    let policy = arbitrated(ArbiterSeat::agent("chief"));
+    assert_eq!(
+        next_step(&policy, ReviewGate::Output, Decision::NoAgreement, 0),
+        Step::Arbiter
+    );
+    let split = [ballot(Vote::Pass, 1, "m1"), ballot(Vote::Redo, 1, "m2")];
+    let step = |vote, sent_back| {
+        arbiter_step(
+            &policy,
+            ReviewGate::Output,
+            &split,
+            &ballot(vote, 1, "m3"),
+            sent_back,
+        )
+    };
+    assert_eq!(step(Vote::Pass, 0), Step::Pass);
+    assert_eq!(step(Vote::Redo, 0), Step::SendBack);
+    assert_eq!(
+        step(Vote::Redo, 1),
+        Step::Person(REDO_REASON),
+        "the redo limit holds"
+    );
+}
+
+#[test]
+fn a_veto_that_stands_is_not_overruled_by_the_arbiter() {
+    let policy = arbitrated(ArbiterSeat::agent("chief"));
+    let vetoed = [
+        ballot(Vote::Pass, 9, "m1"),
+        Ballot {
+            veto: true,
+            ..ballot(Vote::Redo, 1, "m2")
+        },
+    ];
+    let step = arbiter_step(
+        &policy,
+        ReviewGate::Output,
+        &vetoed,
+        &ballot(Vote::Pass, 1, "m3"),
+        0,
+    );
+    assert_eq!(step, Step::SendBack, "the arbiter's pass changes nothing");
+    let spent = arbiter_step(
+        &policy,
+        ReviewGate::Output,
+        &vetoed,
+        &ballot(Vote::Pass, 1, "m3"),
+        1,
+    );
+    assert_eq!(spent, Step::Person(REDO_REASON));
+}
+
+#[test]
+fn a_silent_arbiter_or_one_who_abstains_passes_nothing() {
+    let policy = arbitrated(ArbiterSeat::agent("chief"));
+    let split = [ballot(Vote::Pass, 1, "m1"), ballot(Vote::Redo, 1, "m2")];
+    for vote in [Vote::Absent, Vote::Abstain] {
+        assert_eq!(
+            arbiter_step(&policy, ReviewGate::Plan, &split, &ballot(vote, 1, "m3"), 0),
+            Step::Person(PLAN_REASON),
+            "{vote:?}"
+        );
+    }
+}
+
+#[test]
+fn an_arbiters_pass_still_needs_the_policys_different_models() {
+    let policy = ReviewPolicy {
+        distinct_models: 3,
+        ..arbitrated(ArbiterSeat::agent("chief"))
+    };
+    let split = [ballot(Vote::Pass, 1, "m1"), ballot(Vote::Redo, 1, "m2")];
+    let step = |model| {
+        arbiter_step(
+            &policy,
+            ReviewGate::Output,
+            &split,
+            &ballot(Vote::Pass, 1, model),
+            0,
+        )
+    };
+    assert_eq!(step("m3"), Step::Pass);
+    assert_eq!(step("m1"), Step::Person(OUTPUT_REASON));
+}
+
+#[test]
+fn an_arbiter_on_the_authors_model_is_not_placed_and_nor_is_one_a_reviewer_could_not_be() {
+    let policy = arbitrated(ArbiterSeat::agent("chief"));
+    let author = candidate("007", &[], &["m0"]);
+    let reviewers = [candidate("a0", &[], &["m1"]), candidate("a1", &[], &["m2"])];
+    let sitting = choose_panel(&policy, &author, &reviewers).unwrap();
+    let place = |chief: PanelCandidate| {
+        let mut all = reviewers.to_vec();
+        all.push(chief);
+        choose_arbiter(&policy, &author, &sitting, &all)
+    };
+    let placed = place(candidate("chief", &[], &["m3"])).unwrap();
+    assert_eq!(placed.agent, "chief");
+    assert!(placed.arbiter);
+    assert_eq!(placed.seat, 2, "the seat after the panel's");
+    let same = place(candidate("chief", &[], &["m0"])).unwrap_err();
+    assert!(same.to_string().contains("author's model"), "{same}");
+    let route = place(candidate("chief", &[], &["m3", "m0"])).unwrap_err();
+    assert!(route.to_string().contains("author's model"), "{route}");
+    let down = place(PanelCandidate::new(
+        "chief",
+        &[],
+        &["m3"],
+        Some("is quarantined"),
+    ))
+    .unwrap_err();
+    assert!(down.to_string().contains("is quarantined"), "{down}");
+    let nobody = choose_arbiter(&policy, &author, &sitting, &reviewers).unwrap_err();
+    assert!(nobody.to_string().contains("the arbiter"), "{nobody}");
+}
+
+#[test]
+fn an_arbiter_shares_no_model_with_a_reviewer_when_the_policy_asks_for_two() {
+    let author = candidate("007", &[], &["m0"]);
+    let reviewers = [candidate("a0", &[], &["m1"]), candidate("a1", &[], &["m2"])];
+    let candidates = [
+        reviewers[0].clone(),
+        reviewers[1].clone(),
+        candidate("chief", &[], &["m1"]),
+    ];
+    let one = arbitrated(ArbiterSeat::agent("chief"));
+    let sitting = choose_panel(&one, &author, &reviewers).unwrap();
+    assert!(
+        choose_arbiter(&one, &author, &sitting, &candidates).is_ok(),
+        "one model is all the policy asks for"
+    );
+    let two = ReviewPolicy {
+        distinct_models: 2,
+        ..one
+    };
+    let refusal = choose_arbiter(&two, &author, &sitting, &candidates).unwrap_err();
+    assert!(
+        refusal.to_string().contains("shares a reviewer's model"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_role_arbiter_cannot_be_a_panelist_or_the_author() {
+    let policy = ReviewPolicy::new(vec![PanelSeat::role("reviewer")]);
+    let policy = ReviewPolicy {
+        on_no_agreement: OnNoAgreement::Arbiter,
+        arbiter: Some(ArbiterSeat::role("reviewer")),
+        ..policy
+    };
+    let author = candidate("007", &["reviewer"], &["m0"]);
+    let candidates = [
+        author.clone(),
+        candidate("r1", &["reviewer"], &["m1"]),
+        candidate("r2", &["reviewer"], &["m2"]),
+    ];
+    let sitting = choose_panel(&policy, &author, &candidates).unwrap();
+    let placed = choose_arbiter(&policy, &author, &sitting, &candidates).unwrap();
+    assert_eq!(
+        placed.agent, "r2",
+        "not the author, not the one on the panel"
+    );
+}

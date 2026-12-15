@@ -123,6 +123,13 @@ fn print_review(review: &ReviewView) {
             plain(&seat.model),
         );
     }
+    if let Some(arbiter) = &review.arbiter {
+        println!(
+            "  arbiter\t{}\t{}",
+            plain(&arbiter.agent),
+            plain(&arbiter.model),
+        );
+    }
     for vote in &review.votes {
         let reasons = vote
             .reasons
@@ -131,10 +138,11 @@ fn print_review(review: &ReviewView) {
             .collect::<Vec<_>>()
             .join("; ");
         println!(
-            "  {}.{}\t{}\t{}\tweight {}\t{}\t{}",
+            "  {}.{}\t{}{}\t{}\tweight {}\t{}\t{}",
             vote.iteration,
             vote.round,
             plain(&vote.agent),
+            if vote.arbiter { " (arbiter)" } else { "" },
             vote.vote.as_str(),
             vote.weight,
             plain(&vote.model),

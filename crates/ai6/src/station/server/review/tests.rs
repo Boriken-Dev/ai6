@@ -807,6 +807,7 @@ fn a_seat_has_one_vote_a_round_whatever_answers_again() {
         agent: "r1".to_owned(),
         model: "x".to_owned(),
         weight: 1,
+        arbiter: false,
         vote,
         reasons: Vec::new(),
         at: 1.0,
@@ -823,4 +824,204 @@ fn a_seat_has_one_vote_a_round_whatever_answers_again() {
         !review.record_vote((1, 1), vote(Vote::Absent)),
         "an old round's answer counts for nothing"
     );
+}
+
+const ARBITRATED: &str = "[review.arb]\npanel = [{ agent = \"r1\" }, { agent = \"r2\" }]\n\
+                          on_no_agreement = \"arbiter\"\narbiter = { agent = \"chief\" }\n";
+const OUTPUT_ARB: &str = "[operation.G.review]\noutput = \"arb\"\n";
+
+/// A deadlocked panel (`r1` passes, `r2` sends it back) with `chief` on `chief_model`.
+fn deadlocked(root: &Path, reviews: &str, chief_model: &str) -> DaemonState {
+    station(
+        root,
+        reviews,
+        OUTPUT_ARB,
+        &agents(&[("r1", "pass"), ("r2", "redo"), ("chief", chief_model)]),
+    )
+}
+
+#[tokio::test]
+async fn an_arbiter_decides_a_deadlock_with_one_vote_that_is_on_the_record() {
+    let root = tempfile::tempdir().unwrap();
+    let state = deadlocked(root.path(), ARBITRATED, "pass-2");
+    submit(&state, "rv-arb", "the goals of rv-arb");
+    done(&state, "rv-arb").await;
+    let review = output_review(&state, "rv-arb").unwrap();
+    assert_eq!(review.status, ReviewStatus::Passed);
+    let recorded = votes(&state, "rv-arb");
+    assert_eq!(
+        recorded,
+        [
+            ("r1".to_owned(), Vote::Pass),
+            ("r2".to_owned(), Vote::Redo),
+            ("chief".to_owned(), Vote::Pass)
+        ]
+    );
+    let deciding = review.votes.iter().find(|vote| vote.arbiter).unwrap();
+    assert_eq!((deciding.agent.as_str(), deciding.round), ("chief", 2));
+    assert_eq!(
+        review.arbiter.as_ref().map(|a| a.agent.as_str()),
+        Some("chief")
+    );
+    assert_eq!(review.turns(), 3, "the panel once, the arbiter once");
+    // It counts on the scorecard like a reviewer's.
+    let tallies = crate::directorates::registry::reviews::tally(std::slice::from_ref(&review));
+    assert_eq!(tallies["chief"].votes, 1);
+    assert_eq!(tallies["chief"].disagreed, 0);
+    // The timeline names it, and it read what the panel said.
+    let seen = actions(&state);
+    assert!(seen.contains(&"arbiter_placed".to_owned()), "{seen:?}");
+    let timeline = state.intake.timeline_events("G").unwrap();
+    let vote = timeline
+        .iter()
+        .rfind(|event| event.kind == REVIEW_EVENT && event.action == "vote")
+        .unwrap();
+    assert_eq!(
+        vote.detail
+            .get(TimelineDetailKey::Arbiter)
+            .map(String::as_str),
+        Some("true")
+    );
+    let prompt = REVIEWER_STARTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|start| {
+            start.prompt.contains("the goals of rv-arb") && start.prompt.contains("its arbiter")
+        })
+        .map(|start| start.prompt.clone())
+        .expect("the arbiter was asked");
+    assert!(
+        prompt.contains("voted redo: the goals are not met"),
+        "{prompt}"
+    );
+    stop(&state);
+}
+
+#[tokio::test]
+async fn a_standing_veto_is_not_overruled_by_an_arbiter_who_is_never_asked() {
+    let vetoed = "[review.arb]\npanel = [{ agent = \"r1\", weight = 9 }, \
+                  { agent = \"r2\", veto = true }]\npass_at = 0.5\nredo_limit = 0\n\
+                  on_no_agreement = \"arbiter\"\narbiter = { agent = \"chief\" }\n";
+    let root = tempfile::tempdir().unwrap();
+    let state = deadlocked(root.path(), vetoed, "pass-2");
+    submit(&state, "rv-veto-arb", "the goals");
+    until(&state, "a person", |state| {
+        status(state, "rv-veto-arb") == Some(ReviewStatus::Person)
+    })
+    .await;
+    let review = output_review(&state, "rv-veto-arb").unwrap();
+    assert!(review.arbiter.is_none(), "a veto is not a deadlock");
+    assert!(review.votes.iter().all(|vote| vote.agent != "chief"));
+    assert_eq!(review.turns(), 2);
+    assert_eq!(
+        mission(&state, "rv-veto-arb")
+            .unwrap()
+            .blocked_reason
+            .as_deref(),
+        Some(REDO_REASON)
+    );
+    stop(&state);
+}
+
+#[tokio::test]
+async fn an_arbiter_on_the_authors_model_is_refused_and_a_person_decides() {
+    let root = tempfile::tempdir().unwrap();
+    let state = deadlocked(root.path(), ARBITRATED, "author-model");
+    submit(&state, "rv-arb-model", "the goals");
+    until(&state, "a person", |state| {
+        status(state, "rv-arb-model") == Some(ReviewStatus::Person)
+    })
+    .await;
+    let review = output_review(&state, "rv-arb-model").unwrap();
+    let why = review.why.clone().unwrap();
+    assert!(
+        why.contains("arbiter") && why.contains("author's model"),
+        "{why}"
+    );
+    assert!(review.arbiter.is_none());
+    assert_eq!(review.turns(), 2, "the arbiter was never asked");
+    assert!(actions(&state).contains(&"arbiter_fallback".to_owned()));
+    let waiting = mission(&state, "rv-arb-model").unwrap();
+    assert_eq!(waiting.state, MissionState::Blocked);
+    assert_eq!(waiting.blocked_reason.as_deref(), Some(OUTPUT_REASON));
+    stop(&state);
+}
+
+#[tokio::test]
+async fn an_arbiter_no_station_can_run_falls_back_to_a_person_and_never_passes() {
+    let root = tempfile::tempdir().unwrap();
+    let mut roster = agents(&[("r1", "pass"), ("r2", "redo")]);
+    roster.push_str("[agent.chief]\nhandler = \"mock-absent\"\nmodel = \"pass-2\"\n");
+    let state = station(root.path(), ARBITRATED, OUTPUT_ARB, &roster);
+    submit(&state, "rv-arb-gone", "the goals");
+    until(&state, "a person", |state| {
+        status(state, "rv-arb-gone") == Some(ReviewStatus::Person)
+    })
+    .await;
+    let review = output_review(&state, "rv-arb-gone").unwrap();
+    let why = review.why.unwrap();
+    assert!(why.contains("could not be placed"), "{why}");
+    assert!(why.contains("handler"), "{why}");
+    assert!(!is(&state, "rv-arb-gone", MissionState::Done));
+    stop(&state);
+}
+
+#[tokio::test]
+async fn a_silent_arbiter_falls_back_to_a_person_and_its_silence_is_recorded() {
+    let silent = ARBITRATED.replace(
+        "on_no_agreement",
+        "reviewer_timeout_secs = 1\non_no_agreement",
+    );
+    let root = tempfile::tempdir().unwrap();
+    let state = deadlocked(root.path(), &silent, "silent");
+    submit(&state, "rv-arb-silent", "the goals");
+    until(&state, "a person", |state| {
+        status(state, "rv-arb-silent") == Some(ReviewStatus::Person)
+    })
+    .await;
+    let review = output_review(&state, "rv-arb-silent").unwrap();
+    let deciding = review.votes.iter().find(|vote| vote.arbiter).unwrap();
+    assert_eq!(deciding.vote, Vote::Absent);
+    let why = review.why.unwrap();
+    assert!(why.contains("gave no deciding vote"), "{why}");
+    assert!(actions(&state).contains(&"arbiter_fallback".to_owned()));
+    assert!(!is(&state, "rv-arb-silent", MissionState::Done));
+    stop(&state);
+}
+
+#[tokio::test]
+async fn a_person_can_overrule_after_the_arbiters_decision() {
+    let sent_back = ARBITRATED.replace("on_no_agreement", "redo_limit = 0\non_no_agreement");
+    let root = tempfile::tempdir().unwrap();
+    let state = deadlocked(root.path(), &sent_back, "redo");
+    submit(&state, "rv-arb-over", "the goals");
+    until(&state, "a person", |state| {
+        status(state, "rv-arb-over") == Some(ReviewStatus::Person)
+    })
+    .await;
+    let review = output_review(&state, "rv-arb-over").unwrap();
+    let deciding = review.votes.iter().find(|vote| vote.arbiter).unwrap();
+    assert_eq!(deciding.vote, Vote::Redo, "the arbiter sent it back");
+    assert!(is(&state, "rv-arb-over", MissionState::Blocked));
+    // What `mission.review` does through the gateway: the person's decision on the record.
+    let mut review = review;
+    review.status = ReviewStatus::Passed;
+    review.why = Some("a person decided: checked by hand".to_owned());
+    review.overrule = Some(crate::directorates::registry::reviews::Overrule::new(
+        "person-test",
+        "pass",
+        "checked by hand",
+        state.clock.now() as f64,
+    ));
+    state.intake.put_mission_review(&review).unwrap().unwrap();
+    done(&state, "rv-arb-over").await;
+    let review = output_review(&state, "rv-arb-over").unwrap();
+    assert_eq!(review.status, ReviewStatus::Passed);
+    assert!(
+        review.votes.iter().any(|vote| vote.arbiter),
+        "the arbiter's vote stays"
+    );
+    assert_eq!(review.overrule.unwrap().by, "person-test");
+    stop(&state);
 }

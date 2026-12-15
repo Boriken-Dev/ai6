@@ -50,6 +50,7 @@ detail_keys! {
     Added = "added",
     Agent = "agent",
     Approval = "approval",
+    Arbiter = "arbiter",
     Author = "author",
     Body = "body",
     Brief = "brief",

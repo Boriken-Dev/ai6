@@ -24,11 +24,11 @@ use super::{
 };
 use crate::directorates::m::mission::Mission;
 use crate::directorates::m::review::{
-    AppliedPolicy, BriefAuthority, BriefNaming, OUTPUT_REASON, PLAN_REASON, PanelCandidate,
+    AppliedPolicy, Ballot, BriefAuthority, BriefNaming, OUTPUT_REASON, PLAN_REASON, PanelCandidate,
     PanelTarget, REDO_REASON, ReviewGate, ReviewRefusal, Reviewer, Step, Vote, VoteAnswer,
-    applicable, choice_in_data, choose_panel, decide, is_panel_reference, is_review_reason,
-    models_of, next_step, no_agreement, out_of_budget, panel_brief, panel_target, read_vote,
-    redo_message,
+    applicable, arbiter_step, choice_in_data, choose_arbiter, choose_panel, decide,
+    is_panel_reference, is_review_reason, models_of, next_step, no_agreement, out_of_budget,
+    panel_brief, panel_target, read_vote, redo_message,
 };
 use crate::directorates::registry::bona_fides::Origin;
 use crate::directorates::registry::reviews::{
@@ -297,6 +297,7 @@ fn open_review(
                 review.status = ReviewStatus::Reviewing;
                 review.why = None;
                 review.panel = Vec::new();
+                review.arbiter = None;
                 review.overrule = None;
                 name.clone_into(&mut review.policy_name);
                 review.policy = policy.clone();
@@ -563,7 +564,11 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
     let mut asking = Vec::new();
     let mut out_of_turns = false;
     let tokens = review.tokens;
-    let panel = review.panel.clone();
+    // Once the arbiter is placed, it is the only one asked: the panel has had its rounds.
+    let arbitrating = review.arbiter.clone();
+    let panel = arbitrating
+        .as_ref()
+        .map_or_else(|| review.panel.clone(), |arbiter| vec![arbiter.clone()]);
     for reviewer in &panel {
         if review.vote_of(reviewer.seat).is_some() {
             continue;
@@ -605,17 +610,73 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
     let pending = panel.iter().any(|reviewer| {
         review.vote_of(reviewer.seat).is_none() && review.asked_of(reviewer.seat).is_some()
     });
-    let ballots = review.ballots();
-    let decision = decide(&review.policy, panel.len(), &ballots, review.round);
-    let step = if out_of_turns && pending {
-        Step::Wait
-    } else if out_of_turns {
-        no_agreement(&review.policy, gate)
-    } else {
-        next_step(&review.policy, gate, decision, review.sent_back)
-    };
     let mut after = None;
     let mut then = Vec::new();
+    // Why a person decides instead of the arbiter, when that is what happened.
+    let mut fallback: Option<String> = None;
+    let step = if let Some(arbiter) = &arbitrating {
+        match review.vote_of(arbiter.seat).map(|vote| vote.vote) {
+            Some(vote) => {
+                let last = review.ballots_of(review.round.saturating_sub(1));
+                let step = arbiter_step(
+                    &review.policy,
+                    gate,
+                    &last,
+                    &Ballot::of(arbiter, vote),
+                    review.sent_back,
+                );
+                if step == Step::Person(gate.reason()) {
+                    fallback = Some(match vote {
+                        Vote::Pass => format!(
+                            "the arbiter {} passed it, but the policy's different models are not \
+                             reached",
+                            arbiter.agent
+                        ),
+                        _ => format!("the arbiter {} gave no deciding vote", arbiter.agent),
+                    });
+                }
+                step
+            }
+            None if out_of_turns => {
+                fallback =
+                    Some("the review ran out of its budget before the arbiter could vote".into());
+                Step::Person(gate.reason())
+            }
+            None => Step::Wait,
+        }
+    } else {
+        let ballots = review.ballots();
+        let decision = decide(&review.policy, panel.len(), &ballots, review.round);
+        let step = if out_of_turns && pending {
+            Step::Wait
+        } else if out_of_turns {
+            no_agreement(&review.policy, gate)
+        } else {
+            next_step(&review.policy, gate, decision, review.sent_back)
+        };
+        if step != Step::Arbiter {
+            step
+        } else if out_of_turns {
+            Step::Person(gate.reason())
+        } else {
+            match place_arbiter(state, &mission, &review) {
+                Ok(arbiter) => {
+                    then.push((
+                        "arbiter_placed",
+                        format!("{} on {}", arbiter.agent, arbiter.model),
+                    ));
+                    review.arbiter = Some(arbiter);
+                    review.round += 1;
+                    changed = true;
+                    Step::Wait
+                }
+                Err(why) => {
+                    fallback = Some(format!("the arbiter could not be placed: {why}"));
+                    Step::Person(gate.reason())
+                }
+            }
+        }
+    };
     match step {
         Step::Pass => {
             review.status = ReviewStatus::Passed;
@@ -636,7 +697,10 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
             changed = true;
         }
         Step::Person(reason) => {
-            let why = if out_of_turns {
+            let why = if let Some(why) = fallback.clone() {
+                then.push(("arbiter_fallback", why.clone()));
+                why
+            } else if out_of_turns {
                 "the review ran out of its budget".to_owned()
             } else if reason == REDO_REASON {
                 format!("sent back {} times, its limit", review.sent_back)
@@ -663,7 +727,7 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
             then.push(("refused", why));
             changed = true;
         }
-        Step::Wait => {}
+        Step::Wait | Step::Arbiter => {}
     }
     if changed {
         let Some(written) = put(state, &review) else {
@@ -714,6 +778,7 @@ fn absent_vote(
         agent: reviewer.agent.clone(),
         model: reviewer.model.clone(),
         weight: reviewer.weight,
+        arbiter: reviewer.arbiter,
         vote: Vote::Absent,
         reasons: vec![reason],
         at: now,
@@ -754,6 +819,18 @@ fn fill_panel(
 ) -> Result<Vec<Reviewer>, String> {
     let (candidates, author) = candidates(state, mission, review)?;
     choose_panel(&review.policy, &author, &candidates).map_err(|refusal| refusal.to_string())
+}
+
+/// Places the arbiter of `review`'s policy, or says why it cannot be. Only the global roster
+/// counts, as for a panel: the arbiter is bound by every rule a reviewer is.
+fn place_arbiter(
+    state: &DaemonState,
+    mission: &Mission,
+    review: &MissionReview,
+) -> Result<Reviewer, String> {
+    let (candidates, author) = candidates(state, mission, review)?;
+    choose_arbiter(&review.policy, &author, &review.panel, &candidates)
+        .map_err(|refusal| refusal.to_string())
 }
 
 /// The Agents who could review, each with why it cannot when it cannot, and the author as a panel
@@ -865,7 +942,11 @@ fn ask(state: &DaemonState, review: &MissionReview, reviewer: &Reviewer) {
     record(
         state,
         review,
-        "asked",
+        if reviewer.arbiter {
+            "asked_arbiter"
+        } else {
+            "asked"
+        },
         &[
             (TimelineDetailKey::Agent, text(state, &reviewer.agent)),
             (TimelineDetailKey::Model, text(state, &reviewer.model)),
@@ -957,6 +1038,7 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
             let Some(reviewer) = review
                 .panel
                 .iter()
+                .chain(review.arbiter.iter())
                 .find(|reviewer| reviewer.seat == target.seat && reviewer.agent == agent)
             else {
                 return false;
@@ -968,6 +1050,7 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
                 agent: reviewer.agent.clone(),
                 model: reviewer.model.clone(),
                 weight: reviewer.weight,
+                arbiter: reviewer.arbiter,
                 vote: answer_vote,
                 reasons: reasons.clone(),
                 at: now,
@@ -980,10 +1063,18 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
             let reviewer = review
                 .panel
                 .iter()
+                .chain(review.arbiter.iter())
                 .find(|reviewer| reviewer.seat == target.seat);
             let (model, weight) = reviewer.map_or((String::new(), 0), |reviewer| {
                 (reviewer.model.clone(), reviewer.weight)
             });
+            let arbiter = reviewer.is_some_and(|reviewer| reviewer.arbiter);
+            // The timeline keeps 8 details: the arbiter, who has no weight to speak of, names itself instead.
+            let weighed = if arbiter {
+                (TimelineDetailKey::Arbiter, "true".to_owned())
+            } else {
+                (TimelineDetailKey::Weight, weight.to_string())
+            };
             let joined = reasons.join("; ");
             record(
                 state,
@@ -992,7 +1083,7 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
                 &[
                     (TimelineDetailKey::Agent, self::text(state, &agent)),
                     (TimelineDetailKey::Model, self::text(state, &model)),
-                    (TimelineDetailKey::Weight, weight.to_string()),
+                    weighed,
                     (TimelineDetailKey::Round, target.round.to_string()),
                     (TimelineDetailKey::Iteration, target.iteration.to_string()),
                     (TimelineDetailKey::Vote, answer_vote.as_str().to_owned()),

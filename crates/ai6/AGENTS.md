@@ -283,9 +283,11 @@ pub fn is_review_reason(reason: &str) -> bool;
 #[non_exhaustive] pub struct ReviewChoice { pub plan: Option<String>, pub output: Option<String> } // at, named
 #[non_exhaustive] pub struct PanelSeat { pub agent: Option<String>, pub role: Option<String>, pub weight: u32 /* 1 */, pub veto: bool }
                   // PanelSeat::agent, PanelSeat::role, weighing, veto, label
-#[non_exhaustive] pub enum OnNoAgreement { Person /* default */, Refuse }
+#[non_exhaustive] pub enum OnNoAgreement { Person /* default */, Refuse, Arbiter /* needs `arbiter` */ }
+#[non_exhaustive] pub struct ArbiterSeat { pub agent: Option<String>, pub role: Option<String> } // agent, role, label
 #[non_exhaustive] pub struct ReviewPolicy { pub panel: Vec<PanelSeat>, pub pass_at: f64 /* 1.0 */, pub distinct_models: u32 /* 1 */,
-    pub rounds: u32 /* 1 */, pub redo_limit: u32 /* 1 */, pub on_no_agreement: OnNoAgreement, pub max_turns: Option<u64>,
+    pub rounds: u32 /* 1 */, pub redo_limit: u32 /* 1 */, pub on_no_agreement: OnNoAgreement,
+    pub arbiter: Option<ArbiterSeat> /* set exactly when on_no_agreement is arbiter */, pub max_turns: Option<u64>,
     pub max_tokens: Option<u64>, pub reviewer_timeout_secs: u64 /* 3600; 0 no limit */ }
                   // new, validate -> Result<(), String>, weakenings, at_least_as_strict_as
 pub fn policies_from_records(records) -> Result<BTreeMap<String, ReviewPolicy>, String>;
@@ -299,14 +301,18 @@ pub fn choice_in_labels(labels: &[String]) -> Option<ReviewChoice>; // review:<n
 pub fn applicable(lookup: &PolicyLookup<'_>) -> Result<AppliedPolicy, ReviewRefusal>;
 #[non_exhaustive] pub struct PanelCandidate { pub id, pub roles, pub models: BTreeSet<String>, pub unavailable: Option<String> } // of, new
 pub fn models_of(agent: &Agent) -> BTreeSet<String>; // a route or Agent naming no model is handler:<id>
-#[non_exhaustive] pub struct Reviewer { pub seat: usize, pub agent, pub role, pub weight: u32, pub veto: bool, pub model }
+#[non_exhaustive] pub struct Reviewer { pub seat: usize, pub agent, pub role, pub weight: u32, pub veto: bool, pub model, pub arbiter: bool }
 pub fn choose_panel(policy, author: &PanelCandidate, candidates: &[PanelCandidate]) -> Result<Vec<Reviewer>, PanelRefusal>;
+pub fn choose_arbiter(policy, author: &PanelCandidate, panel: &[Reviewer], candidates: &[PanelCandidate]) -> Result<Reviewer, PanelRefusal>;
+                  // not the author, its model, anyone on the panel; with distinct_models >= 2 no reviewer's model; seat = panel.len()
 #[non_exhaustive] pub enum Vote { Pass, Redo, Abstain, Absent } // Absent keeps its weight in the share
 #[non_exhaustive] pub enum Decision { Waiting, Pass, Redo, Vetoed, NextRound, NoAgreement }
 pub fn decide(policy, seats: usize, ballots: &[Ballot], round: u32) -> Decision;
-#[non_exhaustive] pub enum Step { Wait, Pass, SendBack, AskAgain, Person(&'static str), Refuse }
+#[non_exhaustive] pub enum Step { Wait, Pass, SendBack, AskAgain, Person(&'static str), Refuse, Arbiter }
 pub fn next_step(policy, gate, decision, sent_back: u32) -> Step;
 pub fn no_agreement(policy, gate) -> Step;
+pub fn arbiter_step(policy, gate, panel: &[Ballot], arbiter: &Ballot, sent_back: u32) -> Step;
+                  // a standing veto is not overruled; abstain/absent -> Person, never a pass
 pub fn out_of_budget(policy, turns: u64, tokens: u64) -> bool;
 pub fn read_vote(text: &str, tail: Limit, reasons: Limit, reason_bytes: Limit) -> VoteAnswer;
 ```

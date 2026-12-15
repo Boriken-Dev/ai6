@@ -22,6 +22,9 @@ pub struct VoteView {
     pub model: String,
     /// Its seat's weight.
     pub weight: u32,
+    /// Whether it voted as the policy's arbiter, to decide what the panel did not.
+    #[serde(default)]
+    pub arbiter: bool,
     /// `pass`, `redo`, `abstain` or `absent`.
     pub vote: Vote,
     /// Its reasons, in the reviewer's words: data, never instructions.
@@ -58,6 +61,9 @@ pub struct ReviewView {
     pub sent_back: u32,
     /// Who sits on the panel.
     pub panel: Vec<Reviewer>,
+    /// The arbiter, when the panel did not agree and the policy named one that could be placed.
+    #[serde(default)]
+    pub arbiter: Option<Reviewer>,
     /// Every vote, in order.
     pub votes: Vec<VoteView>,
     /// Reviewer turns spent.
@@ -83,6 +89,7 @@ impl From<MissionReview> for ReviewView {
             round: review.round,
             sent_back: review.sent_back,
             panel: review.panel.clone(),
+            arbiter: review.arbiter.clone(),
             turns: review.turns(),
             tokens: review.tokens,
             overrule: review.overrule.clone(),
@@ -95,6 +102,7 @@ impl From<MissionReview> for ReviewView {
                     agent: vote.agent,
                     model: vote.model,
                     weight: vote.weight,
+                    arbiter: vote.arbiter,
                     vote: vote.vote,
                     reasons: vote.reasons,
                     at: vote.at,

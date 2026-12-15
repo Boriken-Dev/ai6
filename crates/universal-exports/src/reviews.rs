@@ -103,8 +103,13 @@ fn review_body(views: &[ReviewView]) -> String {
                 .and_then(|vote| vote.as_str().map(str::to_owned))
                 .unwrap_or_default();
             body.push_str(&format!(
-                "- Time {}, round {}: **{}** ({}, weight {}) voted {verdict}\n",
-                vote.iteration, vote.round, vote.agent, vote.model, vote.weight
+                "- Time {}, round {}: **{}**{} ({}, weight {}) voted {verdict}\n",
+                vote.iteration,
+                vote.round,
+                vote.agent,
+                if vote.arbiter { " as the arbiter" } else { "" },
+                vote.model,
+                vote.weight
             ));
             for reason in &vote.reasons {
                 body.push_str(&format!("\n{}\n", quoted(reason)));

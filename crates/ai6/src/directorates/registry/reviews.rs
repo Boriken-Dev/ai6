@@ -112,6 +112,9 @@ pub struct RecordedVote {
     pub model: String,
     /// The seat's weight.
     pub weight: u32,
+    /// Whether the voter is the policy's arbiter, whose vote decides what the panel did not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arbiter: bool,
     /// The vote.
     pub vote: Vote,
     /// Its reasons: the reviewer's own words, as data.
@@ -187,6 +190,10 @@ pub struct MissionReview {
     /// Who sits on the panel; empty until it can be filled.
     #[serde(default)]
     pub panel: Vec<Reviewer>,
+    /// The arbiter, once the panel's rounds are spent without agreement and one could be placed.
+    /// It votes in the round after the panel's last, at the seat after the panel's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arbiter: Option<Reviewer>,
     /// Every reviewer asked, in order.
     #[serde(default)]
     pub asked: Vec<AskedReviewer>,
@@ -229,6 +236,7 @@ impl MissionReview {
             sent_back: 0,
             round: 1,
             panel: Vec::new(),
+            arbiter: None,
             asked: Vec::new(),
             votes: Vec::new(),
             material,
@@ -267,10 +275,20 @@ impl MissionReview {
 
     /// The current round's votes, as [`decide`](crate::directorates::m::review::decide) reads them.
     pub fn ballots(&self) -> Vec<Ballot> {
+        self.ballots_of(self.round)
+    }
+
+    /// The panel's votes of `round` of the current iteration. The arbiter has none: it is not on
+    /// the panel.
+    pub fn ballots_of(&self, round: u32) -> Vec<Ballot> {
         self.panel
             .iter()
             .filter_map(|reviewer| {
-                let vote = self.vote_of(reviewer.seat)?;
+                let vote = self.votes.iter().find(|vote| {
+                    vote.iteration == self.iteration
+                        && vote.round == round
+                        && vote.seat == reviewer.seat
+                })?;
                 Some(Ballot::of(reviewer, vote.vote))
             })
             .collect()
@@ -535,6 +553,7 @@ mod tests {
             agent: agent.to_owned(),
             model: "m".to_owned(),
             weight: 1,
+            arbiter: false,
             vote,
             reasons: Vec::new(),
             at: 1.0,
