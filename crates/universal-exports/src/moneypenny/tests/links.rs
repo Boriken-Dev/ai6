@@ -147,14 +147,51 @@ pub(super) fn fake_agent_bin() -> std::path::PathBuf {
             .expect("cargo build ai6-acp-fake-agent");
         assert!(status.success(), "cargo build ai6-acp-fake-agent failed");
     });
-    let name = format!("ai6-acp-fake-agent{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .skip(1)
-        .take(3)
-        .map(|dir| dir.join(&name))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("{name} not found beside {exe:?}"))
+    built_binary("ai6-acp-fake-agent").unwrap_or_else(|| {
+        panic!(
+            "ai6-acp-fake-agent is not built; build the stand-in first: cargo build -p ai6-agent-acp --bin ai6-acp-fake-agent"
+        )
+    })
+}
+
+/// The binary `name` that Cargo built, wherever Cargo put this test binary (its layout changes
+/// between releases, so no test counts parent directories). It looks, in order, at
+/// `CARGO_BIN_EXE_<name>`; `CARGO_TARGET_DIR`, then the `target/` of every directory above this
+/// package, each under `debug/`; and the first `debug` or `release` directory above the test
+/// binary. `None` when it has not been built.
+pub(super) fn built_binary(name: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(path) = std::env::var_os(format!("CARGO_BIN_EXE_{name}"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+    {
+        return Some(path);
+    }
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut targets: Vec<PathBuf> = Vec::new();
+    if let Some(directory) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
+        if directory.is_absolute() {
+            targets.push(directory);
+        } else {
+            targets.extend(manifest.ancestors().map(|above| above.join(&directory)));
+        }
+    }
+    targets.extend(manifest.ancestors().map(|above| above.join("target")));
+    let found = targets
+        .iter()
+        .map(|target| target.join("debug").join(&file))
+        .find(|path| path.is_file());
+    if found.is_some() {
+        return found;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let profile = exe.ancestors().skip(1).find(|directory| {
+        directory
+            .file_name()
+            .is_some_and(|last| last == "debug" || last == "release")
+    })?;
+    Some(profile.join(&file)).filter(|path| path.is_file())
 }
 
 /// The relay's side of one link, on a blocking thread.

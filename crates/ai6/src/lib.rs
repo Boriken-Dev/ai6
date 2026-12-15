@@ -23,6 +23,8 @@ pub mod private_file;
 pub mod provider_settings;
 pub mod providers;
 pub mod settings;
+#[cfg(test)]
+pub(crate) mod test_binaries;
 #[cfg(feature = "tls-roots")]
 pub mod tls;
 pub mod wire;

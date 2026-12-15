@@ -23,14 +23,9 @@ fn built(package: &str, bin: &str, features: &[&str]) -> PathBuf {
         .status()
         .unwrap_or_else(|error| panic!("building {bin} could not start: {error}"));
     assert!(status.success(), "building {bin} failed");
-    let name = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .skip(1)
-        .take(3)
-        .map(|dir| dir.join(&name))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("{name} is not beside the test binary"))
+    super::links::built_binary(bin).unwrap_or_else(|| {
+        panic!("{bin} is not built; build the stand-in first: cargo build -p {package} --bin {bin}")
+    })
 }
 
 /// Stops the relay however the test ends.

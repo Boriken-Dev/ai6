@@ -334,19 +334,8 @@ mod tests {
     }
 
     fn fake() -> String {
-        let tests = std::env::current_exe().expect("the test knows where it is");
-        let profile = tests
-            .parent()
-            .and_then(Path::parent)
-            .expect("a test binary is in target/<profile>/deps");
-        let program = profile.join("examples").join(format!(
-            "fake_claude_status{}",
-            std::env::consts::EXE_SUFFIX
-        ));
-        assert!(
-            program.exists(),
-            "build the stand-in first: cargo build -p ai6 --example fake_claude_status"
-        );
+        let program = crate::test_binaries::built("fake_claude_status", "examples")
+            .expect("build the stand-in first: cargo build -p ai6 --example fake_claude_status");
         program.to_string_lossy().into_owned()
     }
 

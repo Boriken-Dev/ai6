@@ -844,18 +844,9 @@ mod tests {
     }
 
     fn example(name: &str) -> String {
-        let tests = std::env::current_exe().expect("the test knows where it is");
-        let profile = tests
-            .parent()
-            .and_then(Path::parent)
-            .expect("a test binary is in target/<profile>/deps");
-        let program = profile
-            .join("examples")
-            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        assert!(
-            program.exists(),
-            "build the stand-in first: cargo build -p ai6 --example {name}"
-        );
+        let program = crate::test_binaries::built(name, "examples").unwrap_or_else(|| {
+            panic!("build the stand-in first: cargo build -p ai6 --example {name}")
+        });
         program.to_string_lossy().into_owned()
     }
 

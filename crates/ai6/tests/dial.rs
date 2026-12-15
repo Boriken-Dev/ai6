@@ -15,6 +15,9 @@ use coqui_transport_web::Limits;
 use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use serde_json::{Value, json};
 
+#[path = "../src/test_binaries.rs"]
+mod test_binaries;
+
 const WAIT: Duration = Duration::from_secs(60);
 
 /// What the listener saw.
@@ -26,7 +29,8 @@ enum Seen {
 }
 
 /// The scripted agent: built once with Cargo, which finds the target directory this test runs
-/// from, then looked for beside the test binary.
+/// from, then found by `test_binaries::built`, which does not depend on where Cargo put the test
+/// binary.
 fn fake_agent() -> PathBuf {
     static BUILT: std::sync::Once = std::sync::Once::new();
     const BUILD: &str = "cargo build -p ai6-agent-acp --bin ai6-acp-fake-agent";
@@ -44,14 +48,9 @@ fn fake_agent() -> PathBuf {
             .unwrap_or_else(|error| panic!("`{BUILD}` could not start: {error}"));
         assert!(status.success(), "`{BUILD}` failed");
     });
-    let name = format!("ai6-acp-fake-agent{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .skip(1)
-        .take(3)
-        .map(|dir| dir.join(&name))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("{name} is not beside the test binary; build it with `{BUILD}`"))
+    test_binaries::built("ai6-acp-fake-agent", "").unwrap_or_else(|| {
+        panic!("ai6-acp-fake-agent is not built; build the stand-in first: `{BUILD}`")
+    })
 }
 
 /// Sends one request over the stream and returns the agent's answer and the text of any
