@@ -222,9 +222,9 @@ async fn a_text_id_stays_a_text_and_a_number_a_number() {
 
 /// The listing as fixed: how many tools, and digests of the ordered names, of the whole reply and
 /// of two entries, each in canonical form; the members of an entry in the order they are written.
-const SUMMARY: &str = r#"103 tools
-names 0c27beeb6e22f3948d40cde495562db6568e7222f8d3417a2ed702e95b33bb82
-listing af52b3b3489d336912a3512c037f79c4a71fbbd2fdff553a15a59250101126b4
+const SUMMARY: &str = r#"104 tools
+names 9227e23387f18e634a0c20f4d85f9460529306e87e05719deec73386139bb716
+listing a46064ea77d17ca17f811e9ebb49460da606cbe1df4ccf56810034e3be5054de
 ui_catalog 24f76ea80272fdf70d9600469719b6d26c7dcfe0c6c0bd145e216f6a4594c50d
 propose_green_ink 2a53e1d6a0bedd2ef24d752213152d2bbd9c7f55f6e434941181d989353a169f
 keys ["name", "description", "inputSchema", "annotations"]"#;

@@ -12,6 +12,7 @@ mod attention;
 mod attention_tests;
 #[cfg(test)]
 mod board_tests;
+mod brief;
 mod browser_link;
 mod charges;
 mod compartments;
@@ -2986,6 +2987,7 @@ impl Gateway {
             .route("/v1/auth/resume", post(resume))
             .route("/v1/auth/session", get(access_session))
             .route("/v1/user/attention", get(attention::read))
+            .route("/v1/user/brief", get(brief::read))
             .route("/v1/user/tasks", get(tasks::read))
             .route("/v1/user/reports/unassessed", get(reports::unassessed))
             .route("/v1/user/profile", get(user_profile))

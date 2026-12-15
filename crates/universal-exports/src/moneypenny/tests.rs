@@ -6995,6 +6995,7 @@ async fn reading_what_agents_asked_to_create_marks_nothing_on_her_conversation()
 
 #[cfg(feature = "cli")]
 mod ambient;
+mod brief;
 mod browser;
 mod coverage;
 mod external;

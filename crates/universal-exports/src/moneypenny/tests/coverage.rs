@@ -339,6 +339,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     ("GET", "/v1/user/attention", Cover::Tool("attention")),
+    ("GET", "/v1/user/brief", Cover::Tool("brief")),
     ("GET", "/v1/user/tasks", Cover::Tool("tasks")),
     ("GET", "/v1/user/audit", Cover::Tool("audit")),
     ("GET", "/v1/user/charges", Cover::Tool("charges")),
@@ -1515,6 +1516,7 @@ async fn the_new_reads_reach_what_the_person_may_read() {
     for (name, input) in [
         ("mission_search", json!({"operation_id": "G"})),
         ("tasks", json!({})),
+        ("brief", json!({})),
         (
             "mission_reviews",
             json!({"operation_id": "G", "mission_id": "mission-g"}),

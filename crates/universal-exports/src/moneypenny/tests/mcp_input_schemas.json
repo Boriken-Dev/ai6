@@ -117,6 +117,17 @@
     "required": [],
     "additionalProperties": false
   },
+  "brief": {
+    "type": "object",
+    "properties": {
+      "since": {
+        "type": "integer",
+        "description": "Unix seconds: what changed from then. As far back as AI6 looks when left out."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
   "charges": {
     "type": "object",
     "properties": {

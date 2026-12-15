@@ -110,6 +110,11 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    /// Whether its condition holds now, or could not be checked.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.condition != Condition::Historical
+    }
+
     /// Marks the item as a Station's refusal of `reason`, with the editor for its records.
     fn refusal(mut self, reason: &str, station: &str) -> Self {
         self.revision = revision_of(reason).map(str::to_owned);

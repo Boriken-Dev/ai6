@@ -442,6 +442,13 @@ struct AuditArgs {
 
 #[derive(FromValue, Schema)]
 #[map(deny_unknown_fields)]
+struct BriefArgs {
+    /// Unix seconds: what changed from then. As far back as AI6 looks when left out.
+    since: Option<ToolInteger>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
 struct ChargesArgs {
     /// Only this charge, in full: `m`, `operation:CODENAME` or `station:ID`.
     scope: Option<String>,
@@ -756,6 +763,29 @@ static READ_TOOLS: &[ReadTool] = &[
             "result",
             Call::get("/v1/user/tasks".to_owned())
         )])),
+        None
+    ),
+    read_tool!(
+        "brief",
+        "The data to write a brief of what changed since a time: what waits for the person, \
+                      the conditions that began since and have passed, and the Missions queued \
+                      through Moneypenny or an assistant outside AI6 that changed since. `since` \
+                      is Unix seconds and yours to name: AI6 keeps no last-brief time and runs \
+                      no schedule, and it looks back no further than its configured bound \
+                      (`capped` says `since` was moved up to it). Write the brief from this \
+                      yourself. `coverage` names what could not be read; never say everything \
+                      is clear while `complete` or `clear` is false.",
+        BriefArgs,
+        |input, _| {
+            let query = match input.since {
+                Some(since) => format!("?since={}", since.0),
+                None => String::new(),
+            };
+            Ok(Plan::Read(vec![(
+                "result",
+                Call::get(format!("/v1/user/brief{query}")),
+            )]))
+        },
         None
     ),
     read_tool!(
