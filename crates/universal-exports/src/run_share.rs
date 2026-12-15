@@ -74,7 +74,7 @@ fn post_of(instance: &str) -> String {
 }
 
 /// The key a credential is kept under: the secret itself is never written.
-fn digest(secret: &str) -> String {
+pub(crate) fn digest(secret: &str) -> String {
     Sha256::digest(secret.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -104,6 +104,9 @@ pub(crate) struct RunDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) station: Option<String>,
     pub(crate) registered_at: f64,
+    /// The gateway (instance) that last took the Run's registration.
+    #[serde(default)]
+    pub(crate) registered_by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lifecycle: Option<LifecycleNote>,
     /// When the Mission's records were deleted: a Run with this is gone.
@@ -180,11 +183,12 @@ pub(crate) struct RunShare {
 
 impl RunShare {
     pub(crate) fn start(relay: &Arc<Relay>, config: &Arc<GatewayConfig>) -> Arc<Self> {
-        let runs = relay.mirror_by(RUN_FAMILY, None, Some(|heads| heads.runs));
-        let briefs = relay.mirror_by(BRIEF_FAMILY, None, Some(|heads| heads.briefs));
+        let runs = relay.mirror_by(RUN_FAMILY, None, Some(|heads| heads.runs), true);
+        let briefs = relay.mirror_by(BRIEF_FAMILY, None, Some(|heads| heads.briefs), true);
         relay.attach(Arc::new(Sweep {
             due: Mutex::new(None),
             config: Arc::clone(config),
+            relay: Arc::downgrade(relay),
         }));
         Arc::new(Self {
             runs,
@@ -195,14 +199,14 @@ impl RunShare {
     }
 }
 
-/// Whether a document's text is one nothing will read again.
-type Stale<'a> = &'a dyn Fn(&str) -> bool;
-
 /// Removes, at each full read, what nothing will read again: spent credentials that expired, leases
-/// that ran out and the documents of Runs and briefs that ended long ago.
+/// that ran out, the documents of Runs and briefs that ended long ago, and the documents of Runs
+/// that no gateway up has touched for a `resync` or whose Run record has closed. What does not open
+/// under the relay key is no document and is left where it is.
 struct Sweep {
     due: Mutex<Option<Instant>>,
     config: Arc<GatewayConfig>,
+    relay: std::sync::Weak<Relay>,
 }
 
 impl Driver for Sweep {
@@ -223,37 +227,71 @@ impl Driver for Sweep {
     }
 
     fn resync(&self, registry: &dyn RegistryBackend) -> std::io::Result<()> {
+        let Some(relay) = self.relay.upgrade() else {
+            return Ok(());
+        };
+        let limits = self.config.unex().relay.clone();
         let now = unix_now();
-        let ended_for = 4.0 * self.config.unex().relay.watch_ttl.0.as_secs_f64();
-        let credential = |text: &str| {
-            serde_json::from_str::<CredentialDoc>(text).map_or(true, |doc| doc.expires < now)
-        };
-        let lease = |text: &str| {
-            serde_json::from_str::<LeaseDoc>(text).map_or(true, |doc| doc.expires < now)
-        };
-        let run = |text: &str| {
-            serde_json::from_str::<RunDoc>(text)
-                .is_ok_and(|doc| doc.ended_at.is_some_and(|at| at + ended_for < now))
-        };
-        let brief = |text: &str| {
-            serde_json::from_str::<BriefDoc>(text)
-                .is_ok_and(|doc| doc.ended_at.is_some_and(|at| at + ended_for < now))
-        };
-        let families: [(&str, Stale); 5] = [
-            (ATTACH_FAMILY, &credential),
-            (TICKET_FAMILY, &credential),
-            (LEASE_FAMILY, &lease),
-            (RUN_FAMILY, &run),
-            (BRIEF_FAMILY, &brief),
-        ];
-        for (family, stale) in families {
-            let held = registry.factor_documents(family)?;
-            if held.iter().any(|(_, text)| stale(text)) {
-                registry.factor_retain(family, &mut |_, text| !stale(text))?;
+        let ended_for = 4.0 * limits.watch_ttl.0.as_secs_f64();
+        let untouched_for = limits.resync.0.as_secs_f64();
+        let mut records: HashMap<String, Vec<ai6::RunRecord>> = HashMap::new();
+        for family in [
+            ATTACH_FAMILY,
+            TICKET_FAMILY,
+            LEASE_FAMILY,
+            RUN_FAMILY,
+            BRIEF_FAMILY,
+        ] {
+            let mut gone: HashMap<String, String> = HashMap::new();
+            for (key, text) in registry.factor_documents(family)? {
+                let Some(plain) = relay.open_doc(family, &key, &text) else {
+                    continue;
+                };
+                let stale = match family {
+                    ATTACH_FAMILY | TICKET_FAMILY => serde_json::from_str::<CredentialDoc>(&plain)
+                        .map_or(true, |doc| doc.expires < now),
+                    LEASE_FAMILY => serde_json::from_str::<LeaseDoc>(&plain)
+                        .map_or(true, |doc| doc.expires < now),
+                    RUN_FAMILY => serde_json::from_str::<RunDoc>(&plain).is_ok_and(|doc| {
+                        let touched = doc
+                            .lifecycle
+                            .as_ref()
+                            .map_or(doc.registered_at, |note| note.at.max(doc.registered_at));
+                        doc.ended_at.is_some_and(|at| at + ended_for < now)
+                            || (!run_lives(&relay, &doc) && touched + untouched_for < now)
+                            || (doc.ended_at.is_none() && {
+                                let held =
+                                    records.entry(doc.mission.clone()).or_insert_with(|| {
+                                        registry.mission_runs(&doc.mission).unwrap_or_default()
+                                    });
+                                held.iter().any(|record| {
+                                    record.provider_id.as_deref() == Some(key.as_str())
+                                        && record.status.is_closed()
+                                })
+                            })
+                    }),
+                    _ => serde_json::from_str::<BriefDoc>(&plain)
+                        .is_ok_and(|doc| doc.ended_at.is_some_and(|at| at + ended_for < now)),
+                };
+                if stale {
+                    gone.insert(key, text);
+                }
+            }
+            if !gone.is_empty() {
+                // A document written again since it was read is not the one that was judged.
+                registry.factor_retain(family, &mut |key, text| {
+                    gone.get(key).is_none_or(|judged| judged != text)
+                })?;
             }
         }
         Ok(())
     }
+}
+
+/// Whether a gateway that registered or ingests the Run is up.
+fn run_lives(relay: &Relay, doc: &RunDoc) -> bool {
+    (!doc.registered_by.is_empty() && relay.is_up(&doc.registered_by))
+        || doc.ingest.iter().any(|instance| relay.is_up(instance))
 }
 
 /// Why a document call failed, as the gateway says it.
@@ -536,6 +574,11 @@ impl Gateway {
         let (operation, mission) = (operation.to_string(), mission.to_string());
         let station = station.map(str::to_owned);
         let at = unix_now();
+        let me = self
+            .relay
+            .as_ref()
+            .map(|relay| relay.instance().to_owned())
+            .unwrap_or_default();
         let conflict = self
             .update_doc(RUN_FAMILY, run_id.to_string(), move |held| {
                 let fresh = || RunDoc {
@@ -543,6 +586,7 @@ impl Gateway {
                     mission: mission.clone(),
                     station: station.clone(),
                     registered_at: at,
+                    registered_by: me.clone(),
                     lifecycle: None,
                     ended_at: None,
                     ingest: Vec::new(),
@@ -563,12 +607,15 @@ impl Gateway {
                 if doc.operation != operation || doc.mission != mission {
                     return (FactorChange::Keep, true);
                 }
+                let by_me = doc.registered_by == me;
+                doc.registered_by.clone_from(&me);
                 match (&doc.station, &station) {
                     (Some(held), Some(named)) if held != named => (FactorChange::Keep, true),
                     (None, Some(named)) => {
                         doc.station = Some(named.clone());
                         (write(&doc), false)
                     }
+                    _ if !by_me => (write(&doc), false),
                     _ => (FactorChange::Keep, false),
                 }
             })
@@ -721,7 +768,7 @@ impl Gateway {
     /// The Runs the other gateways registered, as the board lists them, and the Runs this gateway
     /// holds a copy of that were ended elsewhere: those are dropped.
     pub(crate) fn board_shared(&self, inner: &mut Inner) -> (Vec<(String, BoardRun)>, Vec<String>) {
-        let Some((_, share)) = self.sharing() else {
+        let Some((relay, share)) = self.sharing() else {
             return (Vec::new(), Vec::new());
         };
         let mut live = Vec::new();
@@ -729,6 +776,10 @@ impl Gateway {
         share.runs.visit(|run, doc| {
             if doc.ended_at.is_some() {
                 ended.push(run.to_owned());
+                return;
+            }
+            // Only while a gateway that registered or ingests the Run is up.
+            if !run_lives(relay, doc) {
                 return;
             }
             live.push((
@@ -794,9 +845,9 @@ impl Gateway {
                 }
             }
         }
-        if let Some((_, share)) = self.sharing() {
+        if let Some((relay, share)) = self.sharing() {
             share.runs.visit(|_, doc| {
-                if doc.mission == mission && doc.ended_at.is_none() {
+                if doc.mission == mission && doc.ended_at.is_none() && run_lives(relay, doc) {
                     by_run.push(doc.operation.clone());
                 }
             });

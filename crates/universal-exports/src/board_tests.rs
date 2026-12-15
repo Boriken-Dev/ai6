@@ -22,8 +22,8 @@ async fn get(base: &str, token: &str, path: &str) -> reqwest::Response {
 
 /// Records a Run of `mission` in `operation` held by `worker`, in `state`, closed when
 /// `status` says so.
-fn record(
-    registry: &impl RegistryBackend,
+pub(crate) fn record(
+    registry: &(impl RegistryBackend + ?Sized),
     mission: &str,
     operation: &str,
     state: &str,
@@ -47,6 +47,13 @@ fn record(
                 .result(RunResult::new(state))
                 .status(status),
         )
+        .unwrap();
+}
+
+/// What the Registry holds after the gateway that served is gone: it no longer says it is up.
+fn forget_gateways(registry: &impl RegistryBackend) {
+    registry
+        .factor_retain("gateway-presence", &mut |_, _| false)
         .unwrap();
 }
 
@@ -89,6 +96,7 @@ async fn a_restarted_gateway_lists_ended_verifying_and_live_runs_from_the_regist
         RunStatus::Active,
     );
     record(&served.registry, "m-other", "L", "done", RunStatus::Ended);
+    forget_gateways(&served.registry);
     let again = restarted(&served).await;
 
     let listed = get(&again.base, &served.viewer, "/v1/missions").await;
@@ -148,6 +156,7 @@ async fn live_frames_win_over_a_record_unless_it_has_closed() {
         RunStatus::Active,
     );
     record(&served.registry, "m-ended", "G", "done", RunStatus::Ended);
+    forget_gateways(&served.registry);
     let again = restarted(&served).await;
     for (mission, run) in [
         ("m-verifying", "run-m-verifying"),
@@ -192,9 +201,7 @@ async fn live_frames_win_over_a_record_unless_it_has_closed() {
     assert_eq!(live.sequence, 4);
     assert_eq!(live.station_id.as_deref(), Some("worker"));
     assert_eq!(find("run-m-ended").state.as_deref(), Some("done"));
-    // The Run of Operation L that `served` registered is live at the gateway it started, which
-    // the Registry still says registered it: this one lists it too.
-    assert_eq!(board.len(), 4, "one entry per Run, however it is known");
+    assert_eq!(board.len(), 3, "one entry per Run, however it is known");
 }
 
 #[tokio::test]
@@ -203,11 +210,28 @@ async fn the_board_keeps_the_most_recently_updated_records_within_its_bound() {
     record(&served.registry, "m-ended", "G", "done", RunStatus::Ended);
     let mut limits = ai6::UnexLimits::default();
     limits.gateway.board_runs = ai6::Limit::at(1);
+    forget_gateways(&served.registry);
     let again = restarted_with(&served, limits).await;
 
-    // One record, within the bound; and the two Runs `served` registered, which are live at the
-    // gateway that took them and so are always listed.
-    assert_eq!(again.gateway.board_runs().await.len(), 1 + 2);
+    assert_eq!(again.gateway.board_runs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_runs_of_a_gateway_that_is_up_are_listed_by_another() {
+    let served = served().await;
+    let again = restarted(&served).await;
+    // The gateway that registered them says it is up, once the other has read it.
+    let started = std::time::Instant::now();
+    loop {
+        let runs = again.gateway.board_runs().await;
+        if runs.iter().any(|run| run.run_id == "run-g")
+            && runs.iter().any(|run| run.run_id == "run-l")
+        {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{runs:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]

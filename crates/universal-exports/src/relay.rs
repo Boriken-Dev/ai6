@@ -170,6 +170,15 @@ fn mail_aad(mail_id: &str, addressee: &str, kind: &str, expires: f64) -> Vec<u8>
     )
 }
 
+/// The associated data of a document: its family and key, so a document sealed for one place does
+/// not open in another.
+fn doc_aad(family: &str, key: &str) -> Vec<u8> {
+    aad(
+        "ai6 relay document v1",
+        &[family.as_bytes(), key.as_bytes()],
+    )
+}
+
 /// The associated data of a frame: its stream and sequence number.
 fn frame_aad(stream: &str, seq: u64) -> Vec<u8> {
     aad(
@@ -666,6 +675,9 @@ struct MirrorInner<T> {
     /// What the Registry says of the newest write of the family, when it says: a copy that has
     /// read up to it asks nothing.
     head: Option<fn(&ai6::RelayHeads) -> u64>,
+    /// The key the family's documents are sealed under, when they are: a document that does not
+    /// open under it (written without the key, or lifted from another place) is no document.
+    sealed: Option<Arc<OnceLock<RelayKey>>>,
     map: Mutex<BTreeMap<String, T>>,
     cursor: AtomicU64,
     ready: AtomicBool,
@@ -725,6 +737,17 @@ pub(crate) trait Driver: Send + Sync {
     fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()>;
 }
 
+impl<T> MirrorInner<T> {
+    /// What a document says, opened when the family is sealed; `None` for one that does not open.
+    fn plain(&self, key: &str, text: String) -> Option<String> {
+        let Some(sealed) = &self.sealed else {
+            return Some(text);
+        };
+        let opened = sealed.get()?.open(&doc_aad(&self.family, key), &text)?;
+        String::from_utf8(opened).ok()
+    }
+}
+
 impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorInner<T> {
     fn every(&self, limits: &UnexRelayLimits) -> Duration {
         match self.every {
@@ -753,7 +776,12 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
         let full = rows.len() >= page;
         let mut map = locked(&self.map);
         for (key, text, revision) in rows {
-            match serde_json::from_str::<T>(&text) {
+            let text = self.plain(&key, text);
+            match text
+                .as_deref()
+                .ok_or(())
+                .and_then(|text| serde_json::from_str::<T>(text).map_err(|_| ()))
+            {
                 Ok(value) => {
                     map.insert(key, value);
                 }
@@ -773,6 +801,9 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
         let mut map = locked(&self.map);
         map.clear();
         for (key, text) in documents {
+            let Some(text) = self.plain(&key, text) else {
+                continue;
+            };
             if let Ok(value) = serde_json::from_str::<T>(&text) {
                 map.insert(key, value);
             }
@@ -894,7 +925,7 @@ pub struct Relay {
     started_at: f64,
     registry: Arc<dyn RegistryBackend>,
     config: Arc<GatewayConfig>,
-    key: OnceLock<RelayKey>,
+    key: Arc<OnceLock<RelayKey>>,
     /// Whether the key was found to be the one the other gateways hold.
     key_state: Mutex<KeyState>,
     /// Why the poller did not start, when it did not.
@@ -936,6 +967,7 @@ impl Relay {
                 every: None,
                 paced_by_presence: true,
                 head: None,
+                sealed: None,
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
@@ -947,7 +979,7 @@ impl Relay {
             started_at: unix_now(),
             registry,
             config,
-            key: OnceLock::new(),
+            key: Arc::default(),
             key_state: Mutex::new(KeyState::Unchecked),
             failed: OnceLock::new(),
             cursor: AtomicU64::new(0),
@@ -1475,7 +1507,7 @@ impl Relay {
     where
         T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
     {
-        self.mirror_by(family, every, None)
+        self.mirror_by(family, every, None, false)
     }
 
     /// As [`mirror`](Self::mirror) for a family whose newest write the Registry reports in
@@ -1486,6 +1518,7 @@ impl Relay {
         family: &str,
         every: Option<Duration>,
         head: Option<fn(&ai6::RelayHeads) -> u64>,
+        sealed: bool,
     ) -> Mirror<T>
     where
         T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
@@ -1496,6 +1529,7 @@ impl Relay {
                 every,
                 paced_by_presence: false,
                 head,
+                sealed: sealed.then(|| Arc::clone(&self.key)),
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
@@ -1513,8 +1547,13 @@ impl Relay {
     ///
     /// [`RelayError::Registry`] when the Registry does not answer.
     pub(crate) fn doc_get(&self, family: &str, key: &str) -> Result<Option<String>, RelayError> {
+        let sealing = self.sealing_key()?;
         self.stats.read();
-        Ok(self.registry.factor_get(family, key)?)
+        Ok(self
+            .registry
+            .factor_get(family, key)?
+            .and_then(|text| sealing.open(&doc_aad(family, key), &text))
+            .and_then(|plain| String::from_utf8(plain).ok()))
     }
 
     /// Changes the document under `key` in `family` from what is held there, as one step, for a
@@ -1529,8 +1568,31 @@ impl Relay {
         key: &str,
         edit: &mut ai6::directorates::registry::factors::FactorEdit<'_>,
     ) -> Result<(), RelayError> {
+        let sealing = self.sealing_key()?;
+        let aad = doc_aad(family, key);
         self.stats.write();
-        Ok(self.registry.factor_update(family, key, edit)?)
+        // The edit sees what the document says, opened, and a document that does not open is
+        // none; what it puts is sealed for this family and key.
+        Ok(self.registry.factor_update(family, key, &mut |held| {
+            let plain = held
+                .and_then(|text| sealing.open(&aad, text))
+                .and_then(|plain| String::from_utf8(plain).ok());
+            Ok(match edit(plain.as_deref())? {
+                FactorChange::Put(text) => FactorChange::Put(
+                    sealing
+                        .seal(&aad, text.as_bytes())
+                        .map_err(|error| io::Error::other(error.to_string()))?,
+                ),
+                other => other,
+            })
+        })?)
+    }
+
+    /// What a document of `family` under `key` says, opened: `None` for text that does not open
+    /// for that place.
+    pub(crate) fn open_doc(&self, family: &str, key: &str, text: &str) -> Option<String> {
+        let opened = self.key.get()?.open(&doc_aad(family, key), text)?;
+        String::from_utf8(opened).ok()
     }
 
     /// Whether the gateway `instance` is one that said it was up within `presence_ttl`. A note a

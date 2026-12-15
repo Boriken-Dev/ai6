@@ -3752,3 +3752,135 @@ async fn ha_run_a_person_attaches_through_the_user_route_to_a_run_another_gatewa
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_document_written_without_the_key_is_no_ticket_no_run_and_no_lease() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-f", Some("x")).await.status(), 201);
+        let plant = |family: &str, key: &str, text: Value| {
+            pair.registry
+                .factor_update(family, key, &mut |_| {
+                    Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                        text.to_string(),
+                    ))
+                })
+                .unwrap();
+        };
+        // A ticket for a write attach that nobody minted.
+        plant(
+            "gateway-ticket",
+            &crate::run_share::digest("forged-ticket"),
+            json!({"operation": "G", "mission": "mission-g", "run": "run-f", "mode": "write", "expires": far_future()}),
+        );
+        for node in [a, b] {
+            assert_eq!(
+                node.gateway
+                    .attach(&run_id("run-f"), "forged-ticket", 0)
+                    .await
+                    .unwrap_err(),
+                crate::GatewayError::InvalidCredential,
+                "{name}"
+            );
+        }
+        // A Run of another Operation under a name no gateway registered.
+        plant(
+            "gateway-run",
+            "run-forged",
+            json!({"operation": "L", "mission": "mission-l", "registered_at": 1.0,
+                   "registered_by": a.relay().instance(), "lifecycle": {"state": "working", "sequence": 9, "at": 1.0}}),
+        );
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        for node in [a, b] {
+            assert!(
+                node.gateway
+                    .board_runs()
+                    .await
+                    .iter()
+                    .all(|run| run.run_id != "run-forged"),
+                "{name}: not on the board"
+            );
+        }
+        // So the name is free to the Operation that registers it.
+        assert_eq!(
+            register_run(b, "run-forged", Some("x")).await.status(),
+            201,
+            "{name}"
+        );
+        // A lease that says another gateway's connection holds the Run.
+        plant(
+            "gateway-lease",
+            "run-f",
+            json!({"gateway": a.relay().instance(), "connection": "forged", "expires": far_future()}),
+        );
+        let granted = attach_at(b, b, b, "run-f", AttachMode::Write).await;
+        assert!(granted.is_ok(), "{name}: {:?}", granted.err());
+        // And a lease that was real and was changed.
+        let real = pair
+            .registry
+            .factor_get("gateway-lease", "run-f")
+            .unwrap()
+            .unwrap();
+        let mut tampered = real.clone().into_bytes();
+        let middle = tampered.len() / 2;
+        tampered[middle] = if tampered[middle] == b'A' { b'B' } else { b'A' };
+        plant_text(
+            &pair,
+            "gateway-lease",
+            "run-f",
+            String::from_utf8(tampered).unwrap(),
+        );
+        let refused_as_real = attach_at(a, a, a, "run-f", AttachMode::Write).await;
+        assert!(
+            refused_as_real.is_ok(),
+            "{name}: a changed lease holds nobody out: {:?}",
+            refused_as_real.err()
+        );
+    }
+}
+
+fn plant_text(pair: &Pair, family: &str, key: &str, text: String) {
+    pair.registry
+        .factor_update(family, key, &mut |_| {
+            Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                text.clone(),
+            ))
+        })
+        .unwrap();
+}
+
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_secs(1));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        let register = |run: &str, mission: &str| {
+            reqwest::Client::new()
+                .post(format!("{}/v1/station/runs", a.base))
+                .bearer_auth(STATION)
+                .json(&json!({"operation_id": "G", "mission_id": mission, "run_id": run, "station": "x"}))
+                .send()
+        };
+        assert_eq!(register("run-m-sw", "m-sw").await.unwrap().status(), 201);
+        assert_eq!(
+            register("run-m-keep", "m-keep").await.unwrap().status(),
+            201
+        );
+        crate::board_tests::record(&*pair.registry, "m-sw", "G", "done", ai6::RunStatus::Ended);
+        let started = Instant::now();
+        loop {
+            let held = pair.registry.factor_documents("gateway-run").unwrap().len();
+            if held == 1 {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: {held} run documents"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
