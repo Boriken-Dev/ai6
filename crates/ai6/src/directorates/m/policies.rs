@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-use coqui_builder::{Describe, Expect, Finding, Inspect, KeyPath, Profile, Reason, Report, Rule};
+use coqui_builder::{Describe, Expect, Finding, KeyPath, Profile, Reason, Report, Rule};
 use guatiao::{FromValue, Schema, ToValue, Value};
+use guatiao_builder::ValueView;
 
 use crate::bootstrap::format::{self, Format};
 use crate::directorates::m::config::{ConfigRecord, StationRuntime};
@@ -974,16 +975,21 @@ impl EffectivePolicy {
         merged
     }
 
-    /// `subject`, read through `description`, judged against `section`.
+    /// `value`, read through `description` as a [`ValueView`], judged against `section`. A key
+    /// the value does not hold is missing, so `value` should hold every key the Station would run.
     pub fn judge_with(
         &self,
         label: &str,
         section: &Section,
         description: &coqui_builder::Description,
-        subject: &dyn Inspect,
+        value: &Value,
     ) -> Findings {
         let mut report = Report::new(description);
-        section.profile.judge(description, subject, &mut report);
+        section.profile.judge(
+            description,
+            &ValueView::new(description, value),
+            &mut report,
+        );
         Findings {
             found: report
                 .unmet()
@@ -1018,8 +1024,11 @@ impl EffectivePolicy {
         };
         match family {
             ConfigRecord::Station => {
+                // The record read with its defaults, as the Station would run it, and written
+                // back as a value that holds every key.
                 let built = StationRuntime::from_value(value).map_err(|error| error.to_string())?;
-                Ok(self.judge_with(&label, &section, &StationRuntime::description(), &built))
+                let whole = guatiao_builder::to_value(&built).map_err(|error| error.to_string())?;
+                Ok(self.judge_with(&label, &section, &StationRuntime::description(), &whole))
             }
             _ => Ok(Findings::default()),
         }

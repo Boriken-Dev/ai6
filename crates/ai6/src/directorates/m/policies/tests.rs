@@ -57,7 +57,7 @@ fn refusing(kind: RuleKind, value: &str) -> PolicyRule {
 }
 
 /// Each case changes a Station's settings and names the keys the producers of the old lists
-/// reported for it: what the old `weakenings()` said, as `(table.key)` of each line.
+/// reported for it: what the old list said (`StationRuntime::weakenings`), as `(table.key)` of each line.
 type Case = (&'static str, fn(&mut StationRuntime));
 
 #[allow(clippy::too_many_lines)]

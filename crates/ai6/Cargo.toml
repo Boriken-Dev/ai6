@@ -127,6 +127,7 @@ coqui-access-kit = { workspace = true, optional = true }
 ai6-api = { path = "../ai6-api" }
 guatiao = { workspace = true, features = ["provider"] }
 guatiao-intake.workspace = true
+guatiao-builder.workspace = true
 guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }
 anycfg.workspace = true
 coqui-aos.workspace = true

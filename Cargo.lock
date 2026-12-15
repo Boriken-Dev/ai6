@@ -263,6 +263,7 @@ dependencies = [
  "futures-util",
  "globset",
  "guatiao",
+ "guatiao-builder",
  "guatiao-intake",
  "guatiao-serde",
  "libc",
