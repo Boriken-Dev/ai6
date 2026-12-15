@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - An API key no longer reads its own person's Moneypenny conversations whatever its scope: the list, `/log`, `/context` and `/transcript` (also from memory) answer `403` naming `run.context@config:assistant` unless the key carries that scope and its person still holds it. A sign-in reads as before.
+- A Run viewer recovers missed frames even when its socket interrupts lag recovery to handle another event.
 - An attachment whose WebSocket upgrade never completes releases its viewer slot, feeder and write lease.
 - A temporary gap in gateway presence leaves live Run documents in the Registry. When a gateway sees its ingest announcement missing, its next ingest restores the Run's identity, schemas and lifecycle from its local copy.
 - A `git` safe house opened on a detached `HEAD` is reported: `SafeHouseInfo::detached`, a `safe-house.detached` event on the Mission's timeline, `RunStart::workspace` on the Run's start record, and a `WORKSPACE` line under the start in `ai6ctl mission`. With no branch to compare against, the shared-history check could not run and nothing said so.

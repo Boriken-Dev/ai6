@@ -1278,6 +1278,7 @@ impl Gateway {
             position,
             schemas,
             queued: VecDeque::new(),
+            lagged: false,
             _close: AttachmentClose {
                 gateway: self.clone(),
                 run_id: run_id.clone(),

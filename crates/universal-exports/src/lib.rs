@@ -797,7 +797,7 @@ pub struct Attachment {
     pub mode: AttachMode,
     /// Schema frames and scrollback frames to send before live fanout.
     pub replay: Vec<Vec<u8>>,
-    /// Live event stream. A lagged receiver must be disconnected.
+    /// Live event stream. Use [`Attachment::next_frame`] to recover from lag.
     pub events: broadcast::Receiver<Vec<u8>>,
     run_id: RunId,
     connection_id: String,
@@ -808,6 +808,8 @@ pub struct Attachment {
     schemas: Vec<Vec<u8>>,
     /// Frames to send before any more of `events`: what a viewer that fell behind is told again.
     queued: VecDeque<Vec<u8>>,
+    /// A consumed Lagged result that still needs a new subscription and replay.
+    lagged: bool,
     _close: AttachmentClose,
 }
 
@@ -836,6 +838,14 @@ impl Attachment {
     /// the last it was told, from the history held, with the gap if some were trimmed.
     pub async fn next_frame(&mut self, gateway: &Gateway) -> Option<Vec<u8>> {
         loop {
+            if self.lagged {
+                let (events, replay) = gateway
+                    .resubscribe(&self.run_id, self.position, &self.schemas)
+                    .await?;
+                self.events = events;
+                self.queued.extend(replay);
+                self.lagged = false;
+            }
             if let Some(frame) = self.queued.pop_front() {
                 self.note(&frame);
                 return Some(frame);
@@ -846,11 +856,7 @@ impl Attachment {
                     return Some(frame);
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let (events, replay) = gateway
-                        .resubscribe(&self.run_id, self.position, &self.schemas)
-                        .await?;
-                    self.events = events;
-                    self.queued.extend(replay);
+                    self.lagged = true;
                 }
                 Err(broadcast::error::RecvError::Closed) => return None,
             }

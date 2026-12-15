@@ -4028,6 +4028,51 @@ async fn ha_run_a_burst_reaches_a_viewer_that_fell_behind_its_queue() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_lag_recovery_survives_cancelling_next_frame_in_select() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        let run = "run-lag-select";
+        assert_eq!(register_run(a, run, Some("x")).await.status(), 201);
+        output(a, run, 1).await;
+        let mut viewer = attach_at(a, a, a, run, AttachMode::Read).await.unwrap();
+        for sequence in 2..=24 {
+            output(a, run, sequence).await;
+        }
+        // next_frame observes Lagged and blocks on the Run's lock during resubscription.
+        let inner = a.gateway.inner.lock().await;
+        tokio::task::yield_now().await;
+        tokio::select! {
+            biased;
+            frame = viewer.next_frame(&a.gateway) => panic!("{name}: recovery did not wait for the lock: {frame:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(
+            viewer.events.len(),
+            a.gateway.config.limits.fanout_capacity,
+            "{name}: Lagged was consumed while the lock was held"
+        );
+        drop(inner);
+        let frame = tokio::time::timeout(patience(&pair), viewer.next_frame(&a.gateway))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut frames = viewer.replay.clone();
+        frames.push(frame);
+        assert_eq!(
+            told(&frames),
+            (vec![1, 2], 0),
+            "{name}: a dropped future skipped frames"
+        );
+        let frames = reading(viewer, a.gateway.clone(), 23, patience(&pair))
+            .await
+            .unwrap();
+        let expected = std::iter::once(1).chain(3..=24).collect::<Vec<_>>();
+        assert_eq!(told(&frames), (expected, 0), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_long_brief_does_not_fail_a_registration() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
