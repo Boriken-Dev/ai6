@@ -183,8 +183,10 @@ fn ask(state: &DaemonState, subject: &Subject<'_>, branch: &str) -> Found {
     }
 }
 
-/// Whether a review at one of `gates` applies to the work this brief starts. Not knowing which
-/// review applies counts as one that does.
+/// Whether a review at one of `gates` applies to the work this brief starts, wherever it may be
+/// placed: the Operation's own, the brief's role's, and, for a brief that names no role, every
+/// role the roster has, since placement may give it any of them. Not knowing which review applies
+/// counts as one that does.
 fn review_applies(
     state: &DaemonState,
     brief: &Brief,
@@ -192,20 +194,28 @@ fn review_applies(
     gates: &[ReviewGate],
 ) -> bool {
     let naming = super::review::naming_of(state, brief);
-    let role = brief
+    let named = brief
         .role
         .as_deref()
         .and_then(|key| configured_agent_role(state, Some(&operation.id), key).ok());
+    let candidates: Vec<Option<&crate::directorates::m::roster::AgentRole>> = match &named {
+        Some(role) => vec![Some(role)],
+        None => std::iter::once(None)
+            .chain(state.roster.roles().map(Some))
+            .collect(),
+    };
     gates.iter().copied().any(|gate| {
-        let mut lookup = PolicyLookup::new(gate, state.roster.reviews());
-        lookup.brief = naming.as_ref();
-        lookup.role = role.as_ref().map(|role| &role.review);
-        lookup.operation = Some(&operation.review);
-        lookup.author = brief.agent.as_deref();
-        match applicable(&lookup) {
-            Ok(applied) => applied.name.is_some(),
-            Err(_) => true,
-        }
+        candidates.iter().any(|role| {
+            let mut lookup = PolicyLookup::new(gate, state.roster.reviews());
+            lookup.brief = naming.as_ref();
+            lookup.role = role.map(|role| &role.review);
+            lookup.operation = Some(&operation.review);
+            lookup.author = brief.agent.as_deref();
+            match applicable(&lookup) {
+                Ok(applied) => applied.name.is_some(),
+                Err(_) => true,
+            }
+        })
     })
 }
 

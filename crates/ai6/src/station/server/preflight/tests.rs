@@ -534,6 +534,32 @@ async fn a_person_rejecting_it_places_the_brief_as_any_is() {
 }
 
 #[tokio::test]
+async fn a_review_a_role_chosen_at_placement_carries_keeps_the_tracker_from_settling() {
+    let tracker = Scripted::merged();
+    stand_in("tracker-roles", &tracker);
+    let root = tempfile::tempdir().unwrap();
+    // The brief names no role and the Operation has no review; one role the roster has does.
+    let agents = format!(
+        "{AGENTS}[role.reviewed]\npurpose = \"Work.\"\npolicy = \"Work.\"\nreview = {{ output = \"one\" }}\n"
+    );
+    let state = station_with(
+        root.path(),
+        &operation("tracker-roles", "check = true", ""),
+        &agents,
+    );
+    let key = ingest(&state, "It needs a widget");
+    until(&state, "the brief is dispatched", |_| {
+        !started(&key).is_empty()
+    })
+    .await;
+    assert_eq!(tracker.times_asked(), 0, "nothing for the proof to settle");
+    assert_eq!(events_of(&state, &key, "kept").len(), 1);
+    assert!(state.intake.held_briefs("G", 10).unwrap().is_empty());
+    assert!(outcome_of(&state, &key).is_none());
+    stop(&state);
+}
+
+#[tokio::test]
 async fn a_tracker_that_cannot_say_or_found_nothing_lets_the_brief_go_on() {
     let cannot = Scripted::answering(Ok(LandedAnswer {
         landings: Vec::new(),

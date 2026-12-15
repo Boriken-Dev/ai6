@@ -4203,8 +4203,8 @@ holds a brief the tracker proves for a person (`FindingKind::Landed`, `related` 
 `held-briefs/{key}/confirm` files it with `VettingStore::settle_held` as `AlreadyImplemented { by: tracker }`, and a
 release clears `Landed` so `admit` places it), or with `settle_unverified` settles it itself (`MissionOutcome::AlreadyImplemented`, filed done, no
 Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`, a weakening in `issues::weakenings`); `unchecked`, an error or a
-timeout is `unknown` and an empty answer `checked`, and the brief goes on. A brief a plan or output review applies to
-(`PolicyLookup` over the brief's naming, role and Operation, an unreadable policy counting as one that
+timeout is `unknown` and an empty answer `checked`, and the brief goes on. A brief a plan or output review could apply to
+(`PolicyLookup` over the brief's naming, the Operation, and its role or every roster role when it names none, an unreadable policy counting as one that
 applies) is not asked (`kept`). Only a brief whose provenance says `Source` is judged. With `decide`,
 `create_intake_mission` gives the Mission `Mission.deciding` (`Deciding { branch, secs, tokens, began,
 answer }`): until it is answered the Mission starts and resumes held to `READ_CLEARANCE` (as a plan stage,

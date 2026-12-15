@@ -1451,8 +1451,8 @@ with the evidence it looked at; `done` with no evidence is not taken.
 - A Mission whose plan is reviewed first is not asked: its plan stage comes first.
 
 **Reviews.** The tracker's proof settles a brief without a Mission, so a plan or output review
-that applies to the work (the Operation's, the role's or the brief's) means the tracker is not
-asked to settle it: the timeline says `kept`, and the brief is placed as usual, so its Agent's
+that could apply to the work, wherever placement puts it (the Operation's, the brief's role's, or
+every role the roster has when the brief names none), means the tracker is not asked to settle it: the timeline says `kept`, and the brief is placed as usual, so its Agent's
 answer, when `decide` is on, goes through that review. No setting lets `already_implemented`
 skip one.
 
