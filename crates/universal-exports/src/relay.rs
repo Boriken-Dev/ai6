@@ -954,6 +954,15 @@ pub struct Relay {
     stats: RelayStats,
     said_at: Mutex<Option<Instant>>,
     refused_at: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    pub(crate) pause_lease_take: Mutex<Option<PauseLeaseTake>>,
+}
+
+#[cfg(test)]
+pub(crate) struct PauseLeaseTake {
+    pub(crate) entered: Arc<Notify>,
+    pub(crate) resume: tokio::sync::oneshot::Receiver<()>,
+    pub(crate) finished: Arc<Notify>,
 }
 
 impl std::fmt::Debug for Relay {
@@ -1004,6 +1013,8 @@ impl Relay {
             stats: RelayStats::default(),
             said_at: Mutex::new(None),
             refused_at: Mutex::new(None),
+            #[cfg(test)]
+            pause_lease_take: Mutex::new(None),
         });
         locked(&relay.drivers).push(relay.presence.inner.clone());
         let weak = Arc::downgrade(&relay);
@@ -1583,10 +1594,22 @@ impl Relay {
     ) -> Result<(), RelayError> {
         let sealing = self.sealing_key()?;
         let aad = doc_aad(family, key);
+        #[cfg(test)]
+        let lease_pause = if family == crate::run_share::LEASE_FAMILY {
+            locked(&self.pause_lease_take).take()
+        } else {
+            None
+        };
+        #[cfg(test)]
+        let lease_finished = lease_pause.map(|pause| {
+            pause.entered.notify_one();
+            let _ = pause.resume.blocking_recv();
+            pause.finished
+        });
         self.stats.write();
         // The edit sees what the document says, opened, and a document that does not open is
         // none; what it puts is sealed for this family and key.
-        Ok(self.registry.factor_update(family, key, &mut |held| {
+        let result = self.registry.factor_update(family, key, &mut |held| {
             let plain = held
                 .and_then(|text| sealing.open(&aad, text))
                 .and_then(|plain| String::from_utf8(plain).ok());
@@ -1598,7 +1621,12 @@ impl Relay {
                 ),
                 other => other,
             })
-        })?)
+        });
+        #[cfg(test)]
+        if let Some(finished) = lease_finished {
+            finished.notify_one();
+        }
+        result.map_err(RelayError::from)
     }
 
     /// What a document of `family` under `key` says, opened: `None` for text that does not open

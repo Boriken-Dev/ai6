@@ -3961,6 +3961,59 @@ async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() 
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_aborting_during_the_registry_lease_take_gives_back_the_lease() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        let run = "run-lease-in-flight";
+        assert_eq!(register_run(a, run, Some("x")).await.status(), 201);
+        let gateway = a.gateway.clone();
+        let token = gateway
+            .issue_attach_token(STATION, grant_of(run))
+            .await
+            .unwrap();
+        let ticket = gateway.exchange_attach_token(&token).await.unwrap();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let finished = Arc::new(tokio::sync::Notify::new());
+        let (resume, paused) = tokio::sync::oneshot::channel();
+        let relay = gateway.relay().unwrap();
+        *relay.pause_lease_take.lock().unwrap() = Some(crate::relay::PauseLeaseTake {
+            entered: entered.clone(),
+            resume: paused,
+            finished: finished.clone(),
+        });
+        let attaching = tokio::spawn(async move { gateway.attach(&run_id(run), &ticket, 0).await });
+        tokio::time::timeout(patience(&pair), entered.notified())
+            .await
+            .unwrap();
+        let lease = || {
+            pair.registry
+                .factor_get(crate::run_share::LEASE_FAMILY, run)
+                .unwrap()
+        };
+        assert!(lease().is_none(), "{name}: the lease take is still paused");
+        attaching.abort();
+        assert!(attaching.await.unwrap_err().is_cancelled(), "{name}");
+        // Allow cleanup to reach the Registry if it races ahead of the paused write.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(
+            resume.send(()).is_ok(),
+            "{name}: the take left the barrier early"
+        );
+        tokio::time::timeout(patience(&pair), finished.notified())
+            .await
+            .unwrap();
+        let started = Instant::now();
+        while lease().is_some() {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: the cancelled take left a Registry lease"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_dropping_an_unserved_attachment_releases_its_viewer_and_lease() {

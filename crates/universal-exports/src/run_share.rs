@@ -448,23 +448,32 @@ impl Gateway {
         key: String,
         edit: impl Fn(Option<&str>) -> (FactorChange, R) + Send + 'static,
     ) -> Result<R, GatewayError> {
+        self.start_doc_update(family, key, edit)?
+            .await
+            .map_err(|_| GatewayError::InvalidConfiguration)?
+    }
+
+    fn start_doc_update<R: Send + 'static>(
+        &self,
+        family: &'static str,
+        key: String,
+        edit: impl Fn(Option<&str>) -> (FactorChange, R) + Send + 'static,
+    ) -> Result<tokio::task::JoinHandle<Result<R, GatewayError>>, GatewayError> {
         let relay = self
             .relay
             .clone()
             .ok_or(GatewayError::InvalidConfiguration)?;
-        tokio::task::spawn_blocking(move || {
+        Ok(tokio::task::spawn_blocking(move || {
             let mut made = None;
-            relay.doc_update(family, &key, &mut |held| {
-                let (change, result) = edit(held);
-                made = Some(result);
-                Ok(change)
-            })?;
-            Ok::<_, RelayError>(made)
-        })
-        .await
-        .map_err(|_| GatewayError::InvalidConfiguration)?
-        .map_err(|error| unsaid(&error))?
-        .ok_or(GatewayError::InvalidConfiguration)
+            relay
+                .doc_update(family, &key, &mut |held| {
+                    let (change, result) = edit(held);
+                    made = Some(result);
+                    Ok(change)
+                })
+                .map_err(|error| unsaid(&error))?;
+            made.ok_or(GatewayError::InvalidConfiguration)
+        }))
     }
 
     /// Reads the document under `key` from the Registry.
@@ -1060,6 +1069,7 @@ impl Gateway {
         run_id: &RunId,
         connection: &str,
         lasts: Duration,
+        reservation: &mut Reservation,
     ) -> Result<(), GatewayError> {
         let relay = self
             .relay
@@ -1073,26 +1083,29 @@ impl Gateway {
         };
         let text =
             serde_json::to_string(&wanted).map_err(|_| GatewayError::InvalidConfiguration)?;
-        let held_elsewhere = self
-            .update_doc(LEASE_FAMILY, run_id.to_string(), move |held| {
-                let now = unix_now();
-                let theirs = held
-                    .and_then(|text| serde_json::from_str::<LeaseDoc>(text).ok())
-                    .is_some_and(|lease| {
-                        lease.expires > now
-                            && if lease.gateway == me {
-                                lease.connection != connection_id
-                            } else {
-                                relay.is_up(&lease.gateway)
-                            }
-                    });
-                if theirs {
-                    (FactorChange::Keep, true)
-                } else {
-                    (FactorChange::Put(text.clone()), false)
-                }
-            })
-            .await?;
+        let take = self.start_doc_update(LEASE_FAMILY, run_id.to_string(), move |held| {
+            let now = unix_now();
+            let theirs = held
+                .and_then(|text| serde_json::from_str::<LeaseDoc>(text).ok())
+                .is_some_and(|lease| {
+                    lease.expires > now
+                        && if lease.gateway == me {
+                            lease.connection != connection_id
+                        } else {
+                            relay.is_up(&lease.gateway)
+                        }
+                });
+            if theirs {
+                (FactorChange::Keep, true)
+            } else {
+                (FactorChange::Put(text.clone()), false)
+            }
+        })?;
+        // Cleanup keeps the blocking take's handle until the Registry has answered.
+        reservation.leased = true;
+        let held_elsewhere = reservation.pending_take.insert(take).await;
+        reservation.pending_take = None;
+        let held_elsewhere = held_elsewhere.map_err(|_| GatewayError::InvalidConfiguration)??;
         if held_elsewhere {
             return Err(GatewayError::Conflict);
         }
@@ -1172,15 +1185,17 @@ impl Gateway {
                 run_id: run_id.clone(),
                 connection_id: connection_id.clone(),
                 leased: false,
+                pending_take: None,
                 armed: true,
             }
         };
         if shared && write {
             let lasts = lease_expires.saturating_duration_since(now);
-            // Given back from here on even when the write is still on its way: the release finds
-            // nothing, or the lease, and either is as it should be.
-            reservation.leased = true;
-            if let Err(error) = self.take_lease_shared(&run_id, &connection_id, lasts).await {
+            // An abandoned attachment gives back the lease after its in-flight take settles.
+            if let Err(error) = self
+                .take_lease_shared(&run_id, &connection_id, lasts, &mut reservation)
+                .await
+            {
                 reservation.undo().await;
                 return Err(error);
             }
@@ -1599,53 +1614,54 @@ struct Reservation {
     gateway: Gateway,
     run_id: RunId,
     connection_id: String,
-    /// Whether the Registry's lease was taken for it too.
+    /// Whether a Registry lease take started for this reservation.
     leased: bool,
+    pending_take: Option<tokio::task::JoinHandle<Result<bool, GatewayError>>>,
     armed: bool,
 }
 
 impl Reservation {
     /// Gives back what was taken.
     async fn undo(&mut self) {
+        if let Some(cleanup) = self.start_cleanup() {
+            let _ = cleanup.await;
+        }
+    }
+
+    fn start_cleanup(&mut self) -> Option<tokio::task::JoinHandle<()>> {
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
         if !std::mem::replace(&mut self.armed, false) {
-            return;
+            return None;
         }
-        let gateway = &self.gateway;
-        if let Some(run) = gateway.inner.lock().await.runs.get_mut(&self.run_id) {
-            run.watching = run.watching.saturating_sub(1);
-            if run
-                .lease
-                .as_ref()
-                .is_some_and(|lease| lease.connection_id == self.connection_id)
-            {
-                run.lease = None;
+        let gateway = self.gateway.clone();
+        let run_id = self.run_id.clone();
+        let connection_id = std::mem::take(&mut self.connection_id);
+        let pending = self.pending_take.take();
+        let leased = self.leased;
+        Some(runtime.spawn(async move {
+            if let Some(pending) = pending {
+                let _ = pending.await;
             }
-        }
-        if self.leased {
-            gateway
-                .release_lease_shared(&self.run_id, &self.connection_id)
-                .await;
-        }
+            if let Some(run) = gateway.inner.lock().await.runs.get_mut(&run_id) {
+                run.watching = run.watching.saturating_sub(1);
+                if run
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.connection_id == connection_id)
+                {
+                    run.lease = None;
+                }
+            }
+            if leased {
+                gateway.release_lease_shared(&run_id, &connection_id).await;
+            }
+        }))
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let mut undone = Reservation {
-            gateway: self.gateway.clone(),
-            run_id: self.run_id.clone(),
-            connection_id: std::mem::take(&mut self.connection_id),
-            leased: self.leased,
-            armed: true,
-        };
-        self.armed = false;
-        runtime.spawn(async move { undone.undo().await });
+        let _ = self.start_cleanup();
     }
 }
 
