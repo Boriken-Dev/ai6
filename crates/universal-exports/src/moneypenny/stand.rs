@@ -10,9 +10,10 @@
 
 use ai6::wire::OpaqueJson;
 use axum::http::Method;
+use guatiao::schema::{FieldRef, validate::read_text};
+use guatiao::{Alloc, List, Map, TryAsMut, TryAsRef, Value};
+use guatiao_serde::{Presentation, text::json};
 use serde::{Deserialize, Serialize};
-// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-use serde_json::Value;
 
 use super::tools::{self, Call, read};
 use super::{actions, digest};
@@ -176,26 +177,51 @@ fn volatile(key: &str) -> bool {
         )
 }
 
-// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
 fn steady(value: &mut Value) {
-    match value {
-        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-        Value::Object(members) => {
-            members.retain(|key, _| !volatile(key));
-            members.values_mut().for_each(steady);
+    if let Some(members) = TryAsMut::<Map>::try_as_mut(value) {
+        let clocks_and_counters: Vec<_> = members
+            .keys()
+            .filter(|key| volatile(key))
+            .map(str::to_owned)
+            .collect();
+        for key in clocks_and_counters {
+            members.discard(&key);
         }
-        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-        Value::Array(items) => items.iter_mut().for_each(steady),
-        _ => {}
+        for (_, member) in members.iter_mut() {
+            steady(member);
+        }
+    } else if let Some(items) = TryAsMut::<List>::try_as_mut(value) {
+        items.iter_mut().for_each(steady);
     }
 }
 
 /// Whether some top-level text of `record` is `pick`.
-// typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
 fn is_named(record: &Value, pick: &str) -> bool {
-    record
-        .as_object()
-        .is_some_and(|members| members.values().any(|value| value.as_str() == Some(pick)))
+    TryAsRef::<Map>::try_as_ref(record).is_some_and(|members| {
+        members
+            .values()
+            .any(|value| TryAsRef::<str>::try_as_ref(value) == Some(pick))
+    })
+}
+
+/// Digest the record as compact JSON so proposals saved before a gateway upgrade still compare.
+fn record_digest(value: &OpaqueJson, pick: Option<&str>) -> Result<String, String> {
+    let unreadable = "AI6 returned an unreadable record";
+    let text = serde_json::to_string(value).map_err(|_| unreadable)?;
+    // Read the compact JSON as a Guatiao value with the number spellings intact.
+    let schema = Value::from(true);
+    let field = FieldRef::new("record", &schema).expect("true is a schema");
+    let mut seen = read_text(field, &text, Alloc::rust()).map_err(|_| unreadable)?;
+    if let (Some(pick), Some(items)) = (pick, TryAsRef::<List>::try_as_ref(&seen)) {
+        seen = items
+            .iter()
+            .find(|record| is_named(record, pick))
+            .cloned()
+            .unwrap_or_else(Value::null);
+    }
+    steady(&mut seen);
+    let text = json::to_string(&seen, Presentation::new()).map_err(|_| unreadable)?;
+    Ok(digest(&text))
 }
 
 async fn fetch(gateway: &Gateway, bearer: &str, path: String) -> Result<OpaqueJson, String> {
@@ -226,21 +252,7 @@ async fn digest_of(gateway: &Gateway, bearer: &str, one: &Read) -> Result<String
         }
         Read::Get { path, pick } => {
             let value = fetch(gateway, bearer, path.clone()).await?;
-            // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-            let mut seen: Value = read(&value).ok_or("AI6 returned an unreadable record")?;
-            if let Some(pick) = pick {
-                seen = match seen {
-                    // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-                    Value::Array(items) => items
-                        .into_iter()
-                        .find(|record| is_named(record, pick))
-                        // typed-boundary: free-form a record AI6 returned, compared as read; no type here owns it
-                        .unwrap_or(Value::Null),
-                    other => other,
-                };
-            }
-            steady(&mut seen);
-            Ok(digest(&seen.to_string()))
+            record_digest(&value, pick.as_deref())
         }
     }
 }
@@ -273,9 +285,9 @@ pub(crate) async fn stand(
 mod tests {
     use super::*;
     use crate::moneypenny::tools::Call;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
 
-    fn draft(method: Method, path: &str, body: Option<Value>) -> actions::Draft {
+    fn draft(method: Method, path: &str, body: Option<JsonValue>) -> actions::Draft {
         actions::Draft {
             call: Call {
                 method,
@@ -288,7 +300,7 @@ mod tests {
         }
     }
 
-    fn covered(method: Method, path: &str, body: Option<Value>) -> Vec<Read> {
+    fn covered(method: Method, path: &str, body: Option<JsonValue>) -> Vec<Read> {
         match reads_of(&draft(method, path, body)) {
             Reads::Covered(reads) => reads,
             Reads::Uncovered => panic!("{path} is uncovered"),
@@ -422,15 +434,34 @@ mod tests {
     }
 
     #[test]
-    fn clocks_and_counters_are_not_part_of_where_a_record_stands() {
-        let mut one = json!({"id": "a", "state": "open", "updated_at": 1, "usage": {"x": 1},
-                             "inner": [{"seen_at": 2, "name": "n"}]});
-        steady(&mut one);
+    fn the_named_record_keeps_its_digest_when_only_clocks_and_counters_move() {
+        let record = |state, clock, counter| {
+            OpaqueJson::capture(json!([
+                {"id": "other", "state": "a different record"},
+                {"id": "a", "state": state, "updated_at": clock, "usage": {"x": counter},
+                 "inner": [{"last_seen": clock, "remaining": counter, "name": "n"}],
+                 "ratio": 1.0, "offset": -0.0, "size": u64::MAX}
+            ]))
+            .unwrap()
+        };
+        let prior = json!({"id": "a", "state": "open", "inner": [{"name": "n"}],
+                           "ratio": 1.0, "offset": -0.0, "size": u64::MAX});
+        let expected = digest(&prior.to_string());
         assert_eq!(
-            one,
-            json!({"id": "a", "state": "open", "inner": [{"name": "n"}]})
+            record_digest(&record("open", 1, 3), Some("a")),
+            Ok(expected.clone())
         );
-        assert!(is_named(&json!({"id": "a"}), "a"));
-        assert!(!is_named(&json!({"id": "a"}), "b"));
+        assert_eq!(
+            record_digest(&record("open", 2, 4), Some("a")),
+            Ok(expected.clone())
+        );
+        assert_ne!(
+            record_digest(&record("closed", 2, 4), Some("a")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            record_digest(&record("open", 1, 3), Some("missing")),
+            Ok(digest("null"))
+        );
     }
 }
