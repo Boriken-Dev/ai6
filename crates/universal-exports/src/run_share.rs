@@ -1218,14 +1218,15 @@ impl Gateway {
                 expires: lease_expires,
             });
         }
-        // Everything held is told by the replay, so what waits for a frame that is late is let go.
-        run.release(run_id, None, now)?;
+        // The replay is what was told; what waits for a frame that is late is told in its turn, to
+        // the subscription taken here.
+        let told = run.delivered;
         let mut replay: Vec<_> = run.schemas.values().cloned().collect();
         let mut position = after_sequence;
         for (sequence, frame) in run
             .history
             .iter()
-            .filter(|(sequence, _)| *sequence > after_sequence)
+            .filter(|(sequence, _)| *sequence > after_sequence && *sequence <= told)
         {
             if let Some([schema, gap]) = gap_between(run_id, position, *sequence)? {
                 replay.extend([schema, gap]);
@@ -1246,6 +1247,7 @@ impl Gateway {
                 last_input_sequence: 0,
             },
         );
+        let schemas: Vec<Vec<u8>> = run.schemas.values().cloned().collect();
         Ok(Attachment {
             mode: timed.grant.mode,
             replay,
@@ -1253,14 +1255,45 @@ impl Gateway {
             run_id: run_id.clone(),
             connection_id: connection_id.to_owned(),
             expires: timed.expires,
+            position,
+            schemas,
+            queued: VecDeque::new(),
         })
     }
 
-    /// Gives back the place a viewer took and did not use.
-    async fn unreserve(&self, run_id: &RunId) {
-        if let Some(run) = self.inner.lock().await.runs.get_mut(run_id) {
-            run.watching = run.watching.saturating_sub(1);
+    /// What a viewer that fell behind is told again: the frames after `after`, with the gaps, and
+    /// a new subscription taken at the same moment, so it misses none and sees none twice.
+    pub(crate) async fn resubscribe(
+        &self,
+        run_id: &RunId,
+        after: u64,
+        known: &[Vec<u8>],
+    ) -> Option<(broadcast::Receiver<Vec<u8>>, Vec<Vec<u8>>)> {
+        let mut inner = self.inner.lock().await;
+        let run = inner.runs.get_mut(run_id)?;
+        // What waits for an earlier frame is not told here: it is, in its turn, to the new
+        // subscription.
+        let told = run.delivered;
+        // The schemas it missed along with the frames it lost come first.
+        let mut replay: Vec<Vec<u8>> = run
+            .schemas
+            .values()
+            .filter(|schema| !known.contains(schema))
+            .cloned()
+            .collect();
+        let mut position = after;
+        for (sequence, frame) in run
+            .history
+            .iter()
+            .filter(|(sequence, _)| *sequence > after && *sequence <= told)
+        {
+            if let Ok(Some([schema, gap])) = gap_between(run_id, position, *sequence) {
+                replay.extend([schema, gap]);
+            }
+            replay.push(frame.clone());
+            position = *sequence;
         }
+        Some((run.events.subscribe(), replay))
     }
 
     /// Closes a viewer's connection: its place, its lease here and the lease in the Registry.

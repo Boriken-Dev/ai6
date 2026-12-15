@@ -165,9 +165,9 @@ async fn node(registry: Arc<dyn RegistryBackend>, limits: &UnexLimits, key: Rela
             crate::controls::tests::STATION_TOKEN,
             GatewayLimits {
                 max_input_frames_per_second: 1_000,
-                // A viewer is told a hundred frames at a time when a gap is filled.
-                fanout_capacity: 1_024,
-                buffer_budget_bytes: ai6::Limit::UNBOUNDED,
+                // A burst of a hundred frames is kept for a viewer that falls behind.
+                scrollback_events: 256,
+                max_frame_bytes: 64 * 1024,
                 ..GatewayLimits::default()
             },
             Duration::from_secs(30),
@@ -3201,6 +3201,7 @@ fn told(frames: &[Vec<u8>]) -> (Vec<u64>, usize) {
 /// live until `count` outputs were seen or `within` ran out.
 fn reading(
     mut attachment: Attachment,
+    gateway: Gateway,
     count: usize,
     within: Duration,
 ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
@@ -3208,8 +3209,9 @@ fn reading(
         let mut frames = attachment.replay.clone();
         let started = Instant::now();
         while told(&frames).0.len() < count && started.elapsed() < within {
-            if let Ok(Ok(frame)) =
-                tokio::time::timeout(Duration::from_millis(100), attachment.events.recv()).await
+            if let Ok(Some(frame)) =
+                tokio::time::timeout(Duration::from_millis(100), attachment.next_frame(&gateway))
+                    .await
             {
                 frames.push(frame);
             }
@@ -3232,7 +3234,7 @@ async fn ha_run_a_run_registered_and_published_at_a_is_viewed_at_either_gateway_
         let at_a = attach_at(a, b, a, "run-v", AttachMode::Read).await.unwrap();
         let (history, gaps) = told(&at_a.replay);
         assert_eq!((history, gaps), ((1..=20).collect::<Vec<_>>(), 0), "{name}");
-        let reader_a = reading(at_a, 30, patience(&pair));
+        let reader_a = reading(at_a, a.gateway.clone(), 30, patience(&pair));
         // Another gateway's viewer is given the history A holds, then what is live.
         let at_b = attach_at(b, a, b, "run-v", AttachMode::Read).await.unwrap();
         assert_eq!(
@@ -3240,7 +3242,7 @@ async fn ha_run_a_run_registered_and_published_at_a_is_viewed_at_either_gateway_
             (1..=20).collect::<Vec<_>>(),
             "{name}: B is given A's history"
         );
-        let reader_b = reading(at_b, 30, patience(&pair));
+        let reader_b = reading(at_b, b.gateway.clone(), 30, patience(&pair));
         for sequence in 21..=30 {
             output(a, "run-v", sequence).await;
         }
@@ -3274,8 +3276,8 @@ async fn ha_run_a_station_alternating_its_publishes_between_the_gateways_is_seen
             .await
             .unwrap();
         let readers = [
-            ("A", reading(at_a, 100, patience(&pair))),
-            ("B", reading(at_b, 100, patience(&pair))),
+            ("A", reading(at_a, a.gateway.clone(), 100, patience(&pair))),
+            ("B", reading(at_b, b.gateway.clone(), 100, patience(&pair))),
         ];
         for sequence in 2..=100 {
             let node = if sequence % 2 == 0 { b } else { a };
@@ -3593,7 +3595,7 @@ async fn ha_run_the_load_of_registering_publishing_and_attaching_is_a_few_writes
             "{name}"
         );
         let at_b = attach_at(b, b, b, "run-l", AttachMode::Read).await.unwrap();
-        let reader = reading(at_b, 100, patience(&pair));
+        let reader = reading(at_b, b.gateway.clone(), 100, patience(&pair));
         let before = (counters(a), counters(b));
         let started = Instant::now();
         for sequence in 1..=100 {
@@ -3955,6 +3957,31 @@ async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() 
     }
 }
 
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_burst_reaches_a_viewer_that_fell_behind_its_queue() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        assert_eq!(register_run(a, "run-burst", Some("x")).await.status(), 201);
+        let mut viewer = attach_at(a, a, a, "run-burst", AttachMode::Read)
+            .await
+            .unwrap();
+        // The default queue holds eight; the viewer reads none of a hundred until they are all in.
+        for sequence in 1..=100 {
+            output(a, "run-burst", sequence).await;
+        }
+        let mut frames = viewer.replay.clone();
+        while told(&frames).0.len() < 100 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), viewer.next_frame(&a.gateway))
+                .await
+                .unwrap_or_else(|_| panic!("{name}: stuck at {}", told(&frames).0.len()))
+                .expect("the Run is there");
+            frames.push(frame);
+        }
+        assert_eq!(told(&frames), ((1..=100).collect::<Vec<_>>(), 0), "{name}");
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {

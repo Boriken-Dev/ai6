@@ -802,6 +802,60 @@ pub struct Attachment {
     run_id: RunId,
     connection_id: String,
     expires: Instant,
+    /// The highest sequence number this viewer was told.
+    position: u64,
+    /// The schema frames the viewer was sent, to read its position from the frames after them.
+    schemas: Vec<Vec<u8>>,
+    /// Frames to send before any more of `events`: what a viewer that fell behind is told again.
+    queued: VecDeque<Vec<u8>>,
+}
+
+impl Attachment {
+    /// The next frame to send the viewer, or `None` when its Run is gone. A viewer that fell behind
+    /// the bound of its queue is not dropped: it is subscribed again and told the frames after
+    /// the last it was told, from the history held, with the gap if some were trimmed.
+    pub async fn next_frame(&mut self, gateway: &Gateway) -> Option<Vec<u8>> {
+        loop {
+            if let Some(frame) = self.queued.pop_front() {
+                self.note(&frame);
+                return Some(frame);
+            }
+            match self.events.recv().await {
+                Ok(frame) => {
+                    self.note(&frame);
+                    return Some(frame);
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let (events, replay) = gateway
+                        .resubscribe(&self.run_id, self.position, &self.schemas)
+                        .await?;
+                    self.events = events;
+                    self.queued.extend(replay);
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    fn note(&mut self, frame: &[u8]) {
+        let mut receiver = FrameReceiver::new();
+        for schema in &self.schemas {
+            let _ = receiver.accept(schema);
+        }
+        match receiver.accept(frame) {
+            Ok(Some(IncomingFrame::Terminal(data))) => {
+                self.position = self.position.max(data.sequence())
+            }
+            Ok(Some(IncomingFrame::Lifecycle(event))) => {
+                self.position = self.position.max(event.sequence);
+            }
+            // A schema the viewer was sent.
+            Ok(None) if !self.schemas.iter().any(|held| held == frame) => {
+                self.schemas.push(frame.to_vec());
+            }
+            _ => {}
+        }
+    }
 }
 
 impl fmt::Debug for Attachment {
@@ -7269,14 +7323,13 @@ async fn serve_socket(
     attachment: Attachment,
     run_id: RunId,
 ) {
-    let Attachment {
-        mode,
-        replay,
-        mut events,
-        connection_id,
-        expires,
-        ..
-    } = attachment;
+    let mut attachment = attachment;
+    let replay = std::mem::take(&mut attachment.replay);
+    let (mode, connection_id, expires) = (
+        attachment.mode,
+        attachment.connection_id.clone(),
+        attachment.expires,
+    );
     let browser_link::AppSocket {
         mut sender,
         mut receiver,
@@ -7323,18 +7376,11 @@ async fn serve_socket(
                 }
                 Some(Ok(Message::Pong(_))) => {}
             },
-            event = events.recv() => match event {
-                Ok(frame) => {
+            event = attachment.next_frame(&gateway) => match event {
+                Some(frame) => {
                     if sender.send(Message::Binary(frame.into())).await.is_err() { break; }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let _ = sender.send(Message::Close(Some(CloseFrame {
-                        code: 1013,
-                        reason: "viewer fell behind; reconnect with a cursor".into(),
-                    }))).await;
-                    break;
-                }
-                Err(broadcast::error::RecvError::Closed) => break,
+                None => break,
             }
         }
     }
