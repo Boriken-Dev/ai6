@@ -621,6 +621,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_held_brief_decision"),
     ),
     (
+        "POST",
+        "/v1/user/operations/{operation_id}/held-briefs/{key}/confirm",
+        Cover::Exempt(
+            "a person verifies what a tracker proved was already done; the assistant does not confirm work on their behalf",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/operations/{operation_id}/issue-proposals",
         Cover::Tool("issue_proposals"),

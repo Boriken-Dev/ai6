@@ -228,10 +228,21 @@ pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
                         setup.decisions.approvers.len()
                     )
                 });
+            let unverified = setups_of(operation)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|setup| setup.preflight.settle_unverified)
+                .map(|setup| {
+                    format!(
+                        "Operation {:?} source {:?} settles a brief its tracker proves already                          implemented without a person's verification (default: verified)",
+                        operation.id, setup.name
+                    )
+                });
             issues
                 .chain(trusted)
                 .chain(reopened)
                 .chain(deciding)
+                .chain(unverified)
                 .collect::<Vec<_>>()
         })
         .collect()

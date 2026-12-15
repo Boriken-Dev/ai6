@@ -883,6 +883,10 @@ pub(crate) struct SourcePreflightForm {
     /// Tokens the deciding turn may spend.
     #[schema(title = "The deciding turn may spend")]
     decide_tokens: Option<u64>,
+    /// Settle a brief the tracker proves already implemented without a person's verification. A
+    /// reported weakening.
+    #[schema(title = "Settle without verification")]
+    settle_unverified: Option<bool>,
 }
 
 /// One Source instance of an Operation, `[operation.<id>.sources.<name>]`: the keys the Station

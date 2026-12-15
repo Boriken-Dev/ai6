@@ -109,6 +109,18 @@ pub(super) fn withdrawn_outcome(brief: &Brief, by: &str, note: &str, at: f64) ->
     })
 }
 
+/// Refuses an outcome a person's confirmation cannot file.
+pub(super) fn check_settled(outcome: &MissionOutcome) -> io::Result<()> {
+    if outcome.is_already_implemented() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only an already_implemented outcome settles a held brief",
+        ))
+    }
+}
+
 pub(super) fn not_queued() -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
@@ -233,6 +245,22 @@ pub trait VettingStore {
         by: &str,
         reason: &str,
         at: f64,
+    ) -> io::Result<Brief>;
+
+    /// Files a held brief as done with `outcome`, which names who confirmed it: how a person
+    /// settles a brief the tracker proved already implemented. Settling a brief already settled
+    /// this way returns it again.
+    ///
+    /// # Errors
+    ///
+    /// As [`VettingStore::release_held`], and `InvalidInput` for an `outcome` that is not
+    /// `already_implemented`.
+    fn settle_held(
+        &self,
+        operation: &str,
+        key: &str,
+        by: &str,
+        outcome: &MissionOutcome,
     ) -> io::Result<Brief>;
 
     /// Withdraws a brief of `operation` that no Station took, queued or held: files it as failed
@@ -491,6 +519,43 @@ impl VettingStore for FileRegistry {
             None,
         )?;
         // A copy left queued by an interrupted hold must not run after the refusal.
+        if let Err(error) = fs::remove_file(self.queued_path(key))
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+        self.remove_held(key)?;
+        Ok(held.brief)
+    }
+
+    fn settle_held(
+        &self,
+        operation: &str,
+        key: &str,
+        by: &str,
+        outcome: &MissionOutcome,
+    ) -> io::Result<Brief> {
+        validate_registry_key(operation)?;
+        validate_registry_key(key)?;
+        check_actor(by, "", &self.current_limits().held)?;
+        check_settled(outcome)?;
+        let _lock = self.lock()?;
+        match self.decided(key) {
+            Some("done") => {
+                self.remove_held(key)?;
+                return read_brief(&self.root.join("done").join(format!("{key}.json")))?
+                    .ok_or_else(already_decided);
+            }
+            Some(_) => {
+                self.remove_held(key)?;
+                return Err(already_decided());
+            }
+            None => {}
+        }
+        let held = self.held_by(operation, key)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "the Operation holds no such brief")
+        })?;
+        finish_locked(self, &held.brief, outcome, true, None)?;
         if let Err(error) = fs::remove_file(self.queued_path(key))
             && error.kind() != io::ErrorKind::NotFound
         {

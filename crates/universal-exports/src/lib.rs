@@ -2537,6 +2537,10 @@ impl Gateway {
                 post(held::refuse),
             )
             .route(
+                "/v1/user/operations/{operation_id}/held-briefs/{key}/confirm",
+                post(held::confirm),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/missions/{mission_id}/reviews",
                 get(reviews::list),
             )

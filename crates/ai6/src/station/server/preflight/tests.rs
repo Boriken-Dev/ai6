@@ -18,6 +18,7 @@ use super::super::{
 };
 use super::*;
 use crate::directorates::m::mission::MissionStore;
+use crate::directorates::m::vetting::FindingKind;
 use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::reviews::ReviewStatus;
@@ -199,12 +200,16 @@ fn operation(provider: &str, keys: &str, more: &str) -> String {
 const OUTPUT_REVIEW: &str = "[operation.G.review]\noutput = \"one\"\n";
 
 fn station(root: &FsPath, operation: &str) -> DaemonState {
+    station_with(root, operation, AGENTS)
+}
+
+fn station_with(root: &FsPath, operation: &str, agents: &str) -> DaemonState {
     fs::write(
         root.join("reviews.toml"),
         "[review.one]\npanel = [{ agent = \"r1\" }]\n",
     )
     .unwrap();
-    let mut state = test_state(root, operation, AGENTS);
+    let mut state = test_state(root, operation, agents);
     state.missions = Arc::new(Mutex::new(
         MissionStore::open(root.join("missions.json")).unwrap(),
     ));
@@ -359,13 +364,17 @@ fn stop(state: &DaemonState) {
 // The cheap check.
 
 #[tokio::test]
-async fn a_merged_linked_pull_settles_the_brief_and_no_run_starts() {
+async fn a_merged_linked_pull_settles_the_brief_at_once_when_the_instance_skips_verification() {
     let tracker = Scripted::merged();
     stand_in("tracker-merged", &tracker);
     let root = tempfile::tempdir().unwrap();
     let state = station(
         root.path(),
-        &operation("tracker-merged", "check = true", ""),
+        &operation(
+            "tracker-merged",
+            "check = true, settle_unverified = true",
+            "",
+        ),
     );
     let key = ingest(&state, "It needs a widget");
     until(&state, "the brief is settled", |state| {
@@ -403,6 +412,124 @@ async fn a_merged_linked_pull_settles_the_brief_and_no_run_starts() {
         on_the_timeline[0].detail
     );
     assert_eq!(audited(&state, "mission.already_implemented", &key), 1);
+    let weakened = crate::station::issues::weakenings(&state.roster);
+    assert!(
+        weakened
+            .iter()
+            .any(|line| line.contains("without a person's verification")),
+        "settling unverified is reported as a weakening: {weakened:?}"
+    );
+    stop(&state);
+}
+
+/// Files the brief of a tracker that proves the work done, on an instance that verifies, and
+/// rounds until it is held for a person.
+async fn held_for_verification(
+    provider: &str,
+) -> (tempfile::TempDir, DaemonState, String, Arc<Scripted>) {
+    let tracker = Scripted::merged();
+    stand_in(provider, &tracker);
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path(), &operation(provider, "check = true", ""));
+    let key = ingest(&state, "It needs a widget");
+    until(&state, "the brief is held", |state| {
+        !state.intake.held_briefs("G", 10).unwrap().is_empty()
+    })
+    .await;
+    (root, state, key, tracker)
+}
+
+#[tokio::test]
+async fn a_tracker_settle_waits_for_a_persons_verification() {
+    let (_root, state, key, tracker) = held_for_verification("tracker-verified").await;
+    let held = state.intake.held_briefs("G", 10).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].brief.key(), key);
+    let finding = &held[0].vetting.findings[0];
+    assert_eq!(finding.kind, FindingKind::Landed);
+    assert!(
+        finding.detail.contains("already implemented")
+            && finding.detail.contains("by tracker")
+            && finding.detail.contains("merged_pull: o/r#9"),
+        "{}",
+        finding.detail
+    );
+    // Nothing is settled, started or made until the person decides.
+    for _ in 0..5 {
+        tick(&state).await;
+    }
+    assert!(outcome_of(&state, &key).is_none());
+    assert!(mission(&state, &key).is_none());
+    assert!(started(&key).is_empty());
+    assert_eq!(tracker.times_asked(), 1);
+    assert_eq!(events_of(&state, &key, "held").len(), 1);
+    assert!(events_of(&state, &key, "settled").is_empty());
+    stop(&state);
+}
+
+#[tokio::test]
+async fn a_person_confirming_it_settles_the_brief_as_already_implemented() {
+    let (_root, state, key, _) = held_for_verification("tracker-confirmed").await;
+    let finding = state.intake.held_briefs("G", 10).unwrap()[0]
+        .vetting
+        .findings[0]
+        .clone();
+    // What the gateway files for a person's confirmation.
+    let outcome = MissionOutcome::AlreadyImplemented(crate::AlreadyImplemented {
+        mission_id: key.clone(),
+        branch: String::new(),
+        by: SettledBy::Tracker,
+        reason: format!("{}; confirmed by person-test", finding.detail),
+        proofs: Vec::new(),
+        evidence: None,
+        agent: None,
+        run_ids: Vec::new(),
+        station: None,
+    });
+    state
+        .intake
+        .settle_held("G", &key, "person-test", &outcome)
+        .unwrap();
+    let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+    assert_eq!(filed.state, "done");
+    assert!(matches!(
+        filed.outcome,
+        Some(MissionOutcome::AlreadyImplemented(_))
+    ));
+    for _ in 0..5 {
+        tick(&state).await;
+    }
+    assert!(mission(&state, &key).is_none());
+    assert!(started(&key).is_empty(), "nothing ran");
+    // Confirming again answers the same, and a different outcome is refused.
+    state
+        .intake
+        .settle_held("G", &key, "person-test", &outcome)
+        .unwrap();
+    assert!(
+        state
+            .intake
+            .settle_held("G", &key, "person-test", &MissionOutcome::bare(true))
+            .is_err()
+    );
+    stop(&state);
+}
+
+#[tokio::test]
+async fn a_person_rejecting_it_places_the_brief_as_any_is() {
+    let (_root, state, key, tracker) = held_for_verification("tracker-rejected").await;
+    state
+        .intake
+        .release_held("G", &key, "person-test", state.clock.now() as f64)
+        .unwrap();
+    until(&state, "the brief is dispatched", |_| {
+        !started(&key).is_empty()
+    })
+    .await;
+    assert!(mission(&state, &key).is_some());
+    assert!(state.intake.held_briefs("G", 10).unwrap().is_empty());
+    assert!(outcome_of(&state, &key).is_none(), "not settled");
+    assert_eq!(tracker.times_asked(), 1, "not asked again");
     stop(&state);
 }
 

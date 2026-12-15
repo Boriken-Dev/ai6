@@ -58,17 +58,21 @@ pub enum FindingKind {
     Screening,
     /// The Chief of Staff's review held it, or the review could not be read.
     Review,
+    /// The tracker proves the work is already on the target branch: a person confirms that
+    /// before the brief is settled as already implemented, or releases it to be placed.
+    Landed,
 }
 
 impl FindingKind {
     /// Every kind.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Malformed,
         Self::Duplicate,
         Self::Rate,
         Self::Budget,
         Self::Screening,
         Self::Review,
+        Self::Landed,
     ];
 
     /// The wire spelling.
@@ -80,6 +84,7 @@ impl FindingKind {
             Self::Budget => "budget",
             Self::Screening => "screening",
             Self::Review => "review",
+            Self::Landed => "landed",
         }
     }
 }

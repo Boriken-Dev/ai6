@@ -346,6 +346,82 @@ pub(crate) async fn refuse(
     }))
 }
 
+/// `POST /v1/user/operations/{operation_id}/held-briefs/{key}/confirm`: a person verifies that
+/// the work a held brief asks for is already on its branch, as its tracker proved: files the brief
+/// as done with an `already_implemented` outcome naming them. Only a brief held for that (a
+/// `landed` finding) is confirmed; any other is `409`.
+pub(crate) async fn confirm(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, key)): Path<(String, String)>,
+) -> Result<Json<HeldBriefDecision>, ApiError> {
+    let key = crate::mission_key(&gateway, &key).await?;
+    valid_key(&key)?;
+    let (person, operation, registry) = authorized(&gateway, &headers, operation_id).await?;
+    let now = unix_timestamp()?;
+    let store = registry.clone();
+    let (operation_key, brief_key, by) = (operation.to_string(), key.clone(), person.id.clone());
+    tokio::task::spawn_blocking(move || {
+        let held = store
+            .held_briefs(&operation_key, store.limits().held.results.or_max())?
+            .into_iter()
+            .find(|held| held.brief.key() == brief_key);
+        let Some(held) = held else {
+            // Confirmed already, or not held: the store says which.
+            return store.settle_held(
+                &operation_key,
+                &brief_key,
+                &by,
+                &landed_outcome(&brief_key, &by, None),
+            );
+        };
+        let Some(finding) = held
+            .vetting
+            .findings
+            .iter()
+            .find(|finding| finding.kind == ai6::FindingKind::Landed)
+        else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "the brief is not held for verification of work already done",
+            ));
+        };
+        store.settle_held(
+            &operation_key,
+            &brief_key,
+            &by,
+            &landed_outcome(&brief_key, &by, Some(finding)),
+        )
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
+    record(registry, &person, &operation, &key, "confirmed", now).await?;
+    Ok(Json(HeldBriefDecision {
+        operation_id: operation.to_string(),
+        key,
+        state: "already_implemented",
+    }))
+}
+
+/// The outcome a person's confirmation files: what the tracker proved, and who confirmed it.
+fn landed_outcome(key: &str, by: &str, finding: Option<&ai6::Finding>) -> ai6::MissionOutcome {
+    let proved = finding.map_or("already implemented", |finding| finding.detail.as_str());
+    ai6::MissionOutcome::AlreadyImplemented(ai6::AlreadyImplemented {
+        mission_id: key.to_owned(),
+        branch: finding
+            .and_then(|finding| finding.related.clone())
+            .unwrap_or_default(),
+        by: ai6::SettledBy::Tracker,
+        reason: format!("{proved}; confirmed by {by}"),
+        proofs: Vec::new(),
+        evidence: None,
+        agent: None,
+        run_ids: Vec::new(),
+        station: None,
+    })
+}
+
 /// A brief withdrawn before any Station took it.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -689,6 +765,103 @@ mod tests {
         .unwrap();
         served.registry.submit_brief(&brief).unwrap();
         brief.key()
+    }
+
+    #[tokio::test]
+    async fn a_person_confirms_a_brief_its_tracker_proved_already_implemented() {
+        let served = served_with(ROLES).await;
+        let brief: Brief = serde_json::from_value(serde_json::json!({
+            "title": "Crash on save",
+            "body": "untrusted words",
+            "id": "org/repo#9",
+            "source": "source:github",
+            "operation": "G",
+        }))
+        .unwrap();
+        served.registry.submit_brief(&brief).unwrap();
+        let mut finding = Finding::new(
+            FindingKind::Landed,
+            "already implemented on main (by tracker: merged_pull: org/repo#4 (merged))",
+        );
+        finding.related = Some("main".to_owned());
+        served
+            .registry
+            .hold_brief(
+                "G",
+                &brief.key(),
+                &Vetting::from_findings(vec![finding]),
+                1.0,
+            )
+            .unwrap()
+            .unwrap();
+        let other = hold(&served, "org/repo#10");
+
+        // A brief held for anything else is not confirmed as done.
+        let path = format!("G/held-briefs/{other}/confirm");
+        let response = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &path,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), 409);
+        assert_eq!(
+            call(&served, &served.viewer, reqwest::Method::POST, &path, None)
+                .await
+                .status(),
+            403,
+            "a person who may not decide held briefs may not confirm one"
+        );
+
+        let path = format!("G/held-briefs/{}/confirm", brief.key());
+        let response = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &path,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let response: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(response["state"], "already_implemented");
+        let filed = served.registry.filed_brief(&brief.key()).unwrap().unwrap();
+        assert_eq!(filed.state, "done");
+        let Some(ai6::MissionOutcome::AlreadyImplemented(settled)) = filed.outcome else {
+            panic!("settled as already implemented");
+        };
+        assert_eq!(settled.branch, "main");
+        assert!(
+            settled.reason.contains("merged_pull: org/repo#4"),
+            "{}",
+            settled.reason
+        );
+        assert!(
+            settled.reason.contains("confirmed by operator-007"),
+            "{}",
+            settled.reason
+        );
+        let again = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &path,
+            None,
+        )
+        .await;
+        assert_eq!(again.status(), 200, "confirming again changes nothing");
+        assert!(
+            served
+                .registry
+                .audit_records()
+                .unwrap()
+                .iter()
+                .any(|record| {
+                    record.action == "mission.brief.confirmed" && record.target == brief.key()
+                })
+        );
     }
 
     #[tokio::test]

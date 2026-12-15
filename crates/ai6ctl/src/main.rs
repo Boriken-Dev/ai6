@@ -812,6 +812,15 @@ enum HeldCommand {
         #[arg(long)]
         operation: String,
     },
+    /// Confirm that the work a held brief asks for is already on its branch, as its tracker
+    /// proved: the brief is filed as done, `already_implemented`, and never run.
+    Confirm {
+        /// The brief's Registry key.
+        key: String,
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+    },
     /// File a held brief as failed without running it.
     Refuse {
         /// The brief's Registry key.
@@ -3956,6 +3965,7 @@ async fn held_briefs(
             return Ok(());
         }
         HeldCommand::Release { key, operation } => (operation, key, "release", None),
+        HeldCommand::Confirm { key, operation } => (operation, key, "confirm", None),
         HeldCommand::Refuse {
             key,
             operation,
@@ -7269,6 +7279,21 @@ mod tests {
             request.url().path(),
             "/v1/user/operations/G/held-briefs/source_github--org_repo_7/release"
         );
+        let confirm = Cli::try_parse_from([
+            "ai6ctl",
+            "held-briefs",
+            "confirm",
+            "source_github--org_repo_7",
+            "--operation",
+            "G",
+        ])
+        .unwrap();
+        assert!(matches!(
+            confirm.command,
+            Command::HeldBriefs {
+                command: HeldCommand::Confirm { key, operation }
+            } if key == "source_github--org_repo_7" && operation == "G"
+        ));
         let held: Vec<HeldBrief> = serde_json::from_value(serde_json::json!([{
             "key": "source_github--org_repo_7",
             "operation": "G",

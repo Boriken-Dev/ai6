@@ -195,6 +195,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `GET` | `/v1/user/operations/{operation_id}/held-briefs` | Require `mission.create`; list the briefs vetting held, with what it found. |
 | `POST` | `/v1/user/operations/{operation_id}/held-briefs/{key}/release` | Require `mission.create`; return the brief to the queue, cleared of the kinds it was held for. |
 | `POST` | `/v1/user/operations/{operation_id}/held-briefs/{key}/refuse` | Require `mission.create`; file the brief as refused, with an optional `reason` for the record. |
+| `POST` | `/v1/user/operations/{operation_id}/held-briefs/{key}/confirm` | Require `mission.create`; settle a brief its tracker proved already implemented as done, `already_implemented`. |
 | `GET` | `/v1/auth/session` | Validate a user bearer token and return its token ID, person ID and expiry. |
 | `GET` | `/v1/station/inputs/next?wait_ms=<n>` | Wait up to `wait_ms` (default 1000, at most 25000) for one bounded binary terminal input or resize frame for M; `204` when none came. |
 | `GET` | `/v1/station/controls/next?station=<id>&wait_ms=<n>` | Wait up to `wait_ms` (default 1000, at most 25000) for the next control queued for that Station; `200` with one DipTel control value frame (channel 4) or `204`. |

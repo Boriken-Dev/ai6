@@ -125,6 +125,13 @@ pub struct Preflight {
     /// on. Unset leaves only the time bound.
     #[schema(title = "The deciding turn may spend")]
     pub decide_tokens: Option<u64>,
+    /// Settle a brief the tracker proves already implemented at once, without a person's
+    /// verification. By default such a brief is held for a person, who confirms that it is done
+    /// or releases it to be placed, as a finished Mission waits for verification. Reported as a
+    /// weakening.
+    #[schema(title = "Settle without verification")]
+    #[map(default)]
+    pub settle_unverified: bool,
 }
 
 impl Default for Preflight {
@@ -134,6 +141,7 @@ impl Default for Preflight {
             decide: false,
             decide_secs: DEFAULT_DECIDE_SECS,
             decide_tokens: None,
+            settle_unverified: false,
         }
     }
 }

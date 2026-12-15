@@ -462,6 +462,9 @@ signed by the token's person and audited with the step, never the Agent's reason
   --operation <ID> [--reason <TEXT>]` print `KEY\tSTATE` (`queued` or `refused`); repeating
   one prints the same, a key the Operation neither holds nor decided is HTTP 404, and a brief
   already placed or finished is HTTP 409.
+- `ai6ctl held-briefs confirm <KEY> --operation <ID>` files a brief held with a `landed` finding (its tracker proved
+  the work already on its branch) as done, `already_implemented`, naming who confirmed it, and prints `KEY	already_implemented`;
+  a brief held for anything else is HTTP 409.
 
 ## Environment variables
 

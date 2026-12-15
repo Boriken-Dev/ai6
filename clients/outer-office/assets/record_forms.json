@@ -1960,6 +1960,14 @@
                     "maximum": 18446744073709551615,
                     "title": "The deciding turn may spend",
                     "description": "Tokens the deciding turn may spend."
+                  },
+                  "settle_unverified": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "title": "Settle without verification",
+                    "description": "Settle a brief the tracker proves already implemented without a person's verification. A reported weakening."
                   }
                 },
                 "additionalProperties": false,

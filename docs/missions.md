@@ -1412,10 +1412,23 @@ what it cannot look at:
 | `gitlab` | a merge request of `closed_by` merged into the branch; a closing commit | `closed_completed` (GitLab does not say whether a closed issue was completed) |
 | `jira` | `closed_completed`: a done issue resolved as one of the instance's `completed_resolutions` (`Done`, `Fixed`) | pull requests and commits (Jira keeps no repository) |
 
-A proof settles the brief as **`already_implemented`**: no Mission, no Run. It is filed as done
-with an outcome that names the branch, what proved it (`proofs`: kind, reference, link and one
-line each) and who settled it (`by: tracker`); the Operation's timeline shows `preflight` /
-`settled`, Audit records `mission.already_implemented`, and the item's report says so. A tracker
+A proof does not settle the brief on the tracker's word alone, any more than a Mission's `done`
+settles it before a person verifies. The brief is **held for verification**: a held brief with a
+`landed` finding, "already implemented (by tracker: kind: reference (what was found))", which
+shows with the other held briefs (the Briefings page, `ai6ctl held-briefs list`, the attention feed). The
+person decides:
+
+- **confirms** it (`POST /v1/user/operations/{operation_id}/held-briefs/{key}/confirm`,
+  `ai6ctl held-briefs confirm KEY --operation O`): the brief is filed done as **`already_implemented`**,
+  with no Mission and no Run, with an outcome that names the branch, what proved it and who
+  confirmed it (`by: tracker`); the Operation's timeline shows `preflight` / `held` and the
+  gateway's `intake` / `confirmed`, and Audit records `mission.brief.confirmed`;
+- **releases** it (`.../release`): it is placed as any brief is, and the tracker is not asked
+  again.
+
+`settle_unverified = true` on the instance settles a proof at once instead (`already_implemented`
+filed by the Station, timeline `settled`, Audit `mission.already_implemented`). It is reported
+as a weakening at start and at check-in, since nobody checks what the tracker said. A tracker
 that found nothing (`checked`) or could not say (`unknown`) is a timeline note too, and the
 brief goes on as it was; the answer is remembered while the brief waits, so the tracker is asked
 once. A tracker that fails or does not answer in time is `unknown`.

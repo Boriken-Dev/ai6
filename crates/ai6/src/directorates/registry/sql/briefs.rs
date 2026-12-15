@@ -23,8 +23,8 @@ use crate::directorates::registry::store::{
 };
 use crate::directorates::registry::subtree::{LeaseClaim, SubtreeGuard};
 use crate::directorates::registry::vetting::{
-    Clearance, HeldBrief, VettingStore, already_decided, check_actor, check_limit, merge_clearance,
-    not_queued, refused_outcome, too_many_held, withdrawn_outcome,
+    Clearance, HeldBrief, VettingStore, already_decided, check_actor, check_limit, check_settled,
+    merge_clearance, not_queued, refused_outcome, too_many_held, withdrawn_outcome,
 };
 
 /// The brief record, without its provenance.
@@ -1576,6 +1576,47 @@ impl VettingStore for SqlRegistry {
                     Ok(held.brief.clone())
                 }
                 "failed" if row.outcome.as_ref().is_some_and(MissionOutcome::is_refused) => {
+                    Ok(row.brief)
+                }
+                "new" => Err(not_held()),
+                _ => Err(already_decided()),
+            }
+        })
+    }
+
+    fn settle_held(
+        &self,
+        operation: &str,
+        key: &str,
+        by: &str,
+        outcome: &MissionOutcome,
+    ) -> io::Result<Brief> {
+        validate_registry_key(operation)?;
+        validate_registry_key(key)?;
+        check_actor(by, "", &self.current_limits().held)?;
+        check_settled(outcome)?;
+        self.write(|tx, revision| {
+            let row = vetted_row(tx, key)?.ok_or_else(not_held)?;
+            match row.state.as_str() {
+                "held" => {
+                    let held = held_by(&row, operation, key).ok_or_else(not_held)?;
+                    finish_in(
+                        tx,
+                        &held.brief,
+                        outcome,
+                        true,
+                        None,
+                        revision,
+                        &self.current_limits().briefs,
+                    )?;
+                    Ok(held.brief.clone())
+                }
+                "done"
+                    if row
+                        .outcome
+                        .as_ref()
+                        .is_some_and(MissionOutcome::is_already_implemented) =>
+                {
                     Ok(row.brief)
                 }
                 "new" => Err(not_held()),

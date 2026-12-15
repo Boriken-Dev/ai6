@@ -33,6 +33,7 @@ use crate::TimelineDetailKey;
 use crate::directorates::m::mission::{Answered, Deciding, Mission, MissionState, Verdict};
 use crate::directorates::m::review::{PolicyLookup, ReviewGate, applicable};
 use crate::directorates::m::roster::Operation;
+use crate::directorates::m::vetting::{Finding, FindingKind, Vetting};
 use crate::directorates::registry::bona_fides::Origin;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::outcome::{
@@ -218,6 +219,16 @@ pub(super) fn admit(state: &DaemonState, brief: &Brief, mission_id: &str) -> Adm
     if !subject.setup.preflight.check {
         return Admission::Place;
     }
+    // A person released it from the hold for verification: it is placed as any brief is.
+    let released = state
+        .intake
+        .clearance(&brief.key())
+        .ok()
+        .flatten()
+        .is_some_and(|clearance| clearance.kinds_for(brief).contains(&FindingKind::Landed));
+    if released {
+        return Admission::Place;
+    }
     let digest = crate::directorates::m::vetting::content_digest(brief);
     let key = brief.key();
     let branch = branch_of(subject.operation);
@@ -252,7 +263,73 @@ pub(super) fn admit(state: &DaemonState, brief: &Brief, mission_id: &str) -> Adm
     let Found::Landed(proofs) = found else {
         return Admission::Place;
     };
-    settle(state, brief, mission_id, &branch, proofs)
+    if subject.setup.preflight.settle_unverified {
+        settle(state, brief, mission_id, &branch, proofs)
+    } else {
+        hold_for_verification(
+            state,
+            subject.operation,
+            brief,
+            mission_id,
+            &branch,
+            &proofs,
+        )
+    }
+}
+
+/// Holds `brief` for a person, as a finished Mission waits for verification: they confirm that
+/// the work is already done (the gateway settles it as already implemented) or release the brief
+/// to be placed.
+fn hold_for_verification(
+    state: &DaemonState,
+    operation: &Operation,
+    brief: &Brief,
+    mission_id: &str,
+    branch: &str,
+    proofs: &[Proof],
+) -> Admission {
+    let named = if branch.is_empty() {
+        "the default branch"
+    } else {
+        branch
+    };
+    let evidence = proofs
+        .iter()
+        .map(|proof| format!("{}: {} ({})", proof.kind, proof.reference, proof.detail))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut finding = Finding::new(
+        FindingKind::Landed,
+        format!("already implemented on {named} (by tracker: {evidence})"),
+    );
+    finding.related = (!branch.is_empty()).then(|| branch.to_owned());
+    let vetting = Vetting::from_findings(vec![finding]).within(&state.station.limits().vetting);
+    let key = brief.key();
+    match state
+        .intake
+        .hold_brief(&operation.id, &key, &vetting, state.clock.now() as f64)
+    {
+        Ok(_) => {
+            record(
+                state,
+                &operation.id,
+                mission_id,
+                "held",
+                &[(
+                    TimelineDetailKey::Why,
+                    one_line(
+                        state,
+                        "the tracker proves the work is already there; a person verifies it",
+                    ),
+                )],
+            );
+            Admission::Settled
+        }
+        Err(error) => {
+            tracing::warn!(%error, "brief {key:?} could not be held for verification");
+            Admission::Wait
+        }
+    }
 }
 
 /// Settles `brief` as already implemented on the tracker's word: no Mission, no Run.

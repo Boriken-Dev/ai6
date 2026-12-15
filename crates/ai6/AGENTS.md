@@ -4199,8 +4199,10 @@ Operation's `updates` decides. A report names no Run ID.
 change is already on the Operation's `workspace.settings.base` (a `HEAD` or commit base asks the default branch).
 `station::server::preflight::admit` runs after vetting: with `check` it asks the provider's `Tracker::landed`
 within `[sources] read_wait`, remembers the answer by the brief's content digest in `VettingDesk::preflight`, and
-settles a brief the tracker proves (`MissionOutcome::AlreadyImplemented`, `by: tracker`, filed done, no
-Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`); `unchecked`, an error or a
+holds a brief the tracker proves for a person (`FindingKind::Landed`, `related` = the branch; the gateway's
+`held-briefs/{key}/confirm` files it with `VettingStore::settle_held` as `AlreadyImplemented { by: tracker }`, and a
+release clears `Landed` so `admit` places it), or with `settle_unverified` settles it itself (`MissionOutcome::AlreadyImplemented`, filed done, no
+Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`, a weakening in `issues::weakenings`); `unchecked`, an error or a
 timeout is `unknown` and an empty answer `checked`, and the brief goes on. A brief a plan or output review applies to
 (`PolicyLookup` over the brief's naming, role and Operation, an unreadable policy counting as one that
 applies) is not asked (`kept`). Only a brief whose provenance says `Source` is judged. With `decide`,

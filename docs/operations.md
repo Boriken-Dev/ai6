@@ -263,6 +263,7 @@ default branch). Both parts are off, and turning one on is not a weakening
 | `check` | `false` | Ask the instance's Tracker whether the issue is closed as completed, a pull or merge request linked to it was merged into the branch, or a commit on it closes the issue. Proof settles the brief as `already_implemented`, with no Run; what the tracker cannot answer lets the brief go on. Skipped for a brief a plan or output review applies to. |
 | `decide` | `false` | Give the first turn of the Run to one question, answered through a tool that exists for that turn only: is the work already on the branch? `done` ends the Mission as `already_implemented` through the same review and verification as any Mission; anything else goes on with the brief in the same Run. |
 | `decide_secs` | 300 | Seconds the deciding turn may take; past them the question is dropped and the brief goes on. |
+| `settle_unverified` | `false` | Settle a brief the tracker proves already implemented at once. By default it is held for a person, who confirms it or releases it to be placed. `true` is reported as a weakening. |
 | `decide_tokens` | none | Tokens the deciding turn may spend, counted in the Run's usage; past them the question is dropped. Unset leaves the time bound alone. |
 
 `comments` chooses which of its own comments AI6 writes on the instance's issues: `off`, `claim-only`
