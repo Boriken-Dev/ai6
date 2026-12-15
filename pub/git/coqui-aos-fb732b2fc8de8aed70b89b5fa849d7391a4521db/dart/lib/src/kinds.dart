@@ -46,7 +46,7 @@ const nonDefaultId = Words([
   'setup-network',
   'unpinned',
   'secret-read',
-  'insecure-transport',
+  'plain-transport',
   'private-source',
   'hook',
   'unlocked-dependencies',

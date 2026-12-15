@@ -671,7 +671,7 @@ Effective effective(Document manifest, Facts facts) {
         colon == -1 ? authority : authority.substring(0, colon),
       );
       if (host != 'localhost' && host != '[::1]' && !host.startsWith('127.')) {
-        nonDefaults.add(_setting('insecure-transport', textOf(server, 'name')));
+        nonDefaults.add(_setting('plain-transport', textOf(server, 'name')));
       }
     }
   }

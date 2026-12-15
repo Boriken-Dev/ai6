@@ -27,7 +27,7 @@ Built from `main` with guatiao 1cf0f67f for the Dart packages, with the Flutter 
 ## Use it
 
 ```sh
-git clone --branch deps --depth 1 --single-branch https://github.com/jose-pr/ai6 ai6-deps
+git clone --branch deps --depth 1 --single-branch https://github.com/Boriken-Dev/ai6 ai6-deps
 for c in ai6-deps/pub/git/*/; do mkdir -p "$c.git" && : > "$c.git/pub-packages"; done
 cd ai6/clients/outer-office
 PUB_CACHE=/path/to/ai6-deps/pub flutter pub get --offline

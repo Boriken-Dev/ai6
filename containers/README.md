@@ -13,7 +13,7 @@ Supported app targets are Linux, Windows and the web. There is no macOS image to
 ## Build
 
 From a checkout of this branch (`git clone --branch deps --depth 1 --single-branch
-https://github.com/jose-pr/ai6 ai6-deps`), with Podman or Docker:
+https://github.com/Boriken-Dev/ai6 ai6-deps`), with Podman or Docker:
 
 ```sh
 podman build -t oo-builder -f containers/Dockerfile.linux containers

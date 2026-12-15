@@ -174,7 +174,7 @@ class SkillPlan {
   /// `(name, overlay)` of each fetched skill with no pin.
   final List<(String, String)> unpinned = [];
 
-  /// `(id, name, overlay)` such as `insecure-transport` and `private-source`.
+  /// `(id, name, overlay)` such as `plain-transport` and `private-source`.
   final List<(String, String, String)> nonDefaults = [];
 
   /// `(name, overlay)`: asked of a consumer that does not fetch.
@@ -311,7 +311,7 @@ SkillPlan resolveSkills(
         var lower = asciiLower(location);
         if (lower.startsWith('git+')) lower = lower.substring(4);
         if (lower.startsWith('http://') || lower.startsWith('git://')) {
-          plan.nonDefaults.add(('insecure-transport', entry.name, identity));
+          plan.nonDefaults.add(('plain-transport', entry.name, identity));
         }
         if (hostIsPrivate(sourceHost(location))) {
           plan.nonDefaults.add(('private-source', entry.name, identity));
