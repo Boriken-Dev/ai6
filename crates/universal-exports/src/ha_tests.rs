@@ -3963,6 +3963,46 @@ async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() 
 
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_dropping_an_unserved_attachment_releases_its_viewer_and_lease() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        let run = run_id("run-unserved");
+        assert_eq!(register_run(a, run.as_str(), Some("x")).await.status(), 201);
+        let counts = || async {
+            let inner = a.gateway.inner.lock().await;
+            let held = inner.runs.get(&run).unwrap();
+            (held.active_clients, held.watching, held.feeding)
+        };
+        let lease = || {
+            pair.registry
+                .factor_get(crate::run_share::LEASE_FAMILY, run.as_str())
+                .unwrap()
+        };
+        let before = counts().await;
+        let before_lease = lease();
+        let attachment = writer_at(a, run.as_str()).await;
+        assert_eq!(counts().await, (1, 1, true), "{name}");
+        assert!(lease().is_some(), "{name}");
+        drop(attachment);
+        let started = Instant::now();
+        loop {
+            let current = counts().await;
+            let current_lease = lease();
+            if current == before && current_lease == before_lease {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: an unserved attachment still holds {current:?}, lease: {}",
+                current_lease.is_some()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_burst_reaches_a_viewer_that_fell_behind_its_queue() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();

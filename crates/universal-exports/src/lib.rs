@@ -808,6 +808,26 @@ pub struct Attachment {
     schemas: Vec<Vec<u8>>,
     /// Frames to send before any more of `events`: what a viewer that fell behind is told again.
     queued: VecDeque<Vec<u8>>,
+    _close: AttachmentClose,
+}
+
+/// Gives back the viewer's place even if the WebSocket upgrade never calls its handler.
+struct AttachmentClose {
+    gateway: Gateway,
+    run_id: RunId,
+    connection_id: String,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Drop for AttachmentClose {
+    fn drop(&mut self) {
+        let gateway = self.gateway.clone();
+        let run_id = self.run_id.clone();
+        let connection_id = std::mem::take(&mut self.connection_id);
+        self.runtime.spawn(async move {
+            gateway.close_connection(&run_id, &connection_id).await;
+        });
+    }
 }
 
 impl Attachment {

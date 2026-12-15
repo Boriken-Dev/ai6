@@ -36,9 +36,9 @@ use uuid::Uuid;
 
 use crate::relay::{Driver, MailBody, Mirror, Relay, RelayError};
 use crate::{
-    ActiveConnection, AttachGrant, AttachMode, Attachment, BoardRun, Gateway, GatewayConfig,
-    GatewayError, Inner, LaunchManifest, RunRecord, TimedGrant, WriteLease, gap_between,
-    pending_credential_capacity,
+    ActiveConnection, AttachGrant, AttachMode, Attachment, AttachmentClose, BoardRun, Gateway,
+    GatewayConfig, GatewayError, Inner, LaunchManifest, RunRecord, TimedGrant, WriteLease,
+    gap_between, pending_credential_capacity,
 };
 
 /// The family attach tokens are kept in, each under the SHA-256 of the token.
@@ -1278,6 +1278,12 @@ impl Gateway {
             position,
             schemas,
             queued: VecDeque::new(),
+            _close: AttachmentClose {
+                gateway: self.clone(),
+                run_id: run_id.clone(),
+                connection_id: connection_id.to_owned(),
+                runtime: tokio::runtime::Handle::current(),
+            },
         })
     }
 
@@ -1320,10 +1326,9 @@ impl Gateway {
     pub(crate) async fn close_connection(&self, run_id: &RunId, connection_id: &str) {
         let held_lease = {
             let mut inner = self.inner.lock().await;
-            if inner.connections.remove(connection_id).is_none() {
+            let Some(connection) = inner.connections.remove(connection_id) else {
                 return;
-            }
-            let mut held = false;
+            };
             if let Some(run) = inner.runs.get_mut(run_id) {
                 run.active_clients = run.active_clients.saturating_sub(1);
                 run.watching = run.watching.saturating_sub(1);
@@ -1333,10 +1338,9 @@ impl Gateway {
                     .is_some_and(|lease| lease.connection_id == connection_id)
                 {
                     run.lease = None;
-                    held = true;
                 }
             }
-            held
+            connection.mode == AttachMode::Write
         };
         if held_lease && self.sharing().is_some() {
             self.release_lease_shared(run_id, connection_id).await;
