@@ -18,7 +18,8 @@ pass_at = 0.66              # share of the weight that must pass; default: all o
 distinct_models = 2         # reviewers on different models, none the author's; default 1
 rounds = 2                  # rounds to reach agreement before on_no_agreement; default 1
 redo_limit = 2              # times the author is sent back; default 1
-on_no_agreement = "person"  # or "refuse"
+on_no_agreement = "person"  # or "refuse", or "arbiter" (below)
+# arbiter = { agent = "Moneypenny" }   # an Agent or a role; only with on_no_agreement = "arbiter"
 max_turns = 12              # reviewer turns one review may spend; default no limit
 max_tokens = 200000         # tokens one review may spend; default no limit
 
@@ -51,6 +52,19 @@ A vote is `pass`, `redo` with reasons, or `abstain`.
   next round gives each the others' reasons, up to `rounds`; past that it is `on_no_agreement`.
 - **Sent back.** A redo goes to the author's Run with the reasons, up to `redo_limit`; past
   that a person decides.
+- **Arbiter.** With `on_no_agreement = "arbiter"`, a deadlock at the last round is not for a person
+  yet: the policy's `arbiter` (an Agent or a role) casts one deciding vote in a round of its own,
+  after reading the panel's reasons. A pass passes and a redo sends the author back, up to
+  `redo_limit`. The arbiter is bound as a reviewer is. A veto that stands is not overruled (a
+  vetoed round is a redo and never reaches the arbiter). It is not the author, not on the author's
+  model, and not on the panel; when `distinct_models` is 2 or more it shares no model with a
+  reviewer either, and its pass still needs that many models among those who judged. It runs
+  answer-only like a reviewer, under the same rules for Agents that are quarantined, held, retired
+  or without a handler. An arbiter that cannot be placed, that the review's budget leaves no turn
+  for, or that abstains, fails, times out or gives an answer that cannot be read leaves the review
+  to a person, with the reason on the review and an `arbiter_fallback` event on the timeline: it
+  never passes by default. `person` stays the default, and naming an arbiter is no weakening. A
+  brief from outside cannot swap a policy that waits for a person for one that has an arbiter.
 
 ## Who chooses the policy
 
@@ -98,7 +112,7 @@ An answer that is not plainly a pass never passes.
 | --- | --- |
 | Pass | The cover is audited on what is there now, the safe house finished, the Mission `done`, its reports sent |
 | Redo | The author's Run is resumed with the reasons, also quoted, up to `redo_limit`; past it `blocked`, reason `review-redo`, for a person |
-| No agreement, or the budget runs out | `on_no_agreement`: `blocked` for a person, or the Mission fails |
+| No agreement, or the budget runs out | `on_no_agreement`: `blocked` for a person, the Mission fails, or the arbiter decides (a budget that runs out never asks it) |
 | No panel can be filled, or no policy read | `blocked`, the reason on the review, until it can |
 
 Votes and where the review stands are in the Registry, one record per Mission and gate. A Station
@@ -139,7 +153,10 @@ The Mission page in Outer Office shows each gate's review: the policy, where it 
 panel with each seat's weight and veto, and every vote with its round and reasons. A person with
 `mission.review` decides over the panel with a reason: pass it, send it back (the reason goes to the
 author and counts as a send-back) or refuse it. The decision is audited and on the timeline, and the
-Station holding the Mission acts on it at its next round. The same through `ai6ctl`:
+Station holding the Mission acts on it at its next round. An arbiter's vote and reason are on the record
+like a reviewer's (marked as the arbiter), and a person can still decide over it while the review
+waits for one, as after an arbiter that sent it back past `redo_limit` or fell back; the vote stays on
+the record beside the overrule. The same through `ai6ctl`:
 
 ```bash
 ai6ctl reviews show --operation G G-12
