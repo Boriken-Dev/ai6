@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_bind_simply_and_weaken_nothing() {
+    fn the_defaults_bind_simply_and_differ_from_nothing() {
         let accounts = LdapAccounts::new(config("ldaps://directory.example.org")).unwrap();
         assert_eq!(accounts.bind_method(), BindMethod::Simple);
         assert_eq!(accounts.user_bind(), UserBind::Simple);
@@ -1123,7 +1123,7 @@ mod tests {
             c.bind_password = password("secret");
         });
         assert!(service_password.is_err());
-        // The opt-out admits it and is listed as a weakening.
+        // The opt-out admits it and is listed as non-default.
         let allowed = with(url, |c| c.allow_cleartext_password = true).unwrap();
         assert_eq!(allowed.non_defaults(), [NonDefault::CleartextPassword]);
         // StartTLS and ldaps need no opt-out; the setting is still reported when on.

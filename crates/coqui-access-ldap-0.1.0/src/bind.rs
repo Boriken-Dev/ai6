@@ -1,5 +1,5 @@
 //! How the provider binds: the methods, what each needs of the build, and what the settings
-//! that weaken a bind cost.
+//! that differ from a simple bind cost.
 use std::fmt;
 use std::net::IpAddr;
 

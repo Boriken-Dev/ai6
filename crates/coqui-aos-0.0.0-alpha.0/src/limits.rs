@@ -94,8 +94,8 @@ impl Schema for Limit {
     }
 }
 
-/// How much a reader reads and builds. Every limit has a default and no floor; a looser one is
-/// reported by [`Settings::non_defaults`].
+/// How much a reader reads and builds. Every limit has a default and no floor; one that differs from its
+/// default is reported by [`Settings::non_defaults`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 #[non_exhaustive]

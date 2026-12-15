@@ -1,4 +1,4 @@
-# coqui-access/crates/coqui-roles/plugin at 6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86, with what it inherits written out.
+# coqui-access/crates/coqui-roles/plugin at e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de, with what it inherits written out.
 [package]
 name = "coqui-roles-plugin"
 description = "coqui-roles as a library a host loads"
@@ -19,4 +19,4 @@ path = ".."
 [dev-dependencies]
 [dev-dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
+rev = "b45fd7131dc44887eae3a72eefc061f8b9bda4c3"

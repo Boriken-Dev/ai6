@@ -1,4 +1,4 @@
-# coqui-access/providers/access/system at 6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86, with what it inherits written out.
+# coqui-access/providers/access/system at e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de, with what it inherits written out.
 [package]
 name = "coqui-access-system"
 description = "The operating system's own accounts: PAM and NSS on Unix, LogonUserW and the NetUser API on Windows"
@@ -15,11 +15,11 @@ exclude = [".*", "*.local.*"]
 path = "crates/coqui-access"
 [dependencies.coqui-builder]
 git = "https://github.com/Boriken-Dev/coqui-builder"
-rev = "c1875f8276bd6366c38e9133fdb1181a0ffbaaad"
+rev = "fe34266ebf4d5d80ea083bfe28b7683304587fda"
 features = ["derive"]
 [dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2e32b75a3d7bb30e6db4d723f80ba4056539f7aa"
+rev = "b45fd7131dc44887eae3a72eefc061f8b9bda4c3"
 [target]
 [target."cfg(unix)"]
 [target."cfg(unix)".dependencies]

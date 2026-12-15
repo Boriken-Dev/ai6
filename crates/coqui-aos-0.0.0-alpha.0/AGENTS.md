@@ -292,7 +292,7 @@ pub fn Runner::run_file(&self, file: &str) -> Option<Report>;  Runner::run_all(&
 pub fn Report::is_clean(&self) -> bool;  Report::assert_clean(&self)   // panics naming each failing case
 ```
 
-`Runner` runs every case of the vector files in a directory the caller names against this crate and reports; nothing is read but those files. `unrun` lists the `.json` files there that have no runner here (a specification change nothing checks yet). A setting the wrapper adds that `host_non_defaults` does not name fails the `effective.json` cases, so a host cannot weaken silently.
+`Runner` runs every case of the vector files in a directory the caller names against this crate and reports; nothing is read but those files. `unrun` lists the `.json` files there that have no runner here (a specification change nothing checks yet). A setting the wrapper adds that `host_non_defaults` does not name fails the `effective.json` cases, so a host cannot add a non-default unnamed.
 
 ## Gotchas
 

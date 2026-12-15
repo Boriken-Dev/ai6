@@ -214,8 +214,8 @@ pub enum NonDefaultId {
     Unpinned,
     /// `secret-read`.
     SecretRead,
-    /// `insecure-transport`.
-    InsecureTransport,
+    /// `plain-transport`.
+    PlainTransport,
     /// `private-source`.
     PrivateSource,
     /// `hook`.
@@ -242,7 +242,7 @@ impl NonDefaultId {
             Self::SetupNetwork => "setup-network",
             Self::Unpinned => "unpinned",
             Self::SecretRead => "secret-read",
-            Self::InsecureTransport => "insecure-transport",
+            Self::PlainTransport => "plain-transport",
             Self::PrivateSource => "private-source",
             Self::Hook => "hook",
             Self::UnlockedDependencies => "unlocked-dependencies",
@@ -270,7 +270,7 @@ impl NonDefaultId {
             "setup-network" => Some(Self::SetupNetwork),
             "unpinned" => Some(Self::Unpinned),
             "secret-read" => Some(Self::SecretRead),
-            "insecure-transport" => Some(Self::InsecureTransport),
+            "plain-transport" => Some(Self::PlainTransport),
             "private-source" => Some(Self::PrivateSource),
             "hook" => Some(Self::Hook),
             "unlocked-dependencies" => Some(Self::UnlockedDependencies),

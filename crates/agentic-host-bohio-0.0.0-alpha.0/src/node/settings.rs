@@ -23,7 +23,7 @@ pub struct NodeSettings {
     /// The node's id (`sha256:` and 64 hex digits, what `bohio serve` prints as its host id). Only this key is
     /// accepted as the node's. Required unless `unpinned` is set.
     pub server: Option<String>,
-    /// Accept whatever key the node proves, with no pin. Weaker than the default: anyone who can answer at the
+    /// Accept whatever key the node proves, with no pin. Off the default (a pin is required): anyone who can answer at the
     /// endpoint is the node. Logged as `non-default:` when the provider is built. Default `false`.
     #[map(default)]
     pub unpinned: bool,

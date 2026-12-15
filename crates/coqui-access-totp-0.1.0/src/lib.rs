@@ -152,7 +152,7 @@ impl Lockout {
         first_seconds: 30,
         longest_seconds: 3_600,
     };
-    /// Never delays. A weakening the caller chooses; the consumer must then count and limit
+    /// Never delays. The caller chooses it; the consumer must then count and limit
     /// second-factor failures itself.
     pub const OFF: Self = Self {
         after: 0,

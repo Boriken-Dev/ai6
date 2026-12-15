@@ -63,6 +63,10 @@ let profile = Profile::new().expecting("waiting", Expect::Equal("16".into()))?;
 let report = profile.verify(&limits);
 ```
 
+A rule reports a value outside it unless it asks to refuse: `Rule::new(expect).refusing()`, or
+`on_unmet = "refuse"` in a profile read from a file. The check labels each finding
+(`Finding::response()`); the application acts on it.
+
 ## A builder
 
 A parts struct holds the settings type beside the inputs that are no text, and

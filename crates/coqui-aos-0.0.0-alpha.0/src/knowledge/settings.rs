@@ -11,8 +11,8 @@ pub const MAX_INTEGER: i64 = 9_007_199_254_740_991;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 
-/// How much the knowledge tools read, render and accept. Every limit has a default and no floor; a
-/// looser one is reported by [`KnowledgeSettings::non_defaults`].
+/// How much the knowledge tools read, render and accept. Every limit has a default and no floor; one that
+/// differs from its default is reported by [`KnowledgeSettings::non_defaults`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 #[non_exhaustive]

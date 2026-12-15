@@ -169,7 +169,7 @@ pub use bohio_client;                    // agentic_host_bohio::node::bohio_clie
 | `title` | the endpoint | the name `describe` reports |
 | `endpoint` | required to dial | `tcp://`, `pipe://`, `ws://`, `wss://`, `webtransport://`, `serial://`, `stdio://` as `bohio remote` writes it |
 | `server` | required unless `unpinned` | the node's id, `sha256:` and 64 hex digits |
-| `unpinned` | `false` | accept whatever key the node proves; weaker than the default, logged `non-default:` |
+| `unpinned` | `false` | accept whatever key the node proves, with no pin; off the default, logged `non-default:` |
 | `identity` | required to dial | the file that holds this client's key, made when absent (a path, never the key) |
 | `ca_files`, `pins` | none | trust for `wss` and `webtransport` instead of the system's roots |
 | `files_source`, `exec_source` | the node's own | the node's source names that serve files and programs |

@@ -1063,7 +1063,7 @@ pub fn effective(manifest: &Document, facts: &Facts) -> Result<Effective, Error>
                 .to_ascii_lowercase();
             if host != "localhost" && host != "[::1]" && !host.starts_with("127.") {
                 non_defaults.push(NonDefaultSetting::new(
-                    NonDefaultId::InsecureTransport,
+                    NonDefaultId::PlainTransport,
                     text_of(server, "name"),
                 ));
             }

@@ -133,7 +133,7 @@ pub struct SkillPlan {
     pub ambiguous: Vec<(String, String, Vec<String>)>,
     /// `(name, overlay)` of each skill from elsewhere with no pin.
     pub unpinned: Vec<(String, String)>,
-    /// `(id, name, overlay)`: `insecure-transport` and `private-source`.
+    /// `(id, name, overlay)`: `plain-transport` and `private-source`.
     pub non_defaults: Vec<(String, String, String)>,
     /// `(name, overlay)` of each skill from elsewhere a consumer that does not fetch leaves out.
     pub not_fetched: Vec<(String, String)>,
@@ -287,7 +287,7 @@ pub fn resolve_skills(
                 let lower = lower.strip_prefix("git+").unwrap_or(&lower);
                 if lower.starts_with("http://") || lower.starts_with("git://") {
                     plan.non_defaults.push((
-                        "insecure-transport".to_owned(),
+                        "plain-transport".to_owned(),
                         entry.name.clone(),
                         identity.clone(),
                     ));

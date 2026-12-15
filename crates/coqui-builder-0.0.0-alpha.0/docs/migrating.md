@@ -61,7 +61,7 @@ These keep their spelling and meaning on a field, a variant or a type:
 | `#[schema(title, description, sensitive, ..)]` | and a doc comment is the description |
 | `#[schema(min_length, max_length, multiple_of, min_items, max_items)]` | bounds checked when a key is set |
 | `#[leaf(display)]` | on a unit-only enum that has its own `Display` and `FromStr` |
-| `#[builder(stricter = "higher")]`, `#[builder(setter = "name")]` | the order a profile reads; the setter's Rust name |
+| `#[builder(rank = "ascending")]`, `#[builder(setter = "name")]` | the rank a profile reads; the setter's Rust name |
 | `#[map(crate = path)]` | read and ignored; `#[builder(crate = path)]` names where `coqui_builder` is re-exported |
 
 What changes:

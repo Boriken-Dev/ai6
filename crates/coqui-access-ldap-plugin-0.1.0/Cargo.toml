@@ -1,4 +1,4 @@
-# coqui-access/providers/access/ldap/plugin at 6d99928d73cb3d3a1a0a1ad86f7e332389a2fa86, with what it inherits written out.
+# coqui-access/providers/access/ldap/plugin at e2bbc0c9f871f6b0f7a3fc41320b42658a5dd7de, with what it inherits written out.
 [package]
 name = "coqui-access-ldap-plugin"
 description = "coqui-access-ldap as a library a host loads"
