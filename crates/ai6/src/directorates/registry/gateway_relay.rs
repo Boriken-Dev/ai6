@@ -148,7 +148,7 @@ pub trait GatewayRelayStore {
     ///
     /// `InvalidInput` for an identity, addressee, kind or expiry that cannot be kept,
     /// `AlreadyExists` when the identity is in use, `QuotaExceeded` when the addressee already
-    /// holds `per_addressee` pieces, `InvalidData` for a body past the record size limit; the
+    /// holds `per_addressee` pieces, `InvalidData` for a body past `[registry.limits.mail] body_bytes`; the
     /// store's own errors.
     fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64>;
 
@@ -460,7 +460,7 @@ impl FileRegistry {
 
 impl GatewayRelayStore for FileRegistry {
     fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64> {
-        check_mail(mail, self.current_limits().tokens.record_bytes)?;
+        check_mail(mail, self.current_limits().mail.body_bytes)?;
         let _lock = self.lock()?;
         if !self.mail_matching(None, Some(&mail.mail_id))?.is_empty() {
             return Err(exists_error());
@@ -716,6 +716,7 @@ mod tests {
         frames_since_answers_whole_writes_in_order,
         a_reader_never_sees_part_of_a_write_and_loses_no_frame,
         mail_of_a_kind_the_taker_does_not_know_stays_in_the_post,
+        a_piece_of_mail_may_be_as_large_as_the_mail_limit_says_and_no_larger,
         a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again,
         a_sweep_removes_the_streams_nothing_wrote_to_since,
         factor_since_answers_only_what_was_written_after
@@ -1022,6 +1023,31 @@ mod tests {
             (1..=BATCHES * PER).collect::<Vec<u64>>(),
             "every frame once, in order"
         );
+    }
+
+    fn a_piece_of_mail_may_be_as_large_as_the_mail_limit_says_and_no_larger(store: &dyn Store) {
+        let registry = store.handle();
+        // Far past the 16 KiB an access token record may be: an answer a Station gives.
+        let large = "x".repeat(1_500_000);
+        registry
+            .mail_put(&GatewayMail::new("big", "a", "note", large, 1.0e12), 8)
+            .unwrap();
+        let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
+        limits.mail.body_bytes = crate::bounds::Limit::at(1_000);
+        registry.set_limits(limits);
+        let refused = registry
+            .mail_put(
+                &GatewayMail::new("bigger", "a", "note", "y".repeat(1_001), 1.0e12),
+                8,
+            )
+            .unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        registry
+            .mail_put(
+                &GatewayMail::new("fits", "a", "note", "y".repeat(1_000), 1.0e12),
+                8,
+            )
+            .unwrap();
     }
 
     fn mail_of_a_kind_the_taker_does_not_know_stays_in_the_post(store: &dyn Store) {

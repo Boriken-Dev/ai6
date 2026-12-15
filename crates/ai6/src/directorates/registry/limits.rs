@@ -121,6 +121,10 @@ pub struct RegistryLimits {
     #[schema(title = "Station logbooks")]
     #[map(default)]
     pub logbook: LogbookLimits,
+    /// `[registry.limits.mail]`: the mail the gateways leave each other.
+    #[schema(title = "Mail between gateways")]
+    #[map(default)]
+    pub mail: MailLimits,
     /// `[registry.limits.principals]`: the people seen signing in.
     #[schema(title = "People seen signing in")]
     #[map(default)]
@@ -1396,6 +1400,28 @@ impl Default for TimelineLimits {
             name_bytes: Limit::at(64),
             text_bytes: Limit::at(256),
             detail_entries: Limit::at(8),
+        }
+    }
+}
+
+/// `[registry.limits.mail]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct MailLimits {
+    /// Bytes of one piece of mail as the Registry holds it (sealed, so about a third more than
+    /// what it says). The default carries the largest answer a Station gives a gateway
+    /// (`[assistant.gateway] source_answer_bytes` at its default); a smaller bound refuses the
+    /// answers past it.
+    #[schema(title = "Largest piece of mail", format = "bytes")]
+    #[map(default = MailLimits::default().body_bytes)]
+    pub body_bytes: Limit,
+}
+
+impl Default for MailLimits {
+    fn default() -> Self {
+        Self {
+            body_bytes: Limit::at(2 * MIB),
         }
     }
 }

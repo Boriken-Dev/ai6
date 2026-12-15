@@ -24,7 +24,7 @@ const MAIL_COLUMNS: &str = "mail_id, addressee, kind, body, expires";
 
 impl GatewayRelayStore for SqlRegistry {
     fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64> {
-        check_mail(mail, self.current_limits().tokens.record_bytes)?;
+        check_mail(mail, self.current_limits().mail.body_bytes)?;
         self.write(|tx, revision| {
             if tx
                 .query_opt(

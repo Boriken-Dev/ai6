@@ -258,7 +258,7 @@ pub use directorates::registry::ledgers::{LedgerContext, LedgerWrite, RunLedger,
 pub use directorates::registry::limits::{
     AccountLimits, AgentLimits, AgentLinkLimits, AgentRoleLimits, ApiKeyLimits, ApprovalLimits,
     AssistantLogLimits, AuditLimits, BriefLimits, CableLimits, ClearanceLimits, ContextLimits,
-    FileLimits, HeldLimits, HoldLimits, LedgerLimits, LogbookLimits, PrincipalLimits,
+    FileLimits, HeldLimits, HoldLimits, LedgerLimits, LogbookLimits, MailLimits, PrincipalLimits,
     ProposalLimits, QuarantineLimits, RegistryLimits, RunLimits, SleeperLimits, SourceLimits,
     StationLimits, TimelineLimits, TokenLimits, UsageLimits,
 };
