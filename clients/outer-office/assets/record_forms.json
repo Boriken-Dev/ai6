@@ -6527,15 +6527,46 @@
           "type": "string",
           "enum": [
             "person",
-            "refuse"
+            "refuse",
+            "arbiter"
           ],
           "x-enum-labels": {
             "person": "A person decides",
-            "refuse": "The Mission fails"
+            "refuse": "The Mission fails",
+            "arbiter": "An arbiter decides"
           },
           "title": "When the panel does not agree",
           "description": "What happens when the panel does not agree, or the budget runs out.",
           "default": "person"
+        },
+        "arbiter": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "record:agents",
+              "title": "Agent",
+              "description": "The Agent who arbitrates, by codename; leave it empty to name a role."
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "record:roles",
+              "title": "Role",
+              "description": "The role an Agent must hold to arbitrate; leave it empty to name an Agent."
+            }
+          },
+          "additionalProperties": false,
+          "title": "Arbiter",
+          "description": "Who casts the deciding vote when `on_no_agreement` is `arbiter`, and only then. Not on the panel, not the author, not on the author's model, and, when `distinct_models` is 2 or more, not on a reviewer's model either."
         },
         "max_turns": {
           "type": [
@@ -6576,6 +6607,13 @@
     "form": {
       "fields": {
         "panel": {
+          "form": {}
+        },
+        "arbiter": {
+          "visibleWhen": {
+            "field": "on_no_agreement",
+            "equals": "arbiter"
+          },
           "form": {}
         }
       }
