@@ -12,7 +12,10 @@
 //! - `GET /v1/user/assistant/conversations/{id}/context`: the contexts of its harnesses'
 //!   Runs.
 //!
-//! A person reads their own conversations freely. Another person's needs both actions on
+//! A person reads their own conversations freely with their own sign-in; an API key does only
+//! with a scope that covers `run.context` on `config:assistant`, which its person still holds
+//! (`403` naming the grant otherwise).
+//! `/v1/mcp` session tokens are no bearer for these routes. Another person's needs both actions on
 //! `config:assistant`, and the read is audited (`assistant.log.read`,
 //! `assistant.context.read`) before anything is read. A conversation that is not there, and
 //! another person's to someone without the actions, answer the same `404`.
@@ -128,6 +131,35 @@ async fn reads_others(gateway: &Gateway, person: &Person) -> Result<(), ApiError
         .await?;
     }
     Ok(())
+}
+
+/// Whether `person` may read their own conversations: their own sign-in does; an API key does
+/// when [`RUN_CONTEXT`] on [`ASSISTANT_RESOURCE`] is among its scopes and its person still
+/// holds it, so a key narrowed to something else sees none of what Moneypenny read for them.
+async fn reads_own(gateway: &Gateway, person: &Person) -> Result<(), ApiError> {
+    if !ai6::is_key_narrowed(person) {
+        return Ok(());
+    }
+    authorize_resource_action(
+        gateway,
+        person.clone(),
+        ASSISTANT_RESOURCE.to_owned(),
+        RUN_CONTEXT,
+    )
+    .await
+    .map_err(|error| {
+        if error.status == StatusCode::FORBIDDEN {
+            ApiError::refused(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "this key may not read conversations: it needs the scope \
+                     {RUN_CONTEXT}@{ASSISTANT_RESOURCE}, and its person the action"
+                ),
+            )
+        } else {
+            error
+        }
+    })
 }
 
 /// `GET /v1/user/operations/{operation_id}/runs/{run_id}/context`.
@@ -258,7 +290,9 @@ pub(crate) async fn conversations(
         }
         (false, _) => Some(person.id.clone()),
     };
-    if whose.as_deref() != Some(person.id.as_str()) {
+    if whose.as_deref() == Some(person.id.as_str()) {
+        reads_own(&gateway, &person).await?;
+    } else {
         reads_others(&gateway, &person).await?;
         audit(
             &gateway,
@@ -316,6 +350,8 @@ async fn may_read(
             format!("{owner} {id}"),
         )
         .await?;
+    } else {
+        reads_own(gateway, person).await?;
     }
     Ok(owner)
 }
@@ -374,6 +410,7 @@ pub(crate) async fn conversation_transcript(
         .assistant()
         .and_then(|assistant| assistant.snapshot_entries(&id, &person.id));
     let entries = if let Some(entries) = in_memory {
+        reads_own(&gateway, &person).await?;
         entries
     } else {
         let _owner = may_read(&gateway, &person, &id, "assistant.transcript.read").await?;

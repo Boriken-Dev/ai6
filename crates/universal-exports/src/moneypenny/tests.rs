@@ -206,7 +206,7 @@ const ROLES: &str = r#"
     actions = ["roster.read", "roster.manage"]
 
     [role.memory-admin]
-    actions = ["assistant.memory.admin", "assistant.own_agent", "assistant.external"]
+    actions = ["assistant.memory.admin", "assistant.own_agent", "assistant.external", "run.context"]
 
     [role.outside]
     actions = ["assistant.external", "assistant.own_agent"]

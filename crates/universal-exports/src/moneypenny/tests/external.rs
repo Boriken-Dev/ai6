@@ -136,7 +136,10 @@ pub(super) async fn make_key(served: &Served, bearer: &str, scopes: &[&str]) -> 
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
+    let status = response.status();
+    if status != StatusCode::CREATED {
+        panic!("{scopes:?}: {status} {}", response.text().await.unwrap());
+    }
     let made: Value = response.json().await.unwrap();
     (
         made["key"]["id"].as_str().unwrap().to_owned(),
@@ -840,4 +843,101 @@ async fn a_session_token_needs_the_kind_named_and_a_null_conversation_makes_none
     let made = post(json!({"kind": "session"})).await;
     assert_eq!(made.status(), StatusCode::OK);
     assert_eq!(audits(&served, "assistant.external.token_minted").len(), 1);
+}
+
+#[tokio::test]
+async fn a_key_reads_its_person_s_transcripts_only_with_run_context_on_her_record() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (mut app, ready) = open(&served, &served.operator).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    say(&mut app, "What is the build doing?", None).await;
+    let job = take(&served, "hq").await;
+    report(
+        &served,
+        "hq",
+        &job,
+        Some(&job.job_id),
+        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+    )
+    .await;
+    for _ in 0..600 {
+        if !served
+            .registry
+            .assistant_log(&conversation)
+            .unwrap()
+            .is_empty()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let base = "/v1/user/assistant/conversations";
+    let paths = [
+        base.to_owned(),
+        format!("{base}/{conversation}/log"),
+        format!("{base}/{conversation}/context"),
+        format!("{base}/{conversation}/transcript"),
+    ];
+    let get = |token: String, path: String| {
+        let url = format!("{}{path}", served.base);
+        async move {
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            (response.status(), response.text().await.unwrap())
+        }
+    };
+
+    // A key narrowed to something else reads none of it, and is told which grant it lacks.
+    let (_, narrowed) = make_key(&served, &served.operator, &["mission.read@operation:G"]).await;
+    for path in &paths {
+        let (status, body) = get(narrowed.clone(), path.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        assert!(
+            body.contains("run.context@config:assistant"),
+            "{path}: {body}"
+        );
+        assert!(!body.contains("What is the build doing?"), "{path}");
+    }
+
+    // A key that holds the scope reads them.
+    let (_, reading) = make_key(&served, &served.operator, &["run.context@config:assistant"]).await;
+    for path in &paths {
+        let (status, body) = get(reading.clone(), path.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    let (_, body) = get(reading.clone(), paths[1].clone()).await;
+    assert!(body.contains("What is the build doing?"));
+
+    // The person's own sign-in reads them as it always did.
+    for path in &paths {
+        let (status, body) = get(served.operator.clone(), path.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    // Another person's key finds nothing, as another person's sign-in does.
+    let (_, theirs) = make_key(&served, &served.viewer, &["mission.read@operation:G"]).await;
+    for path in &paths[1..] {
+        let (status, body) = get(theirs.clone(), path.clone()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+
+    // A session token for `/v1/mcp` is no bearer for these routes.
+    let (_, session) = {
+        let (_, key) = operator_key(&served).await;
+        (
+            key,
+            served
+                .assistant
+                .mint_session_token(&served.gateway, "operator-007", &served.operator)
+                .token,
+        )
+    };
+    for path in &paths {
+        let (status, _) = get(session.clone(), path.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
 }
