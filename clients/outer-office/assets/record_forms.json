@@ -9083,6 +9083,14 @@
               "title": "Heartbeats a Station link may miss",
               "description": "Heartbeats a Station link may miss before it is taken as lost.",
               "default": 3
+            },
+            "attach_tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Attach tries from one address",
+              "description": "Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names.",
+              "default": 60
             }
           },
           "additionalProperties": false,
@@ -9123,7 +9131,8 @@
             "station_recheck": 1.0,
             "station_link_staleness": 3.0,
             "station_link_heartbeat": 15.0,
-            "station_link_heartbeat_misses": 3
+            "station_link_heartbeat_misses": 3,
+            "attach_tries": 60
           }
         },
         "controls": {

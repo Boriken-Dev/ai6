@@ -3622,3 +3622,75 @@ async fn ha_run_the_load_of_registering_publishing_and_attaching_is_a_few_writes
         );
     }
 }
+
+// Review fixes: guesses, attaching through the user routes, sealed documents, the lease, a dropped
+// attach, a burst, a long brief.
+
+fn far_future() -> f64 {
+    4_000_000_000.0
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_guess_at_a_token_or_ticket_writes_nothing_to_the_registry_and_an_address_is_held_off()
+ {
+    let mut limits = test_limits();
+    // Nothing else writes while the guesses are made.
+    limits.relay.presence_every = ai6::Seconds(Duration::from_secs(3_600));
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(7_200));
+    limits.gateway.attach_tries = 5;
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-g1", Some("x")).await.status(), 201);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let before = (counters(a).1, counters(b).1);
+        for round in 0..20 {
+            for node in [a, b] {
+                assert_eq!(
+                    node.gateway
+                        .exchange_attach_token(&format!("no-such-token-{round}"))
+                        .await
+                        .unwrap_err(),
+                    crate::GatewayError::InvalidCredential,
+                    "{name}"
+                );
+                assert_eq!(
+                    node.gateway
+                        .attach(&run_id("run-g1"), &format!("no-such-ticket-{round}"), 0)
+                        .await
+                        .unwrap_err(),
+                    crate::GatewayError::InvalidCredential,
+                    "{name}"
+                );
+            }
+        }
+        assert_eq!(
+            (counters(a).1, counters(b).1),
+            before,
+            "{name}: eighty wrong guesses were no write to the Registry"
+        );
+        // And an address is counted whatever it names.
+        let mut statuses = Vec::new();
+        for _ in 0..8 {
+            statuses.push(
+                reqwest::Client::new()
+                    .post(format!("{}/v1/attach", a.base))
+                    .header("origin", "https://localhost")
+                    .header("x-forwarded-proto", "https")
+                    .json(&json!({"token": "nope"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16(),
+            );
+        }
+        assert_eq!(statuses, [401, 401, 401, 401, 401, 429, 429, 429], "{name}");
+        assert_eq!(
+            (counters(a).1, counters(b).1),
+            before,
+            "{name}: nor were those"
+        );
+    }
+}
+

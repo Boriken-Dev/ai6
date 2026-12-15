@@ -874,6 +874,16 @@ impl Gateway {
         let key = digest(secret);
         locked(&share.minted).remove(&key);
         let now = unix_now();
+        // A guess that names nothing costs a read and no write: the removal is made only for a
+        // credential that is there, and it looks again.
+        let named = self
+            .read_doc(family, key.clone())
+            .await
+            .and_then(|text| serde_json::from_str::<CredentialDoc>(&text).ok())
+            .is_some_and(|doc| doc.expires > now);
+        if !named {
+            return Err(GatewayError::InvalidCredential);
+        }
         let taken = self
             .update_doc(family, key, move |held| match held {
                 Some(text) => (

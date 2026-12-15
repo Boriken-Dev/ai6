@@ -211,6 +211,12 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Heartbeats a Station link may miss")]
     #[map(default = UnexGatewayLimits::default().station_link_heartbeat_misses)]
     pub station_link_heartbeat_misses: u32,
+    /// Attach tokens, connection tickets and socket opens one client address may try in a
+    /// `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try
+    /// past it is refused with a wait, whatever it names.
+    #[schema(title = "Attach tries from one address")]
+    #[map(default = UnexGatewayLimits::default().attach_tries)]
+    pub attach_tries: u64,
 }
 
 impl Default for UnexGatewayLimits {
@@ -251,6 +257,7 @@ impl Default for UnexGatewayLimits {
             station_link_staleness: Seconds::new(3),
             station_link_heartbeat: Seconds::new(15),
             station_link_heartbeat_misses: 3,
+            attach_tries: 60,
         }
     }
 }
@@ -875,6 +882,7 @@ const PACE: &[&str] = &[
     "write_lease_ttl",
     "input_queue",
     "fanout",
+    "attach_tries",
     "hello_timeout",
     "max_wait",
     "recheck_every",
@@ -957,6 +965,7 @@ impl UnexLimits {
         for (key, value) in [
             ("input_queue", gateway.input_queue),
             ("fanout", gateway.fanout),
+            ("attach_tries", gateway.attach_tries),
             (
                 "station_link_heartbeat_misses",
                 u64::from(gateway.station_link_heartbeat_misses),

@@ -890,6 +890,8 @@ pub struct Gateway {
     login_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
     /// Refused resumes, apart from `login_guard` so they cost nobody a try at their password.
     resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
+    /// The tries at an attach token, a ticket or a socket, by address, whatever they name.
+    attach_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
     controls: Arc<std::sync::Mutex<ControlBook>>,
     control_ready: Arc<tokio::sync::Notify>,
     assistant: Option<Arc<moneypenny::Assistant>>,
@@ -1075,6 +1077,28 @@ impl Gateway {
             .clone()
     }
 
+    pub(crate) fn attach_guard(&self) -> std::sync::Arc<LoginGuard> {
+        self.attach_guard
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Counts a try at an attach route against its address: refused, with a wait, past
+    /// `[unex.gateway] attach_tries` in an address window.
+    fn attach_try(
+        &self,
+        headers: &HeaderMap,
+        connection: Option<SocketAddr>,
+    ) -> Result<(), ApiError> {
+        let guard = self.attach_guard();
+        let source = guard.source(headers, connection);
+        match guard.tried_address(source) {
+            Some(wait) => Err(ApiError::too_many_attempts(wait)),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn resume_guard(&self) -> std::sync::Arc<LoginGuard> {
         self.resume_guard
             .read()
@@ -1091,6 +1115,14 @@ impl Gateway {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 std::sync::Arc::new(LoginGuard::new(limits));
         }
+        *self
+            .attach_guard
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            std::sync::Arc::new(LoginGuard::new(&attach_limits(
+                limits,
+                self.config.unex().gateway.attach_tries,
+            )));
     }
 
     /// Creates the bounded gateway state.
@@ -1102,6 +1134,12 @@ impl Gateway {
             LoginGuard::new(&config.login),
         )));
         let controls = ControlBook::new(config.unex().controls.clone());
+        let attach_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+            LoginGuard::new(&attach_limits(
+                &config.login,
+                config.unex().gateway.attach_tries,
+            )),
+        )));
         Self {
             config: std::sync::Arc::new(config),
             inner: std::sync::Arc::new(Mutex::new(Inner::default())),
@@ -1118,6 +1156,7 @@ impl Gateway {
             accounts: None,
             login_guard,
             resume_guard,
+            attach_guard,
             controls: Arc::new(std::sync::Mutex::new(controls)),
             control_ready: Arc::default(),
             assistant: None,
@@ -7086,10 +7125,15 @@ async fn issue_attach_token(
 
 async fn exchange_attach_token(
     State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(request): Json<ExchangeRequest>,
 ) -> Result<Response, ApiError> {
     require_origin(&gateway, &headers)?;
+    gateway.attach_try(
+        &headers,
+        connection.map(|Extension(ConnectInfo(address))| address),
+    )?;
     let ticket = gateway.exchange_attach_token(&request.token).await?;
     let cookie = format!(
         "ai6_attach={ticket}; Path=/v1/socket; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
@@ -7181,12 +7225,17 @@ async fn next_agent_input(
 
 async fn websocket_attach(
     State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(run): Path<String>,
     Query(after): Query<AfterQuery>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     require_origin(&gateway, &headers)?;
+    gateway.attach_try(
+        &headers,
+        connection.map(|Extension(ConnectInfo(address))| address),
+    )?;
     let cookie = headers
         .get(COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -7552,6 +7601,15 @@ fn prune_expired(inner: &mut Inner) {
         if run.lease.as_ref().is_some_and(|lease| lease.expires <= now) {
             run.lease = None;
         }
+    }
+}
+
+/// The login limits with the tries one address may make at an attach route.
+fn attach_limits(limits: &LoginLimits, tries: u64) -> LoginLimits {
+    LoginLimits {
+        per_address: std::num::NonZeroU32::new(u32::try_from(tries).unwrap_or(u32::MAX))
+            .unwrap_or(std::num::NonZeroU32::MIN),
+        ..limits.clone()
     }
 }
 
