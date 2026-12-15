@@ -10,7 +10,7 @@ working build with one command and no machine-local path.
 the `deps` branch (about 175 MiB), so clone `main` alone:
 
 ```sh
-git clone --branch main --single-branch https://github.com/jose-pr/ai6
+git clone --branch main --single-branch https://github.com/Boriken-Dev/ai6
 cd ai6
 sh tools/sdk/bootstrap.sh            # or: pwsh -File tools/sdk/bootstrap.ps1
 . ~/.ai6-sdk/env.sh                  # or: . ~/.ai6-sdk/env.ps1
