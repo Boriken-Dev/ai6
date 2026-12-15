@@ -3685,6 +3685,33 @@ async fn exchange_over_http(node: &Node) -> u16 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_attach_tries_changes_when_only_the_unex_limits_are_reloaded() {
+    let mut limits = test_limits();
+    limits.gateway.attach_tries = 4;
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        assert_eq!(exchange_over_http(a).await, 401, "{name}: before reload");
+        let mut updated = pair.limits.clone();
+        updated.gateway.attach_tries = 1;
+        a.gateway.config.set_unex_limits(updated.clone());
+        assert_eq!(exchange_over_http(a).await, 401, "{name}: first try");
+        assert_eq!(
+            exchange_over_http(a).await,
+            429,
+            "{name}: second try at the new limit"
+        );
+        updated.relay.gap_wait = ai6::Seconds(Duration::from_secs(2));
+        a.gateway.config.set_unex_limits(updated);
+        assert_eq!(
+            exchange_over_http(a).await,
+            429,
+            "{name}: unrelated settings preserve the count"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_guess_at_a_token_or_ticket_writes_nothing_to_the_registry_and_an_address_is_held_off()
  {
     let mut limits = test_limits();

@@ -974,7 +974,7 @@ pub struct Gateway {
     /// Refused resumes, apart from `login_guard` so they cost nobody a try at their password.
     resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
     /// The tries at an attach token, a ticket or a socket, by address, whatever they name.
-    attach_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
+    attach_guard: Arc<std::sync::Mutex<AttachGuard>>,
     controls: Arc<std::sync::Mutex<ControlBook>>,
     control_ready: Arc<tokio::sync::Notify>,
     assistant: Option<Arc<moneypenny::Assistant>>,
@@ -1123,6 +1123,22 @@ struct WriteLease {
     expires: Instant,
 }
 
+struct AttachGuard {
+    login: LoginLimits,
+    tries: u64,
+    counter: Arc<LoginGuard>,
+}
+
+impl AttachGuard {
+    fn new(login: &LoginLimits, tries: u64) -> Self {
+        Self {
+            login: login.clone(),
+            tries,
+            counter: Arc::new(LoginGuard::new(&attach_limits(login, tries))),
+        }
+    }
+}
+
 /// The routes that write secrets, which need a build with the Station's sealing (`cli`).
 fn secret_routes() -> Router<Gateway> {
     Router::new()
@@ -1161,10 +1177,15 @@ impl Gateway {
     }
 
     pub(crate) fn attach_guard(&self) -> std::sync::Arc<LoginGuard> {
-        self.attach_guard
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        let mut guard = self
+            .attach_guard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tries = self.config.unex().gateway.attach_tries;
+        if guard.tries != tries {
+            *guard = AttachGuard::new(&guard.login, tries);
+        }
+        Arc::clone(&guard.counter)
     }
 
     /// Counts a try at an attach route against its address: refused, with a wait, past
@@ -1200,12 +1221,9 @@ impl Gateway {
         }
         *self
             .attach_guard
-            .write()
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            std::sync::Arc::new(LoginGuard::new(&attach_limits(
-                limits,
-                self.config.unex().gateway.attach_tries,
-            )));
+            AttachGuard::new(limits, self.config.unex().gateway.attach_tries);
     }
 
     /// Creates the bounded gateway state.
@@ -1217,11 +1235,9 @@ impl Gateway {
             LoginGuard::new(&config.login),
         )));
         let controls = ControlBook::new(config.unex().controls.clone());
-        let attach_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-            LoginGuard::new(&attach_limits(
-                &config.login,
-                config.unex().gateway.attach_tries,
-            )),
+        let attach_guard = Arc::new(std::sync::Mutex::new(AttachGuard::new(
+            &config.login,
+            config.unex().gateway.attach_tries,
         )));
         Self {
             config: std::sync::Arc::new(config),

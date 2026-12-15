@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - An API key no longer reads its own person's Moneypenny conversations whatever its scope: the list, `/log`, `/context` and `/transcript` (also from memory) answer `403` naming `run.context@config:assistant` unless the key carries that scope and its person still holds it. A sign-in reads as before.
+- A live change to `[unex.gateway] attach_tries` takes effect on the next attach attempt.
 - Run registration and attach requests return HTTP 503 when the gateway relay key is missing or differs from the Registry's.
 - Cancelling a writer attach while the Registry is processing its lease take releases the lease after the take completes.
 - A Run viewer recovers missed frames even when its socket interrupts lag recovery to handle another event.
