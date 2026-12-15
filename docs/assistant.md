@@ -1851,6 +1851,28 @@ minute (120, the gateway's), the next being refused until the minute is over; a 
 | `[assistant.external] proposals` | 16 waiting a person | any more, or `none` |
 | `[assistant.external] proposal_ttl` | 86,400 seconds | any longer |
 
+### What changed, and what was queued
+
+Two reads give an assistant outside AI6 what it needs to write the person a brief on its own schedule. Neither writes anything, and
+neither is a schedule: AI6 keeps no last-brief time, no time zone and no timer, and the assistant says when it last looked.
+
+- **`brief`** (`GET /v1/user/brief?since=UNIX`): what waits for the person (the current and unverified items of the
+  [attention summary](#her-tools), held briefs, Mission and issue proposals and green ink among them), the conditions that began at or
+  after `since` and have since passed, and the Missions queued through Moneypenny or an assistant (`queued`, each with its `state`,
+  `updated`, `via` and `link`) that changed at or after `since`. `since` is Unix seconds; `since` is moved up to `[timeline]
+  attention_history` ago (seven days), and the answer says so (`capped`), so a `since` far in the past is not read without bound, and left
+  out it starts there. Items are bounded by `[timeline] attention_items`, the Missions by the same, each saying what it left out
+  (`omitted`, `queued_omitted`). A value that is not a time is `400`. `coverage`, `complete` and `clear` are the attention summary's: a
+  source that could not be read is named, and nothing is called clear while one is missing.
+- **`tasks`** (`GET /v1/user/tasks`): the caller's own Missions queued through Moneypenny or an assistant, newest change first, and
+  `waiting`, the attention items that wait for the person.
+
+Both are derived on each request with the caller's own credential, so a key's scopes narrow them as they narrow `/v1/missions` and
+`/v1/user/attention`: a key scoped `assistant.external@config:assistant` and `mission.read@operation:G` is told of G alone. The proposals
+an assistant outside AI6 made wait for the person's own sign-in, so neither read tells a key, a session token or a tool of one: no
+assistant is told what another proposed. Both are tools (`brief`, `tasks`) on `/v1/mcp` and on her endpoint, and the same answer. The
+`missions` tool takes `mine` and `via` as the route does.
+
 ### Proposals from an assistant outside AI6
 
 A `propose_*` tool called at `/v1/mcp` changes nothing. It checks the input, checks that the person, narrowed to the key's scopes, may make the

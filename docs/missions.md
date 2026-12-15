@@ -931,7 +931,7 @@ brief record (in a directory Registry, `provenance/KEY.json`; in a database, a c
 
 | `origin` | Who asked (`principal`) | `reference` | Set by |
 | --- | --- | --- | --- |
-| `operator` | the person, from the gateway's Directory | | Universal Exports (`POST .../missions`) |
+| `operator` | the person, from the gateway's Directory | `moneypenny:CONVERSATION:PROPOSAL` or `assistant:KEY_OR_SESSION:PROPOSAL` when the person confirmed a proposal of Moneypenny's or of an [assistant outside AI6](assistant.md#an-assistant-outside-ai6); none when they typed it | Universal Exports (`POST .../missions`) |
 | `source` | the Source provider (`github`) | the item; `item_url` its link | the Headquarters Station's poll |
 | `sleeper` | the sleeper's name | its definition's fingerprint | the Headquarters Station |
 | `proposal` | the proposing Agent | its Run | the approval (`universal-exports`) |
@@ -952,6 +952,15 @@ provenance for it naming that provider and item, and its Operation is the one it
 data names. The Mission record, the gateway's Mission detail (`brief.provenance`) and
 Outer Office's Mission brief page show the origin. Anything that can write the Registry's own
 records can still forge them: the queue is the integration point this separates.
+
+**Queued through an assistant.** A `propose_mission` the person confirms is created by the gateway's own request to
+`POST /v1/user/operations/{operation_id}/missions`, and that request alone carries the mark that sets the `reference` above: it is
+a request extension, which no client request has, and the create's body takes no such field (`reference` or `provenance` in it is
+`422`). A Mission counts as queued this way only when its brief is the gateway's own operator brief and no trial's, so a Source item,
+a Sleeper or a trial case that spells the same text does not. `GET /v1/missions` takes `mine=true` (Missions the caller asked for,
+typed or confirmed: the provenance's `principal` is the caller) and `via=moneypenny` or `via=assistant` (the Missions queued through
+that door; anything else is `400`); both are read from the briefs the Registry keeps, as the caller, with no index of their own.
+`GET /v1/user/tasks` lists the caller's Missions queued through an assistant and what waits on them.
 
 Distributed Registry placement is not implemented. A Run runs on its Station's host,
 or, for a Theater reached only through a transport, on the Station in remote-hands mode
