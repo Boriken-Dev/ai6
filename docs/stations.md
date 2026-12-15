@@ -816,8 +816,12 @@ gateway no longer holds is registered again and its history replayed, as after a
 While the link is up the Station's HTTP polls for controls and input rest, and they resume when it
 is not. The link is dialed again with the pauses the other retries use.
 
-**Still HTTP.** Moneypenny's jobs and reports (`/v1/station/assistant/*`), the live tracker reads
-(`/v1/station/source-reads/*`), MCP tool listings, pairing requests, the attach hub, access tokens and
+**Through the Registry.** The live tracker reads (`/v1/station/source-reads/*`), MCP tool listings and pairing
+requests are sealed mail the gateway the person asked at leaves in the Registry and a Station takes at any gateway;
+the answer returns the same way. What waits for answers (a pairing request's place, which counts against
+`[unex.pairing]`'s per-Station and per-person bounds) is a document in the Registry, so the bounds hold for the site.
+
+**Still HTTP.** Moneypenny's jobs and reports (`/v1/station/assistant/*`), the attach hub, access tokens and
 attach grants, and the certificate check are requests, not work the gateway hands a Station, or
 need the Station's worker threads rather than one agent; they stay on the routes above.
 

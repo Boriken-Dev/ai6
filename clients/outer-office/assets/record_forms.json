@@ -16949,6 +16949,38 @@
                 "finding_bytes": 1024
               }
             },
+            "mail": {
+              "type": "object",
+              "properties": {
+                "body_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Largest piece of mail",
+                  "description": "Bytes of one piece of mail as the Registry holds it (sealed, so about a third more than what it says). The default carries the largest answer a Station gives a gateway (`[assistant.gateway] source_answer_bytes` at its default); a smaller bound refuses the answers past it.",
+                  "default": 2097152
+                }
+              },
+              "additionalProperties": false,
+              "title": "Mail between gateways",
+              "description": "`[registry.limits.mail]`: the mail the gateways leave each other.",
+              "default": {
+                "body_bytes": 2097152
+              }
+            },
             "principals": {
               "type": "object",
               "properties": {
@@ -18794,6 +18826,9 @@
               "summary_bytes": 4096,
               "findings": 32,
               "finding_bytes": 1024
+            },
+            "mail": {
+              "body_bytes": 2097152
             },
             "principals": {
               "record_bytes": 16384,
