@@ -252,6 +252,23 @@ impl<'de> serde::Deserialize<'de> for ChosenSettings {
     }
 }
 
+/// A provider's settings as one setting of a policy: the keys are the provider's own, so the record holds them
+/// as JSON text. A rule over a provider's keys is a `provider:<kind>/<id>` section, judged against that
+/// provider's own description.
+impl coqui_builder::Leaf for ChosenSettings {
+    const TYPE: &'static str = "ChosenSettings";
+
+    fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    fn from_text(text: &str) -> Result<Self, coqui_builder::describe::LeafError> {
+        serde_json::from_str(text).map_err(|_| coqui_builder::describe::LeafError::Invalid {
+            type_name: "ChosenSettings",
+        })
+    }
+}
+
 impl FromValue for ChosenSettings {
     fn from_value(value: &Value) -> Result<Self, MapError> {
         ChosenSettings::from_value(value)

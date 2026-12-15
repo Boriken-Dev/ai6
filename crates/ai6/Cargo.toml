@@ -29,7 +29,7 @@ link-key = ["dep:cabuya"]
 # `ai6::tls`: HTTPS trust for a ureq client, the public roots and a deployment's own authorities.
 tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
-station-tls = ["dep:coqui-peer-tls", "dep:coqui-builder", "dep:rustls", "dep:base64"]
+station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
 sqlite = ["dep:rusqlite"]
 # A Registry and roster kept in PostgreSQL, shared by every Station of an HA deployment.
@@ -143,7 +143,7 @@ coqui-peer = { workspace = true, features = ["serde"] }
 ring = { version = "0.17.14", optional = true }
 base64 = { workspace = true, optional = true }
 coqui-peer-tls = { workspace = true, optional = true, features = ["pin"] }
-coqui-builder = { workspace = true, optional = true }
+coqui-builder.workspace = true
 crypto_box = { workspace = true, optional = true }
 time = { workspace = true, features = ["formatting"] }
 rustls = { workspace = true, optional = true }

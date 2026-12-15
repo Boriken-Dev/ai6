@@ -215,7 +215,7 @@ impl StationLimits {
 
 /// `[scheduler]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SchedulerLimits {
     /// Events of one Run queued for its event pump; past it the oldest is dropped.
@@ -332,7 +332,7 @@ impl Default for SchedulerLimits {
 
 /// `[publisher]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct PublisherLimits {
     /// Seconds one request to Universal Exports may take.
@@ -435,7 +435,9 @@ pub struct PublisherLimits {
 
 /// Whether a Station holds a link to Universal Exports, `[publisher] gateway_link`.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 pub enum GatewayLink {
     /// Try the link, and publish over HTTP while it is down. The default.
     #[default]
@@ -500,7 +502,7 @@ impl Default for PublisherLimits {
 
 /// `[sources]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SourceLimits {
     /// Seconds between polls of a Source whose `interval_secs` is not set.
@@ -642,7 +644,7 @@ impl Default for SourceLimits {
 
 /// `[transports]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TransportLimits {
     /// Seconds before a Theater the Station could not reach, or found with a source unavailable, is probed again;
@@ -672,7 +674,7 @@ impl Default for TransportLimits {
 
 /// `[recovery]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct RecoveryLimits {
     /// Seconds before the first try to re-attach to a Run; each failed try doubles it.
@@ -733,7 +735,7 @@ impl Default for RecoveryLimits {
 
 /// `[vetting]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct VettingLimits {
     /// Findings kept per verdict.
@@ -811,7 +813,7 @@ impl Default for VettingLimits {
 
 /// `[review]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ReviewLimits {
     /// Bytes of a Mission's brief a reviewer is given.
@@ -872,7 +874,7 @@ impl Default for ReviewLimits {
 
 /// `[accounts]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AccountLimits {
     /// Seconds past a reported reset before a Run parked on a limit resumes.
@@ -955,12 +957,14 @@ pub struct AccountLimits {
         format = "bytes"
     )]
     #[map(default = AccountLimits::default().host_fetch_bytes)]
+    #[builder(rank = "descending")]
     pub host_fetch_bytes: Limit,
     /// Seconds one request an account provider written in a script makes through the egress the Station lends
     /// it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30
     /// seconds.
     #[schema(title = "Longest fetch of a provider")]
     #[map(default = AccountLimits::default().host_fetch_timeout)]
+    #[builder(rank = "descending")]
     pub host_fetch_timeout: TimeLimit,
     /// Where an account provider written in a script may send a request: `account` (the default) only to the
     /// scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to
@@ -973,22 +977,27 @@ pub struct AccountLimits {
     /// busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.
     #[schema(title = "Secret lookups of one provider call")]
     #[map(default = AccountLimits::default().host_secret_lookups)]
+    #[builder(rank = "descending")]
     pub host_secret_lookups: Limit,
     /// Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null`
     /// bounds it. A weakening past 16. 0 turns fetches off.
     #[schema(title = "Fetches of one provider call")]
     #[map(default = AccountLimits::default().host_fetches)]
+    #[builder(rank = "descending")]
     pub host_fetches: Limit,
     /// Refused lookups of one call that are audited one by one; the rest are counted in one
     /// `account.host.refused.capped` record. `null` audits them all. A weakening past 4.
     #[schema(title = "Refusals of one provider call audited one by one")]
     #[map(default = AccountLimits::default().host_refusals_audited)]
+    #[builder(rank = "descending")]
     pub host_refusals_audited: Limit,
 }
 
 /// Where a script account provider's fetch may go, `[accounts] host_fetch_origins`.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 pub enum FetchOrigins {
     /// Only the origins (scheme, host and port) of the account's own address settings and its kind's endpoint
     /// defaults. The default.
@@ -1106,7 +1115,7 @@ impl Default for AccountLimits {
 
 /// `[approvals]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ApprovalLimits {
     /// Bytes of the kind of a step an Agent asks about.
@@ -1164,7 +1173,9 @@ impl ApprovalLimits {
 
 /// How a long conversation is shortened, `[harness] compaction`.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 pub enum CompactionMode {
     /// Compact in the running harness; clear it and carry on from a summary if that fails or
     /// is not enough; start a fresh Run only if the harness can do neither. The default.
@@ -1184,7 +1195,7 @@ pub enum CompactionMode {
 
 /// `[harness]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct HarnessLimits {
     /// Bytes of one file of a project's harness configuration.
@@ -1265,7 +1276,7 @@ impl Default for HarnessLimits {
 
 /// `[overlays]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct OverlayLimits {
     /// Bytes of an overlay's `overlay.cfg`, or of one of its `aos` env files.
@@ -1462,7 +1473,7 @@ impl OverlayBounds {
 
 /// `[provision]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ProvisionLimits {
     /// Seconds the requirements probe, and a resources sample, may take.
@@ -1496,7 +1507,7 @@ impl Default for ProvisionLimits {
 
 /// `[secrets]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SecretLimits {
     /// Seconds the leases of a Run's loadout and pool account secrets last.
@@ -1551,7 +1562,7 @@ impl Default for SecretLimits {
 
 /// `[secret_prompts]`: how a Run's secret prompts reach a person and come back.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SecretPromptLimits {
     /// Seconds between the Station's reads of the Registry for the answer to a prompt that waits;
@@ -1564,21 +1575,25 @@ pub struct SecretPromptLimits {
     /// looser: an Agent keeps asking a device nobody watches.
     #[schema(title = "A claimant counts as present for")]
     #[map(default = SecretPromptLimits::default().presence)]
+    #[builder(rank = "descending")]
     pub presence: Seconds,
     /// The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a
     /// Run waits that long on a person, and a request stays open to be answered from a device
     /// that is lost in the meantime.
     #[schema(title = "A prompt waits at most")]
     #[map(default = SecretPromptLimits::default().longest_wait)]
+    #[builder(rank = "descending")]
     pub longest_wait: Seconds,
     /// Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at
     /// most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.
     #[schema(title = "Largest prompt message", format = "bytes")]
     #[map(default = SecretPromptLimits::default().message_bytes)]
+    #[builder(rank = "descending")]
     pub message_bytes: Limit,
     /// Prompts of one Run waiting at once, at least 1. More or `none` is looser.
     #[schema(title = "Prompts waiting per Run")]
     #[map(default = SecretPromptLimits::default().pending_per_run)]
+    #[builder(rank = "descending")]
     pub pending_per_run: Limit,
 }
 
@@ -1662,7 +1677,7 @@ impl SecretPromptLimits {
 
 /// `[terminal_output]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TerminalOutputLimits {
     /// Bytes of one line of a JSON harness's output held while the rest arrives.
@@ -1686,7 +1701,7 @@ impl Default for TerminalOutputLimits {
 
 /// `[green_ink]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct GreenInkLimits {
     /// Seconds the harness gate's exchange with the Station may take; the gate gets it in
@@ -1706,7 +1721,7 @@ impl Default for GreenInkLimits {
 
 /// `[detached]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct DetachedLimits {
     /// Seconds between reads of a detached harness's output.
@@ -1736,7 +1751,7 @@ impl Default for DetachedLimits {
 /// `[runner]`: the Station hands it to every field runner it starts, which applies the keys
 /// a runner serves by.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct RunnerLimits {
     /// Seconds a runner waits for a harness's next event before it checks whether to stop.
@@ -1834,7 +1849,7 @@ impl Default for RunnerLimits {
 
 /// `[api]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ApiLimits {
     /// Bytes of a refused request's body the Station's own API reads before it answers.
@@ -1875,7 +1890,7 @@ impl ApiLimits {
 
 /// `[audit]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AuditLimits {
     /// Characters of the secret names a credential timeline event lists.
@@ -1899,7 +1914,7 @@ impl Default for AuditLimits {
 
 /// `[theaters]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TheaterLimits {
     /// Bytes of an ephemeral Theater's name; a longer one is cut and given a digest.
@@ -1918,7 +1933,7 @@ impl Default for TheaterLimits {
 
 /// `[theater_tools]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TheaterToolLimits {
     /// Bytes of each stream of a command's output the Theater tool `exec` returns.
@@ -1964,7 +1979,7 @@ impl Default for TheaterToolLimits {
 
 /// `[head_of_station]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct HeadOfStationLimits {
     /// Changes of a kept safe house listed in one report.
@@ -1998,7 +2013,7 @@ impl Default for HeadOfStationLimits {
 
 /// `[oversight]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct OversightLimits {
     /// Items in a page when the charge names no limit, at least 1.
@@ -2032,7 +2047,7 @@ impl Default for OversightLimits {
 
 /// `[denials]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct DenialLimits {
     /// Refused calls a Mission keeps of its last turn; past it the rest are counted and left out.
@@ -2066,7 +2081,7 @@ impl Default for DenialLimits {
 
 /// `[ledger]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct LedgerSettings {
     /// Whether the Station keeps each Mission's Runs' prompts and answers in the Registry as the
@@ -2147,7 +2162,7 @@ impl LedgerSettings {
 
 /// `[placement]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct PlacementLimits {
     /// Whether Agents of equal priority share Missions: the one whose accounts have the most
@@ -2166,7 +2181,7 @@ impl Default for PlacementLimits {
 
 /// `[probes]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ProbeLimits {
     /// Seconds a `git` read of a remote may take before the branch or commit is reported unread.
@@ -2205,7 +2220,7 @@ impl Default for ProbeLimits {
 
 /// `[attach]`: people attached to a live Run.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AttachLimits {
     /// Frames of a Run's history kept to replay to a client that attaches; the oldest go first.
@@ -2283,7 +2298,7 @@ impl Default for AttachLimits {
 /// `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
 /// connections. Where the listener binds stays in the bootstrap file's `[station.peers] listen`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct PeerLimits {
     /// Whether a Station may join with an invitation (`ai6 peer invite`).
@@ -2303,22 +2318,27 @@ pub struct PeerLimits {
     /// Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.
     #[schema(title = "A PIN lasts")]
     #[map(default = PeerLimits::default().pin_ttl)]
+    #[builder(rank = "descending")]
     pub pin_ttl: TimeLimit,
     /// Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.
     #[schema(title = "A device code waits")]
     #[map(default = PeerLimits::default().device_ttl)]
+    #[builder(rank = "descending")]
     pub device_ttl: TimeLimit,
     /// Tries one shown PIN allows before it is spent; more than 1 is a weakening.
     #[schema(title = "Tries for a PIN")]
     #[map(default = PeerLimits::default().pin_attempts)]
+    #[builder(rank = "descending")]
     pub pin_attempts: u32,
     /// Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.
     #[schema(title = "Uses an invitation allows")]
     #[map(default = PeerLimits::default().invitation_uses)]
+    #[builder(rank = "descending")]
     pub invitation_uses: Limit,
     /// Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.
     #[schema(title = "Longest invitation lifetime")]
     #[map(default = PeerLimits::default().invitation_ttl)]
+    #[builder(rank = "descending")]
     pub invitation_ttl: TimeLimit,
     /// Connections served at once on the listener; more are closed unanswered.
     #[schema(title = "Connections at once")]
@@ -2342,6 +2362,7 @@ pub struct PeerLimits {
     /// longer window is a weakening: a leaked old key works that much longer.
     #[schema(title = "Old certificate stays accepted", format = "seconds")]
     #[map(default = PeerLimits::default().retire_after)]
+    #[builder(rank = "descending")]
     pub retire_after: Seconds,
     /// Whether a peer's successor certificate waits for an operator here before it is accepted,
     /// instead of being promoted by the first handshake that proves it.

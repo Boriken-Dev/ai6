@@ -593,6 +593,90 @@ fn walk(
     }
 }
 
+/// The text of a bound that is lifted, in the spelling a policy writes.
+const NONE_TEXT: &str = "none";
+
+/// [`Limit`], [`Seconds`] and [`TimeLimit`] as settings a policy can judge: each reads and
+/// writes its own text (`64`, `30s`, `none`), and a lifted bound orders above every number, so
+/// a setting that declares `rank = "descending"` ranks it lowest.
+mod described {
+    use std::cmp::Ordering;
+    use std::time::Duration;
+
+    use coqui_builder::Leaf;
+    use coqui_builder::describe::LeafError;
+
+    use super::{Limit, NONE_TEXT, Seconds, TimeLimit};
+
+    impl Leaf for Limit {
+        const TYPE: &'static str = "Limit";
+        const ORDERED: bool = true;
+
+        fn to_text(&self) -> String {
+            self.to_string()
+        }
+
+        fn from_text(text: &str) -> Result<Self, LeafError> {
+            if text == NONE_TEXT {
+                return Ok(Self::UNBOUNDED);
+            }
+            u64::from_text(text).map(Self::at)
+        }
+
+        fn order(a: &Self, b: &Self) -> Option<Ordering> {
+            Some(match (a.get(), b.get()) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+            })
+        }
+    }
+
+    impl Leaf for Seconds {
+        const TYPE: &'static str = "Seconds";
+        const ORDERED: bool = true;
+
+        fn to_text(&self) -> String {
+            self.0.to_text()
+        }
+
+        fn from_text(text: &str) -> Result<Self, LeafError> {
+            Duration::from_text(text).map(Self)
+        }
+
+        fn order(a: &Self, b: &Self) -> Option<Ordering> {
+            Some(a.0.cmp(&b.0))
+        }
+    }
+
+    impl Leaf for TimeLimit {
+        const TYPE: &'static str = "TimeLimit";
+        const ORDERED: bool = true;
+
+        fn to_text(&self) -> String {
+            self.get()
+                .map_or_else(|| NONE_TEXT.to_owned(), |bound| bound.to_text())
+        }
+
+        fn from_text(text: &str) -> Result<Self, LeafError> {
+            if text == NONE_TEXT {
+                return Ok(Self::UNBOUNDED);
+            }
+            Duration::from_text(text).map(Self::at)
+        }
+
+        fn order(a: &Self, b: &Self) -> Option<Ordering> {
+            Some(match (a.get(), b.get()) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +749,30 @@ mod tests {
             ]
         );
         assert!(looser("x", &default, &default, &[]).is_empty());
+    }
+
+    /// A policy writes a bound as text and ranks a lifted bound above every number.
+    #[test]
+    fn a_bound_is_a_setting_of_text_and_none_orders_above_every_number() {
+        use coqui_builder::Leaf;
+        use std::cmp::Ordering;
+
+        for text in ["none", "64", "0"] {
+            assert_eq!(Limit::from_text(text).unwrap().to_text(), text);
+        }
+        for text in ["none", "30s", "250ms"] {
+            assert_eq!(TimeLimit::from_text(text).unwrap().to_text(), text);
+        }
+        assert_eq!(Seconds::from_text("7200.0").unwrap(), Seconds::new(7200));
+        assert_eq!(Seconds::new(7200).to_text(), "7200s");
+        assert!(Limit::from_text("-1").is_err());
+        assert_eq!(
+            <Limit as Leaf>::order(&Limit::UNBOUNDED, &Limit::at(u64::MAX)),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            <TimeLimit as Leaf>::order(&TimeLimit::secs(5), &TimeLimit::UNBOUNDED),
+            Some(Ordering::Less)
+        );
     }
 }

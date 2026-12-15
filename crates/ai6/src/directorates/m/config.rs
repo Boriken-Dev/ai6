@@ -635,6 +635,7 @@ impl Settings {
     guatiao::FromValue,
     guatiao::Schema,
     guatiao_intake::Form,
+    coqui_builder::Describe,
 )]
 #[map(deny_unknown_fields)]
 pub struct StationRuntime {
@@ -829,7 +830,14 @@ pub struct StationRuntime {
 /// `[ops]` of the `station` record: where one Station keeps the Operations it carries.
 #[non_exhaustive]
 #[derive(
-    Debug, Clone, Default, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
 )]
 #[map(deny_unknown_fields)]
 pub struct StationOps {
