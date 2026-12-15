@@ -251,7 +251,7 @@ says so. When the person signs out, her tools stop working.
 | `document` | The Markdown the app shows for a Mission's brief or review gates, a held brief, a green ink request, a charge or a Report |
 | `agents` | An Operation's Agents, or with `scorecard` how each Agent, route and model ran its Missions |
 | `issue_proposal` | One issue an Agent asked to create, with its vetting |
-| `report_clearances`, `report_source`, `report_versions` | Report clearances, the Report a source key names, a Report's prior revisions |
+| `report_clearances`, `report_source` | Report clearances, the Report a source key names |
 | `accounts`, `account_pins`, `keys`, `sign_in_policy` | Accounts (never a password), an account's pins, the person's own keys (never a key's value) and how people may sign in |
 | `providers`, `libraries`, `models`, `resources`, `roster_effective`, `record_form` | Providers and libraries a Station loaded, the models it found, the kinds of record the gateway manages, an Operation as the roster resolves it, and a record kind's form |
 | `principals`, `run`, `run_context` | Names for people and groups, one Run from the Registry, and what a Run was given |
@@ -491,10 +491,19 @@ reads what she needs:
 
 | Tool | What it does |
 | --- | --- |
-| `reports` | With `words`, `kind`, `topics`, `title` or `scope`: finds Reports by the words in their title, summary, topics or text, best first, in her memory of the person, the global scope and the Operations the person may read, and answers their IDs, kinds, titles and summaries. With none of them it lists the Reports waiting for an assessment, as above |
-| `read_report` | One Report's text and revision, fenced as data |
-| `file_report` | Keeps something: a new Report (a memory unless she names another known kind), or a change to one that names the revision she read. In her memory of the person at once; in an Operation's or the global [scope](reports.md#knowledge) a proposal a person who may change it decides |
-| `forget_report` | Forgets one memory, with its prior revisions, at once or as a proposal as a write; tradecraft, a rule or a contact is retired instead, and stays on record |
+| `memory_search` | Finds memories by the words in their title, summary, topics or text, best first, in her memory of the person, the global scope and the Operations the person may read, and answers each one's ID, scope, kind, title, summary, topics and revision, never its text; with no `words` it lists the newest. `kind`, `topics`, `title` and `scope` narrow it |
+| `memory_read` | One memory's whole record, fenced as data: its text, its revision and who wrote it |
+| `memory_write` | Keeps something: a new memory (a memory unless she names another known kind), or a change to one that names the revision she read. A write is the whole new revision. In her memory of the person at once; in an Operation's or the global [scope](reports.md#knowledge) a proposal a person who may change it decides |
+| `memory_forget` | Forgets one memory, naming the revision she read, with its prior revisions, at once or as a proposal as a write; tradecraft, a rule or a contact is retired instead, and stays on record |
+| `memory_versions` | The kept prior revisions of one memory, newest first, with the number of the current one |
+
+These five are the shared memory tools: their names, inputs, answers and refusals are the contract in
+coqui-acp's `docs/memory.md`, so an assistant that serves its own memory under it sees the same
+surface. Reports are the store underneath, and the assessment listing stays the tool `reports`. Every
+answer is one compact JSON value in `<ai6-data>`, with `<` written `\u003c`; a refusal is a JSON object
+with an `error` (`invalid`, `hidden_character`, `not_found`, `forbidden`, `stale`, `full`, `declined` or
+`failed`) and a `message`, and `stale` names the revision the memory is at. A memory a person may not
+read is refused as one that is not there. A write names its `revision` and a forget requires it.
 
 A search counts words, not parts of words, and needs only one of them: Reports holding more of them
 rank first, then those holding them in the title, summary or topics, then the newest. It answers the
@@ -1739,8 +1748,8 @@ Plan is the mode that lets nothing leave the machine, which is why a `fetch`, a 
 machine's data to an address, is not among its kinds. A mode the agent has no name for is carried by the
 most restrictive mode it offers, and the mode it says it is in is shown with its options.
 
-Through the link's tool token Moneypenny's writes are proposals the person confirms: `file_report` and
-`forget_report` are filed as proposals in every scope, and `publish_page` and `unpublish_page` wait as
+Through the link's tool token Moneypenny's writes are proposals the person confirms: `memory_write` and
+`memory_forget` are filed as proposals in every scope, and `publish_page` and `unpublish_page` wait as
 proposals too, beside the `propose_*` tools. `show` and `navigate` run, since the person sees them. A
 turn that stays silent for `[assistant.gateway] answer_deadline` is cancelled, and a permission card's
 title and input are cut to `card_input_bytes` with the person's tokens taken out; the log keeps a
@@ -1782,7 +1791,7 @@ On an own agent's conversation the chat adds:
   **Download** (its transcript) and **New conversation from this one**, which starts a conversation on
   Pool or another agent seeded with this one's summary and her memory reads.
 
-[Her memory tools](#her-memory) (`reports`, `read_report`, `file_report`, `forget_report`) are on her MCP
+[Her memory tools](#her-memory) (`memory_search`, `memory_read`, `memory_write`, `memory_forget`, `memory_versions`) are on her MCP
 endpoint for an own agent too, so it can read what she remembers about the person and propose to keep or
 forget something: on an own agent a change to memory waits for the person's Confirm in every scope. An
 agent may bring tools of its own besides; those are the agent's, outside AI6's view.
@@ -1833,7 +1842,7 @@ service account's key and a sign-in token sent to `/v1/mcp` are all `403`.
 **What it may call.** `tools/list` answers every read tool of [her tools](#her-tools) that does not belong to a conversation or a page, and
 the memory tools, and the `propose_*` tools. It has no `show`, `navigate`, page or Cable tool, and no `propose_shared_change`.
 A result is data inside `<ai6-data>`, as on her endpoint, and each tool's description says so. A key's scopes narrow the routes the read
-tools call, but not the memory reads (`reports` with words, `read_report`): they run as the person and read what the person may read. An assistant never changes AI6 itself: a change is a proposal the person
+tools call, but not the memory reads (`memory_search`, `memory_read`, `memory_versions`): they run as the person and read what the person may read. An assistant never changes AI6 itself: a change is a proposal the person
 confirms in Outer Office ([below](#proposals-from-an-assistant-outside-ai6)).
 
 **Every call is audited** before it runs, as `assistant.external.mcp` on `config:assistant`: the tool, the identifiers it names and the key
@@ -1890,7 +1899,7 @@ restart. A summary holding a line break or another control character is refused,
 scoped to: `propose_key_revoke`, `propose_agent_link_revoke`, `propose_agent_link_accept` and `propose_oo_preferences` refuse a key; a session
 token, which acts with the sign-in it was made with, may.
 
-`file_report` and `forget_report` are Report proposals, as on an own agent, filed under the key or session token (the filer
+`memory_write` and `memory_forget` are Report proposals, as on an own agent, filed under the key or session token (the filer
 `outside:<id>`, shown by the Reports page as `assistant:<id>`, not as Moneypenny) and marked exposed with `external:<id>`, since an outside
 caller has no exposure marks of its own. They may name the person's own scope only: an Operation or the global scope is refused with a reason,
 so a stolen key cannot fill a shared scope or put text before other people. They count with the other proposals against

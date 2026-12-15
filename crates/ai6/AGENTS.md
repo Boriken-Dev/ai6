@@ -3310,27 +3310,31 @@ pub trait KnowledgeStore {
 
 // ai6::directorates::m::knowledge: who may do what, asked at every call
 pub trait KnowledgeCaller: ReportReader { fn by(&self) -> String; fn filer(&self) -> ReportFiler;
-    fn run(&self) -> Option<String>; fn writes_scope(&self, &ReportScope) -> KnowledgeRight /* Write | Propose | Refused */;
+    fn run(&self) -> Option<String>; fn writes_scope(&self, &ReportScope) -> KnowledgeRight /* Write | Ask | Propose | Refused */;
     fn acts_in_person(&self) -> bool; fn exposures(&self) -> Vec<String>; fn saw_marked(&self, source);
     fn mark_bytes(&self) -> Limit; fn now(&self) -> f64;
+    // host choices, defaulted: kinds() (KNOWN_KINDS), forgets(kind) (memory), new_id(proposal), ask(Option<&KnowledgeDiff>) -> bool
+    // (only for the right Ask; false declines), show(&KnowledgeDiff) (after a kept or proposed change)
     fn audit(&self, action, &ReportScope, target) -> Result<(), String>; } // ReportReader::assesses / filed
-pub fn read_report(store, caller, &ReportRules, id) -> Result<Report, KnowledgeRefusal>; // a mark exposes the caller
+pub fn find_current(store, caller, &ReportRules, id) -> Result<Report, KnowledgeRefusal>; // standing, known, readable; exposes nobody
+pub fn read_report(store, caller, &ReportRules, id) -> Result<Report, KnowledgeRefusal>; // as find_current; a mark exposes the caller
+pub fn read_with_revisions(..) -> Result<(Report, Vec<Report>), _>; pub fn standing_reports(.., &ReportScope) -> Result<Vec<Report>, _>; // list_reports without exposing
 pub fn prior_revisions(..) -> Result<Vec<Report>, _>; pub fn list_reports(.., &ReportScope) -> Result<Vec<Report>, _>;
 pub fn search_reports(store, caller, &ReportRules, &ReportQuery, &ReportLimits) -> Result<KnowledgeSearch { hits, total }, _>;
     // readable scopes, candidates, filter by sight Content, THEN rank, count and cut to `search_results`
 pub fn search_reports_among(.., extra: &[Report]) -> Result<KnowledgeSearch, _>; // also searches `extra`, which are not stored
+pub fn search_shipped(.., shipped: &[Report]) -> Result<KnowledgeSearch, _>; // `shipped` in place of the build's guides
     // search_reports and read_report also take the shipped guides (below) for whoever reads `global`
 pub fn write_report(store, caller, &ReportRules, KnowledgeChange) -> Result<KnowledgeOutcome /* Kept | Proposed */, _>;
 pub fn forget_report(store, caller, &ReportRules, id, Option<u64>) -> Result<KnowledgeForgotten /* Forgotten | Retired | Proposed */, _>;
 pub fn decide_proposal(store, caller, &ReportRules, id, accept: bool, reason) -> Result<Report, _>;
-pub enum KnowledgeRefusal { Missing, Forbidden(String), Invalid(String), Full(String), Changed { revision }, Failed(String) }
+pub enum KnowledgeRefusal { Missing, Forbidden(String), Invalid(String), Full(String), Changed { revision }, Declined, Failed(String) }
+pub struct KnowledgeDiff { pub scope, pub id, pub old_text: Option<String>, pub new_text: String } // what a change shows the person
+// write_report and forget_report check in the order of coqui-acp's docs/memory.md: found, right, stale revision, record, room, ask, audit, store
 pub struct KnowledgeView { /* id, scope, kind, state, title, summary, topics, text, revision, created, updated, updated_by, filer, exposed, exposures, compartments, proposes, untrusted */ }
 pub struct KnowledgeBrief { /* id, scope, kind, state, title, summary, topics, revision, updated, exposed */ }
-pub struct KnowledgeSummary { /* id, scope, kind, title, summary, revision, exposed */ }
-pub struct KnowledgeSummaries { pub reports: Vec<KnowledgeSummary>, pub not_shown: usize }
 pub fn fenced<T: Serialize + ?Sized>(tool: &str, value: &T) -> String;
 pub fn knowledge_view(&Report) -> KnowledgeView; pub fn knowledge_brief(&Report) -> KnowledgeBrief;
-pub fn summaries_for_a_model(&[Report], Limit, impl Fn(&KnowledgeSummaries) -> String) -> Option<String>;
 ```
 
 ```rust

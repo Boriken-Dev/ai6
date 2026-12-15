@@ -686,7 +686,7 @@ editor on that Station's records), `field_guide` (the `docs/` pages, compiled in
 Operation's tracker items read live), `station_settings`, `tasks` (`/v1/user/tasks`), `timeline`, and, in `moneypenny/tools/more.rs`, `account_pins`,
 `accounts`, `agent_links` (the person's own agent links), `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
 `mission_ledger`, `mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `principals`, `providers`, `record_form`,
-`report_clearances`, `report_source`, `report_versions`, `resources`, `roster_effective`, `run`, `run_context`, `sign_in_policy`;
+`report_clearances`, `report_source`, `resources`, `roster_effective`, `run`, `run_context`, `sign_in_policy`;
 all read only. `moneypenny/tests/coverage.rs` lists every route with its tool, proposal or reasoned exclusion and
 fails when the router gains one it does not list. The endpoint also answers `prompts/list`, `prompts/get`,
 `resources/list` and `resources/read` with the `field_guide` pages (`ai6-guide://TOPIC`), read only. `propose_shared_change` is listed
@@ -814,15 +814,16 @@ read; a write to another person's memory is refused. Every change is audited bef
 `memory.write`, `memory.forget`, `memory.compartments`, `memory.mark_cleared`, `memory.proposed`, and
 `report.assess` for a verdict (an Operation's under its `operation`, the global under
 `config:memory`, a person's under `config:assistant` with target `PERSON ID`), and one that cannot
-be audited is not made. Her tools `reports` (with `words`, `kind`, `topics`, `title` or `scope`; with
-none it is the unassessed listing), `read_report`, `file_report` (a memory unless it names another
-known kind) and `forget_report` run as the person (`moneypenny:PERSON`, a `Her` conversation as run, filer
+be audited is not made. Her tools `memory_search`, `memory_read`, `memory_write` (a memory unless it
+names another known kind), `memory_forget` and `memory_versions` (the shared memory tools of coqui-acp's
+`docs/memory.md`: `moneypenny/memory.rs` holds their canonical-JSON results and JSON refusals, the hidden
+characters and the starting block; `knowledge::execute` runs one) run as the person (`moneypenny:PERSON`, a `Her` conversation as run, filer
 `Assistant`) in `moneypenny::knowledge`: her memory of the person at once, shown as a `notice` with
 `data.diff`; an Operation's or the global scope as a proposal, told as a `notice`. A Report an exposed
 Run wrote that she is shown adds `report:<id>` to the conversation (`Conversation::memory_marks`, at
 most `[registry.limits.runs] exposures`), which every later write of hers carries. A message's job
 holds the newest summaries of her memory of the person and of the global scope in `context`, fenced
-in `<ai6-data tool="reports">`, within `[assistant.gateway] memory_context_bytes` and what
+in `<ai6-data tool="memory_search">` (marked memories left out and counted), within `[assistant.gateway] memory_context_bytes` and what
 `context_bytes` leaves after the rest of the job's context and recap. An input with a hidden
 character is refused.
 
@@ -892,7 +893,7 @@ read when a socket opens from the config the gateway already holds.
   `assistant.external` on `config:assistant` at every call; `listed()` is the tool list; `serve` audits each call
   first. Reads run under the caller's own credential (`tools::run`, the knowledge reads under
   `knowledge::Caller::External`); a proposal tool keeps a proposal (`Assistant::propose_external`) and
-  `file_report` and `forget_report` are Report proposals marked with the credential as their exposure.
+  `memory_write` and `memory_forget` are Report proposals marked with the credential as their exposure.
 - `moneypenny/proposals.rs`: the proposals of an assistant outside AI6, Registry documents `assistant-proposal/<id>`
   (`FactorStore`), bound to their key or session token (`withdraw` on revoke, `withdraw_ended` for session tokens,
   `standing` drops those whose origin ended); `list`, `confirm` and `cancel` are the three routes under
