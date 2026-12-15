@@ -9,6 +9,9 @@ import '../main.dart';
 import '../shell/oo_freshness.dart';
 import '../theme/oo_theme.dart';
 
+/// The scope that lets a key reach `/v1/mcp`.
+const assistantExternalScope = 'assistant.external@config:assistant';
+
 /// A key the gateway lists. It never carries the key's value.
 class KeyView {
   const KeyView({
@@ -381,6 +384,13 @@ class _CreateKeyDialogState extends State<_CreateKeyDialog> {
     super.dispose();
   }
 
+  /// Adds the scope an outside assistant's key needs, once.
+  void _offerAssistantExternal() {
+    final held = parseKeyScopes(_scopes.text);
+    if (held.contains(assistantExternalScope)) return;
+    _scopes.text = [...held, assistantExternalScope].join('\n');
+  }
+
   Future<void> _submit() async {
     final int? lifetime;
     try {
@@ -429,6 +439,25 @@ class _CreateKeyDialogState extends State<_CreateKeyDialog> {
             decoration: const InputDecoration(
               labelText: 'Scopes, one ACTION@SCOPE per line',
               hintText: 'config.manage@config:plugin',
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ActionChip(
+                  key: const ValueKey('key-offer-assistant-external'),
+                  label: const Text(assistantExternalScope),
+                  onPressed: _offerAssistantExternal,
+                ),
+                const Text(
+                  'Lets an assistant outside AI6 read what you can and propose '
+                  'changes at /v1/mcp; each one waits for your Confirm in Outer '
+                  'Office.',
+                ),
+              ],
             ),
           ),
           TextField(

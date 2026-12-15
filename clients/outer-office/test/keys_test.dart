@@ -320,4 +320,27 @@ void main() {
     expect(find.text('Keys'), findsOneWidget);
     expect(find.text('ci'), findsOneWidget);
   });
+
+  testWidgets('the create form offers assistant.external with what it allows', (
+    tester,
+  ) async {
+    final (_, gateway) = await _open(tester, []);
+    await tester.tap(find.text('Create key'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('an assistant outside AI6'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).at(0), 'assistant');
+    await tester.tap(
+      find.byKey(const ValueKey('key-offer-assistant-external')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final post = gateway.requests.singleWhere((r) => r.method == 'POST');
+    expect(jsonDecode(post.body), {
+      'name': 'assistant',
+      'scopes': ['assistant.external@config:assistant'],
+    });
+  });
 }

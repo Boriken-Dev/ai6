@@ -16,6 +16,7 @@ import '../widgets/oo_data_table.dart' show OoTablePreferences;
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_shell.dart';
+import '../tasks/demo_tasks.dart';
 import 'operation_names.dart';
 
 /// The Mission queue: the Missions a Missions route selects, newest update first unless the
@@ -101,11 +102,56 @@ class _MissionsPageState extends State<MissionsPage> {
     );
   }
 
+  /// The Missions the route's `mine` and `via` select, as (Operation, Mission), once the
+  /// gateway answered; null with neither on the route.
+  Set<(String, String)>? _through;
+
+  /// The query `GET /v1/missions` takes for the route's `mine` and `via`, or null for neither.
+  static String? throughQuery(OoRoute route) {
+    final parts = [
+      if (route['mine'] == 'true') 'mine=true',
+      if (route['via'] case final via?) 'via=${Uri.encodeQueryComponent(via)}',
+    ];
+    return parts.isEmpty ? null : parts.join('&');
+  }
+
+  /// Asks the gateway which Missions were typed by the person or queued through a door, which
+  /// only it knows.
+  Future<void> _readThrough() async {
+    final query = throughQuery(route);
+    if (query == null) {
+      setState(() => _through = null);
+      return;
+    }
+    if (board.demo) {
+      final via = route['via'];
+      setState(
+        () => _through = {
+          for (final entry in DemoTasks.via.entries)
+            if (via == null || entry.value.word == via) entry.key,
+        },
+      );
+      return;
+    }
+    final response = await board.accessRequest('GET', '/v1/missions?$query');
+    if (!mounted || throughQuery(route) != query) return;
+    final listed = response.statusCode == 200
+        ? jsonDecode(response.body) as List<dynamic>
+        : const <dynamic>[];
+    setState(
+      () => _through = {
+        for (final mission in listed.cast<Map<String, dynamic>>())
+          (mission['operation_id'] as String, mission['mission_id'] as String),
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     unawaited(OoTablePreferences.load());
     if (route['compartment'] != null) unawaited(_readCompartment());
+    if (throughQuery(route) != null) unawaited(_readThrough());
   }
 
   /// The "Mission details" button of each row, by (Operation, Mission).
@@ -124,6 +170,10 @@ class _MissionsPageState extends State<MissionsPage> {
         oldWidget.route['operation_id'] != route['operation_id'] ||
         oldWidget.route['mission_id'] != route['mission_id']) {
       _filedMission = null;
+    }
+    if (oldWidget.route['mine'] != route['mine'] ||
+        oldWidget.route['via'] != route['via']) {
+      unawaited(_readThrough());
     }
     if (oldWidget.route['compartment'] != route['compartment']) {
       unawaited(_readCompartment());
@@ -270,8 +320,16 @@ class _MissionsPageState extends State<MissionsPage> {
         : _inCompartment ?? const <(String, String)>{};
     final missions = [
       for (final mission in routeMissions(board, listRoute))
-        if (inCompartment == null ||
-            inCompartment.contains((mission.operationId, mission.missionId)))
+        if ((inCompartment == null ||
+                inCompartment.contains((
+                  mission.operationId,
+                  mission.missionId,
+                ))) &&
+            (throughQuery(listRoute) == null ||
+                (_through ?? const <(String, String)>{}).contains((
+                  mission.operationId,
+                  mission.missionId,
+                ))))
           mission,
     ];
     final waiting = _alsoWaiting(context, listRoute);
@@ -293,6 +351,7 @@ class _MissionsPageState extends State<MissionsPage> {
         SliverToBoxAdapter(
           child: OoFilterBar(route: listRoute, onRoute: widget.onRoute),
         ),
+        SliverToBoxAdapter(child: _throughChips(listRoute)),
         if (!board.demo && listRoute['compartment'] == null)
           SliverToBoxAdapter(
             child: MissionsSearch(
@@ -445,6 +504,42 @@ class _MissionsPageState extends State<MissionsPage> {
         valueListenable: OoTablePreferences.missionsAsTable,
         builder: (context, asTable, _) =>
             boardViewFor(asTable && box.maxWidth >= OoBreakpoints.compact),
+      ),
+    );
+  }
+
+  /// "Mine", "Queued by Moneypenny" and "Queued by an assistant": which Missions the person
+  /// typed or confirmed, and through which door each came. The gateway answers; the app only
+  /// asks.
+  Widget _throughChips(OoRoute listRoute) {
+    Widget chip(String key, String label, String field, String word) =>
+        FilterChip(
+          key: ValueKey(key),
+          label: Text(label),
+          selected: listRoute[field] == word,
+          onSelected: (on) =>
+              widget.onRoute(listRoute.withField(field, on ? word : null)),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          chip('missions-chip-mine', 'Mine', 'mine', 'true'),
+          chip(
+            'missions-chip-moneypenny',
+            'Queued by Moneypenny',
+            'via',
+            'moneypenny',
+          ),
+          chip(
+            'missions-chip-assistant',
+            'Queued by an assistant',
+            'via',
+            'assistant',
+          ),
+        ],
       ),
     );
   }
