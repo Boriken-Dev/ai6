@@ -3516,6 +3516,7 @@ pub fn ai6::directorates::m::unex_limits::UnexSecretPromptLimits::default() -> S
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexTimelineLimits
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_history: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_items: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_reads: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::audit_page: u64
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::max_audit_page: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::max_page: ai6::bounds::Limit
@@ -8629,6 +8630,10 @@ impl ai6::directorates::registry::limits::LogbookLimits
 pub fn ai6::directorates::registry::limits::LogbookLimits::record_bytes(&self) -> ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::LogbookLimits
 pub fn ai6::directorates::registry::limits::LogbookLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::limits::MailLimits
+pub ai6::directorates::registry::limits::MailLimits::body_bytes: ai6::bounds::Limit
+impl core::default::Default for ai6::directorates::registry::limits::MailLimits
+pub fn ai6::directorates::registry::limits::MailLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::PrincipalLimits
 pub ai6::directorates::registry::limits::PrincipalLimits::groups: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::PrincipalLimits::principals: ai6::bounds::Limit
@@ -8673,6 +8678,7 @@ pub ai6::directorates::registry::limits::RegistryLimits::holds: ai6::directorate
 pub ai6::directorates::registry::limits::RegistryLimits::issues: ai6::directorates::registry::limits::IssueLimits
 pub ai6::directorates::registry::limits::RegistryLimits::ledgers: ai6::directorates::registry::limits::LedgerLimits
 pub ai6::directorates::registry::limits::RegistryLimits::logbook: ai6::directorates::registry::limits::LogbookLimits
+pub ai6::directorates::registry::limits::RegistryLimits::mail: ai6::directorates::registry::limits::MailLimits
 pub ai6::directorates::registry::limits::RegistryLimits::principals: ai6::directorates::registry::limits::PrincipalLimits
 pub ai6::directorates::registry::limits::RegistryLimits::proposals: ai6::directorates::registry::limits::ProposalLimits
 pub ai6::directorates::registry::limits::RegistryLimits::quarantine: ai6::directorates::registry::limits::QuarantineLimits
@@ -11935,6 +11941,7 @@ pub struct ai6::directorates::section_00::agent::RunOverlays
 pub ai6::directorates::section_00::agent::RunOverlays::hooks: alloc::vec::Vec<ai6::directorates::section_00::agent::RunHook>
 pub ai6::directorates::section_00::agent::RunOverlays::plugin_dir: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::RunOverlays::roots: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::RunOverlays::routing_after: core::option::Option<u64>
 pub ai6::directorates::section_00::agent::RunOverlays::skills: alloc::vec::Vec<ai6::directorates::section_00::agent::OverlaySkill>
 impl ai6::directorates::section_00::agent::RunOverlays
 pub fn ai6::directorates::section_00::agent::RunOverlays::routed_context(&self, &[alloc::string::String], bool) -> alloc::vec::Vec<alloc::string::String>
@@ -18660,6 +18667,10 @@ pub ai6::MailHead::mail_id: alloc::string::String
 pub ai6::MailHead::revision: u64
 impl ai6::directorates::registry::gateway_relay::MailHead
 pub fn ai6::directorates::registry::gateway_relay::MailHead::new(&ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> Self
+#[non_exhaustive] pub struct ai6::MailLimits
+pub ai6::MailLimits::body_bytes: ai6::bounds::Limit
+impl core::default::Default for ai6::directorates::registry::limits::MailLimits
+pub fn ai6::directorates::registry::limits::MailLimits::default() -> Self
 pub struct ai6::McpServer
 impl ai6::directorates::q::McpServer
 pub fn ai6::directorates::q::McpServer::command(&self) -> &[alloc::string::String]
@@ -19403,6 +19414,7 @@ pub ai6::RegistryLimits::holds: ai6::directorates::registry::limits::HoldLimits
 pub ai6::RegistryLimits::issues: ai6::directorates::registry::limits::IssueLimits
 pub ai6::RegistryLimits::ledgers: ai6::directorates::registry::limits::LedgerLimits
 pub ai6::RegistryLimits::logbook: ai6::directorates::registry::limits::LogbookLimits
+pub ai6::RegistryLimits::mail: ai6::directorates::registry::limits::MailLimits
 pub ai6::RegistryLimits::principals: ai6::directorates::registry::limits::PrincipalLimits
 pub ai6::RegistryLimits::proposals: ai6::directorates::registry::limits::ProposalLimits
 pub ai6::RegistryLimits::quarantine: ai6::directorates::registry::limits::QuarantineLimits
@@ -19819,6 +19831,7 @@ pub struct ai6::RunOverlays
 pub ai6::RunOverlays::hooks: alloc::vec::Vec<ai6::directorates::section_00::agent::RunHook>
 pub ai6::RunOverlays::plugin_dir: core::option::Option<alloc::string::String>
 pub ai6::RunOverlays::roots: alloc::vec::Vec<alloc::string::String>
+pub ai6::RunOverlays::routing_after: core::option::Option<u64>
 pub ai6::RunOverlays::skills: alloc::vec::Vec<ai6::directorates::section_00::agent::OverlaySkill>
 impl ai6::directorates::section_00::agent::RunOverlays
 pub fn ai6::directorates::section_00::agent::RunOverlays::routed_context(&self, &[alloc::string::String], bool) -> alloc::vec::Vec<alloc::string::String>
@@ -21243,6 +21256,7 @@ pub fn ai6::directorates::m::unex_limits::UnexSecretPromptLimits::default() -> S
 #[non_exhaustive] pub struct ai6::UnexTimelineLimits
 pub ai6::UnexTimelineLimits::attention_history: ai6::bounds::TimeLimit
 pub ai6::UnexTimelineLimits::attention_items: ai6::bounds::Limit
+pub ai6::UnexTimelineLimits::attention_reads: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::audit_page: u64
 pub ai6::UnexTimelineLimits::max_audit_page: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::max_page: ai6::bounds::Limit
