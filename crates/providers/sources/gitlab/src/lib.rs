@@ -22,9 +22,10 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
-    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
-    TrackerUpdate, settled_cursor,
+    IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
+    LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
+    SourceFacts, SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink,
+    TrackerPost, TrackerUpdate, settled_cursor,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -99,6 +100,11 @@ pub struct Settings {
     #[schema(title = "Least access that may answer")]
     #[map(default = 30)]
     reply_min_access: u64,
+    /// Merge requests one landing check reads at most, when it asks whether an issue's change is
+    /// already on a branch. 0 is refused.
+    #[schema(title = "Merge requests a landing check reads")]
+    #[map(default = 10)]
+    landed_reads: u64,
     /// How long, in seconds, the project's labels and settings are remembered.
     #[schema(title = "Remember the project for", format = "seconds")]
     #[map(default = 600)]
@@ -170,6 +176,7 @@ impl Gitlab {
             ("request_timeout_secs", settings.request_timeout_secs == 0),
             ("page_size", settings.page_size == 0),
             ("max_pages", settings.max_pages == 0),
+            ("landed_reads", settings.landed_reads == 0),
         ] {
             if zero {
                 return Err(format!("{name} must be at least 1"));
@@ -852,6 +859,80 @@ impl Tracker for Gitlab {
         Ok(ReplyBatch { replies, cursor })
     }
 
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
+        let iid = self.iid(&request.item)?;
+        let project = self.settings.project.clone();
+        let issue: LandedIssueDto = self.get_json(&self.issue_url(iid), &[])?;
+        // GitLab closes an issue without saying whether it was completed.
+        let mut answer = LandedAnswer {
+            landings: Vec::new(),
+            unchecked: vec![LANDING_CLOSED_COMPLETED.to_owned()],
+        };
+        let branch = match request.branch.trim() {
+            "" => match self.get_json::<DefaultBranchDto>(&self.project_url(), &[]) {
+                Ok(found) => found.default_branch,
+                Err(_) => {
+                    answer
+                        .unchecked
+                        .extend(["pulls".to_owned(), "commits".to_owned()]);
+                    return Ok(answer);
+                }
+            },
+            named => named.to_owned(),
+        };
+        match self.get_json::<Vec<MergeRequestDto>>(
+            &format!("{}/closed_by", self.issue_url(iid)),
+            &[("per_page", self.settings.page_size.to_string())],
+        ) {
+            Ok(requests) => answer.landings.extend(
+                requests
+                    .into_iter()
+                    .filter(|found| found.state == "merged" && found.target_branch == branch)
+                    .take(self.settings.landed_reads as usize)
+                    .map(|found| Landing {
+                        proof: LANDING_MERGED_PULL.to_owned(),
+                        reference: format!("{project}!{}", found.iid),
+                        url: found.web_url,
+                        detail: format!("merge request {} was merged into {branch}", found.iid),
+                    }),
+            ),
+            Err(_) => answer.unchecked.push("pulls".to_owned()),
+        }
+        if answer.landings.is_empty() {
+            let mut query = vec![
+                ("ref_name", branch.clone()),
+                ("per_page", self.settings.page_size.to_string()),
+            ];
+            if let Some(since) = &issue.created_at {
+                query.push(("since", since.clone()));
+            }
+            match self.pages::<CommitDto>(
+                &format!("{}/repository/commits", self.project_url()),
+                &query,
+                |_| true,
+            ) {
+                Ok((commits, _)) => answer.landings.extend(
+                    commits
+                        .into_iter()
+                        .filter(|commit| ai6::closes_issue(&commit.message, &project, iid))
+                        .take(1)
+                        .map(|commit| Landing {
+                            proof: LANDING_COMMIT.to_owned(),
+                            detail: format!(
+                                "commit {} on {branch}: {}",
+                                commit.id.chars().take(12).collect::<String>(),
+                                commit.message.lines().next().unwrap_or_default()
+                            ),
+                            reference: commit.id,
+                            url: commit.web_url,
+                        }),
+                ),
+                Err(_) => answer.unchecked.push("commits".to_owned()),
+            }
+        }
+        Ok(answer)
+    }
+
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError> {
         let iid = self.iid(&post.item)?;
         if post.body.trim().is_empty() {
@@ -1076,6 +1157,31 @@ struct IssueDto {
     author: Option<UserDto>,
     issue_type: Option<String>,
     updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct LandedIssueDto {
+    created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DefaultBranchDto {
+    default_branch: String,
+}
+
+#[derive(Deserialize)]
+struct MergeRequestDto {
+    iid: u64,
+    state: String,
+    target_branch: String,
+    web_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CommitDto {
+    id: String,
+    message: String,
+    web_url: Option<String>,
 }
 
 #[derive(Deserialize)]

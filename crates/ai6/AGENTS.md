@@ -4020,6 +4020,7 @@ pub trait Tracker: Send + Sync {
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
     fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // optional (default None): the open pull request whose head is the branch, as an item ID
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // optional (default: nothing looked at): what proves the issue's change is on `request.branch` (empty: the default branch): `landings` (closed_completed, merged_pull, commit), `unchecked` (what the instance cannot answer)
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;

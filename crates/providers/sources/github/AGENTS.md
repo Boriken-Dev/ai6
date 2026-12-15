@@ -30,6 +30,7 @@ impl ai6::Tracker for Github {
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
     fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // the open pull request with that head branch, as `owner/name#N`
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // what proves the issue's change is on a branch (below)
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;
@@ -55,6 +56,7 @@ as the value of `Settings` (the provider's `config`).
 | `page_size` | 100 | issues asked for per page; 0 is refused |
 | `max_pages` | 5 | pages one poll reads at most; 0 is refused |
 | `settling_secs` | 60 | seconds a poll searches behind the cursor; 0 searches from the cursor |
+| `landed_reads` | 10 | pull requests one landing check reads at most; 0 is refused |
 
 | `reply_authors` | `[]` | logins besides the issue's author and the associations below whose comments may answer a question |
 | `reply_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `author_association` values that may answer |
@@ -113,6 +115,16 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   `ignore_own_review_comments = false`). **Pull request of a branch**: `pull_for_branch` lists
   `GET .../pulls?head=owner:branch&state=open` and answers the first; a branch in a fork is not
   found.
+- **Landed** (`landed`, for the Station's preflight): reads the issue; closed with
+  `state_reason: completed` is the proof `closed_completed`, and nothing else is read. Otherwise,
+  for `request.branch` (the repository's default branch when empty, one more `GET /repos/{repo}`),
+  it lists the issue's timeline, reads each pull request of this repository that mentions the
+  issue (at most `landed_reads`) and counts one merged into the branch whose title or body closes
+  the issue (`closes`, `fixes`, `resolves` and their forms before `#N`) or whose merge commit is
+  the one that closed it (`merged_pull`); a bare mention counts for nothing. With no such pull
+  request it lists the branch's commits since the issue was made (`max_pages` pages of
+  `page_size`) and answers the first whose message closes the issue (`commit`). A step whose read
+  failed is named in `unchecked` (`pulls`, `commits`), not failed.
 - **Token**: read from `token_env` on each call; a missing token is an error for every call
   but a read (`GET`), and a private repository answers a read with no token with 404, so that
   error names the unset variable. Errors name the variable, never the value or a response body.

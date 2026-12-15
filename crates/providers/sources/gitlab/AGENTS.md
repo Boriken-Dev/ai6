@@ -54,6 +54,7 @@ as the value of `Settings` (the provider's `config`).
 | `page_size` | 100 | issues, comments or labels asked for per page; 0 is refused |
 | `max_pages` | 5 | pages one listing reads at most; 0 is refused |
 | `settling_secs` | 120 | seconds a poll searches behind the cursor; 0 searches from the cursor |
+| `landed_reads` | 10 | merge requests one landing check reads at most; 0 is refused |
 | `reply_authors` | `[]` | usernames besides the issue's author and the members below whose comments may answer a question |
 | `reply_min_access` | 30 | the least project access level that may answer: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner |
 | `capability_ttl_secs` | 600 | how long the project's labels and settings are remembered |
@@ -119,6 +120,13 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   is a project member (`members/all/{user id}`, inherited membership included) at
   `reply_min_access` or above; each lookup is made once per call. `own`: the comment carries the
   provider's marker, whoever wrote it.
+- **Landed** (`landed`, for the Station's preflight): GitLab does not say whether a closed issue
+  was completed, so `closed_completed` is always `unchecked`. For `request.branch` (the project's
+  default branch when empty, one more `GET /projects/{id}`) it reads
+  `GET .../issues/{iid}/closed_by` and counts each merge request merged into the branch
+  (`merged_pull`, ID `group/name!IID`); with none it lists the branch's commits since the issue
+  was made (`ref_name`, `max_pages` pages of `page_size`) and answers the first whose message
+  closes the issue (`commit`). A step whose read failed is named in `unchecked`.
 - **Token**: read from `token_env` on each call; a missing token is an error for every call
   but a read (`GET`), and a private project answers a read with no token with 404, so that
   error names the unset variable. Errors name the variable, never the value or a response body.

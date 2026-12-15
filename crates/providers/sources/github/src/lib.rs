@@ -22,9 +22,10 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
-    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
-    TrackerUpdate, settled_cursor,
+    IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
+    LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
+    SourceFacts, SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink,
+    TrackerPost, TrackerUpdate, settled_cursor,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -118,6 +119,11 @@ pub struct Settings {
     #[schema(title = "Skip the token's own review comments")]
     #[map(default = true)]
     ignore_own_review_comments: bool,
+    /// Pull requests one landing check reads at most, when it asks whether an issue's change is
+    /// already on a branch. 0 is refused.
+    #[schema(title = "Pull requests a landing check reads")]
+    #[map(default = 10)]
+    landed_reads: u64,
     /// How long, in seconds, the repository's labels and settings are remembered.
     #[schema(title = "Remember the repository for", format = "seconds")]
     #[map(default = 600)]
@@ -190,6 +196,7 @@ impl Github {
             ("request_timeout_secs", settings.request_timeout_secs == 0),
             ("page_size", settings.page_size == 0),
             ("max_pages", settings.max_pages == 0),
+            ("landed_reads", settings.landed_reads == 0),
         ] {
             if zero {
                 return Err(format!("{name} must be at least 1"));
@@ -680,6 +687,135 @@ const CLI_TOKEN_VARIABLES: [&str; 4] = [
     "GH_ENTERPRISE_TOKEN",
 ];
 
+impl Github {
+    fn listed<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+        query: &[(&str, String)],
+    ) -> Result<Vec<T>, ProviderError> {
+        let mut url = url.to_owned();
+        let mut first = true;
+        let mut items = Vec::new();
+        for _ in 0..self.settings.max_pages {
+            let response = self.get(&url, if first { query } else { &[] })?;
+            first = false;
+            let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+                .filter(|next| same_origin(next, &self.api));
+            items.extend(read_json::<Vec<T>>(response)?);
+            match next {
+                Some(next) => url = next,
+                None => break,
+            }
+        }
+        Ok(items)
+    }
+
+    /// The pull requests the issue's timeline names that were merged into `branch` and close
+    /// the issue by their title or body, or by being the commit that closed it.
+    fn merged_pulls(&self, number: u64, branch: &str) -> Result<Vec<Landing>, ProviderError> {
+        let repo = &self.settings.repo;
+        let events: Vec<TimelineEventDto> = self.listed(
+            &format!("{}/timeline", self.issue_url(number)),
+            &[("per_page", self.settings.page_size.to_string())],
+        )?;
+        let closed_by: Option<String> = events
+            .iter()
+            .filter(|event| event.event.as_deref() == Some("closed"))
+            .find_map(|event| event.commit_id.clone());
+        let mut pulls: Vec<u64> = Vec::new();
+        for event in &events {
+            let Some(issue) = event
+                .source
+                .as_ref()
+                .and_then(|source| source.issue.as_ref())
+            else {
+                continue;
+            };
+            let ours = issue
+                .repository
+                .as_ref()
+                .is_some_and(|found| found.full_name.eq_ignore_ascii_case(repo));
+            if event.event.as_deref() == Some("cross-referenced")
+                && issue.pull_request.is_some()
+                && ours
+                && !pulls.contains(&issue.number)
+            {
+                pulls.push(issue.number);
+            }
+        }
+        let mut found = Vec::new();
+        for pull in pulls.into_iter().take(self.settings.landed_reads as usize) {
+            let read: PullDto =
+                self.get_json(&self.endpoint(&format!("/repos/{repo}/pulls/{pull}")), &[])?;
+            if read.merged_at.is_none() || read.base.name != branch {
+                continue;
+            }
+            let says = ai6::closes_issue(
+                &format!(
+                    "{}
+{}",
+                    read.title.as_deref().unwrap_or_default(),
+                    read.body.as_deref().unwrap_or_default()
+                ),
+                repo,
+                number,
+            );
+            let closed = closed_by
+                .as_deref()
+                .is_some_and(|sha| read.merge_commit_sha.as_deref() == Some(sha));
+            if says || closed {
+                found.push(Landing {
+                    proof: LANDING_MERGED_PULL.to_owned(),
+                    reference: format!("{repo}#{pull}"),
+                    url: read.html_url,
+                    detail: format!(
+                        "pull request {pull} was merged into {branch}{}",
+                        read.merged_at
+                            .as_deref()
+                            .map(|at| format!(" at {at}"))
+                            .unwrap_or_default()
+                    ),
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// The commits of `branch` since the issue was made whose message says it closes the issue.
+    fn closing_commits(
+        &self,
+        number: u64,
+        branch: &str,
+        since: Option<&str>,
+    ) -> Result<Vec<Landing>, ProviderError> {
+        let repo = &self.settings.repo;
+        let mut query = vec![
+            ("sha", branch.to_owned()),
+            ("per_page", self.settings.page_size.to_string()),
+        ];
+        if let Some(since) = since {
+            query.push(("since", since.to_owned()));
+        }
+        let commits: Vec<CommitDto> =
+            self.listed(&self.endpoint(&format!("/repos/{repo}/commits")), &query)?;
+        Ok(commits
+            .into_iter()
+            .filter(|commit| ai6::closes_issue(&commit.commit.message, repo, number))
+            .take(1)
+            .map(|commit| Landing {
+                proof: LANDING_COMMIT.to_owned(),
+                detail: format!(
+                    "commit {} on {branch}: {}",
+                    commit.sha.chars().take(12).collect::<String>(),
+                    commit.commit.message.lines().next().unwrap_or_default()
+                ),
+                reference: commit.sha,
+                url: commit.html_url,
+            })
+            .collect())
+    }
+}
+
 impl Tracker for Github {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
         let mut capabilities = self.repo_capabilities()?;
@@ -835,6 +971,48 @@ impl Tracker for Github {
         Ok(found
             .first()
             .map(|pull| format!("{}#{}", self.settings.repo, pull.number)))
+    }
+
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
+        let number = self.number(&request.item)?;
+        let repo = self.settings.repo.clone();
+        let item = format!("{repo}#{number}");
+        let issue: LandedIssueDto = self.get_json(&self.issue_url(number), &[])?;
+        let mut answer = LandedAnswer::default();
+        if issue.state.as_deref() == Some("closed")
+            && issue.state_reason.as_deref() == Some("completed")
+        {
+            answer.landings.push(Landing {
+                proof: LANDING_CLOSED_COMPLETED.to_owned(),
+                reference: item,
+                url: issue.html_url,
+                detail: "the issue is closed as completed".to_owned(),
+            });
+            return Ok(answer);
+        }
+        let branch = match request.branch.trim() {
+            "" => match self
+                .get_json::<DefaultBranchDto>(&self.endpoint(&format!("/repos/{repo}")), &[])
+            {
+                Ok(found) => found.default_branch,
+                Err(_) => {
+                    answer.unchecked = vec!["pulls".to_owned(), "commits".to_owned()];
+                    return Ok(answer);
+                }
+            },
+            named => named.to_owned(),
+        };
+        match self.merged_pulls(number, &branch) {
+            Ok(found) => answer.landings.extend(found),
+            Err(_) => answer.unchecked.push("pulls".to_owned()),
+        }
+        if answer.landings.is_empty() {
+            match self.closing_commits(number, &branch, issue.created_at.as_deref()) {
+                Ok(found) => answer.landings.extend(found),
+                Err(_) => answer.unchecked.push("commits".to_owned()),
+            }
+        }
+        Ok(answer)
     }
 
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError> {
@@ -1099,6 +1277,74 @@ struct PostedCommentDto {
 #[derive(Deserialize)]
 struct PullSummaryDto {
     number: u64,
+}
+
+#[derive(Deserialize)]
+struct LandedIssueDto {
+    state: Option<String>,
+    state_reason: Option<String>,
+    html_url: Option<String>,
+    created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DefaultBranchDto {
+    default_branch: String,
+}
+
+#[derive(Deserialize)]
+struct TimelineEventDto {
+    event: Option<String>,
+    commit_id: Option<String>,
+    source: Option<TimelineSourceDto>,
+}
+
+#[derive(Deserialize)]
+struct TimelineSourceDto {
+    issue: Option<TimelineIssueDto>,
+}
+
+#[derive(Deserialize)]
+struct TimelineIssueDto {
+    number: u64,
+    pull_request: Option<TimelinePullDto>,
+    repository: Option<TimelineRepositoryDto>,
+}
+
+#[derive(Deserialize)]
+struct TimelinePullDto {}
+
+#[derive(Deserialize)]
+struct TimelineRepositoryDto {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct PullDto {
+    title: Option<String>,
+    body: Option<String>,
+    html_url: Option<String>,
+    merged_at: Option<String>,
+    merge_commit_sha: Option<String>,
+    base: PullBaseDto,
+}
+
+#[derive(Deserialize)]
+struct PullBaseDto {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CommitDto {
+    sha: String,
+    html_url: Option<String>,
+    commit: CommitBodyDto,
+}
+
+#[derive(Deserialize)]
+struct CommitBodyDto {
+    message: String,
 }
 
 #[derive(Deserialize)]

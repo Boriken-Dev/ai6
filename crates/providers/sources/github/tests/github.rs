@@ -1072,3 +1072,183 @@ fn a_malformed_field_in_a_reply_is_refused() {
         "non-numeric comment id must be refused"
     );
 }
+
+fn landed_request(branch: &str) -> ai6::LandedRequest {
+    ai6::LandedRequest {
+        item: "o/r#3".to_owned(),
+        branch: branch.to_owned(),
+    }
+}
+
+const OPEN_ISSUE: &str = r#"{"number":3,"state":"open","state_reason":null,"html_url":"https://github.com/o/r/issues/3","created_at":"2026-12-01T10:00:00Z"}"#;
+const CROSS_REFERENCED: &str = r#"[{"event":"labeled"},{"event":"cross-referenced","source":{"type":"issue","issue":{"number":7,"pull_request":{"url":"x"},"repository":{"full_name":"o/r"}}}}]"#;
+
+fn pull(base: &str, body: &str, merged_at: Option<&str>) -> String {
+    serde_json::json!({
+        "number": 7,
+        "title": "Add the widget",
+        "body": body,
+        "html_url": "https://github.com/o/r/pull/7",
+        "merged_at": merged_at,
+        "merge_commit_sha": "abc123",
+        "base": {"ref": base},
+    })
+    .to_string()
+}
+
+#[test]
+fn an_issue_closed_as_completed_is_landed_on_one_request() {
+    let closed = r#"{"number":3,"state":"closed","state_reason":"completed","html_url":"https://github.com/o/r/issues/3","created_at":"2026-12-01T10:00:00Z"}"#;
+    let fake = serve(|_| vec![canned(200, closed)]);
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    assert_eq!(answer.landings[0].proof, ai6::LANDING_CLOSED_COMPLETED);
+    assert_eq!(answer.landings[0].reference, "o/r#3");
+    assert!(answer.unchecked.is_empty());
+    assert_eq!(fake.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_landing_check_of_a_not_planned_issue_proves_nothing() {
+    let closed = r#"{"number":3,"state":"closed","state_reason":"not_planned","created_at":"2026-12-01T10:00:00Z"}"#;
+    let fake = serve(|_| vec![canned(200, closed), canned(200, "[]"), canned(200, "[]")]);
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert!(answer.landings.is_empty());
+    assert!(answer.unchecked.is_empty(), "everything was looked at");
+}
+
+#[test]
+fn a_merged_pull_that_closes_the_issue_is_landed_on_the_branch() {
+    let merged = pull("main", "Fixes #3", Some("2026-12-02T09:00:00Z"));
+    let fake = serve(|_| {
+        vec![
+            canned(200, OPEN_ISSUE),
+            canned(200, CROSS_REFERENCED),
+            canned(200, &merged),
+        ]
+    });
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    let landing = &answer.landings[0];
+    assert_eq!(landing.proof, ai6::LANDING_MERGED_PULL);
+    assert_eq!(landing.reference, "o/r#7");
+    assert_eq!(
+        landing.url.as_deref(),
+        Some("https://github.com/o/r/pull/7")
+    );
+    assert!(
+        landing.detail.contains("merged into main"),
+        "{}",
+        landing.detail
+    );
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[1]
+            .target
+            .starts_with("/repos/o/r/issues/3/timeline?")
+    );
+    assert_eq!(requests[2].target, "/repos/o/r/pulls/7");
+}
+
+#[test]
+fn a_pull_merged_elsewhere_or_only_mentioning_the_issue_is_not_a_landing() {
+    for (base, body, merged_at) in [
+        ("dev", "Fixes #3", Some("2026-12-02T09:00:00Z")),
+        ("main", "see #3", Some("2026-12-02T09:00:00Z")),
+        ("main", "Fixes #3", None),
+    ] {
+        let read = pull(base, body, merged_at);
+        let fake = serve(|_| {
+            vec![
+                canned(200, OPEN_ISSUE),
+                canned(200, CROSS_REFERENCED),
+                canned(200, &read),
+                canned(200, "[]"),
+            ]
+        });
+        let answer = provider(&fake.base, "")
+            .landed(landed_request("main"))
+            .unwrap();
+        assert!(answer.landings.is_empty(), "{base} {body} {merged_at:?}");
+        assert!(answer.unchecked.is_empty());
+    }
+}
+
+#[test]
+fn a_commit_on_the_branch_that_closes_the_issue_is_landed() {
+    let commits = r#"[{"sha":"1111111111111111","html_url":"https://github.com/o/r/commit/1111","commit":{"message":"Part of #3"}},{"sha":"2222222222222222","html_url":"https://github.com/o/r/commit/2222","commit":{"message":"Add the widget\n\nCloses #3"}}]"#;
+    let fake = serve(|_| {
+        vec![
+            canned(200, OPEN_ISSUE),
+            canned(200, "[]"),
+            canned(200, commits),
+        ]
+    });
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    assert_eq!(answer.landings[0].proof, ai6::LANDING_COMMIT);
+    assert_eq!(answer.landings[0].reference, "2222222222222222");
+    let requests = fake.requests.lock().unwrap();
+    let target = &requests[2].target;
+    assert!(target.starts_with("/repos/o/r/commits?"), "{target}");
+    assert!(target.contains("sha=main"), "{target}");
+    assert!(
+        target.contains("since=2026-12-01T10%3A00%3A00Z"),
+        "{target}"
+    );
+}
+
+#[test]
+fn a_landing_check_with_no_branch_asks_the_default_branch() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, OPEN_ISSUE),
+            canned(200, r#"{"default_branch":"trunk"}"#),
+            canned(200, "[]"),
+            canned(200, "[]"),
+        ]
+    });
+    let answer = provider(&fake.base, "").landed(landed_request("")).unwrap();
+    assert!(answer.landings.is_empty());
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests[1].target, "/repos/o/r");
+    assert!(requests[3].target.contains("sha=trunk"));
+}
+
+#[test]
+fn a_landing_check_names_what_could_not_be_read_not_a_failure() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, OPEN_ISSUE),
+            canned(500, "{}"),
+            canned(500, "{}"),
+        ]
+    });
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert!(answer.landings.is_empty());
+    assert_eq!(answer.unchecked, ["pulls", "commits"]);
+}
+
+#[test]
+fn a_landing_check_of_a_foreign_item_is_refused() {
+    let fake = serve(|_| Vec::new());
+    let error = provider(&fake.base, "")
+        .landed(ai6::LandedRequest {
+            item: "other/repo#3".to_owned(),
+            branch: "main".to_owned(),
+        })
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("foreign item"), "{error:?}");
+    assert!(fake.requests.lock().unwrap().is_empty());
+}

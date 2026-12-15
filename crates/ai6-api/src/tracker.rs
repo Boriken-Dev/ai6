@@ -215,6 +215,50 @@ pub struct TrackerLink {
     pub url: Option<String>,
 }
 
+/// A question of whether the change an issue asks for is already on a branch.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct LandedRequest {
+    /// The issue, by the provider-local ID a [`SourceItem`](crate::source::SourceItem) carries.
+    pub item: String,
+    /// The branch the change is meant for; empty means the repository's default branch.
+    pub branch: String,
+}
+
+/// `closed_completed`: the issue is closed, and the tracker says it was completed.
+pub const LANDING_CLOSED_COMPLETED: &str = "closed_completed";
+/// `merged_pull`: a pull or merge request linked to the issue was merged into the branch.
+pub const LANDING_MERGED_PULL: &str = "merged_pull";
+/// `commit`: a commit on the branch says in its message that it closes the issue.
+pub const LANDING_COMMIT: &str = "commit";
+
+/// What proves an issue's change is on the branch: one finding of [`Tracker::landed`].
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct Landing {
+    /// What kind of proof it is: [`LANDING_CLOSED_COMPLETED`], [`LANDING_MERGED_PULL`] or
+    /// [`LANDING_COMMIT`].
+    pub proof: String,
+    /// The pull request's or merge request's ID (`owner/repo#9`), the commit's hash, or the
+    /// issue's ID for `closed_completed`.
+    pub reference: String,
+    /// A link to it, when the tracker gives one.
+    pub url: Option<String>,
+    /// One line of what was found, untrusted text from the tracker.
+    pub detail: String,
+}
+
+/// What a tracker found of an issue's change on a branch: [`Tracker::landed`].
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct LandedAnswer {
+    /// What proves the change is there; empty when nothing the tracker looked at does.
+    pub landings: Vec<Landing>,
+    /// The questions the instance cannot answer (`closed_completed`, `pulls`, `commits`); empty
+    /// when it looked at every one. An answer with no landing and an unchecked question proves
+    /// nothing either way.
+    pub unchecked: Vec<String>,
+}
 /// An issue tracker that is read, commented on and written to on demand.
 ///
 /// A call the instance cannot make fails with `GUATIAO_ERR_UNSUPPORTED` and a message
@@ -249,6 +293,63 @@ pub trait Tracker: Send + Sync {
 
     /// Links two issues, or an issue and an address elsewhere.
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError>;
+
+    /// What proves that the change `request.item` asks for is already on `request.branch`: the
+    /// issue closed as completed, a pull or merge request linked to it and merged into the
+    /// branch, a commit on the branch that says it closes the issue. Only what the instance can
+    /// answer is looked at, and `unchecked` names the rest. The default looks at nothing.
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
+        let _ = request;
+        Ok(LandedAnswer {
+            landings: Vec::new(),
+            unchecked: vec![
+                LANDING_CLOSED_COMPLETED.to_owned(),
+                "pulls".to_owned(),
+                "commits".to_owned(),
+            ],
+        })
+    }
+}
+
+/// Whether `text` says it closes issue `number` of `project` the way GitHub and GitLab read a
+/// closing keyword: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`
+/// or `resolved`, an optional colon, then `#number` or `project#number`. A bare mention
+/// (`see #12`, `part of #12`) does not close it, and `#120` is not `#12`.
+pub fn closes_issue(text: &str, project: &str, number: u64) -> bool {
+    const WORDS: [&str; 9] = [
+        "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+    ];
+    let text = text.to_ascii_lowercase();
+    let project = project.to_ascii_lowercase();
+    let target = format!("#{number}");
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&target) {
+        let at = from + found;
+        from = at + target.len();
+        if text
+            .as_bytes()
+            .get(from)
+            .is_some_and(|next| next.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let mut before = &text[..at];
+        if !project.is_empty()
+            && let Some(rest) = before.strip_suffix(project.as_str())
+        {
+            before = rest;
+        }
+        let before = before.trim_end();
+        let before = before.strip_suffix(':').unwrap_or(before).trim_end();
+        for word in WORDS {
+            if let Some(rest) = before.strip_suffix(word)
+                && !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// A live read of an Operation's trackers that Universal Exports asks the Headquarters Station
@@ -387,6 +488,30 @@ mod tests {
     // A changed required signature affects every built tracker provider.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(TrackerVtable::FLOOR_HASH, 11669220);
+        assert_eq!(TrackerVtable::FLOOR_HASH, 3919605350);
+    }
+
+    #[test]
+    fn only_a_closing_keyword_closes_an_issue() {
+        for text in [
+            "Fixes #12",
+            "fix: #12 and more",
+            "this closes o/r#12.",
+            "Resolved #12",
+            "line one\nCloses: #12",
+        ] {
+            assert!(closes_issue(text, "o/r", 12), "{text}");
+        }
+        for text in [
+            "see #12",
+            "part of #12",
+            "Fixes #120",
+            "prefixes #12",
+            "Fixes #1",
+            "fixes other/repo#12 is not ours",
+            "",
+        ] {
+            assert!(!closes_issue(text, "o/r", 12), "{text}");
+        }
     }
 }

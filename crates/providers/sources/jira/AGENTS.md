@@ -56,6 +56,7 @@ as the value of `Settings` (the provider's `config`).
 | `page_size` | 50 | issues asked for per page; 0 is refused |
 | `max_pages` | 5 | pages one poll reads at most; 0 is refused |
 | `settling_secs` | 60 | seconds a poll searches behind the cursor; 0 searches from the cursor's minute |
+| `completed_resolutions` | `["Done", "Fixed"]` | the resolutions that mean the work was done, when a landing check asks whether a done issue was completed; any other (Won't Do, Duplicate) does not count |
 
 | `reply_authors` | `[]` | account IDs (Cloud) or user names (Server) besides the reporter and assignee whose comments may answer |
 | `issue_type` | `Task` | the type of a created issue |
@@ -126,6 +127,10 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   the account's offset.
 - **Capabilities on a refused credential**: an error naming `token_env`, not a project that
   cannot create: when create metadata cannot be read, the project lookup decides.
+- **Landed** (`landed`, for the Station's preflight): Jira keeps no repository, so `pulls` and
+  `commits` are always `unchecked`. An issue whose status category is `done` and whose resolution
+  is one of `completed_resolutions` is the proof `closed_completed`; a done issue with another
+  resolution, or none, and any open issue prove nothing.
 - **Credentials** are read from the named variables on each call; a missing one is an
   error that names the variable. Cloud answers a refused credential on an issue with 404,
   so that error names `token_env` too. Errors never carry the credential or a response body.

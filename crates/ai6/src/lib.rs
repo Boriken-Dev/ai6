@@ -301,9 +301,11 @@ pub use directorates::registry::store::{
 };
 pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
 pub use directorates::registry::tracker::{
-    IssueSpec, PostedComment, REVIEW_REPLY_PREFIX, Reply, ReplyBatch, ReplyPoll, SourceBoard,
-    SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem, Tracker, TrackerCapabilities,
-    TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate, settings_from_table,
+    IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
+    LandedRequest, Landing, PostedComment, REVIEW_REPLY_PREFIX, Reply, ReplyBatch, ReplyPoll,
+    SourceBoard, SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem, Tracker,
+    TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate, closes_issue,
+    settings_from_table,
 };
 pub use directorates::registry::vetting::{Clearance, HeldBrief};
 pub use directorates::section_00::agent::{

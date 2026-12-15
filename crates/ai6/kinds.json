@@ -706,7 +706,7 @@
     },
     {
       "name": "ai6_tracker",
-      "floor_hash": 11669220,
+      "floor_hash": 3919605350,
       "object": false,
       "doc": "An issue tracker that is read, commented on and written to on demand.\n\nA call the instance cannot make fails with `GUATIAO_ERR_UNSUPPORTED` and a message\nnaming what it can do; an item outside the instance's repository or project fails with\n`GUATIAO_ERR_BAD_VALUE` and a message that starts `foreign item`.",
       "slots": [
@@ -831,6 +831,22 @@
             }
           ],
           "doc": "Links two issues, or an issue and an address elsewhere."
+        },
+        {
+          "name": "landed",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What proves that the change `request.item` asks for is already on `request.branch`: the\nissue closed as completed, a pull or merge request linked to it and merged into the\nbranch, a commit on the branch that says it closes the issue. Only what the instance can\nanswer is looked at, and `unchecked` names the rest. The default looks at nothing."
         }
       ]
     },

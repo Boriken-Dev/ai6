@@ -1140,3 +1140,77 @@ fn a_malformed_field_in_a_reply_is_refused() {
         "non-numeric note id must be refused"
     );
 }
+
+fn landed_request(branch: &str) -> ai6::LandedRequest {
+    ai6::LandedRequest {
+        item: "o/r#3".to_owned(),
+        branch: branch.to_owned(),
+    }
+}
+
+const LANDED_ISSUE: &str = r#"{"iid":3,"state":"opened","created_at":"2026-12-01T10:00:00Z"}"#;
+
+#[test]
+fn a_merged_request_that_closes_the_issue_is_landed_on_the_target_branch() {
+    let requests = r#"[{"iid":8,"state":"opened","target_branch":"main","web_url":"u8"},{"iid":9,"state":"merged","target_branch":"dev","web_url":"u9"},{"iid":10,"state":"merged","target_branch":"main","web_url":"https://gitlab.example/o/r/-/merge_requests/10"}]"#;
+    let fake = serve(|_| vec![canned(200, LANDED_ISSUE), canned(200, requests)]);
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    assert_eq!(answer.landings[0].proof, ai6::LANDING_MERGED_PULL);
+    assert_eq!(answer.landings[0].reference, "o/r!10");
+    assert_eq!(
+        answer.unchecked,
+        [ai6::LANDING_CLOSED_COMPLETED],
+        "GitLab does not say whether a closed issue was completed"
+    );
+    let seen = fake.requests.lock().unwrap();
+    assert_eq!(
+        seen[1].target.split('?').next().unwrap(),
+        format!("{ISSUES}/3/closed_by")
+    );
+}
+
+#[test]
+fn a_commit_on_the_branch_that_closes_the_issue_is_landed() {
+    let commits = r#"[{"id":"aaaaaaaaaaaaaaaa","message":"Refs #3","web_url":"a"},{"id":"bbbbbbbbbbbbbbbb","message":"Add it\n\nFixes #3","web_url":"b"}]"#;
+    let fake = serve(|_| {
+        vec![
+            canned(200, LANDED_ISSUE),
+            canned(200, "[]"),
+            canned(200, commits),
+        ]
+    });
+    let answer = provider(&fake.base, "")
+        .landed(landed_request("main"))
+        .unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    assert_eq!(answer.landings[0].proof, ai6::LANDING_COMMIT);
+    assert_eq!(answer.landings[0].reference, "bbbbbbbbbbbbbbbb");
+    let seen = fake.requests.lock().unwrap();
+    let target = &seen[2].target;
+    assert!(target.contains("/repository/commits?"), "{target}");
+    assert!(target.contains("ref_name=main"), "{target}");
+    assert!(
+        target.contains("since=2026-12-01T10%3A00%3A00Z"),
+        "{target}"
+    );
+}
+
+#[test]
+fn a_landing_check_with_no_branch_asks_the_default_and_names_a_failed_read() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, LANDED_ISSUE),
+            canned(200, r#"{"default_branch":"trunk"}"#),
+            canned(500, "{}"),
+            canned(200, "[]"),
+        ]
+    });
+    let answer = provider(&fake.base, "").landed(landed_request("")).unwrap();
+    assert!(answer.landings.is_empty());
+    assert_eq!(answer.unchecked, [ai6::LANDING_CLOSED_COMPLETED, "pulls"]);
+    let seen = fake.requests.lock().unwrap();
+    assert!(seen[3].target.contains("ref_name=trunk"));
+}

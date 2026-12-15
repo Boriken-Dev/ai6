@@ -1002,3 +1002,49 @@ fn a_malformed_field_in_a_reply_is_refused() {
         "numeric comment id must be refused"
     );
 }
+
+fn landed_request() -> ai6::LandedRequest {
+    ai6::LandedRequest {
+        item: "AI6-4".to_owned(),
+        branch: "main".to_owned(),
+    }
+}
+
+#[test]
+fn a_done_issue_resolved_as_done_is_landed_and_nothing_else_can_be_asked() {
+    let done =
+        r#"{"fields":{"status":{"statusCategory":{"key":"done"}},"resolution":{"name":"Done"}}}"#;
+    let fake = serve(|_| vec![canned(200, done)]);
+    let answer = cloud(&fake.base, "").landed(landed_request()).unwrap();
+    assert_eq!(answer.landings.len(), 1);
+    assert_eq!(answer.landings[0].proof, ai6::LANDING_CLOSED_COMPLETED);
+    assert_eq!(answer.unchecked, ["pulls", "commits"]);
+}
+
+#[test]
+fn a_landing_check_of_a_wont_do_resolution_or_an_open_issue_proves_nothing() {
+    for fields in [
+        r#"{"status":{"statusCategory":{"key":"done"}},"resolution":{"name":"Won't Do"}}"#,
+        r#"{"status":{"statusCategory":{"key":"indeterminate"}},"resolution":null}"#,
+        r#"{"status":{"statusCategory":{"key":"done"}},"resolution":null}"#,
+    ] {
+        let body = format!(r#"{{"fields":{fields}}}"#);
+        let fake = serve(|_| vec![canned(200, &body)]);
+        let answer = cloud(&fake.base, "").landed(landed_request()).unwrap();
+        assert!(answer.landings.is_empty(), "{fields}");
+    }
+    let fake = serve(|_| {
+        vec![canned(
+            200,
+            r#"{"fields":{"status":{"statusCategory":{"key":"done"}},"resolution":{"name":"Shipped"}}}"#,
+        )]
+    });
+    let answer = cloud(&fake.base, "completed_resolutions = [\"Shipped\"]\n")
+        .landed(landed_request())
+        .unwrap();
+    assert_eq!(
+        answer.landings.len(),
+        1,
+        "the operator names what completed means"
+    );
+}

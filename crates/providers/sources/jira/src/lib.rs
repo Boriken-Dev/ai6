@@ -19,9 +19,10 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
-    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
-    TrackerUpdate, settled_cursor,
+    IssueSpec, LANDING_CLOSED_COMPLETED, LandedAnswer, LandedRequest, Landing, PostedComment,
+    Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts, SourceItem, SourcePoll,
+    Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate,
+    settled_cursor,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -129,6 +130,11 @@ pub struct Settings {
     /// The issue type of a child; default the project's first sub-task type.
     #[schema(title = "Type of a child")]
     subtask_type: Option<String>,
+    /// The resolutions that mean the work was done, when a landing check asks whether a done
+    /// issue was completed; any other resolution (Won't Do, Duplicate) does not count.
+    #[schema(title = "Resolutions that mean completed")]
+    #[map(default = ["Done", "Fixed"].map(str::to_owned).to_vec())]
+    completed_resolutions: Vec<String>,
     /// How long, in seconds, the project's answers are remembered.
     #[schema(title = "Remember the project for", format = "seconds")]
     #[map(default = 600)]
@@ -854,6 +860,43 @@ impl Tracker for Jira {
         Ok(ReplyBatch { replies, cursor })
     }
 
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
+        let key = self.key(&request.item)?;
+        let issue: LandedIssueDto = self.get_json(
+            &self.api(&format!("/issue/{key}")),
+            &[("fields", "status,resolution".to_owned())],
+            &format!("Jira rejected reading {key}"),
+        )?;
+        // Jira keeps no repository: it can say an issue is done, never what is on a branch.
+        let mut answer = LandedAnswer {
+            landings: Vec::new(),
+            unchecked: vec!["pulls".to_owned(), "commits".to_owned()],
+        };
+        let done = issue
+            .fields
+            .status
+            .and_then(|status| status.status_category)
+            .and_then(|category| category.key)
+            .is_some_and(|category| category == "done");
+        let resolution = issue.fields.resolution.map(|found| found.name);
+        if done
+            && let Some(resolution) = resolution
+            && self
+                .settings
+                .completed_resolutions
+                .iter()
+                .any(|completed| completed.eq_ignore_ascii_case(&resolution))
+        {
+            answer.landings.push(Landing {
+                proof: LANDING_CLOSED_COMPLETED.to_owned(),
+                reference: request.item,
+                url: None,
+                detail: format!("the issue is done, resolved as {resolution}"),
+            });
+        }
+        Ok(answer)
+    }
+
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError> {
         let key = self.key(&post.item)?;
         if post.body.trim().is_empty() {
@@ -1155,6 +1198,16 @@ struct StatusCategoryDto {
     key: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LandedIssueDto {
+    fields: LandedFieldsDto,
+}
+
+#[derive(Deserialize)]
+struct LandedFieldsDto {
+    status: Option<StatusDto>,
+    resolution: Option<NameDto>,
+}
 #[derive(Serialize)]
 struct TransitionRequest<'a> {
     transition: IdRef<'a>,
