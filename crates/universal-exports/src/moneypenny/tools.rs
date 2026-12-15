@@ -743,6 +743,22 @@ static READ_TOOLS: &[ReadTool] = &[
         None
     ),
     read_tool!(
+        "tasks",
+        "What was queued for the person and what waits on them: the Missions queued through \
+                      Moneypenny or an assistant outside AI6 that the person asked for, each \
+                      with its state, when it last changed (`updated`), where it came from \
+                      (`via`) and its `link`; and `waiting`, the attention items that are \
+                      current or unverified (what the Overview page lists). Call it for \"what \
+                      did you queue for me\" or \"what is waiting on me\". `coverage` names what \
+                      could not be read; never say nothing waits while `complete` is false.",
+        NoArguments,
+        |_, _| Ok(Plan::Read(vec![(
+            "result",
+            Call::get("/v1/user/tasks".to_owned())
+        )])),
+        None
+    ),
+    read_tool!(
         "charges",
         "The charges the person may see (M's, an Operation's, a Station's): who \
                       keeps each, where it runs, whether a Station holds its lease now, when it \

@@ -91,6 +91,8 @@ pub(crate) struct Entry {
     pub(crate) via: Option<Via>,
     /// Whether the person it was asked for is the caller.
     pub(crate) mine: bool,
+    /// When the gateway accepted it, as Unix seconds.
+    pub(crate) received_at: Option<f64>,
 }
 
 /// The entry of each Mission in `missions`, by Mission ID, read from the briefs the Registry
@@ -142,6 +144,7 @@ pub(crate) async fn entries(
                 let provenance = brief.provenance.as_ref();
                 let entry = Entry {
                     via: via_of(&brief),
+                    received_at: provenance.map(|provenance| provenance.received_at as f64),
                     mine: provenance.is_some_and(|provenance| {
                         provenance.origin == Origin::Operator
                             && provenance.principal.as_deref() == Some(caller.as_str())

@@ -104,6 +104,7 @@ mod station_link_tests;
 mod stations_pairing;
 #[cfg(test)]
 mod stations_pairing_tests;
+mod tasks;
 mod timeline;
 mod tls;
 mod totp_store;
@@ -2985,6 +2986,7 @@ impl Gateway {
             .route("/v1/auth/resume", post(resume))
             .route("/v1/auth/session", get(access_session))
             .route("/v1/user/attention", get(attention::read))
+            .route("/v1/user/tasks", get(tasks::read))
             .route("/v1/user/reports/unassessed", get(reports::unassessed))
             .route("/v1/user/profile", get(user_profile))
             .route(

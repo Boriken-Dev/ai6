@@ -42,7 +42,7 @@ pub(crate) struct AttentionQuery {
 /// What a condition's state is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Condition {
+pub(crate) enum Condition {
     /// It holds now, as of the check.
     Current,
     /// It happened and has since passed.
@@ -66,7 +66,7 @@ struct Entity {
 
 /// One thing that needs the person, or did.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Item {
+pub(crate) struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
@@ -128,7 +128,7 @@ impl Item {
 
 /// How one source was read.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Coverage {
+pub(crate) struct Coverage {
     source: Cow<'static, str>,
     /// What the person calls it.
     label: Cow<'static, str>,
@@ -265,7 +265,42 @@ pub(crate) struct Refusals {
     coverage: Vec<Coverage>,
 }
 
+/// What a digest takes of a summary: the items it keeps and how well they were read.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    /// The items kept, as the summary ordered them.
+    pub(crate) items: Vec<Item>,
+    /// Items found past the configured count, left out.
+    pub(crate) omitted: usize,
+    /// How each source was read.
+    pub(crate) coverage: Vec<Coverage>,
+    /// Whether every source was read.
+    pub(crate) complete: bool,
+    /// Whether nothing is current or unverified and the checks were complete.
+    pub(crate) clear: bool,
+}
+
 impl Summary {
+    /// What waits for the person (current or unverified), and, with `since`, the conditions that
+    /// began at or after it and have passed. Nothing is read again: it is the summary as made.
+    pub(crate) fn keep(self, since: Option<f64>) -> Kept {
+        let items = self
+            .items
+            .into_iter()
+            .filter(|item| {
+                item.condition != Condition::Historical
+                    || since.is_some_and(|since| item.since.is_some_and(|began| began >= since))
+            })
+            .collect();
+        Kept {
+            items,
+            omitted: self.omitted,
+            coverage: self.coverage,
+            complete: self.complete,
+            clear: self.clear,
+        }
+    }
+
     /// The configuration refusals of the summary, of `station` alone when it is named, with how
     /// the Stations and the audit were read.
     pub(crate) fn refusals(self, station: Option<&str>) -> Refusals {
@@ -289,6 +324,18 @@ impl Summary {
             coverage,
         }
     }
+}
+
+/// The summary of everything the caller may read, read with the caller's own credential: the
+/// answer of `GET /v1/user/attention`.
+pub(crate) async fn summary(gateway: &Gateway, headers: &HeaderMap) -> Result<Summary, ApiError> {
+    read(
+        State(gateway.clone()),
+        headers.clone(),
+        Query(AttentionQuery::default()),
+    )
+    .await
+    .map(|Json(summary)| summary)
 }
 
 /// `GET /v1/user/attention`.

@@ -7018,6 +7018,7 @@ mod provenance;
 mod relay;
 mod sharing;
 mod sources;
+mod tasks;
 mod transcripts;
 mod viewing;
 mod workspace;

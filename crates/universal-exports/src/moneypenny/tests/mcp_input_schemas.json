@@ -2593,6 +2593,12 @@
     ],
     "additionalProperties": false
   },
+  "tasks": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
   "timeline": {
     "type": "object",
     "properties": {
