@@ -3849,6 +3849,112 @@ fn plant_text(pair: &Pair, family: &str, key: &str, text: String) {
         .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_two_writers_at_one_gateway_at_once_are_not_both_granted() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-2w", Some("x")).await.status(), 201);
+        for round in 0..5 {
+            let run = format!("run-2w-{round}");
+            assert_eq!(register_run(a, &run, Some("x")).await.status(), 201);
+            let (first, second) = tokio::join!(
+                attach_at(a, a, a, &run, AttachMode::Write),
+                attach_at(a, a, a, &run, AttachMode::Write)
+            );
+            let granted = [first.is_ok(), second.is_ok()];
+            assert_eq!(
+                granted.iter().filter(|granted| **granted).count(),
+                1,
+                "{name}: round {round}: {granted:?}"
+            );
+            // The one that holds the lease holds it for the other gateway too: the one refused did
+            // not take it away.
+            let elsewhere = attach_at(b, b, b, &run, AttachMode::Write).await;
+            assert_eq!(
+                elsewhere.unwrap_err(),
+                crate::GatewayError::Conflict,
+                "{name}: round {round}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() {
+    let mut limits = test_limits();
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(3_600));
+    limits.relay.catch_up = ai6::Seconds(Duration::from_secs(60));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-m2", Some("x")).await.status(), 201);
+        output(a, "run-m2", 1).await;
+        // A gateway that ingests the Run, is up, and never answers.
+        plant_text(
+            &pair,
+            "gateway-presence",
+            "ghost",
+            json!({"instance": "ghost", "started_at": 1.0, "seen": far_future(), "public_origin": ""}).to_string(),
+        );
+        a.gateway.plant_ingestor(&run_id("run-m2"), "ghost").await;
+        let token = b
+            .gateway
+            .issue_attach_token(STATION, grant_of("run-m2"))
+            .await
+            .unwrap();
+        let ticket = b.gateway.exchange_attach_token(&token).await.unwrap();
+        let gateway = b.gateway.clone();
+        let attaching = tokio::spawn(async move {
+            gateway
+                .attach(&run_id("run-m2"), &ticket, 0)
+                .await
+                .map(|_| ())
+        });
+        // Until it holds the lease and waits for the ghost.
+        let started = Instant::now();
+        while pair
+            .registry
+            .factor_get("gateway-lease", "run-m2")
+            .unwrap()
+            .is_none()
+        {
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: no lease was taken"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!attaching.is_finished(), "{name}: it waits for the ghost");
+        attaching.abort();
+        let _ = attaching.await;
+        let started = Instant::now();
+        loop {
+            let watching = b
+                .gateway
+                .inner
+                .lock()
+                .await
+                .runs
+                .get(&run_id("run-m2"))
+                .map(|run| (run.watching, run.lease.is_some()));
+            let leased = pair
+                .registry
+                .factor_get("gateway-lease", "run-m2")
+                .unwrap()
+                .is_some();
+            if watching == Some((0, false)) && !leased {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: place and lease are still held: {watching:?} {leased}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {

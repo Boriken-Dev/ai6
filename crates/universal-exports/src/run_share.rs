@@ -406,6 +406,25 @@ impl RunRecord {
 }
 
 impl Gateway {
+    /// Says in the Registry that the gateway `instance` ingests frames of the Run, for a case.
+    #[cfg(test)]
+    pub(crate) async fn plant_ingestor(&self, run_id: &RunId, instance: &str) {
+        let instance = instance.to_owned();
+        self.update_doc(RUN_FAMILY, run_id.to_string(), move |held| {
+            let Some(mut doc) = held.and_then(|text| serde_json::from_str::<RunDoc>(text).ok())
+            else {
+                return (FactorChange::Keep, ());
+            };
+            doc.ingest.push(instance.clone());
+            match serde_json::to_string(&doc) {
+                Ok(text) => (FactorChange::Put(text), ()),
+                Err(_) => (FactorChange::Keep, ()),
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     /// The relay and the mirrors of this gateway, when it shares a Registry.
     fn sharing(&self) -> Option<(&Arc<Relay>, &Arc<RunShare>)> {
         Some((self.relay.as_ref()?, self.shared.as_ref()?))
@@ -1042,7 +1061,12 @@ impl Gateway {
                 let theirs = held
                     .and_then(|text| serde_json::from_str::<LeaseDoc>(text).ok())
                     .is_some_and(|lease| {
-                        lease.gateway != me && lease.expires > now && relay.is_up(&lease.gateway)
+                        lease.expires > now
+                            && if lease.gateway == me {
+                                lease.connection != connection_id
+                            } else {
+                                relay.is_up(&lease.gateway)
+                            }
                     });
                 if theirs {
                     (FactorChange::Keep, true)
@@ -1084,7 +1108,9 @@ impl Gateway {
 
     /// Opens a viewer on the Run for a grant: the ticket was spent, or the grant was checked, by the
     /// caller. The history comes from this gateway's copy, after the other gateways' frames
-    /// of the Run were waited for.
+    /// of the Run were waited for. The place, and for a writer the lease, are taken before the
+    /// Registry is asked anything and given back if the attach does not finish, whether it fails or
+    /// is dropped.
     pub(crate) async fn open_attachment(
         &self,
         timed: TimedGrant,
@@ -1093,8 +1119,11 @@ impl Gateway {
         let run_id = timed.grant.run_id.clone();
         self.ensure_run(&run_id).await?;
         let shared = self.sharing().is_some();
-        // Checked, and a place taken, before anything is asked of the Registry.
-        {
+        let write = timed.grant.mode == AttachMode::Write;
+        let connection_id = Uuid::new_v4().simple().to_string();
+        let now = Instant::now();
+        let lease_expires = (now + self.config.write_lease_ttl()).min(timed.expires);
+        let mut reservation = {
             let mut inner = self.inner.lock().await;
             prune_leases(&mut inner);
             let run = inner.runs.get_mut(&run_id).ok_or(GatewayError::NotFound)?;
@@ -1106,59 +1135,56 @@ impl Gateway {
             if run.watching >= self.config.limits.max_clients_per_run {
                 return Err(GatewayError::Conflict);
             }
-            if timed.grant.mode == AttachMode::Write
-                && run
-                    .lease
-                    .as_ref()
-                    .is_some_and(|lease| lease.expires > Instant::now())
-            {
+            if write && run.lease.as_ref().is_some_and(|lease| lease.expires > now) {
                 return Err(GatewayError::Conflict);
             }
             run.watching += 1;
+            if write {
+                run.lease = Some(WriteLease {
+                    connection_id: connection_id.clone(),
+                    expires: lease_expires,
+                });
+            }
             if shared && !run.feeding {
                 run.feeding = true;
                 self.start_feeder(run_id.clone());
             }
-        }
-        let connection_id = Uuid::new_v4().simple().to_string();
-        let now = Instant::now();
-        let lease_expires = (now + self.config.write_lease_ttl()).min(timed.expires);
-        let mut leased = false;
-        if shared && timed.grant.mode == AttachMode::Write {
-            if let Err(error) = self
-                .take_lease_shared(
-                    &run_id,
-                    &connection_id,
-                    lease_expires.saturating_duration_since(now),
-                )
-                .await
-            {
-                self.unreserve(&run_id).await;
+            Reservation {
+                gateway: self.clone(),
+                run_id: run_id.clone(),
+                connection_id: connection_id.clone(),
+                leased: false,
+                armed: true,
+            }
+        };
+        if shared && write {
+            let lasts = lease_expires.saturating_duration_since(now);
+            if let Err(error) = self.take_lease_shared(&run_id, &connection_id, lasts).await {
+                reservation.undo().await;
                 return Err(error);
             }
-            leased = true;
+            reservation.leased = true;
         }
         if shared {
             self.catch_up(&run_id).await;
         }
-        let mut inner = self.inner.lock().await;
-        let opened = self.open_locked(
-            &mut inner,
-            &timed,
-            &connection_id,
-            lease_expires,
-            after_sequence,
-        );
+        let opened = {
+            let mut inner = self.inner.lock().await;
+            self.open_locked(
+                &mut inner,
+                &timed,
+                &connection_id,
+                lease_expires,
+                after_sequence,
+            )
+        };
         match opened {
-            Ok(attachment) => Ok(attachment),
+            Ok(attachment) => {
+                reservation.armed = false;
+                Ok(attachment)
+            }
             Err(error) => {
-                if let Some(run) = inner.runs.get_mut(&run_id) {
-                    run.watching = run.watching.saturating_sub(1);
-                }
-                drop(inner);
-                if leased {
-                    self.release_lease_shared(&run_id, &connection_id).await;
-                }
+                reservation.undo().await;
                 Err(error)
             }
         }
@@ -1178,12 +1204,15 @@ impl Gateway {
             return Err(GatewayError::Conflict);
         }
         let now = Instant::now();
-        if timed.grant.mode == AttachMode::Write
-            && run.lease.as_ref().is_some_and(|lease| lease.expires > now)
-        {
-            return Err(GatewayError::Conflict);
-        }
+        // The lease was reserved for this connection before the Registry was asked.
         if timed.grant.mode == AttachMode::Write {
+            if run
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.connection_id != connection_id)
+            {
+                return Err(GatewayError::Conflict);
+            }
             run.lease = Some(WriteLease {
                 connection_id: connection_id.to_owned(),
                 expires: lease_expires,
@@ -1503,6 +1532,62 @@ impl Gateway {
                 }
             }
         }
+    }
+}
+
+/// The place and lease a viewer took on its way in: given back unless the attach finishes, also
+/// when its future is dropped half way.
+struct Reservation {
+    gateway: Gateway,
+    run_id: RunId,
+    connection_id: String,
+    /// Whether the Registry's lease was taken for it too.
+    leased: bool,
+    armed: bool,
+}
+
+impl Reservation {
+    /// Gives back what was taken.
+    async fn undo(&mut self) {
+        if !std::mem::replace(&mut self.armed, false) {
+            return;
+        }
+        let gateway = &self.gateway;
+        if let Some(run) = gateway.inner.lock().await.runs.get_mut(&self.run_id) {
+            run.watching = run.watching.saturating_sub(1);
+            if run
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.connection_id == self.connection_id)
+            {
+                run.lease = None;
+            }
+        }
+        if self.leased {
+            gateway
+                .release_lease_shared(&self.run_id, &self.connection_id)
+                .await;
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut undone = Reservation {
+            gateway: self.gateway.clone(),
+            run_id: self.run_id.clone(),
+            connection_id: std::mem::take(&mut self.connection_id),
+            leased: self.leased,
+            armed: true,
+        };
+        self.armed = false;
+        runtime.spawn(async move { undone.undo().await });
     }
 }
 
