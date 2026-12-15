@@ -51,6 +51,16 @@ path = "tests/acp_wire.rs"
 required-features = ["acp"]
 
 [[test]]
+name = "acp_client"
+path = "tests/acp_client.rs"
+required-features = ["acp"]
+
+[[test]]
+name = "take_over_gate"
+path = "tests/take_over_gate.rs"
+required-features = ["acp"]
+
+[[test]]
 name = "cli"
 path = "tests/cli.rs"
 required-features = ["cli"]

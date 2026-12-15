@@ -1485,6 +1485,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "daemon")]
     fn durable_book_reopens_mission_state_and_provider_ids() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("missions.json");
@@ -1546,6 +1547,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "daemon")]
     fn launch_records_written_before_placement_still_load() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("missions.json");
@@ -1708,6 +1710,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "daemon")]
     fn a_run_hold_survives_a_restart() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("missions.json");

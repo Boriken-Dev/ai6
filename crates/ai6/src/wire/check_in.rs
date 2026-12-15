@@ -463,6 +463,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "daemon")]
     fn a_poll_failure_keeps_a_bounded_error_cut_on_a_character_boundary() {
         let short = PollFailure::at(PollStep::Fetch, "short");
         assert_eq!(short.error, "short");
