@@ -494,6 +494,77 @@
       }
     },
     {
+      "id": "harness-delegate",
+      "description": "A delegation hint with every key.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "default": "Codex",
+              "sources": [
+                "Codex",
+                "Pi"
+              ],
+              "max_running": 4
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "harness-delegate-empty",
+      "description": "Every key is optional; no sources suggests none, and no running tasks is 0.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {}
+          }
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "harness-delegate-none",
+      "description": "An empty sources array and a limit of 0.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "sources": [],
+              "max_running": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "harness-delegate-default-outside-sources",
+      "description": "A default outside sources is no error.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "default": "Claude",
+              "sources": [
+                "Codex"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
       "id": "mcp",
       "description": "Both transports and a skill link.",
       "document": {
@@ -1037,6 +1108,40 @@
       }
     },
     {
+      "id": "fixture-harness-delegate-max-running-float",
+      "description": "tests/fixtures/invalid/harness-delegate-max-running-float.cfg",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "max_running": 4.0
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/max_running"
+      }
+    },
+    {
+      "id": "fixture-harness-delegate-unknown-key",
+      "description": "tests/fixtures/invalid/harness-delegate-unknown-key.cfg",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "grant": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/grant"
+      }
+    },
+    {
       "id": "fixture-harness-skills-string",
       "description": "tests/fixtures/invalid/harness-skills-string.cfg",
       "document": {
@@ -1049,6 +1154,147 @@
       "expect": {
         "valid": false,
         "at": "/harness/codex/skills"
+      }
+    },
+    {
+      "id": "harness-delegate-default-empty",
+      "description": "An empty source name.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "default": ""
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/default"
+      }
+    },
+    {
+      "id": "harness-delegate-default-number",
+      "description": "A default that is not text.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "default": 3
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/default"
+      }
+    },
+    {
+      "id": "harness-delegate-sources-string",
+      "description": "sources is an array.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "sources": "Codex"
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/sources"
+      }
+    },
+    {
+      "id": "harness-delegate-sources-duplicate",
+      "description": "A source twice.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "sources": [
+                "Codex",
+                "Codex"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/sources"
+      }
+    },
+    {
+      "id": "harness-delegate-sources-empty-name",
+      "description": "An empty name in sources.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "sources": [
+                ""
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/sources/0"
+      }
+    },
+    {
+      "id": "harness-delegate-max-running-negative",
+      "description": "A negative limit.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "max_running": -1
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/max_running"
+      }
+    },
+    {
+      "id": "harness-delegate-max-running-large",
+      "description": "A limit past 2147483647.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "max_running": 2147483648
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/max_running"
+      }
+    },
+    {
+      "id": "harness-delegate-max-running-string",
+      "description": "A limit that is text.",
+      "document": {
+        "harness": {
+          "codex": {
+            "delegate": {
+              "max_running": "4"
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/harness/codex/delegate/max_running"
       }
     },
     {
@@ -3466,6 +3712,32 @@
       }
     },
     {
+      "id": "env-session-names-are-ordinary",
+      "description": "A session variable is set like any other: an overlay's value replaces the consumer's, and the names a consumer adds or another tool uses are no different.",
+      "document": {
+        "env": {
+          "AGENTS_HOST": "x",
+          "AGENTS_HARNESS": "x",
+          "AGENTS_VENDOR": "x",
+          "AGENT": "x",
+          "AGENTS_MODEL": "x",
+          "AGENTS_PROJECT_ROOT": "x",
+          "AGENTS_ACCOUNT": "x",
+          "AGENTS_ACCOUNT_KIND": "x",
+          "AGENTS_ACCOUNT_PROVIDER": "x",
+          "AGENTS_EFFORT": "high",
+          "AGENTS_HOME": "x",
+          "AGENTS_PYTHON": "y",
+          "AGENTS": "z",
+          "AGENT_NAME": "w",
+          "MY_AGENTS_HARNESS": "v"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
       "id": "file-key-escape",
       "description": "A file provider's key is a relative path.",
       "document": {
@@ -4768,6 +5040,78 @@
       "expect": {
         "valid": false,
         "at": "/options"
+      }
+    },
+    {
+      "id": "knowledge-serve",
+      "description": "The hint that an overlay's knowledge is meant to be served.",
+      "document": {
+        "knowledge": {
+          "serve": true
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "knowledge-serve-false",
+      "description": "False is the default, written out.",
+      "document": {
+        "knowledge": {
+          "serve": false
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "knowledge-empty",
+      "description": "An empty table hints nothing.",
+      "document": {
+        "knowledge": {}
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "knowledge-serve-string",
+      "description": "serve is a boolean.",
+      "document": {
+        "knowledge": {
+          "serve": "yes"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/knowledge/serve"
+      }
+    },
+    {
+      "id": "knowledge-unknown-key",
+      "description": "No other key: a table this specification defines refuses unknown keys.",
+      "document": {
+        "knowledge": {
+          "serve": true,
+          "template": true
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/knowledge"
+      }
+    },
+    {
+      "id": "knowledge-not-a-table",
+      "description": "knowledge is a table.",
+      "document": {
+        "knowledge": true
+      },
+      "expect": {
+        "valid": false,
+        "at": "/knowledge"
       }
     }
   ]
