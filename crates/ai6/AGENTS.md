@@ -2887,6 +2887,7 @@ pub trait RunStore {
     fn open_run(&self, new: NewRun, ttl: Duration) -> Result<RunRecord, RunError>  // Exists: the ID, or the Mission's run, has a record
     fn run(&self, id: &str) -> io::Result<Option<RunRecord>>
     fn runs(&self) -> io::Result<Vec<RunRecord>>          // stable ID order
+    fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>>  // one Mission's, stable ID order (SQL: by index)
     fn mission_exposure(&self, mission_id: &str) -> io::Result<Vec<Exposure>>  // every Run of the Mission, earliest first
     fn take_run(&self, id: &str, station: &str, ttl: Duration) -> Result<RunRecord, RunError>
     fn renew_run(&self, id: &str, station: &str, fence: u64, ttl: Duration) -> Result<RunRecord, RunError>
@@ -6844,7 +6845,7 @@ pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::lim
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
 // UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
 // UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
-//   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s
+//   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold)
 // ai6::wire::link: DIPTEL = "diptel/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", FRAME_MEDIA_TYPE
 pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }  pub struct Hello { station, fresh }  pub struct Welcome { max_message }
 pub enum Publish { Register(Box<RunRegistration>), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence } }  // bytes follow the header

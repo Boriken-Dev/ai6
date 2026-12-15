@@ -22,7 +22,7 @@ use super::controls::ControlStore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::factors::validate_factor_key;
+use super::factors::{FactorStore, validate_factor_key};
 use super::store::{FileRegistry, hex_digest, invalid_data};
 
 /// The most bytes in a mail's kind.
@@ -122,7 +122,19 @@ pub struct RelayHeads {
     pub mail: u64,
     /// The newest write of a control.
     pub controls: u64,
+    /// The newest write of a document of [`RUN_FAMILY`].
+    pub runs: u64,
+    /// The newest write of a document of [`BRIEF_FAMILY`].
+    pub briefs: u64,
 }
+
+/// The factor family holding one document for each Run a gateway registered, which every gateway
+/// mirrors; its newest write is [`RelayHeads::runs`].
+pub const RUN_FAMILY: &str = "gateway-run";
+
+/// The factor family holding the launch brief of each Mission, which every gateway mirrors; its
+/// newest write is [`RelayHeads::briefs`].
+pub const BRIEF_FAMILY: &str = "gateway-brief";
 
 /// One frame of a stream, as the Registry keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -548,7 +560,19 @@ impl GatewayRelayStore for FileRegistry {
             .map(|(_, revision)| revision)
             .max()
             .unwrap_or(0);
-        Ok(RelayHeads { mail, controls })
+        let newest = |family: &str| -> io::Result<u64> {
+            Ok(FactorStore::factor_since(self, family, 0, usize::MAX)?
+                .into_iter()
+                .map(|(_, _, revision)| revision)
+                .max()
+                .unwrap_or(0))
+        };
+        Ok(RelayHeads {
+            mail,
+            controls,
+            runs: newest(RUN_FAMILY)?,
+            briefs: newest(BRIEF_FAMILY)?,
+        })
     }
 
     fn mail_sweep(&self, now: f64) -> io::Result<usize> {
@@ -710,6 +734,8 @@ mod tests {
         mail_is_taken_oldest_first_and_only_by_its_addressee,
         mail_is_bounded_per_addressee_and_ids_are_unique,
         the_heads_say_the_newest_revision_of_the_mail_and_of_the_controls,
+        the_heads_say_the_newest_revision_of_the_run_and_brief_documents,
+        a_mission_names_its_own_run_records_and_no_others,
         mail_past_its_expiry_is_no_part_of_what_a_post_holds,
         mail_since_answers_only_what_is_newer_and_a_sweep_removes_what_expired,
         frames_past_the_bounds_drop_the_oldest,
@@ -852,6 +878,61 @@ mod tests {
         registry.mail_take_next("a", &["note"]).unwrap();
         registry.mail_take_next("a", &["note"]).unwrap();
         assert!(registry.relay_heads().unwrap().mail <= second);
+    }
+
+    fn the_heads_say_the_newest_revision_of_the_run_and_brief_documents(store: &dyn Store) {
+        use crate::directorates::registry::factors::FactorChange;
+        let registry = store.handle();
+        let put = |family: &str, key: &str| {
+            registry
+                .factor_update(family, key, &mut |_| Ok(FactorChange::Put("{}".to_owned())))
+                .unwrap();
+        };
+        assert_eq!(registry.relay_heads().unwrap(), RelayHeads::default());
+        put(super::RUN_FAMILY, "run-1");
+        let heads = registry.relay_heads().unwrap();
+        assert!(heads.runs > 0 && heads.briefs == 0, "{heads:?}");
+        put("another-family", "x");
+        put(super::BRIEF_FAMILY, "g~m");
+        let after = registry.relay_heads().unwrap();
+        assert_eq!(
+            after.runs, heads.runs,
+            "a document of another family moves no head"
+        );
+        assert!(after.briefs > after.runs);
+        put(super::RUN_FAMILY, "run-1");
+        assert!(registry.relay_heads().unwrap().runs > after.briefs);
+    }
+
+    fn a_mission_names_its_own_run_records_and_no_others(store: &dyn Store) {
+        use crate::directorates::registry::runs::NewRun;
+        let registry = store.handle();
+        for (id, mission, provider) in [
+            ("r-1", "mission-1", "p-1"),
+            ("r-2", "mission-2", "p-2"),
+            ("r-3", "mission-1", "p-3"),
+        ] {
+            registry
+                .open_run(
+                    NewRun::builder(id, mission, "s-1")
+                        .provider_id(provider)
+                        .number(if id == "r-3" { 2 } else { 1 }, None)
+                        .build(),
+                    std::time::Duration::from_secs(60),
+                )
+                .unwrap();
+        }
+        let ids = |mission: &str| -> Vec<String> {
+            registry
+                .mission_runs(mission)
+                .unwrap()
+                .into_iter()
+                .map(|record| record.id)
+                .collect()
+        };
+        assert_eq!(ids("mission-1"), ["r-1", "r-3"]);
+        assert_eq!(ids("mission-2"), ["r-2"]);
+        assert!(ids("mission-3").is_empty());
     }
 
     fn mail_is_bounded_per_addressee_and_ids_are_unique(store: &dyn Store) {

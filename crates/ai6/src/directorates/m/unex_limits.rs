@@ -757,6 +757,17 @@ pub struct UnexRelayLimits {
     #[schema(title = "A hold lasts")]
     #[map(default = UnexRelayLimits::default().hold_ttl)]
     pub hold_ttl: Seconds,
+    /// Seconds a viewer's gateway waits for a frame that another gateway holds before it sends the
+    /// frames after it with a gap, more than 0. A Station that publishes through several gateways
+    /// has each frame reach the viewers in order; a frame that does not come is a gap after this.
+    #[schema(title = "A missing frame is waited for")]
+    #[map(default = UnexRelayLimits::default().gap_wait)]
+    pub gap_wait: Seconds,
+    /// Seconds a viewer who attaches waits for the frames another gateway holds of a Run before
+    /// it is sent what the gateway has, more than 0.
+    #[schema(title = "A new viewer waits for earlier frames")]
+    #[map(default = UnexRelayLimits::default().catch_up)]
+    pub catch_up: Seconds,
 }
 
 impl Default for UnexRelayLimits {
@@ -774,6 +785,8 @@ impl Default for UnexRelayLimits {
             frames_bytes: 4 * MIB,
             watch_ttl: Seconds::new(15),
             hold_ttl: Seconds::new(30),
+            gap_wait: Seconds::new(1),
+            catch_up: Seconds::new(5),
         }
     }
 }
@@ -832,6 +845,8 @@ impl UnexRelayLimits {
             ("frames_flush", self.frames_flush),
             ("watch_ttl", self.watch_ttl),
             ("hold_ttl", self.hold_ttl),
+            ("gap_wait", self.gap_wait),
+            ("catch_up", self.catch_up),
         ] {
             if value.0.is_zero() {
                 return Err(format!("relay.{key}: more than 0"));
@@ -884,6 +899,8 @@ const PACE: &[&str] = &[
     "frames_bytes",
     "watch_ttl",
     "hold_ttl",
+    "gap_wait",
+    "catch_up",
     "sweep_every",
 ];
 

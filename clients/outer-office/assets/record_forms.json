@@ -10336,6 +10336,22 @@
               "title": "A hold lasts",
               "description": "Seconds a gateway's hold on a conversation holds without being renewed, more than 0.",
               "default": 30.0
+            },
+            "gap_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A missing frame is waited for",
+              "description": "Seconds a viewer's gateway waits for a frame that another gateway holds before it sends the frames after it with a gap, more than 0. A Station that publishes through several gateways has each frame reach the viewers in order; a frame that does not come is a gap after this.",
+              "default": 1.0
+            },
+            "catch_up": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A new viewer waits for earlier frames",
+              "description": "Seconds a viewer who attaches waits for the frames another gateway holds of a Run before it is sent what the gateway has, more than 0.",
+              "default": 5.0
             }
           },
           "additionalProperties": false,
@@ -10353,7 +10369,9 @@
             "frames_rows": 2000,
             "frames_bytes": 4194304,
             "watch_ttl": 15.0,
-            "hold_ttl": 30.0
+            "hold_ttl": 30.0,
+            "gap_wait": 1.0,
+            "catch_up": 5.0
           }
         },
         "moved_credentials": {

@@ -6,8 +6,9 @@ use std::io;
 use super::SqlRegistry;
 use crate::directorates::registry::factors::validate_factor_key;
 use crate::directorates::registry::gateway_relay::{
-    FrameRow, GatewayMail, GatewayRelayStore, MailHead, RelayHeads, check_mail, check_seq,
-    check_stream, exists_error, quota_error, revision_of, trim_below, whole_revisions,
+    BRIEF_FAMILY, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY, RelayHeads,
+    check_mail, check_seq, check_stream, exists_error, quota_error, revision_of, trim_below,
+    whole_revisions,
 };
 
 fn mail_from(row: &super::db::Row) -> io::Result<GatewayMail> {
@@ -152,8 +153,10 @@ impl GatewayRelayStore for SqlRegistry {
     fn relay_heads(&self) -> io::Result<RelayHeads> {
         let rows = self.read_one(
             "SELECT (SELECT max(revision) FROM ai6_gateway_mail), \
-             (SELECT max(revision) FROM ai6_controls)",
-            &[],
+             (SELECT max(revision) FROM ai6_controls), \
+             (SELECT max(revision) FROM ai6_factors WHERE family = $1), \
+             (SELECT max(revision) FROM ai6_factors WHERE family = $2)",
+            &[RUN_FAMILY.into(), BRIEF_FAMILY.into()],
         )?;
         let head = |row: &super::db::Row, at: usize| -> io::Result<u64> {
             Ok(u64::try_from(row.opt_int(at)?.unwrap_or(0)).unwrap_or(0))
@@ -164,6 +167,8 @@ impl GatewayRelayStore for SqlRegistry {
         Ok(RelayHeads {
             mail: head(row, 0)?,
             controls: head(row, 1)?,
+            runs: head(row, 2)?,
+            briefs: head(row, 3)?,
         })
     }
 

@@ -253,7 +253,7 @@ pub use directorates::registry::controls::{
     ControlChange, ControlEdit, ControlRecord, ControlStore,
 };
 pub use directorates::registry::gateway_relay::{
-    FrameRow, GatewayMail, GatewayRelayStore, MailHead, RelayHeads,
+    BRIEF_FAMILY, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY, RelayHeads,
 };
 pub use directorates::registry::holds::{AUTOMATIC as AUTOMATIC_HOLD, HoldStore, RosterHold};
 pub use directorates::registry::ledgers::{LedgerContext, LedgerWrite, RunLedger, RunLedgerStore};

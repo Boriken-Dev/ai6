@@ -1919,6 +1919,14 @@ pub trait RunStore {
     /// Lists every Run record in stable ID order.
     fn runs(&self) -> io::Result<Vec<RunRecord>>;
 
+    /// Lists the Run records of one Mission in stable ID order: a request about one Mission does
+    /// not read every Run (the SQL Registry reads the Mission's rows by its index).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Run records cannot be read.
+    fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>>;
+
     /// Takes the lease on a Run for `station`, or renews it when `station` already holds it.
     ///
     /// A different holder's live lease is respected. A lapsed one is taken over with a fencing
@@ -2069,6 +2077,14 @@ impl RunStore for FileRegistry {
     fn runs(&self) -> io::Result<Vec<RunRecord>> {
         let _lock = self.lock()?;
         self.runs_locked()
+    }
+
+    fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>> {
+        Ok(self
+            .runs()?
+            .into_iter()
+            .filter(|record| record.mission_id == mission_id)
+            .collect())
     }
 
     fn take_run(&self, id: &str, station: &str, ttl: Duration) -> Result<RunRecord, RunError> {

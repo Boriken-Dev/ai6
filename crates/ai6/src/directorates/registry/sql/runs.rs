@@ -243,6 +243,10 @@ impl RunStore for SqlRegistry {
         self.read(|tx| records(tx, None, &self.current_limits().runs))
     }
 
+    fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>> {
+        self.read(|tx| records(tx, Some(mission_id), &self.current_limits().runs))
+    }
+
     fn take_run(&self, id: &str, station: &str, ttl: Duration) -> Result<RunRecord, RunError> {
         self.take_run_when(id, station, ttl, None)
     }
