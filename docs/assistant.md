@@ -2102,7 +2102,11 @@ record of the Run, filed by the Station after each turn and when the harness clo
 - `GET /v1/user/assistant/conversations/{id}/context` answers `{conversation, person, contexts}`,
   each context as [the Run context route](missions.md#run-context) gives it.
 
-A person reads their own freely. Another person's needs `audit.read` and `run.context` on
+A person reads their own freely with their own sign-in. An API key reads them only with a scope that
+covers `run.context` on `config:assistant` (`run.context@config:assistant`) that its person still
+holds: a key narrowed to anything else, `mission.read@operation:G` for one, is refused `403` and the
+reason names the grant, so it never sees what she read in other Operations. A `/v1/mcp` session
+token is no bearer for these routes. Another person's needs `audit.read` and `run.context` on
 `config:assistant`, and each read is audited before anything is read (`assistant.log.list`,
 `assistant.log.read`, `assistant.context.read`, resource `config:assistant`, target the person
 and the conversation). Without them another person's conversation answers `404`, as one that is

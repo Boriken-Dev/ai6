@@ -191,7 +191,8 @@ are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.
 `secret.provide`, `secret.reveal`, `station.configure`, `station.enroll` and `station.read`. `run.context` reads what an agent was given and did
 in a Run ([Run context](missions.md#run-context)): on an Operation its Missions'
 Runs, and with `audit.read` on `config:assistant` another person's conversations with
-Moneypenny ([her conversation log](assistant.md#her-conversation-log)); seeing a Run
+Moneypenny ([her conversation log](assistant.md#her-conversation-log)); an API key reads even its own
+person's conversations only with a scope that covers it on `config:assistant`; seeing a Run
 (`run.read`, `mission.read`) does not grant it. `roster.read` and `roster.manage` at `config:roster` list and edit the
 roster's Operations, Agents, roles and covers ([Changing the configuration of running
 Stations](operations.md#changing-the-configuration-of-running-stations)); `audit.read` there
