@@ -392,6 +392,11 @@ pub enum MailBody {
         /// What the note said.
         note: String,
     },
+    /// A person's attach request for a Station's Run: mailed to `station:<id>`.
+    HubCommand {
+        /// The command for the Station's hub.
+        command: ai6::directorates::section_00::hub::HubCommand,
+    },
 }
 
 impl MailBody {
@@ -411,6 +416,7 @@ impl MailBody {
         "pairing_answer",
         "run_wanted",
         "run_have",
+        "hub_command",
         "probe",
         "echo",
     ];
@@ -430,6 +436,7 @@ impl MailBody {
         "pairing_answer",
         "run_wanted",
         "run_have",
+        "hub_command",
     ];
 
     /// The word the mail is filed under.
@@ -445,6 +452,7 @@ impl MailBody {
             Self::PairingAnswer { .. } => "pairing_answer",
             Self::RunWanted { .. } => "run_wanted",
             Self::RunHave { .. } => "run_have",
+            Self::HubCommand { .. } => "hub_command",
             #[cfg(test)]
             Self::Probe { .. } => "probe",
             #[cfg(test)]
@@ -627,11 +635,11 @@ impl RelayStats {
     }
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn unix_now() -> f64 {
+pub(crate) fn unix_now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
@@ -666,18 +674,24 @@ impl<T> Clone for Mirror<T> {
     }
 }
 
+enum MirrorPoll {
+    Scheduled,
+    Newer(fn(&ai6::RelayHeads) -> u64),
+    OnDemand,
+}
+
 struct MirrorInner<T> {
     family: String,
     /// How often this copy asks; the relay's `poll` when `None`.
     every: Option<Duration>,
     /// Whether it asks as often as gateways say they are up, instead of as often as `poll`.
     paced_by_presence: bool,
-    /// What the Registry says of the newest write of the family, when it says: a copy that has
-    /// read up to it asks nothing.
-    head: Option<fn(&ai6::RelayHeads) -> u64>,
+    /// How this copy refreshes between full reads.
+    poll: MirrorPoll,
     /// The key the family's documents are sealed under, when they are: a document that does not
     /// open under it (written without the key, or lifted from another place) is no document.
     sealed: Option<Arc<OnceLock<RelayKey>>>,
+    poll_lock: Mutex<()>,
     map: Mutex<BTreeMap<String, T>>,
     cursor: AtomicU64,
     resyncs: AtomicU64,
@@ -731,6 +745,20 @@ impl<T: Clone> Mirror<T> {
     }
 }
 
+impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Mirror<T> {
+    /// Pulls any changes newer than this mirror's cursor from the Registry.
+    pub(crate) fn sync(&self, relay: &Relay) -> io::Result<()> {
+        let _guard = locked(&self.inner.poll_lock);
+        let page = usize::try_from(relay.limits().relay.mail_page).unwrap_or(usize::MAX);
+        loop {
+            relay.stats.read();
+            if !self.inner.poll_locked(relay.registry.as_ref(), page)? {
+                return Ok(());
+            }
+        }
+    }
+}
+
 /// What the poller does to a mirror, whatever it holds.
 pub(crate) trait Driver: Send + Sync {
     fn every(&self, limits: &UnexRelayLimits) -> Duration;
@@ -771,9 +799,15 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
         &self.due
     }
 
+    fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool> {
+        let _guard = locked(&self.poll_lock);
+        self.poll_locked(registry, page)
+    }
+
     fn wants(&self, heads: Option<&ai6::RelayHeads>) -> bool {
-        match (self.head, heads) {
-            (Some(head), Some(heads)) => {
+        match (&self.poll, heads) {
+            (MirrorPoll::OnDemand, _) => false,
+            (MirrorPoll::Newer(head), Some(heads)) => {
                 head(heads) > self.cursor.load(Ordering::SeqCst)
                     || !self.ready.load(Ordering::SeqCst)
             }
@@ -781,7 +815,33 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
         }
     }
 
-    fn poll(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool> {
+    fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()> {
+        let _guard = locked(&self.poll_lock);
+        if self.sealed.as_ref().is_some_and(|key| key.get().is_none()) {
+            return Ok(());
+        }
+        let documents = registry.factor_documents(&self.family)?;
+        let mut map = locked(&self.map);
+        map.clear();
+        for (key, text) in documents {
+            let Some(text) = self.plain(&key, text) else {
+                continue;
+            };
+            if let Ok(value) = serde_json::from_str::<T>(&text) {
+                map.insert(key, value);
+            }
+        }
+        self.resyncs.fetch_add(1, Ordering::SeqCst);
+        self.ready.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl<T: serde::de::DeserializeOwned> MirrorInner<T> {
+    fn poll_locked(&self, registry: &dyn RegistryBackend, page: usize) -> io::Result<bool> {
+        if self.sealed.as_ref().is_some_and(|key| key.get().is_none()) {
+            return Ok(false);
+        }
         let rows = registry.factor_since(&self.family, self.cursor.load(Ordering::SeqCst), page)?;
         let full = rows.len() >= page;
         let mut map = locked(&self.map);
@@ -805,23 +865,6 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Driver for MirrorIn
         self.ready.store(true, Ordering::SeqCst);
         Ok(full)
     }
-
-    fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()> {
-        let documents = registry.factor_documents(&self.family)?;
-        let mut map = locked(&self.map);
-        map.clear();
-        for (key, text) in documents {
-            let Some(text) = self.plain(&key, text) else {
-                continue;
-            };
-            if let Ok(value) = serde_json::from_str::<T>(&text) {
-                map.insert(key, value);
-            }
-        }
-        self.resyncs.fetch_add(1, Ordering::SeqCst);
-        self.ready.store(true, Ordering::SeqCst);
-        Ok(())
-    }
 }
 
 /// What one flush writes: the stream, its frames, and the highest sequence number written before.
@@ -830,16 +873,22 @@ type Flush = (String, Vec<(u64, Vec<u8>)>, u64);
 /// One guard's share of a watched stream.
 struct Subscriber {
     id: u64,
-    frames: broadcast::Sender<FrameRow>,
+    frames: FrameSender,
     /// The guard has not been given what the Registry keeps of the stream yet.
     needs_history: bool,
     /// Rows of revision up to this one were given to it by that catch-up.
     after: u64,
 }
 
+enum FrameSender {
+    Run(broadcast::Sender<FrameRow>),
+    Attach(crate::run_attach::shared::FrameSender),
+}
+
 /// A stream this gateway shows that another ingests.
 #[derive(Default)]
 struct Watched {
+    attach: Option<crate::run_attach::shared::Route>,
     subscribers: Vec<Subscriber>,
     /// When the watch document was last written; `None` until it is.
     renewed: Option<Instant>,
@@ -950,6 +999,8 @@ pub struct Relay {
     heads: Mutex<Option<ai6::RelayHeads>>,
     presence: Mirror<Presence>,
     frames: Mutex<Frames>,
+    watch_lock: Mutex<()>,
+    read_frames_lock: Mutex<()>,
     kick: Arc<Kick>,
     stats: RelayStats,
     said_at: Mutex<Option<Instant>>,
@@ -986,7 +1037,8 @@ impl Relay {
                 family: PRESENCE_FAMILY.to_owned(),
                 every: None,
                 paced_by_presence: true,
-                head: None,
+                poll_lock: Mutex::default(),
+                poll: MirrorPoll::Scheduled,
                 sealed: None,
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
@@ -1009,6 +1061,8 @@ impl Relay {
             heads: Mutex::new(None),
             presence,
             frames: Mutex::default(),
+            watch_lock: Mutex::default(),
+            read_frames_lock: Mutex::default(),
             kick: Arc::default(),
             stats: RelayStats::default(),
             said_at: Mutex::new(None),
@@ -1063,7 +1117,7 @@ impl Relay {
         let _ = self.key.set(key);
     }
 
-    fn limits(&self) -> Arc<ai6::UnexLimits> {
+    pub(crate) fn limits(&self) -> Arc<ai6::UnexLimits> {
         self.config.unex()
     }
 
@@ -1546,12 +1600,35 @@ impl Relay {
     where
         T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
     {
+        let poll = head.map_or(MirrorPoll::Scheduled, MirrorPoll::Newer);
+        self.mirror_with_poll(family, every, poll, sealed)
+    }
+
+    /// A sealed family read on demand, with the normal periodic resync to pick up removals.
+    pub(crate) fn sealed_mirror_on_demand<T>(&self, family: &str) -> Mirror<T>
+    where
+        T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+    {
+        self.mirror_with_poll(family, None, MirrorPoll::OnDemand, true)
+    }
+
+    fn mirror_with_poll<T>(
+        &self,
+        family: &str,
+        every: Option<Duration>,
+        poll: MirrorPoll,
+        sealed: bool,
+    ) -> Mirror<T>
+    where
+        T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+    {
         let mirror = Mirror {
             inner: Arc::new(MirrorInner {
                 family: family.to_owned(),
                 every,
                 paced_by_presence: false,
-                head,
+                poll_lock: Mutex::default(),
+                poll,
                 sealed: sealed.then(|| Arc::clone(&self.key)),
                 map: Mutex::default(),
                 cursor: AtomicU64::new(0),
@@ -1707,30 +1784,142 @@ impl Relay {
             .unwrap_or(usize::MAX)
             .clamp(16, 1 << 16);
         let (sender, receiver) = broadcast::channel(capacity);
+        WatchGuard {
+            guard: self.subscribe(stream, None, FrameSender::Run(sender)),
+            receiver,
+        }
+    }
+
+    fn subscribe(
+        self: &Arc<Self>,
+        stream: &str,
+        attach: Option<crate::run_attach::shared::Route>,
+        sender: FrameSender,
+    ) -> Subscription {
         let id = {
             let mut frames = locked(&self.frames);
             frames.next_guard += 1;
             let id = frames.next_guard;
-            frames
-                .watched
-                .entry(stream.to_owned())
-                .or_default()
-                .subscribers
-                .push(Subscriber {
-                    id,
-                    frames: sender,
-                    needs_history: true,
-                    after: 0,
-                });
+            let watched = frames.watched.entry(stream.to_owned()).or_default();
+            watched.attach = attach;
+            watched.subscribers.push(Subscriber {
+                id,
+                frames: sender,
+                needs_history: true,
+                after: 0,
+            });
             id
         };
         self.kick.kick();
-        WatchGuard {
+        Subscription {
             relay: Arc::downgrade(self),
             stream: stream.to_owned(),
             id,
-            receiver,
         }
+    }
+
+    pub(crate) fn subscribe_attach(
+        self: &Arc<Self>,
+        stream: &str,
+        route: crate::run_attach::shared::Route,
+        sender: crate::run_attach::shared::FrameSender,
+    ) -> Subscription {
+        self.subscribe(stream, Some(route), FrameSender::Attach(sender))
+    }
+
+    /// Puts any already committed remote frames ahead of the local delivery in the same queue.
+    pub(crate) fn deliver_attach_local(
+        &self,
+        stream: &str,
+        payloads: Vec<Vec<u8>>,
+    ) -> io::Result<bool> {
+        let _read = locked(&self.read_frames_lock);
+        let key = self.sealing_key().map_err(io::Error::other)?;
+        let page = usize::try_from(self.limits().relay.frames_rows).unwrap_or(usize::MAX);
+        loop {
+            let Some(after) = locked(&self.frames)
+                .watched
+                .get(stream)
+                .and_then(|watched| watched.subscribers.first())
+                .map(|sub| sub.after)
+            else {
+                return Ok(false);
+            };
+            self.stats.read();
+            self.stats.frames_read();
+            let rows = self.registry.frames_since(&[stream], after, page)?;
+            let mut frames = locked(&self.frames);
+            let Some(sub) = frames
+                .watched
+                .get_mut(stream)
+                .and_then(|watched| watched.subscribers.first_mut())
+            else {
+                return Ok(false);
+            };
+            self.deliver_rows(key, &rows, sub);
+            if let Some(row) = rows.last() {
+                sub.after = row.revision;
+            }
+            sub.needs_history = false;
+            if rows.len() < page.max(1) {
+                let FrameSender::Attach(sender) = &mut sub.frames else {
+                    return Ok(false);
+                };
+                for payload in payloads {
+                    if !sender.push(payload, self.limits().attach.backlog) {
+                        break;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Appends straight to the watched stream. The factor check and the append share one
+    /// Registry write, so neither a cached routing document nor a racing POST can revive a watch.
+    pub(crate) fn deliver_attach_remote(
+        &self,
+        stream: &str,
+        station: &str,
+        target: &ai6::directorates::section_00::hub::RunTarget,
+        payloads: &[(bool, Vec<u8>)],
+    ) -> Result<bool, RelayError> {
+        use crate::run_attach::shared::{ATTACH_WATCHES, Route};
+        let key = self.sealing_key()?;
+        let limits = self.limits().relay.clone();
+        self.stats.write();
+        Ok(self.registry.frames_append_if(
+            stream,
+            (ATTACH_WATCHES, stream),
+            limits.frames_rows,
+            limits.frames_bytes,
+            &mut |sealed, first| {
+                let Some(route) = self
+                    .open_doc(ATTACH_WATCHES, stream, sealed)
+                    .and_then(|text| serde_json::from_str::<Route>(&text).ok())
+                    .filter(|route| {
+                        route.expires > unix_now()
+                            && route.gateway != self.instance
+                            && route.station == station
+                    })
+                else {
+                    return Ok(None);
+                };
+                let rows = payloads
+                    .iter()
+                    .filter(|(targeted, _)| *targeted || route.target == *target)
+                    .enumerate()
+                    .map(|(offset, (_, bytes))| {
+                        let seq = first + offset as u64;
+                        let sealed = key
+                            .seal(&frame_aad(stream, seq), bytes)
+                            .map_err(io::Error::other)?;
+                        Ok((seq, sealed.into_bytes()))
+                    })
+                    .collect::<io::Result<Vec<_>>>()?;
+                Ok((!rows.is_empty()).then_some(rows))
+            },
+        )?)
     }
 
     /// Offers frame `seq` of `stream`, which this gateway ingests, to the gateways that show it. It
@@ -1803,17 +1992,21 @@ impl Relay {
 
 /// A watch of one stream. Frames come through [`next`](Self::next); dropping it ends the watch.
 pub struct WatchGuard {
+    guard: Subscription,
+    receiver: broadcast::Receiver<FrameRow>,
+}
+
+pub(crate) struct Subscription {
     relay: Weak<Relay>,
     stream: String,
     id: u64,
-    receiver: broadcast::Receiver<FrameRow>,
 }
 
 impl std::fmt::Debug for WatchGuard {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("WatchGuard")
-            .field("stream", &self.stream)
+            .field("stream", &self.guard.stream)
             .finish_non_exhaustive()
     }
 }
@@ -1832,7 +2025,33 @@ impl WatchGuard {
     }
 }
 
-impl Drop for WatchGuard {
+impl Subscription {
+    /// Writes the watch before the Station can take Attach, and removes it before Detach.
+    pub(crate) async fn record(&self) -> io::Result<()> {
+        Self::update(self.relay.clone(), self.stream.clone()).await
+    }
+
+    pub(crate) async fn end(self) -> io::Result<()> {
+        let relay = self.relay.clone();
+        let stream = self.stream.clone();
+        drop(self);
+        Self::update(relay, stream).await
+    }
+
+    async fn update(relay: Weak<Relay>, stream: String) -> io::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            let relay = relay
+                .upgrade()
+                .ok_or_else(|| io::Error::other("the relay ended"))?;
+            let _watch = locked(&relay.watch_lock);
+            relay.renew_watch(&stream, &relay.limits().relay)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
+
+impl Drop for Subscription {
     fn drop(&mut self) {
         let Some(relay) = self.relay.upgrade() else {
             return;
@@ -2161,55 +2380,78 @@ impl Relay {
             }
             Err(error) => self.say("reading the watches", &error),
         }
-        self.renew_watches(limits);
+        {
+            let _watch = locked(&self.watch_lock);
+            self.renew_watches(limits);
+        }
+        let _read = locked(&self.read_frames_lock);
         self.read_frames(limits);
     }
 
     fn renew_watches(&self, limits: &UnexRelayLimits) {
         let every = limits.watch_ttl.0 / 3;
-        let jobs: Vec<(String, f64)> = {
-            let mut frames = locked(&self.frames);
-            let mut jobs = Vec::new();
-            let mut ended = Vec::new();
-            for (stream, watched) in &mut frames.watched {
-                let due = watched.renewed.is_none_or(|at| at.elapsed() >= every);
-                if watched.subscribers.is_empty() {
-                    ended.push(stream.clone());
-                    jobs.push((stream.clone(), 0.0));
-                } else if due {
-                    watched.renewed = Some(Instant::now());
-                    jobs.push((
-                        stream.clone(),
-                        unix_now() + limits.watch_ttl.0.as_secs_f64(),
-                    ));
-                }
-            }
-            for stream in ended {
-                frames.watched.remove(&stream);
-            }
-            if frames.watched.is_empty() {
-                // Nothing shown: the next stream starts its shared read from the beginning.
-                frames.read_cursor = 0;
-            }
-            jobs
-        };
-        for (stream, expires) in jobs {
-            let doc = WatchDoc {
-                instance: self.instance.clone(),
-                stream: stream.clone(),
-                expires,
-            };
-            let Ok(text) = serde_json::to_string(&doc) else {
-                continue;
-            };
-            let key = format!("{}~{}", self.instance, stream_digest(&stream));
-            self.stats.write();
-            if let Err(error) = self.registry.factor_update(WATCH_FAMILY, &key, &mut |_| {
-                Ok(FactorChange::Put(text.clone()))
-            }) {
+        let streams: Vec<String> = locked(&self.frames)
+            .watched
+            .iter()
+            .filter(|(_, watched)| {
+                watched.subscribers.is_empty()
+                    || watched.renewed.is_none_or(|at| at.elapsed() >= every)
+            })
+            .map(|(stream, _)| stream.clone())
+            .collect();
+        for stream in streams {
+            if let Err(error) = self.renew_watch(&stream, limits) {
                 self.say("renewing a watch", &error);
             }
         }
+    }
+
+    /// The caller holds watch_lock so a renewal cannot overwrite the end of a watch.
+    fn renew_watch(&self, stream: &str, limits: &UnexRelayLimits) -> io::Result<()> {
+        use crate::run_attach::shared::ATTACH_WATCHES;
+        let (attach, ended) = {
+            let frames = locked(&self.frames);
+            let Some(watched) = frames.watched.get(stream) else {
+                return Ok(());
+            };
+            (watched.attach.clone(), watched.subscribers.is_empty())
+        };
+        let expires = unix_now() + limits.watch_ttl.0.as_secs_f64();
+        if let Some(mut route) = attach {
+            route.expires = expires;
+            self.doc_update(ATTACH_WATCHES, stream, &mut |_| {
+                if ended {
+                    Ok(FactorChange::Remove)
+                } else {
+                    Ok(FactorChange::Put(serde_json::to_string(&route)?))
+                }
+            })
+            .map_err(io::Error::other)?;
+        } else {
+            let doc = WatchDoc {
+                instance: self.instance.clone(),
+                stream: stream.to_owned(),
+                expires: if ended { 0.0 } else { expires },
+            };
+            let text = serde_json::to_string(&doc)?;
+            let key = format!("{}~{}", self.instance, stream_digest(stream));
+            self.stats.write();
+            self.registry.factor_update(WATCH_FAMILY, &key, &mut |_| {
+                Ok(FactorChange::Put(text.clone()))
+            })?;
+        }
+        let mut frames = locked(&self.frames);
+        if let Some(watched) = frames.watched.get_mut(stream) {
+            if ended && watched.subscribers.is_empty() {
+                frames.watched.remove(stream);
+            } else {
+                watched.renewed = (!ended).then(Instant::now);
+            }
+        }
+        if frames.watched.is_empty() {
+            frames.read_cursor = 0;
+        }
+        Ok(())
     }
 
     /// Gives each guard what it is owed: a guard new to a stream is given what the Registry keeps
@@ -2246,8 +2488,8 @@ impl Relay {
                     for subscriber in &mut watched.subscribers {
                         if subscriber.needs_history {
                             subscriber.needs_history = false;
+                            self.deliver_rows(key, &rows, subscriber);
                             subscriber.after = latest;
-                            self.deliver(key, &rows, std::slice::from_ref(subscriber));
                         }
                     }
                 }
@@ -2279,24 +2521,22 @@ impl Relay {
         match self.registry.frames_since(&names, cursor, page) {
             Ok(rows) => {
                 let mut frames = locked(&self.frames);
-                if let Some(latest) = rows.iter().map(|row| row.revision).max() {
-                    frames.read_cursor = frames.read_cursor.max(latest);
-                }
+                let cursor_after = rows.last().map_or(cursor, |row| row.revision);
+                frames.read_cursor = frames.read_cursor.max(cursor_after);
                 for row in &rows {
-                    if let Some(watched) = frames.watched.get(&row.stream) {
-                        let fit: Vec<&Subscriber> = watched
-                            .subscribers
-                            .iter()
-                            .filter(|subscriber| {
-                                !subscriber.needs_history && row.revision > subscriber.after
-                            })
-                            .collect();
-                        for subscriber in fit {
-                            self.deliver(
-                                key,
-                                std::slice::from_ref(row),
-                                std::slice::from_ref(subscriber),
-                            );
+                    if let Some(watched) = frames.watched.get_mut(&row.stream) {
+                        for sub in &mut watched.subscribers {
+                            if !sub.needs_history && row.revision > sub.after {
+                                self.deliver_rows(key, std::slice::from_ref(row), sub);
+                            }
+                        }
+                    }
+                }
+                // A revision can carry multiple frames, so advance only after the entire read.
+                for watched in frames.watched.values_mut() {
+                    for sub in &mut watched.subscribers {
+                        if !sub.needs_history {
+                            sub.after = sub.after.max(cursor_after);
                         }
                     }
                 }
@@ -2307,7 +2547,7 @@ impl Relay {
 
     /// Opens each of `rows` and gives it to `to`; a row that does not open for its own stream and
     /// sequence number was not written by a gateway holding the key, and is dropped.
-    fn deliver(&self, key: &RelayKey, rows: &[FrameRow], to: &[Subscriber]) {
+    fn deliver_rows(&self, key: &RelayKey, rows: &[FrameRow], to: &mut Subscriber) {
         for row in rows {
             let opened = std::str::from_utf8(&row.frame)
                 .ok()
@@ -2319,11 +2559,15 @@ impl Relay {
                 ));
                 continue;
             };
-            let mut opened = row.clone();
-            opened.frame = frame;
-            for subscriber in to {
-                // Nobody listening is no failure: the next guard starts from the Registry.
-                let _ = subscriber.frames.send(opened.clone());
+            match &mut to.frames {
+                FrameSender::Run(sender) => {
+                    let mut opened = row.clone();
+                    opened.frame = frame;
+                    let _ = sender.send(opened);
+                }
+                FrameSender::Attach(sender) => {
+                    sender.push(frame, self.limits().attach.backlog);
+                }
             }
         }
     }

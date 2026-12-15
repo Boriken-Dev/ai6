@@ -17,8 +17,8 @@
 //! everything the Run shows, and `{"type":"error","code","message"}`.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ai6::directorates::m::charges::ChargeScope;
@@ -39,6 +39,8 @@ use uuid::Uuid;
 
 use crate::{ApiError, Gateway, actor_of, bearer, resolve_user, resource_action_allowed};
 
+pub(crate) mod shared;
+
 /// Where M's charge is authorized.
 const M_RESOURCE: &str = "config:charge";
 /// The action that attaches to a charge's Run, types into it and answers it.
@@ -52,6 +54,7 @@ const STATION_CONTROL: &str = "station.configure";
 pub(crate) struct Relay {
     inner: Mutex<Book>,
     ready: Notify,
+    shared: Option<Arc<shared::Shared>>,
 }
 
 #[derive(Default)]
@@ -83,6 +86,27 @@ impl Frames {
     }
 }
 
+enum Connection {
+    Local(Frames),
+    Shared(Box<shared::Client>),
+}
+
+impl Connection {
+    async fn next(&mut self) -> Option<HubFrame> {
+        match self {
+            Self::Local(frames) => frames.next().await,
+            Self::Shared(client) => client.next().await,
+        }
+    }
+
+    async fn close(&mut self, relay: &Relay, client: &str, person: &str) {
+        match self {
+            Self::Local(_) => relay.close(client, person),
+            Self::Shared(client) => client.close(person).await,
+        }
+    }
+}
+
 /// Why a request could not be taken.
 enum Refused {
     /// The Run has all the people attached `[attach] clients` allows.
@@ -91,9 +115,45 @@ enum Refused {
     Gone,
     /// As many requests wait for the Station as `[attach] queue` allows.
     Busy,
+    /// The relay or Registry cannot carry the request now.
+    Unavailable,
 }
 
 impl Relay {
+    pub(crate) fn with_relay(relay: Arc<crate::relay::Relay>) -> Arc<Self> {
+        Arc::new(Self {
+            shared: Some(shared::Shared::new(relay)),
+            ..Self::default()
+        })
+    }
+
+    async fn connect(
+        &self,
+        limits: &UnexAttachLimits,
+        station: &str,
+        target: &RunTarget,
+        person: &str,
+        after: Option<u64>,
+    ) -> Result<(String, Connection), Refused> {
+        match &self.shared {
+            Some(shared) => {
+                let client = shared
+                    .open(
+                        limits,
+                        station.to_owned(),
+                        target.clone(),
+                        person.to_owned(),
+                        after,
+                    )
+                    .await?;
+                Ok((client.id.clone(), Connection::Shared(Box::new(client))))
+            }
+            None => self
+                .open(limits, station, target, person, after)
+                .map(|(id, frames)| (id, Connection::Local(frames))),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Book> {
         self.inner
             .lock()
@@ -552,7 +612,10 @@ pub(crate) async fn attached(
         return;
     }
     let relay = gateway.attach.clone();
-    let (client, mut frames) = match relay.open(&limits, &station, &target, &person.id, after) {
+    let (client, mut frames) = match relay
+        .connect(&limits, &station, &target, &person.id, after)
+        .await
+    {
         Ok(opened) => opened,
         Err(Refused::Busy | Refused::Gone) => {
             refuse(
@@ -572,6 +635,15 @@ pub(crate) async fn attached(
             .await;
             return;
         }
+        Err(Refused::Unavailable) => {
+            refuse(
+                &mut sender,
+                "unavailable",
+                "The attachment could not be relayed.",
+            )
+            .await;
+            return;
+        }
     };
     if sender
         .send(frame(&AttachmentOutput::Attached {
@@ -581,7 +653,7 @@ pub(crate) async fn attached(
         .await
         .is_err()
     {
-        relay.close(&client, &person.id);
+        frames.close(&relay, &client, &person.id).await;
         return;
     }
     let widest = frame_limit(&limits);
@@ -592,6 +664,7 @@ pub(crate) async fn attached(
     let mut sent = 0_u64;
     let mut awaiting = std::collections::BTreeSet::<u64>::new();
     let mut leaving: Option<Option<tokio::time::Instant>> = None;
+    let mut run_closed = false;
     loop {
         let leave_by = leaving.flatten();
         tokio::select! {
@@ -657,6 +730,7 @@ pub(crate) async fn attached(
             },
             shown = frames.next() => match shown {
                 Some(shown) => {
+                    run_closed = matches!(frames, Connection::Shared(_)) && shown.kind() == "closed";
                     let (id, refusal) = match &shown.event {
                         HubEvent::Accepted(accepted) => (Some(accepted.id), None),
                         HubEvent::Error(error) if error.refused.as_deref() == Some("prompt") => {
@@ -688,7 +762,7 @@ pub(crate) async fn attached(
                             }
                         }
                     }
-                    if leaving.is_some() && awaiting.is_empty() {
+                    if run_closed || (leaving.is_some() && awaiting.is_empty()) {
                         break;
                     }
                 }
@@ -714,11 +788,20 @@ pub(crate) async fn attached(
             },
         }
     }
+    if matches!(frames, Connection::Shared(_)) {
+        frames.close(&relay, &client, &person.id).await;
+    }
     // A person who detached and waited for the Station's answers is told the attachment is over.
     if leaving.is_some() {
         let _ = sender.send(close(1000, "detached")).await;
     }
-    relay.close(&client, &person.id);
+    if matches!(frames, Connection::Local(_)) {
+        frames.close(&relay, &client, &person.id).await;
+    } else if run_closed && leaving.is_none() {
+        let _ = sender
+            .send(close(1013, "the attachment ended; attach again"))
+            .await;
+    }
     let _ = subject.audit(&gateway, &person, "detach").await;
 }
 
@@ -773,25 +856,25 @@ async fn request(
         .audit(gateway, &person, what)
         .await
         .map_err(|_| ("unavailable", "That could not be recorded.".to_owned()))?;
-    gateway
-        .attach
-        .submit(
-            limits,
-            client,
-            &person.id,
-            op,
-            (what == "prompt").then_some(*prompts),
-        )
-        .map_err(|refused| match refused {
-            Refused::Gone => (
-                "gone",
-                "You are no longer attached to that Run; attach again.".to_owned(),
-            ),
-            Refused::Busy | Refused::Full => (
-                "busy",
-                "The Station has too many requests waiting.".to_owned(),
-            ),
-        })?;
+    let order = (what == "prompt").then_some(*prompts);
+    let result = match &gateway.attach.shared {
+        Some(shared) => shared.submit(limits, client, &person.id, op, order).await,
+        None => gateway.attach.submit(limits, client, &person.id, op, order),
+    };
+    result.map_err(|refused| match refused {
+        Refused::Gone => (
+            "gone",
+            "You are no longer attached to that Run; attach again.".to_owned(),
+        ),
+        Refused::Busy | Refused::Full => (
+            "busy",
+            "The Station has too many requests waiting.".to_owned(),
+        ),
+        Refused::Unavailable => (
+            "unavailable",
+            "That request could not be relayed.".to_owned(),
+        ),
+    })?;
     let prompt = (what == "prompt").then_some(*prompts);
     Ok(Step::Goes(person, prompt))
 }
@@ -808,6 +891,7 @@ pub(crate) struct NextQuery {
 pub(crate) async fn next(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    axum::Extension(caller): axum::Extension<crate::station_auth::StationCaller>,
     Query(query): Query<NextQuery>,
 ) -> Result<Response, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
@@ -819,6 +903,21 @@ pub(crate) async fn next(
         .wait_ms
         .map_or(limits.poll_wait.0, Duration::from_millis)
         .min(limits.max_wait.0);
+    if let Some(shared) = &gateway.attach.shared {
+        caller.admits(&query.station)?;
+        let commands = shared
+            .take(&query.station, wait, limits.queue)
+            .await
+            .map_err(|error| {
+                tracing::warn!("an attach command cannot be taken: {error}");
+                ApiError::unavailable()
+            })?;
+        return if commands.is_empty() {
+            Ok(StatusCode::NO_CONTENT.into_response())
+        } else {
+            Ok(Json(commands).into_response())
+        };
+    }
     let deadline = tokio::time::Instant::now() + wait;
     let relay = gateway.attach.clone();
     loop {
@@ -845,10 +944,16 @@ pub(crate) async fn frames(
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
     caller.admits(&delivery.station)?;
-    if gateway
-        .attach
-        .deliver(gateway.config.unex().attach.backlog, delivery)
-    {
+    let known = match &gateway.attach.shared {
+        Some(shared) => shared.deliver(delivery).await.map_err(|error| {
+            tracing::warn!("attach frames cannot be relayed: {error}");
+            ApiError::unavailable()
+        })?,
+        None => gateway
+            .attach
+            .deliver(gateway.config.unex().attach.backlog, delivery),
+    };
+    if known {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())

@@ -317,11 +317,12 @@ impl Default for ControlLimits {
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct UnexAttachLimits {
-    /// People attached to one Run at once.
+    /// People attached to one Run at once, per gateway.
     #[schema(title = "People attached to a Run")]
     #[map(default = UnexAttachLimits::default().clients)]
     pub clients: Limit,
     /// Requests of attached people waiting for their Station to take them, for each Station.
+    /// With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail.
     #[schema(title = "Requests waiting for a Station")]
     #[map(default = UnexAttachLimits::default().queue)]
     pub queue: Limit,

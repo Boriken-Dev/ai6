@@ -31,7 +31,7 @@ pub(crate) const ROLES: &str = r#"
     role = "settings-reader"
 
     [role.operator]
-    actions = ["mission.read", "mission.control", "run.read", "run.input"]
+    actions = ["mission.read", "mission.control", "run.read", "run.input", "charge.converse"]
 
     [[rule]]
     subject = "person:operator-007"
@@ -4464,5 +4464,588 @@ async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+}
+
+// --- Run attach across gateways (Phase 5) ---
+
+type AttachSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn attach_connect(node: &Node, hello: Value) -> AttachSocket {
+    let url = format!("{}/v1/socket/attach", node.base.replacen("http", "ws", 1));
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    futures_util::SinkExt::send(
+        &mut socket,
+        tokio_tungstenite::tungstenite::Message::Text(hello.to_string().into()),
+    )
+    .await
+    .unwrap();
+    socket
+}
+
+async fn attach_receive(socket: &mut AttachSocket) -> Value {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(20), socket.next())
+            .await
+            .expect("the gateway answers")
+            .expect("the socket is open")
+            .unwrap();
+        match message {
+            WsMessage::Text(text) => return serde_json::from_str(&text).unwrap(),
+            WsMessage::Close(_) => return json!({"type": "closed"}),
+            _ => {}
+        }
+    }
+}
+
+async fn attach_poll(
+    node: &Node,
+    station: &str,
+    wait_ms: u64,
+) -> Vec<ai6::directorates::section_00::hub::HubCommand> {
+    let response = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/station/hub/next?station={station}&wait_ms={wait_ms}",
+            node.base
+        ))
+        .bearer_auth(STATION)
+        .send()
+        .await
+        .unwrap();
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Vec::new();
+    }
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+async fn attach_deliver(
+    node: &Node,
+    station: &str,
+    target: &ai6::directorates::section_00::hub::RunTarget,
+    frames: Vec<ai6::directorates::section_00::hub::HubFrame>,
+) -> reqwest::StatusCode {
+    let delivery =
+        ai6::directorates::section_00::hub::HubDelivery::new(station, target.clone(), frames);
+    reqwest::Client::new()
+        .post(format!("{}/v1/station/hub/frames", node.base))
+        .bearer_auth(STATION)
+        .json(&delivery)
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+fn attach_frame(kind: &str, data: Value) -> ai6::directorates::section_00::hub::HubFrame {
+    serde_json::from_value(json!({"kind": kind, "at": 1.0, "data": data})).unwrap()
+}
+
+fn claim_worker_charge(pair: &Pair) {
+    pair.registry
+        .claim_charge("operation:G", "kg", "worker", Duration::from_secs(600))
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_a_person_at_a_sends_a_prompt_and_the_station_polling_at_b_takes_it() {
+    use ai6::directorates::registry::runs::NewRun;
+    use ai6::directorates::section_00::hub::{HubOp, RunTarget};
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        // Attach to a charge at A; Station polls at B.
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached = attach_receive(&mut socket).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+        let client = attached["client"].as_str().unwrap().to_owned();
+
+        let commands = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(commands.len(), 1, "{name}: {commands:?}");
+        assert_eq!(commands[0].client, client, "{name}");
+        assert_eq!(commands[0].person, "operator-007", "{name}");
+        assert_eq!(commands[0].op, HubOp::Attach { after: None }, "{name}");
+
+        let secret_prompt = "inspect the fuel pump reading";
+        socket
+            .send(WsMessage::Text(
+                json!({"type": "prompt", "text": secret_prompt})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+
+        // The mail row in the Registry must not carry the prompt in clear, nor may the client doc
+        // carry the station/target in clear.
+        let started = Instant::now();
+        let mut saw_sealed_mail = false;
+        while started.elapsed() < patience(&pair) {
+            let heads = pair.registry.mail_since(0, 100).unwrap();
+            if heads
+                .iter()
+                .any(|head| head.addressee == "station:worker" && head.kind == "hub_command")
+            {
+                let docs = pair
+                    .registry
+                    .factor_documents("gateway-attach-client")
+                    .unwrap();
+                let (_, doc_text) = docs
+                    .iter()
+                    .find(|(key, _)| key == &format!("attach:{client}"))
+                    .expect("attach client doc exists");
+                assert!(
+                    !doc_text.contains("worker") && !doc_text.contains("operation:G"),
+                    "{name}: attach client doc is sealed: {doc_text}"
+                );
+                let taken = pair
+                    .registry
+                    .mail_take_next("station:worker", &["hub_command"])
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    !taken.body.contains(secret_prompt),
+                    "{name}: prompt sealed in mail: {}",
+                    taken.body
+                );
+                saw_sealed_mail = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(saw_sealed_mail, "{name}: expected hub_command mail");
+
+        let second_prompt = "confirm valve closed";
+        socket
+            .send(WsMessage::Text(
+                json!({"type": "prompt", "text": second_prompt})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let commands = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(commands.len(), 1, "{name}: {commands:?}");
+        assert_eq!(
+            commands[0].op,
+            HubOp::Prompt {
+                text: second_prompt.to_owned()
+            },
+            "{name}"
+        );
+
+        // Also test attaching to a Mission at A, with the Station polling at B.
+        pair.registry
+            .open_run(
+                NewRun::builder("rec-attach", "mission-attach", "worker")
+                    .operation("G")
+                    .build(),
+                Duration::from_secs(600),
+            )
+            .unwrap();
+        let mut m_socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "mission": {"operation": "G", "mission": "mission-attach"}}),
+        )
+        .await;
+        let m_attached = attach_receive(&mut m_socket).await;
+        assert_eq!(m_attached["type"], "attached", "{name}: {m_attached}");
+        let m_commands = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(m_commands.len(), 1, "{name}: {m_commands:?}");
+        assert_eq!(
+            m_commands[0].target,
+            RunTarget::Mission {
+                operation: "G".to_owned(),
+                mission: "mission-attach".to_owned(),
+            },
+            "{name}"
+        );
+        m_socket
+            .send(WsMessage::Text(
+                json!({"type": "prompt", "text": "mission step"})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let m_prompts = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(
+            m_prompts[0].op,
+            HubOp::Prompt {
+                text: "mission step".to_owned()
+            },
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_frames_posted_alternately_to_a_and_b_reach_the_person_at_a_once_and_in_order() {
+    use ai6::directorates::section_00::hub::RunTarget;
+
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        let target = RunTarget::Charge {
+            scope: "operation:G".to_owned(),
+        };
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached = attach_receive(&mut socket).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+        let client = attached["client"].as_str().unwrap().to_owned();
+        let commands = attach_poll(a, "worker", 5_000).await;
+        assert_eq!(commands.len(), 1, "{name}");
+
+        // A frame for an unknown client is refused 404 at both gateways.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "x"})).to("nobody")],
+            )
+            .await,
+            reqwest::StatusCode::NOT_FOUND,
+            "{name}"
+        );
+
+        assert_eq!(
+            attach_deliver(
+                b,
+                "other-worker",
+                &target,
+                vec![
+                    attach_frame("event", json!({"kind": "text", "text": "wrong Station"}))
+                        .to(&client)
+                ],
+            )
+            .await,
+            reqwest::StatusCode::NOT_FOUND,
+            "{name}: a different Station cannot deliver to this client"
+        );
+
+        // Post 20 frames alternately to A and B: even to B, odd to A.
+        for i in 1..=20u64 {
+            let node = if i % 2 == 0 { b } else { a };
+            let frame = attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
+                .to(&client);
+            assert_eq!(
+                attach_deliver(node, "worker", &target, vec![frame]).await,
+                reqwest::StatusCode::NO_CONTENT,
+                "{name}: frame {i}"
+            );
+        }
+
+        // Also post broadcast frames (no explicit client) alternately to B and A.
+        for i in 21..=24u64 {
+            let node = if i % 2 == 0 { b } else { a };
+            let frame = attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}));
+            assert_eq!(
+                attach_deliver(node, "worker", &target, vec![frame]).await,
+                reqwest::StatusCode::NO_CONTENT,
+                "{name}: broadcast frame {i}"
+            );
+        }
+
+        let mut seen = Vec::new();
+        for _ in 0..24 {
+            let shown = attach_receive(&mut socket).await;
+            assert_eq!(shown["type"], "frame", "{name}: {shown}");
+            seen.push(shown["frame"]["data"]["text"].as_str().unwrap().to_owned());
+        }
+        let expected: Vec<String> = (1..=24).map(|i| format!("{i:02}")).collect();
+        assert_eq!(seen, expected, "{name}: frames arrived once and in order");
+        assert!(
+            tokio::time::timeout(pair.limits.relay.poll.0 * 4, attach_receive(&mut socket))
+                .await
+                .is_err(),
+            "{name}: no duplicate at the end of the stream"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_detaching_at_a_ends_the_watch_and_writes_no_more_frame_rows() {
+    use ai6::directorates::section_00::hub::{HubOp, RunTarget};
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        let target = RunTarget::Charge {
+            scope: "operation:G".to_owned(),
+        };
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached = attach_receive(&mut socket).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+        let client = attached["client"].as_str().unwrap().to_owned();
+        let stream = format!("attach:{client}");
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+
+        // Deliver a frame at B before detaching: a row is written to ai6_gateway_frames.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "before"})).to(&client),],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        let shown = attach_receive(&mut socket).await;
+        assert_eq!(shown["frame"]["data"]["text"], "before", "{name}");
+        let before_rows = pair.registry.frames_since(&[&stream], 0, 100).unwrap();
+        assert_eq!(
+            before_rows.len(),
+            1,
+            "{name}: frame row written before detach"
+        );
+        assert!(
+            !before_rows[0]
+                .frame
+                .windows(b"before".len())
+                .any(|bytes| bytes == b"before"),
+            "{name}: frame is sealed"
+        );
+        let after_rev = before_rows[0].revision;
+
+        // Detach at A and wait for the Station at B to receive Detach.
+        socket
+            .send(WsMessage::Text(
+                json!({"type": "detach"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let left = attach_poll(b, "worker", 5_000).await;
+        assert!(
+            left.iter()
+                .any(|cmd| cmd.client == client && cmd.op == HubOp::Detach),
+            "{name}: {left:?}"
+        );
+
+        // Delivering after detach returns 404 for the client and writes no frame rows.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![
+                    attach_frame("event", json!({"kind": "text", "text": "after-targeted"}))
+                        .to(&client),
+                ],
+            )
+            .await,
+            reqwest::StatusCode::NOT_FOUND,
+            "{name}"
+        );
+        // Broadcast frames after detach also write no frame rows for the detached client.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame(
+                    "event",
+                    json!({"kind": "text", "text": "after-broadcast"})
+                )],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let after_rows = pair
+            .registry
+            .frames_since(&[&stream], after_rev, 100)
+            .unwrap();
+        assert!(
+            after_rows.is_empty(),
+            "{name}: no frame rows may be written after detach: {after_rows:?}"
+        );
+        assert!(
+            pair.registry
+                .factor_get("gateway-attach-client", &stream)
+                .unwrap()
+                .is_none(),
+            "{name}: watch removed from Registry"
+        );
+
+        // A `closed` frame delivered at B also ends the attachment and watch at A.
+        let mut socket2 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached2 = attach_receive(&mut socket2).await;
+        let client2 = attached2["client"].as_str().unwrap().to_owned();
+        let stream2 = format!("attach:{client2}");
+        assert_eq!(attach_poll(b, "worker", 5_000).await.len(), 1, "{name}");
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("closed", json!({"reason": "finished"})).to(&client2)],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        assert_eq!(
+            attach_receive(&mut socket2).await["frame"]["kind"],
+            "closed",
+            "{name}"
+        );
+        assert_eq!(
+            attach_receive(&mut socket2).await["type"],
+            "closed",
+            "{name}"
+        );
+        let rows2 = pair.registry.frames_since(&[&stream2], 0, 100).unwrap();
+        assert_eq!(rows2.len(), 1, "{name}");
+        let after_rev2 = rows2[0].revision;
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "late"})).to(&client2)],
+            )
+            .await,
+            reqwest::StatusCode::NOT_FOUND,
+            "{name}"
+        );
+        assert!(
+            pair.registry
+                .frames_since(&[&stream2], after_rev2, 100)
+                .unwrap()
+                .is_empty(),
+            "{name}: no frame rows after closed"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_queue_bound_refuses_commands_past_attach_queue_for_one_station() {
+    use ai6::directorates::section_00::hub::HubOp;
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let mut limits = test_limits();
+    limits.attach.queue = ai6::Limit::at(2);
+    limits.attach.clients = ai6::Limit::at(2);
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        // 1: Attach at A (1 queued for station:worker).
+        let mut socket_a = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(
+            attach_receive(&mut socket_a).await["type"],
+            "attached",
+            "{name}"
+        );
+
+        // 2: Attach at B (2 queued for station:worker across A and B).
+        let mut socket_b = attach_connect(
+            b,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(
+            attach_receive(&mut socket_b).await["type"],
+            "attached",
+            "{name}"
+        );
+
+        // A third attach on the same Station is refused by the shared queue.
+        let mut socket_c = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let refused_c = attach_receive(&mut socket_c).await;
+        assert_eq!(refused_c["type"], "error", "{name}: {refused_c}");
+        assert_eq!(refused_c["code"], "busy", "{name}: {refused_c}");
+
+        // 3: A prompt at A is refused `busy` because the Station's shared queue already holds 2.
+        socket_a
+            .send(WsMessage::Text(
+                json!({"type": "prompt", "text": "one"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let refused = attach_receive(&mut socket_a).await;
+        assert_eq!(refused["type"], "error", "{name}: {refused}");
+        assert_eq!(refused["code"], "busy", "{name}: {refused}");
+
+        // Draining at B frees the queue, so a new prompt goes through.
+        let drained = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(drained.len(), 2, "{name}: {drained:?}");
+        socket_a
+            .send(WsMessage::Text(
+                json!({"type": "prompt", "text": "after drain"})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let next = attach_poll(b, "worker", 5_000).await;
+        assert_eq!(
+            next[0].op,
+            HubOp::Prompt {
+                text: "after drain".to_owned()
+            },
+            "{name}"
+        );
+        let mut socket_a2 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(
+            attach_receive(&mut socket_a2).await["type"],
+            "attached",
+            "{name}"
+        );
+        let mut socket_a3 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let full = attach_receive(&mut socket_a3).await;
+        assert_eq!(full["code"], "full", "{name}: {full}");
     }
 }

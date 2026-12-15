@@ -6,9 +6,9 @@ use std::io;
 use super::SqlRegistry;
 use crate::directorates::registry::factors::validate_factor_key;
 use crate::directorates::registry::gateway_relay::{
-    BRIEF_FAMILY, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY, RelayHeads,
-    check_mail, check_seq, check_stream, exists_error, quota_error, revision_of, trim_below,
-    whole_revisions,
+    BRIEF_FAMILY, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY,
+    RelayHeads, check_batch, check_mail, check_seq, check_stream, exists_error, quota_error,
+    revision_of, trim_below, whole_revisions,
 };
 
 fn mail_from(row: &super::db::Row) -> io::Result<GatewayMail> {
@@ -19,6 +19,60 @@ fn mail_from(row: &super::db::Row) -> io::Result<GatewayMail> {
         row.text(3)?,
         row.real(4)?,
     ))
+}
+
+fn append_frames(
+    tx: &mut super::db::Tx<'_>,
+    revision: i64,
+    stream: &str,
+    frames: &[(u64, Vec<u8>)],
+    keep_rows: u64,
+    keep_bytes: u64,
+) -> io::Result<usize> {
+    let at = tx.now()?;
+    for (seq, frame) in frames {
+        tx.execute(
+            "INSERT INTO ai6_gateway_frames (stream, seq, frame, at, revision) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (stream, seq) DO UPDATE SET \
+                 frame = excluded.frame, at = excluded.at, revision = excluded.revision",
+            &[
+                stream.into(),
+                check_seq(*seq)?.into(),
+                frame.as_slice().into(),
+                at.into(),
+                revision.into(),
+            ],
+        )?;
+    }
+    // Only as many rows as the bound could keep, and one more to know it is passed.
+    let newest = tx.query(
+        "SELECT seq, length(frame) FROM ai6_gateway_frames WHERE stream = $1 \
+             ORDER BY seq DESC LIMIT $2",
+        &[
+            stream.into(),
+            keep_rows
+                .saturating_add(1)
+                .min(i64::MAX as u64 / 2)
+                .into_value(),
+        ],
+    )?;
+    let sizes = newest
+        .iter()
+        .map(|row| {
+            Ok((
+                u64::try_from(row.int(0)?).unwrap_or(0),
+                u64::try_from(row.int(1)?).unwrap_or(0),
+            ))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let Some(below) = trim_below(&sizes, keep_rows, keep_bytes) else {
+        return Ok(0);
+    };
+    let dropped = tx.execute(
+        "DELETE FROM ai6_gateway_frames WHERE stream = $1 AND seq < $2",
+        &[stream.into(), below.into_value()],
+    )?;
+    Ok(usize::try_from(dropped).unwrap_or(usize::MAX))
 }
 
 const MAIL_COLUMNS: &str = "mail_id, addressee, kind, body, expires";
@@ -197,55 +251,39 @@ impl GatewayRelayStore for SqlRegistry {
         keep_bytes: u64,
     ) -> io::Result<usize> {
         check_stream(stream)?;
-        let seqs: Vec<i64> = frames
-            .iter()
-            .map(|(seq, _)| check_seq(*seq))
-            .collect::<io::Result<_>>()?;
         self.write(|tx, revision| {
-            let at = tx.now()?;
-            for (seq, (_, frame)) in seqs.iter().zip(frames) {
-                tx.execute(
-                    "INSERT INTO ai6_gateway_frames (stream, seq, frame, at, revision) \
-                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (stream, seq) DO UPDATE SET \
-                     frame = excluded.frame, at = excluded.at, revision = excluded.revision",
-                    &[
-                        stream.into(),
-                        (*seq).into(),
-                        frame.as_slice().into(),
-                        at.into(),
-                        revision.into(),
-                    ],
-                )?;
-            }
-            // Only as many rows as the bound could keep, and one more to know it is passed.
-            let newest = tx.query(
-                "SELECT seq, length(frame) FROM ai6_gateway_frames WHERE stream = $1 \
-                 ORDER BY seq DESC LIMIT $2",
-                &[
-                    stream.into(),
-                    keep_rows
-                        .saturating_add(1)
-                        .min(i64::MAX as u64 / 2)
-                        .into_value(),
-                ],
-            )?;
-            let sizes = newest
-                .iter()
-                .map(|row| {
-                    Ok((
-                        u64::try_from(row.int(0)?).unwrap_or(0),
-                        u64::try_from(row.int(1)?).unwrap_or(0),
-                    ))
-                })
-                .collect::<io::Result<Vec<_>>>()?;
-            let Some(below) = trim_below(&sizes, keep_rows, keep_bytes) else {
-                return Ok(0);
+            append_frames(tx, revision, stream, frames, keep_rows, keep_bytes)
+        })
+    }
+
+    fn frames_append_if(
+        &self,
+        stream: &str,
+        (family, key): (&str, &str),
+        keep_rows: u64,
+        keep_bytes: u64,
+        build: &mut FrameBatch<'_>,
+    ) -> io::Result<bool> {
+        check_stream(stream)?;
+        self.write(|tx, revision| {
+            let Some(document) = tx.query_opt(
+                "SELECT text FROM ai6_factors WHERE family = $1 AND doc_key = $2",
+                &[family.into(), key.into()],
+            )?
+            else {
+                return Ok(false);
             };
-            let dropped = tx.execute(
-                "DELETE FROM ai6_gateway_frames WHERE stream = $1 AND seq < $2",
-                &[stream.into(), below.into_value()],
-            )?;
-            Ok(usize::try_from(dropped).unwrap_or(usize::MAX))
+            let last = tx.query_opt(
+                "SELECT seq FROM ai6_gateway_frames WHERE stream = $1 ORDER BY seq DESC LIMIT 1",
+                &[stream.into()],
+            )?.map(|row| row.int(0)).transpose()?.unwrap_or(0);
+            let first = u64::try_from(last).unwrap_or(0) + 1;
+            let Some(rows) = build(&document.text(0)?, first)? else {
+                return Ok(false);
+            };
+            check_batch(&rows, keep_rows, keep_bytes)?;
+            append_frames(tx, revision, stream, &rows, keep_rows, keep_bytes)?;
+            Ok(true)
         })
     }
 

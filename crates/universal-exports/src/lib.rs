@@ -1356,6 +1356,7 @@ impl Gateway {
             Some(gateway.config.unex().relay.presence_every.0),
         ));
         gateway.shared = Some(run_share::RunShare::start(&relay, &gateway.config));
+        gateway.attach = run_attach::Relay::with_relay(Arc::clone(&relay));
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         gateway

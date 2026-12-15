@@ -222,6 +222,23 @@ pub trait GatewayRelayStore {
         keep_bytes: u64,
     ) -> io::Result<usize>;
 
+    /// Appends one batch while its factor document still authorizes the write. The callback
+    /// receives the document and the next sequence for this stream under the same write lock.
+    /// Returning `None` refuses the append. A returned batch is accepted whole or refused when
+    /// it exceeds the retention bounds.
+    ///
+    /// # Errors
+    ///
+    /// The callback's errors and the store's own errors.
+    fn frames_append_if(
+        &self,
+        stream: &str,
+        factor: (&str, &str),
+        keep_rows: u64,
+        keep_bytes: u64,
+        build: &mut FrameBatch<'_>,
+    ) -> io::Result<bool>;
+
     /// The frames of `streams` written after `since`, in the order they were written and by
     /// sequence number within a write. It stops after `limit` rows, but never inside a write: the
     /// last write it reaches is whole, so the greatest `revision` answered is a cursor that
@@ -248,6 +265,23 @@ pub trait GatewayRelayStore {
     ///
     /// The store's own errors.
     fn frames_sweep(&self, older_than: f64) -> io::Result<usize>;
+}
+
+/// Builds a batch from a factor document and the next sequence number of the stream.
+pub type FrameBatch<'a> = dyn FnMut(&str, u64) -> io::Result<Option<Vec<(u64, Vec<u8>)>>> + 'a;
+
+pub(super) fn check_batch(
+    rows: &[(u64, Vec<u8>)],
+    keep_rows: u64,
+    keep_bytes: u64,
+) -> io::Result<()> {
+    let bytes = rows.iter().fold(0_u64, |sum, (_, frame)| {
+        sum.saturating_add(frame.len() as u64)
+    });
+    if rows.len() as u64 > keep_rows || bytes > keep_bytes {
+        return Err(invalid_data("a frame batch exceeds the stream's retention"));
+    }
+    Ok(())
 }
 
 /// Trims `rows` (sequence number and size, newest first) to the bounds and returns the sequence
@@ -470,6 +504,52 @@ impl FileRegistry {
     }
 }
 
+impl FileRegistry {
+    /// The caller holds the Registry lock.
+    fn append_frame_files(
+        &self,
+        stream: &str,
+        frames: &[(u64, Vec<u8>)],
+        keep_rows: u64,
+        keep_bytes: u64,
+    ) -> io::Result<usize> {
+        let held = self.frame_files(stream)?;
+        let revision = self.next_revision()?;
+        let dir = self.frames_dir(stream);
+        fs::create_dir_all(&dir)?;
+        let at = now();
+        for (seq, frame) in frames {
+            for (_, _, old) in held.iter().filter(|(held, _, _)| held == seq) {
+                Self::remove_file(old)?;
+            }
+            let mut bytes = at.to_be_bytes().to_vec();
+            bytes.extend_from_slice(frame);
+            self.write_atomic(&dir.join(format!("{revision:020}-{seq:020}.json")), &bytes)?;
+        }
+        let mut rows = Vec::new();
+        for (seq, _, path) in self.frame_files(stream)? {
+            let size = fs::metadata(&path).map_or(0, |meta| meta.len().saturating_sub(8));
+            rows.push((seq, size, path));
+        }
+        let newest_first: Vec<(u64, u64)> = rows
+            .iter()
+            .rev()
+            .map(|(seq, size, _)| (*seq, *size))
+            .collect();
+        let Some(below) = trim_below(&newest_first, keep_rows, keep_bytes) else {
+            return Ok(0);
+        };
+        let mut dropped = 0;
+        for (seq, _, path) in rows {
+            if seq < below {
+                Self::remove_file(&path)?;
+                dropped += 1;
+            }
+        }
+        Ok(dropped)
+    }
+}
+
 impl GatewayRelayStore for FileRegistry {
     fn mail_put(&self, mail: &GatewayMail, per_addressee: u64) -> io::Result<u64> {
         check_mail(mail, self.current_limits().mail.body_bytes)?;
@@ -599,40 +679,35 @@ impl GatewayRelayStore for FileRegistry {
             seq_of(*seq)?;
         }
         let _lock = self.lock()?;
-        let held = self.frame_files(stream)?;
-        let revision = self.next_revision()?;
-        let dir = self.frames_dir(stream);
-        fs::create_dir_all(&dir)?;
-        let at = now();
-        for (seq, frame) in frames {
-            for (_, _, old) in held.iter().filter(|(held, _, _)| held == seq) {
-                Self::remove_file(old)?;
-            }
-            let mut bytes = at.to_be_bytes().to_vec();
-            bytes.extend_from_slice(frame);
-            self.write_atomic(&dir.join(format!("{revision:020}-{seq:020}.json")), &bytes)?;
-        }
-        let mut rows = Vec::new();
-        for (seq, _, path) in self.frame_files(stream)? {
-            let size = fs::metadata(&path).map_or(0, |meta| meta.len().saturating_sub(8));
-            rows.push((seq, size, path));
-        }
-        let newest_first: Vec<(u64, u64)> = rows
-            .iter()
-            .rev()
-            .map(|(seq, size, _)| (*seq, *size))
-            .collect();
-        let Some(below) = trim_below(&newest_first, keep_rows, keep_bytes) else {
-            return Ok(0);
+        self.append_frame_files(stream, frames, keep_rows, keep_bytes)
+    }
+
+    fn frames_append_if(
+        &self,
+        stream: &str,
+        (family, key): (&str, &str),
+        keep_rows: u64,
+        keep_bytes: u64,
+        build: &mut FrameBatch<'_>,
+    ) -> io::Result<bool> {
+        validate_stream(stream)?;
+        let _lock = self.lock()?;
+        let Some(document) = self.factor_get(family, key)? else {
+            return Ok(false);
         };
-        let mut dropped = 0;
-        for (seq, _, path) in rows {
-            if seq < below {
-                Self::remove_file(&path)?;
-                dropped += 1;
-            }
+        let first = self
+            .frame_files(stream)?
+            .last()
+            .map_or(1, |(seq, _, _)| seq + 1);
+        let Some(rows) = build(&document, first)? else {
+            return Ok(false);
+        };
+        check_batch(&rows, keep_rows, keep_bytes)?;
+        for (seq, _) in &rows {
+            seq_of(*seq)?;
         }
-        Ok(dropped)
+        self.append_frame_files(stream, &rows, keep_rows, keep_bytes)?;
+        Ok(true)
     }
 
     fn frames_since(
