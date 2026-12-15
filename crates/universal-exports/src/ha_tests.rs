@@ -31,7 +31,7 @@ pub(crate) const ROLES: &str = r#"
     role = "settings-reader"
 
     [role.operator]
-    actions = ["mission.read", "mission.control"]
+    actions = ["mission.read", "mission.control", "run.read", "run.input"]
 
     [[rule]]
     subject = "person:operator-007"
@@ -3690,6 +3690,64 @@ async fn ha_run_a_guess_at_a_token_or_ticket_writes_nothing_to_the_registry_and_
             (counters(a).1, counters(b).1),
             before,
             "{name}: nor were those"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_person_attaches_through_the_user_route_to_a_run_another_gateway_registered() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-u2", Some("x")).await.status(), 201);
+        for mode in ["read", "write"] {
+            let minted = reqwest::Client::new()
+                .post(format!("{}/v1/user/attach-grants", b.base))
+                .bearer_auth(&pair.operator)
+                .json(&json!({
+                    "operation_id": "G", "mission_id": "mission-g", "run_id": "run-u2", "mode": mode
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(minted.status(), 200, "{name}: {mode} minted at B");
+            let token = minted.json::<Value>().await.unwrap()["token"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let ticket = a.gateway.exchange_attach_token(&token).await.unwrap();
+            let attached = b.gateway.attach(&run_id("run-u2"), &ticket, 0).await;
+            assert!(attached.is_ok(), "{name}: {mode}: {:?}", attached.err());
+        }
+        // What the browser link asks before it opens a Run: the Run is found, and judged by what
+        // it is.
+        let person = crate::resolve_user(&b.gateway, &pair.operator)
+            .await
+            .ok()
+            .unwrap();
+        assert!(
+            crate::authorize_attachment(&b.gateway, person.clone(), &grant_of("run-u2"))
+                .await
+                .is_ok(),
+            "{name}"
+        );
+        let mut other = grant_of("run-u2");
+        other.mission_id = ai6_diptel::MissionId::new("mission-l").unwrap();
+        assert_eq!(
+            crate::authorize_attachment(&b.gateway, person, &other)
+                .await
+                .unwrap_err()
+                .status,
+            403,
+            "{name}"
+        );
+        assert_eq!(
+            b.gateway
+                .run_identity(&run_id("run-u2"))
+                .await
+                .map(|held| held.0.to_string()),
+            Some("G".to_owned()),
+            "{name}"
         );
     }
 }

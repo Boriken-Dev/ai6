@@ -5807,13 +5807,10 @@ async fn authorize_attachment(
     person: Person,
     grant: &AttachGrant,
 ) -> Result<(), ApiError> {
+    // A Run registered at another gateway is as much this one's to attach to.
     let run = gateway
-        .inner
-        .lock()
+        .run_identity(&grant.run_id)
         .await
-        .runs
-        .get(&grant.run_id)
-        .map(|record| (record.operation_id.clone(), record.mission_id.clone()))
         .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
     if run != (grant.operation_id.clone(), grant.mission_id.clone()) {
         return Err(ApiError::forbidden());
