@@ -338,14 +338,13 @@ pub(crate) fn judge_write(
             family_after.as_deref(),
         );
         for finding in after {
-            if finding.response == ai6::directorates::m::policies::OnUnmet::Refuse {
-                if !leaves
+            if finding.response == ai6::directorates::m::policies::OnUnmet::Refuse
+                && !leaves
                     .refused
                     .iter()
                     .any(|held| held.line() == finding.line())
-                {
-                    leaves.refused.push(finding.clone());
-                }
+            {
+                leaves.refused.push(finding.clone());
             }
             let known = before.iter().any(|held| held.line() == finding.line());
             if !known && !leaves.new.iter().any(|held| held.line() == finding.line()) {
