@@ -243,10 +243,21 @@ whatever the policy: it reads and reports.
   name that changes its address between a check and the fetch, and a redirect to a denied address,
   are refused. A request without the Run's token is `407`. A redirect to another host is not
   followed by `WebFetch`: the model fetches that URL as a new request, which is checked again.
-  The harness's own traffic goes through the proxy too, so its own hosts (`harness_hosts`, by
-  default `api.anthropic.com`, and the URLs the Station puts in the Run's environment) pass
-  unchecked; the `station` record's `[web_proxy]` table sets them, the handlers that use the proxy
-  and the proxy's limits ([configuration](configuration.md)).
+  The harness's own traffic goes through the proxy too, so its own hosts pass unchecked:
+  `harness_hosts` (by default `api.anthropic.com` and `platform.claude.com`, the host Claude Code
+  2.1.335 asked to refresh an expired login) and the endpoints the Station itself puts in the Run's
+  environment (the model's base URL, the Cable and Theater tool endpoints). A URL in an Agent's own
+  environment is not one of them. The Mission's timeline lists each host passed unchecked when the
+  Run starts, and records a refused request (at most one entry and one `web.refused` audit record
+  in `refusal_report_every`, counting the others). A tunnel (`CONNECT`) reaches ports 443 and 80
+  unless `connect_ports` says otherwise, and ends after `tunnel_idle` with no byte or `tunnel_total`
+  in all; the Station holds `station_connections` connections and `lookups` name lookups (each
+  `lookup_timeout`) across its Runs. The `station` record's `[web_proxy]` table sets all of these,
+  and the handlers that use the proxy ([configuration](configuration.md)). The Run's own `--settings`
+  carries the proxy in its `env`, so a user's or a project's settings `env` (`NO_PROXY=*`, another
+  proxy) cannot route around it (measured with Claude Code 2.1.335: a settings `env` of
+  `NO_PROXY=*` took `WebFetch` and the shell's variables off the proxy until the Run's own
+  `--settings` named it).
 - **The `assistant web-gate` hook**, which runs before each `WebFetch` and refuses early, in words
   the model reads. It refuses a host that is not on `web_hosts` and a host that names, or resolves
   to, an address of `web_denied`. It checks the name's addresses before the fetch and the fetch
@@ -262,6 +273,17 @@ the Station's host (a field runner's Theater, a harness under the detached wrapp
 proxy is out of its reach), for a handler not named in `[web_proxy] handlers`, and for Codex, which
 has no `WebFetch` and whose `web_search` (offered only at `open`) is not sent through the proxy,
 since no request of it was measured to leave the Station's host that way.
+
+**The proxy also holds the Run's commands.** The proxy variables are in the environment of the whole
+harness, so the Run's shell commands and the stdio MCP servers it starts inherit them (measured: a
+`Bash` call sees `HTTPS_PROXY` with the Run's token and an empty `NO_PROXY`). That is intended:
+a command that honours the variables (`curl`, `pip`, `npm`, `git` over https) is held to the same
+`web_hosts` and `web_denied` as `WebFetch`. Under `limited`, a package mirror or a Git host a Run's
+commands need must be listed in `web_hosts`; under `open`, a private mirror is refused unless it is
+taken out of `web_denied` (and the Operation is then reported against the profile it is held to). A command that
+ignores the variables (a raw socket, `--noproxy`, `ssh`) is not held: the proxy is not a network
+sandbox, and the Theater's network or the loadout's `allowedDomains` are what limit those. **A Run
+whose `web` is `denied` gets no proxy, so its commands are not restricted by this proxy at all.**
 
 `WebFetch` and the hook's name resolution run where the harness runs: on the Station, or, under
 the field runner (`ai6 runner`), on the Theater's host, so a Run on a remote Theater reaches the
