@@ -2195,9 +2195,12 @@ pub trait GatewayRelayStore;  // what gateways sharing a Registry send each othe
                               //   mail_since(since, limit) -> Vec<MailHead> (no bodies; reads without a write), mail_take_next(addressee, kinds) (the oldest of those kinds; others stay) / mail_take(id) -> Option<GatewayMail>
                               //   (delete and return, revision order; an empty post is one read and no write), mail_sweep(now) -> usize,
                               //   frames_append(stream, &[(seq, bytes)], keep_rows, keep_bytes) -> dropped (one write; a held seq is replaced by the later write; the oldest past either bound go),
-                              //   frames_append_if(stream, (family, key), keep_rows, keep_bytes, build) -> appended
-                              //   (the builder sees the live factor document and next sequence under the Registry write lock),
-                              //   frames_since(&[stream], since, limit) -> Vec<FrameRow> (never cuts a write), frames_forget(stream) -> usize, frames_sweep(older_than) -> usize (the streams whose newest frame is older)
+                              //   frames_append_if(stream, (family, key), keep_rows, keep_bytes, admit, build) -> appended
+                              //   (`admit(document, store_now)` is asked on a read first, so a refusal opens no write transaction, and again under the write;
+                              //   the builder sees the live factor document and next sequence under the Registry write lock; a batch past the bounds is kept whole and the next append trims),
+                              //   store_now() -> f64 (the Registry's clock, the one `admit` is given),
+                              //   frames_since(&[stream], since, limit) -> Vec<FrameRow> (never cuts a write), frames_forget(stream) -> usize,
+                              //   frames_sweep(older_than, spare_family) -> usize (the streams whose newest frame is older, but not one with a document in `spare_family`)
 pub struct GatewayMail { mail_id, addressee, kind, body: String, expires: f64 }   // non_exhaustive; GatewayMail::new(..)
 pub struct MailHead { mail_id, addressee, kind, revision }   pub struct FrameRow { stream, seq: u64, frame: Vec<u8>, at: f64, revision: u64 }   // non_exhaustive
 pub struct AccountPins { pins: Vec<String>, matches: Vec<PinMatch> }   // PinMatch { field, value }: lowercase, case-blind value
