@@ -24,7 +24,7 @@ use crate::{
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoardWindow {
-    /// The window's name (`five_hour`, `weekly`, ...).
+    /// The window's name (`five_hour`, `seven_day`, `codex:weekly`, ...).
     pub name: String,
     /// Thousandths used, when the provider reported a figure.
     pub used_permille: Option<u16>,

@@ -352,6 +352,7 @@ dependencies = [
  "agentic-host-process",
  "ai6",
  "ai6-terminal-pty",
+ "coqui-acp-api",
  "coqui-acp-codex",
  "libc",
  "serde",

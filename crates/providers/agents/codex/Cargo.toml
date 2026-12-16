@@ -40,3 +40,4 @@ ai6 = { path = "../../../ai6", features = ["daemon"] }
 # binary defines the same library entry symbols.
 ai6-terminal-pty = { path = "../../terminals/pty" }
 toml.workspace = true
+coqui-acp-api.workspace = true

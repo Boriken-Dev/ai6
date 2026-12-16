@@ -1658,19 +1658,22 @@ fn resolved(path: &Path) -> std::path::PathBuf {
     }
 }
 
-/// The name of a Codex quota window by its length, else its position.
-fn window_name(window: &Window, position: &str) -> String {
-    match window.minutes() {
-        Some(300) => "five_hour".to_owned(),
-        Some(10_080) => "weekly".to_owned(),
-        _ => position.to_owned(),
-    }
+/// The ID of a Codex quota window, as `coqui-acp-codex` names the same window when it reads the
+/// account: `<limit id>:<window>`, the window by its length (`five_hour`, `weekly`), else its
+/// position. One name for one window keeps a turn's report and an account read from storing it twice.
+fn window_name(limit: &str, window: &Window, position: &str) -> String {
+    let name = match window.minutes() {
+        Some(300) => "five_hour",
+        Some(10_080) => "weekly",
+        _ => position,
+    };
+    format!("{limit}:{name}")
 }
 
 /// The bucket one Codex rate-limit window is: `usedPercent` as thousandths, `resetsAt` in Unix
 /// seconds, exhausted once it is used up.
-fn bucket_of(window: &Window, position: &str) -> Bucket {
-    let mut bucket = Bucket::new(window_name(window, position));
+fn bucket_of(limit: &str, window: &Window, position: &str) -> Bucket {
+    let mut bucket = Bucket::new(window_name(limit, window, position));
     if let Some(percent) = window.used_percent() {
         bucket.limit = Some(1000);
         bucket.used = Some((percent * 10.0).round().clamp(0.0, 1000.0) as u64);
@@ -1695,7 +1698,13 @@ fn decode_quota(message: &Message) -> Vec<Bucket> {
     }
     WINDOWS
         .iter()
-        .filter_map(|position| Some(bucket_of(message.window(position)?, position)))
+        .filter_map(|position| {
+            Some(bucket_of(
+                message.limit_id(),
+                message.window(position)?,
+                position,
+            ))
+        })
         .collect()
 }
 
@@ -1714,10 +1723,7 @@ fn exhausted_window(message: &Message) -> Option<LimitHit> {
             (window.used_percent()? >= 100.0).then(|| {
                 let mut hit = LimitHit::new(0);
                 hit.resets_at = window.resets_at();
-                hit.bucket = match window.minutes() {
-                    Some(300 | 10_080) => Some(window_name(window, "")),
-                    _ => None,
-                };
+                hit.bucket = Some(window_name(message.limit_id(), window, position));
                 hit
             })
         })
@@ -4971,7 +4977,7 @@ mod tests {
             } }
         });
         let hint = exhausted_window(&read_message(&snapshot)).unwrap();
-        assert_eq!(hint.bucket.as_deref(), Some("five_hour"));
+        assert_eq!(hint.bucket.as_deref(), Some("codex:five_hour"));
 
         let failed = json!({
             "method": "turn/completed",
@@ -4984,7 +4990,7 @@ mod tests {
         assert_eq!(event.kind, LIMIT_EVENT);
         let limit = event.limit.unwrap();
         assert_eq!(limit.resets_at, Some(1_790_000_000));
-        assert_eq!(limit.bucket.as_deref(), Some("five_hour"));
+        assert_eq!(limit.bucket.as_deref(), Some("codex:five_hour"));
         assert_eq!(
             decoded(&failed, None).unwrap().limit.unwrap().resets_at,
             None
@@ -5014,7 +5020,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (
-                    "five_hour",
+                    "codex:five_hour",
                     Some(425),
                     Refill::FixedWindow {
                         length: Some(std::time::Duration::from_secs(300 * 60)),
@@ -5022,7 +5028,7 @@ mod tests {
                     }
                 ),
                 (
-                    "weekly",
+                    "codex:weekly",
                     Some(400),
                     Refill::FixedWindow {
                         length: Some(std::time::Duration::from_secs(10_080 * 60)),
@@ -5038,12 +5044,92 @@ mod tests {
         let quota = decoded(&partial, None).unwrap().report.unwrap().buckets;
         assert_eq!(quota.len(), 1);
         assert_eq!(
-            quota[0].id, "primary",
+            quota[0].id, "codex:primary",
             "an unnamed window keeps its position"
         );
         assert_eq!(UsageReport::fraction_permille(&quota[0]), Some(990));
         let other = json!({ "method": "turn/completed", "params": {} });
         assert!(decoded(&other, None).unwrap().report.is_none());
+    }
+
+    /// A loopback server that answers one request with `body` as JSON.
+    fn serves_once(body: &'static str) -> (String, thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let served = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim_end().is_empty() {
+                    break;
+                }
+            }
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        (address, served)
+    }
+
+    #[test]
+    fn a_codex_turn_and_an_account_read_report_the_same_window_names() {
+        let (endpoint, served) = serves_once(
+            r#"{"plan_type":"plus","rate_limit":{"allowed":true,
+                "primary_window":{"used_percent":17,"limit_window_seconds":18000,"reset_at":1790000000},
+                "secondary_window":{"used_percent":42.5,"limit_window_seconds":604800,"reset_at":1790500000}},
+              "additional_rate_limits":[{"limit_name":"Spark","metered_feature":"spark",
+                "rate_limit":{"allowed":true,
+                  "primary_window":{"used_percent":3,"limit_window_seconds":18000,"reset_at":1790000000}}}]}"#,
+        );
+        let home = tempfile::tempdir().unwrap();
+        let login = r#"{"tokens":{"access_token":"opaque-token","account_id":"acct"}}"#;
+        let credentials: coqui_acp_api::Credentials = [("auth_file", login)].into_iter().collect();
+        let grant = coqui_acp_api::AccountGrant::new("team/a", "codex-chatgpt")
+            .credentials(credentials)
+            .state_dir(home.path().to_string_lossy());
+        let options = coqui_acp_codex::account_usage::ReadOptions::new().endpoint(endpoint);
+        let account = coqui_acp_codex::account_usage::read_limits(&grant, &options)
+            .expect("the account is read");
+        served.join().unwrap();
+        let account: Vec<String> = account
+            .buckets
+            .into_iter()
+            .map(|bucket| bucket.id)
+            .collect();
+
+        // The same windows as a turn's `account/rateLimits/updated` notifications report them: the
+        // default limit names none, an additional limit names itself.
+        let turn: Vec<String> = [
+            json!({
+                "method": "account/rateLimits/updated",
+                "params": { "rateLimits": {
+                    "primary": { "usedPercent": 17, "windowDurationMins": 300, "resetsAt": 1_790_000_000 },
+                    "secondary": { "usedPercent": 42.5, "windowDurationMins": 10_080, "resetsAt": 1_790_500_000 }
+                } }
+            }),
+            json!({
+                "method": "account/rateLimits/updated",
+                "params": { "rateLimits": {
+                    "limitId": "spark",
+                    "primary": { "usedPercent": 3, "windowDurationMins": 300, "resetsAt": 1_790_000_000 }
+                } }
+            }),
+        ]
+        .iter()
+        .flat_map(|message| decode_quota(&read_message(message)))
+        .map(|bucket| bucket.id)
+        .collect();
+        assert_eq!(
+            account,
+            ["codex:five_hour", "codex:weekly", "spark:five_hour"]
+        );
+        assert_eq!(turn, account);
     }
 
     #[test]

@@ -53,12 +53,15 @@ A usage limit is emitted as an event of kind `limit` (`ai6::LIMIT_EVENT`) with
 `error` notification, a `turn/failed` notification or a failed `turn/completed` whose error
 carries a `codexErrorInfo` naming a usage or rate limit. The reset time is the error's
 `resetsAt` (Unix seconds) when present, otherwise the reset of the quota window the account
-last reported as used up (`account/rateLimits/updated` with `usedPercent` of 100 or more;
-a 300-minute window is `five_hour`, a 10,080-minute one `weekly`). These shapes come from
-recorded protocol fixtures, not from a live account.
+last reported as used up (`account/rateLimits/updated` with `usedPercent` of 100 or more). The
+hit's `bucket` is that window's ID. These shapes come from recorded protocol fixtures, not from a
+live account.
 Every `account/rateLimits/updated` notification also sets `AgentEvent::report` to one
-`Bucket` per window present (`primary`, `secondary`): its id named as above, else
-by its position; used thousandths of 1000 from `usedPercent` (times ten, clamped to 0-1000); a fixed
+`Bucket` per window present (`primary`, `secondary`). Its id is `<limit id>:<window>`, the names
+`coqui-acp-codex` gives the same window when it reads the account (`account_usage::read_limits`), so a turn and
+an account read store one window, not two: the limit id is the notification's `limitId`, `codex` when it names
+none; the window is `five_hour` for 300 minutes, `weekly` for 10,080, else its position (`primary` or
+`secondary`), for example `codex:five_hour`. Used thousandths of 1000 from `usedPercent` (times ten, clamped to 0-1000); a fixed
 window of `windowDurationMins` ending at `resetsAt`; exhausted at 100 percent. `usage(environment)` reads
 the account with no thread and no turn through `coqui_acp_codex::CodexRun::read_account_usage`
 (an app server started for the read and ended after it).

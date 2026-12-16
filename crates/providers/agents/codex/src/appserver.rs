@@ -213,6 +213,8 @@ struct Failure {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RateLimits {
+    #[serde(rename = "limitId")]
+    limit_id: Lenient<String>,
     primary: Lenient<JsonObject<Window>>,
     secondary: Lenient<JsonObject<Window>>,
 }
@@ -253,6 +255,9 @@ impl Window {
         self.resets_at.read().and_then(serde_json::Number::as_i64)
     }
 }
+
+/// The limit id of a snapshot that names none: Codex's own metered allowance.
+const DEFAULT_LIMIT: &str = "codex";
 
 /// The two windows the account reports, in the order they are read.
 pub(crate) const WINDOWS: [&str; 2] = ["primary", "secondary"];
@@ -331,6 +336,14 @@ impl Message {
         turn.filter(|message| message.is_present())
             .or(own.filter(|message| message.is_present()))
             .and_then(Lenient::text)
+    }
+
+    /// The limit a quota notification is of; the default limit names none.
+    pub(crate) fn limit_id(&self) -> &str {
+        self.params()
+            .and_then(|params| params.rate_limits.read())
+            .and_then(|limits| limits.0.limit_id.text())
+            .unwrap_or(DEFAULT_LIMIT)
     }
 
     /// One of the account's quota windows, when the notification has it as an object.

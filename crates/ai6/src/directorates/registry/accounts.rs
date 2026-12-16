@@ -73,7 +73,7 @@ pub struct AccountClaim {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotaWindow {
-    /// The window's name (`five_hour`, `weekly`, ...).
+    /// The window's name (`five_hour`, `seven_day`, `codex:weekly`, ...).
     pub name: String,
     /// Thousandths of the window used, when the provider says.
     pub used_permille: Option<u16>,
