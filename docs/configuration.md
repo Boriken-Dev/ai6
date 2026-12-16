@@ -1784,6 +1784,19 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `name_chars` | 64 | **Run name in the wrapper's files.** Characters of the Run's name in the wrapper's file names. |
 <!-- schema:record.station.detached:end -->
 
+`[web_proxy]`: the proxy a Mission's web tools go through when the harness runs on the Station's host ([Web tools of a Mission](agents.md#web-tools-of-a-mission)).
+
+<!-- schema:record.station.web_proxy:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `handlers` | `claude` | **Handlers that use the proxy.** The handlers whose Runs go through the proxy: those whose web tool sends its requests through `HTTPS_PROXY`, as measured against the real harness. A Run of any other handler keeps the `assistant web-gate` hook as its only check. |
+| `head_bytes` | 16,384 | **Largest request head.** Bytes a request's head (its request line and headers) may take. |
+| `head_timeout` | 30 | **Longest wait for a request head.** Seconds a client may take to send its request head. |
+| `connect_timeout` | 15 | **Longest connect.** Seconds the proxy may take to connect to one address of a host. |
+| `connections` | 64 | **Connections per Run.** Connections one Run's proxy serves at once; a request past it is answered busy. |
+| `harness_hosts` | `api.anthropic.com` | **Hosts a harness reaches for itself.** Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the URLs the Station puts in the Run's environment (a gateway's address, a Cable endpoint) are such hosts too. |
+<!-- schema:record.station.web_proxy:end -->
+
 `[runner]`: field runners, and the Station's side of them.
 
 <!-- schema:record.station.runner:begin -->

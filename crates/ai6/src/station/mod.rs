@@ -13,6 +13,8 @@ pub(crate) mod degraded;
 #[cfg(feature = "daemon")]
 pub(crate) mod detached;
 #[cfg(feature = "daemon")]
+pub(crate) mod egress;
+#[cfg(feature = "daemon")]
 pub mod elevation;
 #[cfg(feature = "publisher")]
 pub(crate) mod gateway_link;

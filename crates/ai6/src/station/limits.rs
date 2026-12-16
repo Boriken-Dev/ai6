@@ -58,6 +58,8 @@ pub struct StationLimits {
     pub green_ink: GreenInkLimits,
     /// `[detached]`: harnesses run detached over a transport.
     pub detached: DetachedLimits,
+    /// `[web_proxy]`: the proxy a Mission's web tools go through.
+    pub web_proxy: WebProxyLimits,
     /// `[runner]`: field runners, the Station's client of them and `ai6 runner serve`.
     pub runner: RunnerLimits,
     /// `[api]`: the Station's own HTTP API.
@@ -1514,6 +1516,55 @@ impl Default for DetachedLimits {
             poll: Seconds(std::time::Duration::from_millis(200)),
             script_timeout: Seconds::new(30),
             name_chars: Limit::at(64),
+        }
+    }
+}
+
+/// `[web_proxy]`: the proxy a Mission's web tools go through on the Station's host.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct WebProxyLimits {
+    /// The handlers whose Runs go through the proxy: those whose web tool sends its requests
+    /// through `HTTPS_PROXY`, as measured against the real harness. A Run of any other handler
+    /// keeps the `assistant web-gate` hook as its only check.
+    #[schema(title = "Handlers that use the proxy")]
+    #[map(default = WebProxyLimits::default().handlers)]
+    pub handlers: Vec<String>,
+    /// Bytes a request's head (its request line and headers) may take.
+    #[schema(title = "Largest request head")]
+    #[map(default = WebProxyLimits::default().head_bytes)]
+    pub head_bytes: Limit,
+    /// Seconds a client may take to send its request head.
+    #[schema(title = "Longest wait for a request head")]
+    #[map(default = WebProxyLimits::default().head_timeout)]
+    pub head_timeout: Seconds,
+    /// Seconds the proxy may take to connect to one address of a host.
+    #[schema(title = "Longest connect")]
+    #[map(default = WebProxyLimits::default().connect_timeout)]
+    pub connect_timeout: Seconds,
+    /// Connections one Run's proxy serves at once; a request past it is answered busy.
+    #[schema(title = "Connections per Run")]
+    #[map(default = WebProxyLimits::default().connections)]
+    pub connections: Limit,
+    /// Hosts a harness reaches for its own work (its model's API) through the proxy like the
+    /// rest of its traffic: they are checked neither against the Run's `web_hosts` nor against
+    /// its `web_denied`. The authorities of the URLs the Station puts in the Run's environment
+    /// (a gateway's address, a Cable endpoint) are such hosts too.
+    #[schema(title = "Hosts a harness reaches for itself")]
+    #[map(default = WebProxyLimits::default().harness_hosts)]
+    pub harness_hosts: Vec<String>,
+}
+
+impl Default for WebProxyLimits {
+    fn default() -> Self {
+        Self {
+            handlers: vec!["claude".to_owned()],
+            head_bytes: Limit::at(16 * KIB),
+            head_timeout: Seconds::new(30),
+            connect_timeout: Seconds::new(15),
+            connections: Limit::at(64),
+            harness_hosts: vec!["api.anthropic.com".to_owned()],
         }
     }
 }

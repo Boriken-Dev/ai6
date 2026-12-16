@@ -762,6 +762,10 @@ pub struct StationRuntime {
     #[schema(title = "Detached harnesses")]
     #[map(default)]
     pub detached: limits::DetachedLimits,
+    /// `[web_proxy]`: the proxy a Mission's web tools go through on the Station's host.
+    #[schema(title = "Web proxy")]
+    #[map(default)]
+    pub web_proxy: limits::WebProxyLimits,
     /// `[runner]`: field runners, the Station's client of them and `ai6 runner serve`.
     #[schema(title = "Field runners")]
     #[map(default)]
@@ -927,6 +931,7 @@ impl StationRuntime {
             terminal_output: self.terminal_output.clone(),
             green_ink: self.green_ink.clone(),
             detached: self.detached.clone(),
+            web_proxy: self.web_proxy.clone(),
             runner: self.runner.clone(),
             api: self.api.clone(),
             audit: self.audit.clone(),

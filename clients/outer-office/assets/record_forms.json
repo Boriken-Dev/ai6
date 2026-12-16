@@ -13269,6 +13269,104 @@
             "name_chars": 64
           }
         },
+        "web_proxy": {
+          "type": "object",
+          "properties": {
+            "handlers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Handlers that use the proxy",
+              "description": "The handlers whose Runs go through the proxy: those whose web tool sends its requests through `HTTPS_PROXY`, as measured against the real harness. A Run of any other handler keeps the `assistant web-gate` hook as its only check.",
+              "default": [
+                "claude"
+              ]
+            },
+            "head_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Largest request head",
+              "description": "Bytes a request's head (its request line and headers) may take.",
+              "default": 16384
+            },
+            "head_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait for a request head",
+              "description": "Seconds a client may take to send its request head.",
+              "default": 30.0
+            },
+            "connect_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest connect",
+              "description": "Seconds the proxy may take to connect to one address of a host.",
+              "default": 15.0
+            },
+            "connections": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Connections per Run",
+              "description": "Connections one Run's proxy serves at once; a request past it is answered busy.",
+              "default": 64
+            },
+            "harness_hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Hosts a harness reaches for itself",
+              "description": "Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the URLs the Station puts in the Run's environment (a gateway's address, a Cable endpoint) are such hosts too.",
+              "default": [
+                "api.anthropic.com"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "title": "Web proxy",
+          "description": "`[web_proxy]`: the proxy a Mission's web tools go through on the Station's host.",
+          "default": {
+            "handlers": [
+              "claude"
+            ],
+            "head_bytes": 16384,
+            "head_timeout": 30.0,
+            "connect_timeout": 15.0,
+            "connections": 64,
+            "harness_hosts": [
+              "api.anthropic.com"
+            ]
+          }
+        },
         "runner": {
           "type": "object",
           "properties": {
