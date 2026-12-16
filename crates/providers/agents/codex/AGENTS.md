@@ -48,14 +48,39 @@ terminal. The AI6 Run ID is Codex's resumable thread ID; the handler passes it t
 The handler sends the Mission working directory and verifies the returned thread ID
 before accepting the resumed Run. A missing or different thread ID closes the
 app-server process and fails resume.
-A usage limit is emitted as an event of kind `limit` (`ai6::LIMIT_EVENT`) with
-`AgentEvent::limit` set, instead of `completed` or `failed`. It is recognised from an
-`error` notification, a `turn/failed` notification or a failed `turn/completed` whose error
-carries a `codexErrorInfo` naming a usage or rate limit. The reset time is the error's
-`resetsAt` (Unix seconds) when present, otherwise the reset of the quota window the account
-last reported as used up (`account/rateLimits/updated` with `usedPercent` of 100 or more). The
-hit's `bucket` is that window's ID. These shapes come from recorded protocol fixtures, not from a
-live account.
+A limit is emitted as an event of kind `limit` (`ai6::LIMIT_EVENT`) with
+`AgentEvent::limit` set, instead of `completed` or `failed`. It is read by
+`coqui_acp_codex::limit_of_message` from an `error` notification, a `turn/failed` notification or a
+failed `turn/completed` whose error carries a `codexErrorInfo`, a string or an object whose one key
+is the variant. The variant's name is compared with its case and underscores removed
+(`usage_limit_exceeded` is `usageLimitExceeded`), and decides the limit's `kind` and its
+`continuable`:
+
+| `codexErrorInfo` | `kind` | `continuable` |
+| --- | --- | --- |
+| `usageLimitExceeded` | `usage_quota` | `true` |
+| `rateLimitExceeded` | `rate_limit` | `true` |
+| `apiKeySpendLimitExceeded`, `projectSpendLimitExceeded`, `organizationSpendLimitExceeded` | `credit` | `true` |
+| `sessionBudgetExceeded` | `credit` | `false` |
+| `contextWindowExceeded` | `context_window` | `false` |
+| `serverOverloaded`, `flexUnavailable`, `policyCapacityUnavailable`, `unauthorized` | `other` | `true` |
+| any other variant that carries `httpStatusCode` 429 | `rate_limit` | `true` |
+| any other name containing `spendlimit` or `budget` | `credit` | `true` |
+| any other name containing `usagelimit` | `usage_quota` | `true` |
+| any other name containing `ratelimit` | `rate_limit` | `true` |
+| any other name containing `contextwindow` | `context_window` | `false` |
+
+An error with no `codexErrorInfo`, or with any other variant, is no limit: the turn is a failure.
+The hit's `text` is the error's `message`, which is also the event's text, and a wait the words state
+(`try again in 90 seconds`) is its `retry_after`. A context-window error is a limit with `continuable:
+false`, and so is a session budget; the Station reads any limit that cannot continue as the
+conversation's own, waits for no reset and starts the conversation over in a fresh session.
+The reset time is the error's `resetsAt` (Unix seconds) when present. Only a `usage_quota` or a
+`credit` limit otherwise takes the reset and the `bucket` of the quota window the account last
+reported as used up (`account/rateLimits/updated` with `usedPercent` of 100 or more); a
+`rate_limit`, a `context_window` and an `other` limit take neither from it, so a Mission parked
+on one waits the Station's fallback time. These shapes come from recorded protocol fixtures, not
+from a live account.
 Every `account/rateLimits/updated` notification also sets `AgentEvent::report` to one
 `Bucket` per window present (`primary`, `secondary`). Its id is `<limit id>:<window>`, the names
 `coqui-acp-codex` gives the same window when it reads the account (`account_usage::read_limits`), so a turn and
@@ -178,9 +203,7 @@ holding exactly its servers, each with `default_tools_approval_mode="approve"` (
 project_doc_max_bytes=0`: no `AGENTS.md` is read, and the mode's `context_file` (at most `context_file_bytes`, 1 MiB by default;
 unreadable or larger refuses the start) is appended to the developer instructions on start,
 after `initial_context`. A mode with skills is refused (`GUATIAO_ERR_UNSUPPORTED`: Codex keeps
-no list of allowed skills), and `assistant_skills` says so, so a Station installs none. The limit carries its `kind` (`usage_quota`, or `rate_limit` for a rate-limit error) and
-`continuable: true`. A Codex context-window error is not read as a limit here yet; when it is, the
-Station starts the conversation over in a fresh session (`continuable: false`). Codex's own
+no list of allowed skills), and `assistant_skills` says so, so a Station installs none. Codex's own
 `model_auto_compact_token_limit` is left unset, as it is today, and AI6 does not turn it off.
 
 With interpreters the thread runs scripts. Sandboxed (not `unsandboxed`), the command tools
