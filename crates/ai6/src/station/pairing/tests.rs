@@ -79,6 +79,7 @@ async fn join_by(joiner: &Station, link: &JoinLink) -> Result<Joined, PairFailur
         link.address.as_deref().unwrap(),
         "test Station",
         |_| {},
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await
 }
@@ -89,6 +90,7 @@ async fn speak(from: &Station, to: &Station) -> Result<String, PairFailure> {
         &to.identity.fingerprint(),
         &Policy::default(),
         &to.address,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await
 }
@@ -245,6 +247,7 @@ async fn device_flow(
         move |shown| {
             code.send(shown.to_owned()).unwrap();
         },
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await;
     deciding.await.unwrap();
@@ -376,6 +379,7 @@ async fn a_pairing_connection_cannot_carry_ai6_station_1_and_an_unknown_key_cann
         &stranger.identity,
         &inviter.identity.fingerprint(),
         &Policy::default(),
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .unwrap();
     let stream = TcpStream::connect(&inviter.address).await.unwrap();
@@ -852,7 +856,14 @@ async fn befriended(joiner: &Station, inviter: &Station) {
 }
 
 async fn greet_as(from: &Identity, to: &Station) -> Result<String, PairFailure> {
-    greet(from, &to.service.id(), &Policy::default(), &to.address).await
+    greet(
+        from,
+        &to.service.id(),
+        &Policy::default(),
+        &to.address,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+    )
+    .await
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -901,6 +912,7 @@ async fn a_station_rotates_its_peers_take_the_successor_and_refuse_the_old_one_a
         &a.address,
         None,
         WAIT,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await
     .unwrap();
@@ -1022,6 +1034,7 @@ async fn a_successor_its_predecessor_did_not_announce_is_refused() {
         &b.address,
         Some(&successor),
         WAIT,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await;
     assert!(refused.is_err());
@@ -1036,6 +1049,7 @@ async fn a_successor_its_predecessor_did_not_announce_is_refused() {
         &b.address,
         Some(&successor),
         WAIT,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await
     .unwrap();
@@ -1052,6 +1066,7 @@ async fn a_successor_its_predecessor_did_not_announce_is_refused() {
         &b.address,
         Some(&successor),
         WAIT,
+        &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
     )
     .await
     .unwrap();
@@ -1087,6 +1102,7 @@ async fn a_replayed_announcement_does_not_roll_back_a_promoted_successor() {
             &b.address,
             Some(replayed),
             WAIT,
+            &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
         )
         .await
         .unwrap();

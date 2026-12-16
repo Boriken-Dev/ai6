@@ -1544,7 +1544,11 @@ fn plugin_policy(
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
     let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
-        .work_dir(opened.state_dir.join("plugins"));
+        .work_dir(opened.state_dir.join("plugins"))
+        .policy_handle(ai6::station::config_check::handle_for(
+            located,
+            snapshot.settings.policies.clone(),
+        ));
     match located.value.station.plugins.profile {
         Some(profile) => policy.profile(profile),
         None => policy,
@@ -2700,8 +2704,13 @@ fn secret_trust_command(
             if certificate.key != key.public_key().to_text() {
                 return Err("the certificate is for another key".to_owned());
             }
-            let vault = ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station)
-                .map_err(|error| format!("this host's sealing key: {error}"))?;
+            let policy = ai6::station::config_check::command_policy(
+                &located,
+                Some(opened.provider.as_ref()),
+            );
+            let vault =
+                ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station, &policy)
+                    .map_err(|error| format!("this host's sealing key: {error}"))?;
             let eligible: Vec<Recipient> = stations.iter().map(Recipient::named).collect();
             vault
                 .seal_m_key(&key, &certificate, &eligible, now)
@@ -2712,8 +2721,13 @@ fn secret_trust_command(
             let located = load_bootstrap(bootstrap)?;
             let opened = open_station(&located)?;
             let station = station_of(&located, &opened);
-            let vault = ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station)
-                .map_err(|error| format!("this host's sealing key: {error}"))?;
+            let policy = ai6::station::config_check::command_policy(
+                &located,
+                Some(opened.provider.as_ref()),
+            );
+            let vault =
+                ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station, &policy)
+                    .map_err(|error| format!("this host's sealing key: {error}"))?;
             if !vault.can_sign() {
                 return Err(format!(
                     "this host holds no key M signs with (see {TRUST_FILE})"
@@ -2842,7 +2856,9 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
     let declared = pool
         .get(&account_id)
         .ok_or_else(|| format!("pool {pool_id:?} declares no account {account_id:?}"))?;
-    let vault = ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station)
+    let policy =
+        ai6::station::config_check::command_policy(&located, Some(opened.provider.as_ref()));
+    let vault = ai6::open_sealing_vault(&opened.identity_dir, &opened.registry, &station, &policy)
         .map_err(|error| format!("this host's sealing key: {error}"))?;
     let actor = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -2917,7 +2933,11 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
                 stations
             };
             let recipients: Vec<Recipient> = named.iter().map(Recipient::named).collect();
-            let plugins = ai6::station::plugins::Plugins::scan(&[]);
+            let plugins = ai6::station::plugins::PluginPolicy::default()
+                .into_builder()
+                .policy_handle(policy.clone())
+                .build()
+                .scan(&[]);
             if allow_plain_http
                 && let Some(address) = ai6::station::sign_in::plain_http_address(declared, &asked)
             {
@@ -3261,6 +3281,9 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
     let policy = station_record.settings.tls_policy()?;
     let peers_limits = station_record.settings.station.limits().peers;
     let peers = identity::open_peers(&dir, &policy).map_err(|error| error.to_string())?;
+    // What a pin is judged by before it is dialed: the policy of this host's own configuration.
+    let effective =
+        ai6::station::config_check::command_policy(&located, Some(opened.provider.as_ref())).get();
     match command {
         PeerCommand::Accept { id } => {
             let id = id
@@ -3367,6 +3390,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                                 "Give this code to the operator of that Station, who runs `ai6 peer approve {code}` there:\n  {code}"
                             );
                         },
+                        &effective,
                     )
                     .await;
                     (joined, address)
@@ -3385,7 +3409,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             let id = id
                 .parse::<identity::PeerId>()
                 .map_err(|error| error.to_string())?;
-            let said = ai6::station::pairing::greet(&identity, &id, &policy, &address)
+            let said = ai6::station::pairing::greet(&identity, &id, &policy, &address, &effective)
                 .await
                 .map_err(|error| error.to_string())?;
             let _ = identity::PeerAddresses::at(&dir).remember(&id, &address);

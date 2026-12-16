@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::SystemTime;
 
 use coqui_builder::{Describe, Expect, Finding, KeyPath, Profile, Reason, Report, Rule};
@@ -1205,6 +1205,48 @@ impl PolicyLayers {
     }
 }
 
+/// The effective policy of a running program, shared by whatever checks with it and replaced as
+/// the program's configuration is, so a check made long after the program started judges with the
+/// policy in force then. Without a configuration it holds the shipped `default`.
+#[derive(Debug, Clone)]
+pub struct PolicyHandle(Arc<RwLock<Arc<EffectivePolicy>>>);
+
+impl Default for PolicyHandle {
+    fn default() -> Self {
+        Self::new(Arc::new(EffectivePolicy::shipped_default().clone()))
+    }
+}
+
+impl PartialEq for PolicyHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for PolicyHandle {}
+
+impl PolicyHandle {
+    /// A handle holding `policy`.
+    #[must_use]
+    pub fn new(policy: Arc<EffectivePolicy>) -> Self {
+        Self(Arc::new(RwLock::new(policy)))
+    }
+
+    /// The policy in force now.
+    #[must_use]
+    pub fn get(&self) -> Arc<EffectivePolicy> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes `policy` the one in force, for every holder of this handle.
+    pub fn set(&self, policy: Arc<EffectivePolicy>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = policy;
+    }
+}
+
 /// The policy the application is judged against: its name and its sections.
 #[derive(Debug, Clone)]
 pub struct EffectivePolicy {
@@ -1508,6 +1550,23 @@ impl EffectivePolicy {
                 &label,
                 &views::OperationKeys::of(operation),
             )?);
+        }
+        // The Agent keeping an Operation's charge, judged against this policy with the system
+        // file's limits, which the roster's own check, made as it is read, does not have.
+        for charge in snapshot.roster.charges().values() {
+            if charge.scope.operation().is_none() {
+                continue;
+            }
+            let Ok(keeper) = snapshot.roster.agent(None, &charge.settings.agent) else {
+                continue;
+            };
+            let mut facts = facts::StationFacts::default();
+            facts.charge.keeper_clearance = keeper.clearance.clone();
+            if let Some(finding) = self.judge_moment("charge.keeper_clearance", &facts) {
+                extend(Findings {
+                    found: vec![finding],
+                });
+            }
         }
         for id in snapshot.roster.agent_ids() {
             let Ok(agent) = snapshot.roster.agent(None, id) else {
@@ -1939,6 +1998,24 @@ impl EffectivePolicy {
         let mut facts = facts::StationFacts::default();
         facts.address.has_login = true;
         match self.judge_moment("address.has_login", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
+    /// Moment check: whether a certificate that is outside its dates (`in_dates` false) is refused
+    /// (`facts.peer.certificate_in_dates`). Nothing else of a peer is judged.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_certificate_dates(
+        &self,
+        in_dates: bool,
+    ) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.peer.certificate_in_dates = in_dates;
+        match self.judge_moment("peer.certificate_in_dates", &facts) {
             Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
             other => Ok(other),
         }

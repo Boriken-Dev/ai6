@@ -2250,3 +2250,29 @@ fn a_directory_holding_a_library_no_pin_accepts_is_not_loaded_under_strict() {
             .all(|line| !line.contains("helper."))
     );
 }
+
+#[test]
+fn a_python_or_lua_account_provider_sets_the_policy_key_under_every_profile() {
+    for profile in [PluginProfile::Strict, PluginProfile::Report] {
+        let scratch = tempfile::tempdir().unwrap();
+        library(
+            scratch.path(),
+            "echo_account",
+            "type = \"python\"\nmodule = \"echo_account\"\nkinds = [\"ai6_account_provider\"]\npaths = [\".\"]\n",
+            &[("echo_account.py", "x = 1"), ("ai6.kinds.json", "{}")],
+        );
+        let mut summary = PluginScanSummary::default();
+        let _ = super::sources::check_scripts(
+            &paths_of(scratch.path()),
+            &PinSet::new(),
+            profile,
+            &BundleLimits::default(),
+            None,
+            &mut summary,
+        );
+        assert!(
+            summary.policy_keys.unsandboxed_account_provider,
+            "{profile:?}: {summary:?}"
+        );
+    }
+}

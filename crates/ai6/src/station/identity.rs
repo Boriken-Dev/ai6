@@ -383,21 +383,20 @@ pub(crate) fn check_peer_pin(
 }
 
 /// The client side of a Station connection: presents `identity` and accepts only the Station
-/// whose certificate has the fingerprint `server`.
+/// whose certificate has the fingerprint `server`, unless `effective`, the policy in force, refuses
+/// the digest `server` is pinned by.
 ///
 /// # Errors
 ///
-/// Returns an error when `policy` asks for something the TLS library cannot do, or lists no
-/// digest that `server` uses.
+/// Returns an error when `policy` asks for something the TLS library cannot do, lists no
+/// digest that `server` uses, or `effective` refuses that digest.
 pub fn client_config(
     identity: &Identity,
     server: &PeerId,
     policy: &Policy,
+    effective: &crate::directorates::m::policies::EffectivePolicy,
 ) -> Result<Built<ClientConfig>, StationIdentityError> {
-    check_peer_pin(
-        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
-        server,
-    )?;
+    check_peer_pin(effective, server)?;
     let trust = Trust::Pinned(Pins::fixed([*server]));
     Ok(ClientBuilder::new()
         .server(trust)
@@ -771,8 +770,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["tls_versions"]
         );
-        let client =
-            client_config(&client_identity, &server_identity.fingerprint(), &policy).unwrap();
+        let client = client_config(
+            &client_identity,
+            &server_identity.fingerprint(),
+            &policy,
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )
+        .unwrap();
         let refused = handshake(server.config, client.config).await;
         assert!(refused.is_err());
         let waiting = peers.waiting().unwrap();
@@ -786,8 +790,13 @@ mod tests {
 
         peers.accept(&client_identity.fingerprint()).unwrap();
         let server = server_config(&server_identity, &trust_peers(peers), &policy).unwrap();
-        let client =
-            client_config(&client_identity, &server_identity.fingerprint(), &policy).unwrap();
+        let client = client_config(
+            &client_identity,
+            &server_identity.fingerprint(),
+            &policy,
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )
+        .unwrap();
         let (server_sees, client_sees, protocol) =
             handshake(server.config, client.config).await.unwrap();
         assert_eq!(server_sees, client_identity.fingerprint());
@@ -802,7 +811,13 @@ mod tests {
         let client_identity = Identity::generate().unwrap();
         let other = Identity::generate().unwrap();
         let server = server_config(&server_identity, &Trust::AnyWithKeyProof, &policy).unwrap();
-        let client = client_config(&client_identity, &other.fingerprint(), &policy).unwrap();
+        let client = client_config(
+            &client_identity,
+            &other.fingerprint(),
+            &policy,
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )
+        .unwrap();
         assert!(handshake(server.config, client.config).await.is_err());
     }
 
@@ -824,13 +839,23 @@ mod tests {
             })
         };
         let server = server_config(&server_identity, &trust("*AI6 Client*"), &policy).unwrap();
-        let client =
-            client_config(&client_identity, &server_identity.fingerprint(), &policy).unwrap();
+        let client = client_config(
+            &client_identity,
+            &server_identity.fingerprint(),
+            &policy,
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )
+        .unwrap();
         assert!(handshake(server.config, client.config).await.is_ok());
 
         let server = server_config(&server_identity, &trust("*Somebody Else*"), &policy).unwrap();
-        let client =
-            client_config(&client_identity, &server_identity.fingerprint(), &policy).unwrap();
+        let client = client_config(
+            &client_identity,
+            &server_identity.fingerprint(),
+            &policy,
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )
+        .unwrap();
         assert!(handshake(server.config, client.config).await.is_err());
     }
 

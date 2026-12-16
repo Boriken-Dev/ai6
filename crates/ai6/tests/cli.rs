@@ -2364,8 +2364,13 @@ fn secret_trust_check_reports_sha256_and_audits_on_file_and_sqlite_and_refuses_n
             _ => unreachable!(),
         };
         {
-            let vault_a =
-                ai6::open_sealing_vault(&dir.path().join("state-a"), &registry, "host-a").unwrap();
+            let vault_a = ai6::open_sealing_vault(
+                &dir.path().join("state-a"),
+                &registry,
+                "host-a",
+                &Default::default(),
+            )
+            .unwrap();
             let scope = Scope::operation("alpha").unwrap();
             vault_a
                 .put_scope_key(

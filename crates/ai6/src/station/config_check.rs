@@ -36,8 +36,9 @@ pub fn check_station(
     });
     check.layers.push("record".to_owned());
     let bootstrap = BootstrapKeys::of(located);
+    let handle = handle_for(located, snapshot.settings.policies.clone());
     let plugins = {
-        let builder = PluginPolicy::builder(snapshot.settings.pins.clone());
+        let builder = PluginPolicy::builder(snapshot.settings.pins.clone()).policy_handle(handle);
         match located.value.station.plugins.profile {
             Some(profile) => builder.profile(profile),
             None => builder,
@@ -72,4 +73,52 @@ pub fn check_station(
         Err(error) => check.errors.push(error),
     }
     check
+}
+
+/// The effective policy a command acts under: the install's, the system file's limits and the stored
+/// `policies` record `provider` holds, laid together as a Station starting here would, with a rule of
+/// the record at a held key left out. With no provider, or one that cannot be read, or limits and a
+/// record that make no policy, it is the shipped `default`: the command's own refusal says why it
+/// could not do better.
+#[must_use]
+pub fn command_policy(
+    located: &Located<Bootstrap>,
+    provider: Option<&dyn crate::ConfigProvider>,
+) -> crate::directorates::m::policies::PolicyHandle {
+    let record = provider
+        .and_then(|provider| provider.load_degraded("").ok())
+        .map(|snapshot| snapshot.settings.policies)
+        .unwrap_or_default();
+    handle_for(located, record)
+}
+
+/// [`command_policy`] for the `policies` record `record`, which the caller has read.
+#[must_use]
+pub fn handle_for(
+    located: &Located<Bootstrap>,
+    record: crate::directorates::m::policies::PoliciesRecord,
+) -> crate::directorates::m::policies::PolicyHandle {
+    use crate::directorates::m::policies::{Install, PoliciesRecord, PolicyHandle, PolicyLayers};
+    let limits = located
+        .system_policies()
+        .ok()
+        .flatten()
+        .map(|system| system.limits().clone());
+    let made = Install::shipped().ok().and_then(|install| {
+        PolicyLayers::new_setting_aside_held(install.clone(), limits.clone(), record)
+            .and_then(|(layers, _)| layers.effective())
+            .ok()
+            .or_else(|| {
+                PolicyLayers::new_setting_aside_held(
+                    install.clone(),
+                    limits,
+                    PoliciesRecord::default(),
+                )
+                .and_then(|(layers, _)| layers.effective())
+                .ok()
+            })
+    });
+    made.map_or_else(PolicyHandle::default, |effective| {
+        PolicyHandle::new(std::sync::Arc::new(effective))
+    })
 }

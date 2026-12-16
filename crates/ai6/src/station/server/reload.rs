@@ -68,6 +68,9 @@ pub(super) struct LiveConfig {
     bootstrap_keys: Option<BootstrapKeys>,
     /// What the Station started with, to tell which restart-only families changed since.
     started: Option<ConfigSnapshot>,
+    /// The effective policy shared with what checks moments (the peer service, the sealing vault,
+    /// provider libraries), made the one in force at each revision applied.
+    handle: crate::directorates::m::policies::PolicyHandle,
     live: Mutex<Live>,
 }
 
@@ -172,6 +175,7 @@ impl LiveConfig {
             secrets_dir: None,
             bootstrap_keys: None,
             started: Some(started),
+            handle: crate::directorates::m::policies::PolicyHandle::default(),
             live: Mutex::new(Live {
                 roster: Some(roster),
                 catalog,
@@ -385,6 +389,15 @@ impl LiveConfigBuilder {
     /// Configures the directory used for `SecretFacts::of` on revisions.
     pub(super) fn secrets_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.0.secrets_dir = Some(dir);
+        self
+    }
+
+    /// Shares the program's policy handle, made the policy of the configuration the Station runs.
+    pub(super) fn policy_handle(
+        mut self,
+        handle: crate::directorates::m::policies::PolicyHandle,
+    ) -> Self {
+        self.0.handle = handle;
         self
     }
 
@@ -652,7 +665,9 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                     );
                     live.system_policies = candidate_system;
                     live.refused_system = None;
-                    live.effective_policy = Some(Arc::new(evaluation.effective));
+                    let effective = Arc::new(evaluation.effective);
+                    state.config.handle.set(effective.clone());
+                    live.effective_policy = Some(effective);
                     live.policy_findings = evaluation.findings;
                     live.policy_dropped = evaluation.dropped;
                     live.refused = None;
@@ -701,7 +716,9 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             );
             live.system_policies = candidate_system;
             live.refused_system = None;
-            live.effective_policy = Some(Arc::new(evaluation.effective));
+            let effective = Arc::new(evaluation.effective);
+            state.config.handle.set(effective.clone());
+            live.effective_policy = Some(effective);
             live.policy_findings = evaluation.findings;
             live.policy_dropped = evaluation.dropped;
             live.current_snapshot = Some(snapshot.clone());

@@ -459,7 +459,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     let mut sealing_facts = ai6::directorates::m::policies::SealingFacts::default();
     match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
         Some(path) => {
-            let trust = secret_trust(&path)?;
+            let trust = secret_trust(&path)?
+                .into_builder()
+                .policy(gateway_policy.handle())
+                .build();
             sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
             gateway = gateway.secret_trust(trust);
             for warning in gateway.secret_prompt_warnings() {

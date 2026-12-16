@@ -36,6 +36,7 @@ use super::ownership::sealing_file_error;
 #[cfg(unix)]
 use super::ownership::stage_file;
 use super::{VaultError, base64_text, from_base64};
+use crate::directorates::m::policies::PolicyHandle;
 use crate::directorates::registry::sealed::SealedCopy;
 
 mod prompt;
@@ -505,6 +506,8 @@ pub struct Trust {
     ignore_revocations: bool,
     revocation_refresh: f64,
     revoked: Revocations,
+    /// The effective policy of the program, which a certificate outside its dates is judged by.
+    policy: PolicyHandle,
 }
 
 impl Default for Trust {
@@ -534,6 +537,7 @@ impl Trust {
             ignore_revocations: false,
             revocation_refresh: DEFAULT_REVOCATION_REFRESH,
             revoked: Revocations::default(),
+            policy: PolicyHandle::default(),
         }
     }
 
@@ -590,9 +594,8 @@ impl Trust {
         } else {
             "its certificate has expired"
         };
-        match crate::directorates::m::policies::EffectivePolicy::shipped_default()
-            .judge_peer("sha256", false)
-        {
+        // Whether a certificate outside its dates stands is the policy in force's to say.
+        match self.policy.get().judge_certificate_dates(false) {
             Err(_policy_refusal) => Err(reason.to_owned()),
             Ok(_) => Ok(()),
         }
@@ -1320,6 +1323,13 @@ impl TrustBuilder {
     #[must_use]
     pub fn build(self) -> Trust {
         self.0
+    }
+
+    /// Judges a certificate outside its dates with `policy`, the effective policy of the program,
+    /// read at each check so the policy replaced after the trust was built is the one it uses.
+    pub fn policy(mut self, policy: PolicyHandle) -> Self {
+        self.0.policy = policy;
+        self
     }
 
     /// Also takes a Station's published sealing key when no certificate vouches for it (a pin, when

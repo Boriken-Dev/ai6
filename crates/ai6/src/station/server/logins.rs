@@ -138,12 +138,14 @@ pub(crate) fn open_vault(
     dir: &Path,
     registry: &Arc<dyn RegistryBackend>,
     station: &str,
+    policy: &crate::directorates::m::policies::PolicyHandle,
 ) -> std::io::Result<Arc<Vault>> {
     let key = Arc::new(SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE))?);
     registry.publish_sealing_key(&published(dir, station, &key))?;
     let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
     let prompt = Arc::new(PromptKey::open_or_create(&dir.join(PROMPT_KEY_FILE))?);
     let (marks, trust_file, trust) = open_marks_and_trust(dir)?;
+    let trust = trust.into_builder().policy(policy.clone()).build();
     let mut m_signer_in_registry = false;
     let signs = !trust.accepts_unsigned();
     let now = unix_seconds();

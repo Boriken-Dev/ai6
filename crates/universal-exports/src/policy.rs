@@ -39,6 +39,9 @@ pub struct GatewayPolicy {
     state: Mutex<State>,
     /// The install the layers are built on; the shipped one when none was given.
     install: Option<Install>,
+    /// The policy in force, shared with what checks a moment (a sealing trust judging a
+    /// certificate outside its dates) and replaced as the policy is.
+    handle: ai6::directorates::m::policies::PolicyHandle,
 }
 
 #[derive(Debug, Default)]
@@ -91,7 +94,15 @@ impl GatewayPolicy {
                 ..State::default()
             }),
             install: None,
+            handle: ai6::directorates::m::policies::PolicyHandle::default(),
         }
+    }
+
+    /// The policy in force, as a handle that follows it: for a sealing trust or anything else of
+    /// the gateway that checks a moment.
+    #[must_use]
+    pub fn handle(&self) -> ai6::directorates::m::policies::PolicyHandle {
+        self.handle.clone()
     }
 
     /// A gateway judging with `install` in place of the shipped one: a packager's own policies and
@@ -226,6 +237,7 @@ impl GatewayPolicy {
             Ok((effective, dropped)) => {
                 state.dropped = dropped;
                 let effective = Arc::new(effective);
+                self.handle.set(effective.clone());
                 state.cached = Some(Cached {
                     revision,
                     generation: state.generation,

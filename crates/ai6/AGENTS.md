@@ -7210,6 +7210,16 @@ against the provider's schema. `None` builds a provider's default instance, or t
 with every setting at its default (the `claude` and `codex` handlers); a provider with a
 required setting answers `PluginBuildError::ConfigurationRequired`.
 `scan_summary()` reports loaded, skipped, failed and unreadable paths.
+
+What a scan records for the policy is `scan_summary().policy_keys` (the `plugin_scan` section: a library unpinned
+or not matching its pin, SHA-1 or MD5 pins, a publisher's signature alone, reach, an unsandboxed account provider,
+raised bundle limits). A scan under `strict` refuses what no pin accepts; under `report` or `off` it records the
+key instead. Which keys refuse is the policy's to say: `PluginPolicyBuilder::policy_handle(handle)` gives the scan the
+effective policy of the program, and under `report` a library whose key a refusing rule holds (by default an unpinned
+library while a pin set is active, and a library that does not match its pin) is kept out, listed in `refused` with the
+rule's own sentence, and sets no key: the rest of the Station starts. Under `open`-style policies that only report, the
+library loads and the key is set. A scan made by a command (`ai6 plugins check`, `ai6 config check`) judges the same way
+with the policy of the host's own configuration.
 `terminal_offers()` lists the available terminal providers that build with their defaults,
 each with its `Terminal::tty`, and `choose_terminal(stdio, pinned)` applies `choose_terminal`
 (see the terminal API) to them, with a pinned provider built and asked its own `tty`; a

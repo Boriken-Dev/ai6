@@ -500,6 +500,9 @@ pub struct ServeConfig {
     watchdog: WatchdogConfig,
     /// System policy limits file read beside bootstrap, reloaded when changed.
     system_policies: Option<crate::directorates::m::policies::SystemFile>,
+    /// The effective policy shared with whatever the program checks moments with; the Station
+    /// makes it the policy of its configuration at start and at each revision.
+    policy_handle: crate::directorates::m::policies::PolicyHandle,
     /// Bootstrap keys judged alongside configuration records when started from CLI.
     bootstrap_keys: Option<crate::directorates::m::policies::views::BootstrapKeys>,
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
@@ -525,6 +528,7 @@ impl ServeConfig {
             max_concurrent_missions: DEFAULT_MAX_CONCURRENT_MISSIONS,
             watchdog: WatchdogConfig::default(),
             system_policies: None,
+            policy_handle: crate::directorates::m::policies::PolicyHandle::default(),
             bootstrap_keys: None,
             #[cfg(all(feature = "daemon", feature = "station-tls"))]
             peers: None,
@@ -624,6 +628,15 @@ impl ServeConfig {
     #[cfg(feature = "publisher")]
     pub fn publisher(mut self, config: PublisherConfig) -> Self {
         self.publisher = Some(config);
+        self
+    }
+
+    /// Shares `handle` with whatever else of the program checks moments with the effective policy
+    /// (a peer service, a sealing vault, provider libraries): the Station sets it to the policy of
+    /// its configuration at start and at each revision.
+    #[must_use]
+    pub fn policy_handle(mut self, handle: crate::directorates::m::policies::PolicyHandle) -> Self {
+        self.policy_handle = handle;
         self
     }
 
@@ -869,7 +882,8 @@ fn recover_startup_missions(missions: &mut MissionStore) -> io::Result<BTreeSet<
 }
 
 /// Opens this host's sealing key in `dir` (made on first use) and publishes its public half for
-/// `station`, as a serving Station does: how a command run on a host acts for its Station.
+/// `station`, as a serving Station does: how a command run on a host acts for its Station. A
+/// certificate outside its dates is judged by `policy`, the effective policy of the program.
 ///
 /// # Errors
 ///
@@ -878,8 +892,9 @@ pub fn open_sealing_vault(
     dir: &std::path::Path,
     registry: &Arc<dyn RegistryBackend>,
     station: &str,
+    policy: &crate::directorates::m::policies::PolicyHandle,
 ) -> io::Result<Arc<crate::directorates::q::sealing::Vault>> {
-    logins::open_vault(dir, registry, station)
+    logins::open_vault(dir, registry, station, policy)
 }
 
 /// Opens this host's existing sealing key in `dir` without creating or publishing keys, as
@@ -966,6 +981,28 @@ where
         .settings
         .tls_policy()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    // What the program checks moments with: the policy of the stored record under the system
+    // file's limits from here on, and the shipped `default` if those do not make one (the
+    // evaluation below refuses the start then).
+    let policy_handle = config.policy_handle.clone();
+    if let Ok(install) = crate::directorates::m::policies::Install::shipped()
+        && let Ok(effective) =
+            crate::directorates::m::policies::PolicyLayers::new_setting_aside_held(
+                install.clone(),
+                config
+                    .system_policies
+                    .as_ref()
+                    .map(|system| system.limits().clone()),
+                snapshot.settings.policies.clone(),
+            )
+            .and_then(|(layers, _)| layers.effective())
+    {
+        policy_handle.set(Arc::new(effective));
+    }
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    if let Some(peers) = &config.peers {
+        peers.use_policy(policy_handle.clone());
+    }
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
         None => {
@@ -978,6 +1015,10 @@ where
             .build()
         }
     };
+    let plugin_policy = plugin_policy
+        .into_builder()
+        .policy_handle(policy_handle.clone())
+        .build();
     if snapshot.settings.pins.is_some() || config.plugin_profile.is_some() {
         config.station.runner_pins = Some((plugin_policy.pins().clone(), plugin_policy.profile()));
     }
@@ -1035,7 +1076,7 @@ where
         .clone()
         .unwrap_or_else(|| state_dir.clone());
     // Without a key this Station serves everything but logins sealed to it, and says why.
-    match logins::open_vault(&sealing_dir, &intake, &station_id) {
+    match logins::open_vault(&sealing_dir, &intake, &station_id, &policy_handle) {
         Ok(vault) => {
             config.station.credentials.accounts.logins =
                 std::mem::take(&mut config.station.credentials.accounts.logins)
@@ -1099,6 +1140,7 @@ where
             first.refusal_line(),
         ));
     }
+    policy_handle.set(Arc::new(effective_policy.clone()));
     for line in &initial_dropped {
         tracing::info!("ai6: {line}");
     }
@@ -1167,6 +1209,7 @@ where
         .secrets_dir(secrets_dir.clone())
         .bootstrap_keys(bootstrap_keys)
         .system_policies(system_policies)
+        .policy_handle(policy_handle.clone())
         .evaluated_policy(effective_policy, initial_findings, initial_dropped)
         .build(),
     );

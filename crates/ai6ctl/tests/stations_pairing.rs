@@ -275,6 +275,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
     let worker_state = worker_dir.path().join("state");
     let worker_id = open_identity(&worker_state).unwrap();
     let worker_store = open_peers(&worker_state, &Policy::default()).unwrap();
+    let effective = ai6::directorates::m::policies::PolicyHandle::default().get();
     let joined = join(
         &worker_id,
         &worker_store,
@@ -283,6 +284,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
         link.address.as_deref().unwrap(),
         "worker",
         |_| {},
+        &effective,
     )
     .await
     .unwrap();
@@ -293,6 +295,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
             &hq_peers.id(),
             &Policy::default(),
             link.address.as_deref().unwrap(),
+            &effective,
         )
         .await
         .unwrap(),
@@ -330,6 +333,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
     let third_dir = tempfile::tempdir().unwrap();
     let third_id = open_identity(third_dir.path()).unwrap();
     let third_store = open_peers(third_dir.path(), &Policy::default()).unwrap();
+    let third_effective = ai6::directorates::m::policies::PolicyHandle::default().get();
     let third_handle = tokio::spawn(async move {
         let mut sender = Some(code_tx);
         join(
@@ -344,6 +348,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
                     let _ = tx.send(code.to_owned());
                 }
             },
+            &third_effective,
         )
         .await
     });

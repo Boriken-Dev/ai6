@@ -2508,3 +2508,39 @@ fn a_prompt_answer_is_signed_over_length_prefixed_fields() {
         message
     );
 }
+
+#[test]
+fn a_certificate_outside_its_dates_is_judged_by_the_policy_in_force() {
+    use crate::directorates::m::policies::{PoliciesRecord, PolicyHandle, PolicyLayers};
+
+    let authority = Authority::new();
+    let expired = authority.certificate(&authority.m, 1, (NOW - 2000.0, NOW - 1000.0));
+    let fresh = authority.certificate(&authority.m, 2, (NOW - 100.0, NOW + 100.0));
+    let handle = PolicyHandle::default();
+    let trust = authority
+        .trust()
+        .into_builder()
+        .policy(handle.clone())
+        .build();
+
+    // The shipped `default` refuses a certificate outside its dates, and says which way.
+    assert_eq!(
+        trust.current(&expired, NOW).unwrap_err(),
+        "its certificate has expired"
+    );
+    trust.current(&fresh, NOW).unwrap();
+
+    // A policy a person chose that asks nothing of it is the one the next check uses.
+    let open = PolicyLayers::fresh()
+        .unwrap()
+        .with_record(PoliciesRecord {
+            using: "open".to_owned(),
+            ..PoliciesRecord::default()
+        })
+        .unwrap()
+        .effective()
+        .unwrap();
+    handle.set(Arc::new(open));
+    trust.current(&expired, NOW).unwrap();
+    trust.current(&fresh, NOW).unwrap();
+}

@@ -712,6 +712,7 @@ pub(super) fn check_scripts(
             continue;
         }
         if let Some(why) = unsandboxed_accounts(&script, &shown) {
+            summary.policy_keys.unsandboxed_account_provider = true;
             summary.weakened.push(why);
         }
         // A `child` runs a local program no pin covers. Nothing is read for it: not the program,

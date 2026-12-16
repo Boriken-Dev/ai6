@@ -221,7 +221,8 @@ pub fn sign_in(
         asked.insert(key, value.as_str());
     }
     if let Some(address) = asked.get_str("base_url") {
-        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        plugins
+            .effective_policy()
             .judge_address_login(address)
             .map_err(SignInError::Refused)?;
     }

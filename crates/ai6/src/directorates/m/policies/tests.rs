@@ -1074,3 +1074,56 @@ fn a_stored_secret_read_from_the_environment_is_a_finding() {
         "{found:?}"
     );
 }
+
+#[test]
+fn the_agent_keeping_a_charge_is_judged_with_the_system_files_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("checkout");
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        format!("[operation.G]\npath = {:?}\n", checkout.to_string_lossy()),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("agents.toml"),
+        "[agent.chief]\nhandler = \"mock-agent\"\nclearance = \"field\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("charges.toml"),
+        "[charge.\"operation:G\"]\nagent = \"chief\"\n",
+    )
+    .unwrap();
+    // A person's policy that asks nothing of the keeper lets the roster be read ...
+    std::fs::write(dir.path().join("policies.toml"), "use = \"open\"\n").unwrap();
+    let snapshot = crate::directorates::m::config::ConfigProvider::load(
+        &crate::directorates::m::config::FileProvider::new(dir.path()),
+        "",
+    )
+    .unwrap();
+    // ... and the machine's limit, which the roster's own check does not have, refuses it.
+    let system = limits(
+        "facts",
+        "charge.keeper_clearance",
+        PolicyRule {
+            values: Some(vec!["00".to_owned()]),
+            on_unmet: Some(OnUnmet::Refuse),
+            ..PolicyRule::new(RuleKind::OneOf)
+        },
+    );
+    let effective = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        Some(system),
+        snapshot.settings.policies.clone(),
+    )
+    .unwrap()
+    .effective()
+    .unwrap();
+    let found = effective.judge_snapshot(&snapshot, None, None).unwrap();
+    let refused: Vec<_> = found.refused().collect();
+    assert_eq!(refused.len(), 1, "{found:?}");
+    assert_eq!(
+        (refused[0].key.as_str(), refused[0].layer.as_str()),
+        ("charge.keeper_clearance", "system")
+    );
+}

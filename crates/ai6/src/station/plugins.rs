@@ -30,6 +30,8 @@ use rustls_pki_types::pem::PemObject as _;
 use serde::Serialize;
 use sha2::Digest as _;
 
+use crate::directorates::m::policies::views::PluginScanKeys;
+use crate::directorates::m::policies::{PolicyHandle, SettingFinding};
 #[cfg(test)]
 use crate::directorates::registry::bona_fides::library_pin;
 use crate::directorates::registry::bona_fides::{
@@ -149,6 +151,7 @@ pub struct PluginPolicy {
     source_settings: BTreeMap<String, guatiao::Map>,
     bundle_limits: BundleLimits,
     work_dir: Option<PathBuf>,
+    policy: PolicyHandle,
 }
 
 impl Default for PluginPolicy {
@@ -160,6 +163,7 @@ impl Default for PluginPolicy {
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
             work_dir: None,
+            policy: PolicyHandle::default(),
         }
     }
 }
@@ -175,6 +179,7 @@ impl PluginPolicy {
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
             work_dir: None,
+            policy: PolicyHandle::default(),
         }
     }
 
@@ -275,6 +280,15 @@ impl PluginPolicyBuilder {
         self
     }
 
+    /// Judges the libraries a scan lets load under a profile that only reports with `policy`, the
+    /// effective policy of the program, which a rule that refuses can keep a library out with: a
+    /// library the policy refuses is not loaded and the rest of the program starts. The handle is
+    /// read at each check, so the policy replaced after a scan is the one the next check uses.
+    pub fn policy_handle(mut self, policy: PolicyHandle) -> Self {
+        self.0.policy = policy;
+        self
+    }
+
     /// Keeps what a scan writes for its sources (the kind descriptions, copies of a source file for
     /// another reach) under `dir`, the Station's own directory, which must be one only this
     /// account may change. Without one a scan uses a temporary directory.
@@ -367,6 +381,8 @@ pub struct Plugins {
     defaults: BTreeMap<String, Value>,
     /// The kind descriptions written for the sources of scripts, kept as long as they may read them.
     _kinds: Option<tempfile::TempDir>,
+    /// The effective policy of the program, which an address a source is built with is judged by.
+    policy: PolicyHandle,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -395,7 +411,9 @@ impl Plugins {
             policy_keys: plugin_scan_keys(policy),
             ..PluginScanSummary::default()
         };
-        let judge = Arc::new(Judge::new(policy.profile, policy.pins.clone()));
+        let judge = Arc::new(
+            Judge::new(policy.profile, policy.pins.clone()).with_policy(policy.policy.clone()),
+        );
         // Every plugin is loaded verified, whatever the profile: a Windows module answers for the
         // path it was loaded from, so a file loaded unchecked and then replaced could answer for
         // its successor.
@@ -506,6 +524,7 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _kinds: kinds.map(|(dir, _)| dir),
+            policy: policy.policy.clone(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -520,6 +539,7 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _kinds: None,
+            policy: PolicyHandle::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -567,6 +587,7 @@ impl Plugins {
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
             _kinds: None,
+            policy: PolicyHandle::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -1140,7 +1161,8 @@ impl Plugins {
             })?;
         for key in ["api_url", "site"] {
             if let Some(url) = settings.get_str(key) {
-                crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                self.policy
+                    .get()
                     .judge_address_login(url)
                     .map_err(|reason| PluginBuildError::InvalidConfiguration {
                         provider: provider.to_owned(),
@@ -1247,6 +1269,12 @@ impl Plugins {
     ) -> Result<Arc<Cached<dyn Authorizer>>, PluginBuildError> {
         let authorizer: Arc<dyn Authorizer> = Arc::from(self.authorizer(provider, config)?);
         Ok(Arc::new(Cached::new(authorizer, cache)))
+    }
+
+    /// The effective policy this host checks the address a source or sign-in is built with by:
+    /// the one its program shares through [`PluginPolicy::policy_handle`], now in force.
+    pub fn effective_policy(&self) -> Arc<crate::directorates::m::policies::EffectivePolicy> {
+        self.policy.get()
     }
 
     /// Returns the scan results for diagnosis when a provider was expected but is absent.
@@ -1549,6 +1577,7 @@ fn candidates(paths: &[PathBuf], summary: &mut PluginScanSummary) -> Vec<PathBuf
 struct Judge {
     profile: PluginProfile,
     pins: PinSet,
+    policy: PolicyHandle,
     judged: Mutex<Judged>,
 }
 
@@ -1582,8 +1611,16 @@ impl Judge {
         Self {
             profile,
             pins,
+            policy: PolicyHandle::default(),
             judged: Mutex::default(),
         }
+    }
+
+    /// This check with `policy`, the effective policy a library the profile lets load is judged
+    /// by.
+    fn with_policy(mut self, policy: PolicyHandle) -> Self {
+        self.policy = policy;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Judged> {
@@ -1630,6 +1667,7 @@ impl Judge {
         judge_bytes(
             self.profile,
             &self.pins,
+            &self.policy,
             &mut self.lock().summary,
             path,
             &bytes,
@@ -1666,6 +1704,7 @@ impl Judge {
         judge_bytes(
             self.profile,
             &self.pins,
+            &self.policy,
             &mut judged.summary,
             &named,
             checked.bytes,
@@ -1695,6 +1734,7 @@ impl PluginScanSummary {
                 self.found.push(found);
             }
         }
+        self.policy_keys.absorb(&judged.policy_keys);
         for (into, from) in [
             (&mut self.refused, judged.refused),
             (&mut self.weakened, judged.weakened),
@@ -1709,12 +1749,25 @@ impl PluginScanSummary {
     }
 }
 
+/// The sentence of the first rule of the policy in force that refuses `keys`, a scan finding of one
+/// library; `None` when nothing refuses or the policy cannot judge it.
+fn refused_by_policy(policy: &PolicyHandle, keys: &PluginScanKeys) -> Option<String> {
+    policy
+        .get()
+        .judge_plugin_scan(keys)
+        .ok()?
+        .refused()
+        .next()
+        .map(SettingFinding::refusal_line)
+}
+
 /// What the pin set and the profile say of the library or source file `path`, which was read as
 /// `bytes` with digest `sha256`, recorded in `summary`. `Ok` when it may load: a pin accepts it,
 /// or the profile only reports.
 fn judge_bytes(
     profile: PluginProfile,
     pins: &PinSet,
+    policy: &PolicyHandle,
     summary: &mut PluginScanSummary,
     path: &Path,
     bytes: &[u8],
@@ -1769,11 +1822,24 @@ fn judge_bytes(
             Err(why)
         }
         (_, PinCheck::Unpinned) => {
+            let mut keys = PluginScanKeys::default();
             if pins.libraries.is_empty() {
-                summary.policy_keys.unpinned_without_pin_set = true;
+                keys.unpinned_without_pin_set = true;
             } else {
-                summary.policy_keys.unpinned_with_pin_set = true;
+                keys.unpinned_with_pin_set = true;
             }
+            // A rule that refuses this library keeps it out; the rest of the Station starts.
+            if let Some(why) = refused_by_policy(policy, &keys) {
+                let line = format!(
+                    "{shown}: {file} is not pinned ({digest}) and loads under the profile `{}`, which the policy refuses: {why}",
+                    profile.as_str()
+                );
+                if !summary.refused.contains(&line) {
+                    summary.refused.push(line);
+                }
+                return Err(why);
+            }
+            summary.policy_keys.absorb(&keys);
             weakened(format!(
                 "library {file} is not pinned ({digest}) and loads because the plugin profile is {}",
                 profile.as_str()
@@ -1781,7 +1847,21 @@ fn judge_bytes(
             Ok(())
         }
         (_, PinCheck::Refused(why)) => {
-            summary.policy_keys.pin_mismatch = true;
+            let keys = PluginScanKeys {
+                pin_mismatch: true,
+                ..PluginScanKeys::default()
+            };
+            if let Some(refusal) = refused_by_policy(policy, &keys) {
+                let line = format!(
+                    "{shown}: {file} does not match its pin ({why}) and loads under the profile `{}`, which the policy refuses: {refusal}",
+                    profile.as_str()
+                );
+                if !summary.refused.contains(&line) {
+                    summary.refused.push(line);
+                }
+                return Err(refusal);
+            }
+            summary.policy_keys.absorb(&keys);
             weakened(format!(
                 "library {file} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
                 profile.as_str()
@@ -1818,6 +1898,7 @@ fn check_candidate(candidate: &Path, policy: &PluginPolicy, summary: &mut Plugin
     let _ = judge_bytes(
         policy.profile,
         &policy.pins,
+        &policy.policy,
         summary,
         candidate,
         &bytes,
@@ -1988,6 +2069,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         source_settings: BTreeMap::new(),
         bundle_limits: BundleLimits::default(),
         work_dir: None,
+        policy: PolicyHandle::default(),
     };
     check_libraries_under(paths, &policy)
 }
@@ -2728,6 +2810,81 @@ tty = false
         tempfile::tempdir_in(parent).unwrap()
     }
 
+    #[test]
+    fn what_a_check_records_for_the_policy_survives_the_summary_it_is_added_to() {
+        let mut scan = PluginScanSummary::default();
+        let mut check = PluginScanSummary::default();
+        check.policy_keys.pin_mismatch = true;
+        check.policy_keys.unpinned_with_pin_set = true;
+        scan.policy_keys.profile_off = true;
+        scan.absorb(check);
+        assert!(
+            scan.policy_keys.pin_mismatch
+                && scan.policy_keys.unpinned_with_pin_set
+                && scan.policy_keys.profile_off,
+            "{:?}",
+            scan.policy_keys
+        );
+    }
+
+    /// The default policy refuses a library that does not match its pin, and `open` does not.
+    fn open_policy() -> PolicyHandle {
+        use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+        PolicyHandle::new(Arc::new(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: "open".to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        ))
+    }
+
+    #[test]
+    fn under_report_a_library_a_refusing_rule_names_is_kept_out_and_the_rest_starts() {
+        let (directory, _, _) = one_library();
+        // The records name this file and other bytes: the library does not match its pin.
+        let pins = PinSet::new().library(LibraryPin::digest(
+            file_name(),
+            library_pin(b"some other library"),
+        ));
+        let scan = |handle: PolicyHandle| {
+            PluginPolicy::builder(Some(pins.clone()))
+                .profile(PluginProfile::Report)
+                .policy_handle(handle)
+                .build()
+                .scan(&[directory.path().to_path_buf()])
+        };
+
+        // The shipped `default` refuses it: it is not loaded, the scan says why, and nothing it
+        // sets would refuse the Station's start.
+        let kept_out = scan(PolicyHandle::default());
+        let summary = kept_out.scan_summary();
+        assert!(!has_roles(&kept_out), "{summary:?}");
+        assert!(
+            summary
+                .refused
+                .iter()
+                .any(|line| line.contains("which the policy refuses")
+                    && line.contains("pin_mismatch")),
+            "{:?}",
+            summary.refused
+        );
+        assert!(
+            !summary.policy_keys.pin_mismatch,
+            "{:?}",
+            summary.policy_keys
+        );
+
+        // A policy a person chose that only reports loads it and records the key.
+        let loaded = scan(open_policy());
+        assert!(has_roles(&loaded), "{:?}", loaded.scan_summary());
+        assert!(loaded.scan_summary().policy_keys.pin_mismatch);
+    }
+
     /// A directory holding one provider library, the roles plugin, as `roles.EXT`.
     fn one_library() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
         let original = crate::test_binaries::built_library("coqui_roles_plugin")
@@ -2857,9 +3014,18 @@ tty = false
         tamper(&changed_library);
         drop(library);
         let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
+        // The shipped `default` refuses a library that does not match its pin even under `report`,
+        // and keeps that library out; a policy that only reports lets it load.
+        let refused = PluginPolicy::new(Some(pins.clone()))
+            .into_builder()
+            .profile(PluginProfile::Report)
+            .build()
+            .scan(&[changed.path().to_path_buf()]);
+        assert!(!has_roles(&refused), "the default policy refuses it");
         let policy = PluginPolicy::new(Some(pins))
             .into_builder()
             .profile(PluginProfile::Report)
+            .policy_handle(open_policy())
             .build();
         let plugins = policy.scan(&[changed.path().to_path_buf()]);
         assert!(has_roles(&plugins), "report still loads it");

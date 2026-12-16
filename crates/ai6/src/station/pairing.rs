@@ -255,12 +255,10 @@ pub async fn join(
     address: &str,
     label: &str,
     show: impl FnOnce(&str),
+    effective: &crate::directorates::m::policies::EffectivePolicy,
 ) -> Result<Joined, PairFailure> {
-    identity::check_peer_pin(
-        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
-        &link.inviter,
-    )
-    .map_err(|error| PairFailure(error.to_string()))?;
+    identity::check_peer_pin(effective, &link.inviter)
+        .map_err(|error| PairFailure(error.to_string()))?;
     let pairing = match link.secret {
         Some(secret) => Pairing::invitation(link.inviter, secret),
         None => Pairing::device(label),
@@ -334,8 +332,9 @@ pub async fn greet(
     peer: &PeerId,
     policy: &Policy,
     address: &str,
+    effective: &crate::directorates::m::policies::EffectivePolicy,
 ) -> Result<String, PairFailure> {
-    let built = identity::client_config(identity, peer, policy)
+    let built = identity::client_config(identity, peer, policy, effective)
         .map_err(|error| PairFailure(error.to_string()))?;
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;
     let (mut tls, _) = dial(Arc::new(built.config), stream).await?;
@@ -396,12 +395,9 @@ pub async fn visit(
     address: &str,
     successor: Option<&Identity>,
     wait: Duration,
+    effective: &crate::directorates::m::policies::EffectivePolicy,
 ) -> Result<Visit, PairFailure> {
-    identity::check_peer_pin(
-        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
-        wanted,
-    )
-    .map_err(|error| PairFailure(error.to_string()))?;
+    identity::check_peer_pin(effective, wanted).map_err(|error| PairFailure(error.to_string()))?;
     let built = identity::client_config_for_peers(identity, store, policy)
         .map_err(|error| PairFailure(error.to_string()))?;
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;
@@ -503,6 +499,8 @@ pub struct PeerService {
     store: RwLock<TrustStore>,
     clock: Clock,
     policy: Policy,
+    /// The effective policy a pin is judged by before this Station dials it.
+    effective: RwLock<crate::directorates::m::policies::PolicyHandle>,
     listen: SocketAddr,
     bound_listen: RwLock<Option<SocketAddr>>,
     state: RwLock<PeerState>,
@@ -614,6 +612,7 @@ impl PeerService {
             store: RwLock::new(store),
             clock,
             policy: policy.clone(),
+            effective: RwLock::new(crate::directorates::m::policies::PolicyHandle::default()),
             listen,
             bound_listen: RwLock::new(None),
             state: RwLock::new(PeerState {
@@ -628,6 +627,24 @@ impl PeerService {
                 ..RotationState::default()
             }),
         })))
+    }
+
+    /// Judges the digest of each pin this Station dials with `policy`, the effective policy of the
+    /// program, which is read at each dial: the policy replaced later is the one the next uses.
+    pub fn use_policy(&self, policy: crate::directorates::m::policies::PolicyHandle) {
+        *self
+            .effective
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = policy;
+    }
+
+    fn effective_policy(
+        &self,
+    ) -> std::sync::Arc<crate::directorates::m::policies::EffectivePolicy> {
+        self.effective
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get()
     }
 
     /// The desk a person at this Station decides at.
@@ -1179,6 +1196,7 @@ impl PeerService {
                 continue;
             };
             // The peer takes the announcement from the certificate it has accepted ...
+            let effective = self.effective_policy();
             let handed = visit(
                 &current,
                 &store,
@@ -1187,11 +1205,24 @@ impl PeerService {
                 &address,
                 Some(&next),
                 wait,
+                &effective,
             )
             .await;
             // ... and promotes the successor when a handshake proves the successor's key.
             let proved = match handed {
-                Ok(_) => visit(&next, &store, &peer, &self.policy, &address, None, wait).await,
+                Ok(_) => {
+                    visit(
+                        &next,
+                        &store,
+                        &peer,
+                        &self.policy,
+                        &address,
+                        None,
+                        wait,
+                        &effective,
+                    )
+                    .await
+                }
                 Err(error) => Err(error),
             };
             match proved {

@@ -980,6 +980,26 @@ pub struct PluginScanKeys {
     pub bundle_limits: PluginScanBundleLimits,
 }
 
+impl PluginScanKeys {
+    /// Takes what `other` found: a flag is set when either set it. The bundle limits stay as they
+    /// are, since both come from the one policy.
+    pub(crate) fn absorb(&mut self, other: &Self) {
+        self.profile_off |= other.profile_off;
+        self.unpinned_with_pin_set |= other.unpinned_with_pin_set;
+        self.unpinned_without_pin_set |= other.unpinned_without_pin_set;
+        self.pin_mismatch |= other.pin_mismatch;
+        self.md5_pin |= other.md5_pin;
+        self.sha1_pin |= other.sha1_pin;
+        self.publisher_signature_only |= other.publisher_signature_only;
+        self.reaches_other_providers |= other.reaches_other_providers;
+        self.unsandboxed_account_provider |= other.unsandboxed_account_provider;
+        self.source_paths |= other.source_paths;
+        self.source_home |= other.source_home;
+        self.source_other_setting |= other.source_other_setting;
+        self.shared_interpreter_reach_widened |= other.shared_interpreter_reach_widened;
+    }
+}
+
 /// The judged keys of `provider:agent/acp`.
 #[non_exhaustive]
 #[derive(
