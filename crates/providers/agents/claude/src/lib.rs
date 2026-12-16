@@ -1146,7 +1146,7 @@ fn add_settings(
     } else if mode.answer_only {
         add_answer_only(argv);
     } else if mode.reads_only {
-        add_project_settings(argv, false, false);
+        add_no_settings(argv);
         add_read_only_tools(argv, environment);
         add_mcp(argv, environment);
         add_overlay_skills(argv, overlays);
@@ -2191,6 +2191,18 @@ fn add_project_settings(argv: &mut Vec<String>, allowed: bool, mcp: bool) {
     if !(allowed && mcp) {
         argv.push("--strict-mcp-config".to_owned());
     }
+}
+
+/// Loads no settings file of any source, the Station user's own included: a Run held to reading
+/// has only the rules AI6 passes, which `permissions.allow` or `additionalDirectories` in
+/// `~/.claude/settings.json` would otherwise widen beyond `Read(/**)`. The empty list is accepted by
+/// Claude Code 2.1.345, and AI6's `--settings` and `--mcp-config` still apply. It is one token,
+/// so no argument is left empty for a terminal to lose.
+fn add_no_settings(argv: &mut Vec<String>) {
+    argv.extend([
+        "--setting-sources=".to_owned(),
+        "--strict-mcp-config".to_owned(),
+    ]);
 }
 
 /// Gives Claude Code its own spend ceiling for this process (print mode only).
@@ -6957,6 +6969,29 @@ denied_tools = [\"Bash(rm *)\"]
                 .iter()
                 .all(|bare| field.iter().any(|rule| rule == bare)),
             "{field:?}"
+        );
+    }
+
+    #[test]
+    fn a_read_clearance_run_loads_no_settings_of_the_station_user() {
+        let argv = argv_of_mode(false, true);
+        assert!(
+            !argv.windows(2).any(|pair| pair[0] == "--setting-sources"
+                && pair[1].split(',').any(|source| source == "user")),
+            "{argv:?}"
+        );
+        assert!(
+            argv.iter().any(|argument| argument == "--setting-sources="),
+            "an empty source list loads no user, project or local settings: {argv:?}"
+        );
+        assert!(
+            argv.iter()
+                .any(|argument| argument == "--strict-mcp-config"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            flag(&argv, "--allowedTools").as_deref(),
+            Some("mcp__ai6-cables,Read(/**)")
         );
     }
 
