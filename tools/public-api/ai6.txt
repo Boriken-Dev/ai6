@@ -1764,6 +1764,7 @@ pub fn ai6::directorates::m::identity::AccessTokenRecord::issued_at(&self) -> f6
 pub fn ai6::directorates::m::identity::AccessTokenRecord::person_id(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::revoked_at(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::sign_in(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::m::identity::AccessTokenRecord::station_run(&self) -> core::option::Option<&ai6::directorates::m::identity::RunId>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::token_id(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::try_new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64, f64, core::option::Option<f64>) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 impl ai6::directorates::m::identity::AccessTokenRecord
@@ -1775,6 +1776,7 @@ pub struct ai6::directorates::m::identity::AccessTokenRecordBuilder(_)
 impl ai6::directorates::m::identity::AccessTokenRecordBuilder
 pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::build(self) -> ai6::directorates::m::identity::AccessTokenRecord
 pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::factors(self, alloc::vec::Vec<ai6::directorates::m::identity::SignInFactor>) -> Self
+pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::station_run(self, ai6::directorates::m::identity::RunId) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 #[non_exhaustive] pub struct ai6::directorates::m::identity::BrowserKeyPairing
 pub ai6::directorates::m::identity::BrowserKeyPairing::added: bool
 pub ai6::directorates::m::identity::BrowserKeyPairing::evicted: alloc::vec::Vec<alloc::string::String>
@@ -3442,6 +3444,7 @@ pub ai6::directorates::m::unex_limits::UnexGatewayLimits::fanout: u64
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::frame_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::input_frames_per_second: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::input_queue: u64
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::mcp_requests_per_minute: core::option::Option<u64>
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::origin_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::runs: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::scrollback_events: ai6::bounds::Limit
@@ -3473,6 +3476,7 @@ pub ai6::directorates::m::unex_limits::UnexLimits::secret_prompts: ai6::director
 pub ai6::directorates::m::unex_limits::UnexLimits::text: ai6::directorates::m::unex_limits::TextLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::timeline: ai6::directorates::m::unex_limits::UnexTimelineLimits
 impl ai6::directorates::m::unex_limits::UnexLimits
+pub fn ai6::directorates::m::unex_limits::UnexLimits::mcp_ceiling_differs(&self, ai6::bounds::Limit) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexMovedCredentialLimits
@@ -3525,6 +3529,7 @@ pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_history: ai
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_items: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::attention_reads: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::audit_page: u64
+pub ai6::directorates::m::unex_limits::UnexTimelineLimits::audit_scan: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::max_audit_page: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::max_page: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexTimelineLimits::page: u64
@@ -6807,16 +6812,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 pub trait ai6::directorates::registry::backend::AuditStore
+pub fn ai6::directorates::registry::backend::AuditStore::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::backend::AuditStore::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::backend::AuditStore::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::backend::AuditStore::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::backend::AuditStore::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::AuditStore::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::sql::SqlRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::FileRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub trait ai6::directorates::registry::backend::BriefStore
 pub fn ai6::directorates::registry::backend::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -7022,18 +7036,21 @@ pub fn ai6::directorates::registry::backend::FactorStore::factor_get(&self, &str
 pub fn ai6::directorates::registry::backend::FactorStore::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::FactorStore::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 pub trait ai6::directorates::registry::backend::GatewayRelayStore
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
@@ -8315,20 +8332,24 @@ pub fn ai6::directorates::registry::factors::FactorStore::factor_get(&self, &str
 pub fn ai6::directorates::registry::factors::FactorStore::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::factors::FactorStore::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 pub type ai6::directorates::registry::factors::FactorEdit<'a> = (dyn core::ops::function::FnMut(core::option::Option<&str>) -> core::io::error::Result<ai6::directorates::registry::factors::FactorChange> + 'a)
 pub type ai6::directorates::registry::factors::FactorKeep<'a> = (dyn core::ops::function::FnMut(&str, &str) -> bool + 'a)
+pub type ai6::directorates::registry::factors::FactorTimedEdit<'a> = (dyn core::ops::function::FnMut(core::option::Option<&str>, f64) -> core::io::error::Result<ai6::directorates::registry::factors::FactorChange> + 'a)
 pub mod ai6::directorates::registry::gateway_relay
 #[non_exhaustive] pub struct ai6::directorates::registry::gateway_relay::FrameRow
 pub ai6::directorates::registry::gateway_relay::FrameRow::at: f64
@@ -8581,6 +8602,7 @@ pub fn ai6::directorates::registry::limits::AssistantLogLimits::default() -> Sel
 pub ai6::directorates::registry::limits::AuditLimits::record_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::AuditLimits::records: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::AuditLimits::results: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::AuditLimits::retention: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::AuditLimits
 pub fn ai6::directorates::registry::limits::AuditLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::BriefLimits
@@ -10467,6 +10489,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
@@ -10626,8 +10649,11 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::list_agent_roles(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_agent_role(&self, &str, &ai6::directorates::m::roster::AgentRole) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::remove_agent_role(&self, &str, &str) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::sql::SqlRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::BriefStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -10741,6 +10767,30 @@ pub ai6::directorates::registry::store::LeaseRecovery::Requeued
 pub ai6::directorates::registry::store::Reentry::Queued(alloc::boxed::Box<ai6::directorates::registry::store::Brief>)
 pub ai6::directorates::registry::store::Reentry::Unchanged(alloc::boxed::Box<ai6::directorates::registry::store::FiledBrief>)
 pub ai6::directorates::registry::store::Reentry::Unknown
+pub struct ai6::directorates::registry::store::AuditCursor
+pub ai6::directorates::registry::store::AuditCursor::at: f64
+pub ai6::directorates::registry::store::AuditCursor::id: alloc::string::String
+impl ai6::directorates::registry::store::AuditCursor
+pub fn ai6::directorates::registry::store::AuditCursor::after(&ai6::directorates::registry::store::AuditRecord) -> Self
+pub fn ai6::directorates::registry::store::AuditCursor::parse(&str) -> core::option::Option<Self>
+impl core::fmt::Display for ai6::directorates::registry::store::AuditCursor
+pub fn ai6::directorates::registry::store::AuditCursor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::registry::store::AuditPage
+pub ai6::directorates::registry::store::AuditPage::cut: bool
+pub ai6::directorates::registry::store::AuditPage::next: core::option::Option<ai6::directorates::registry::store::AuditCursor>
+pub ai6::directorates::registry::store::AuditPage::records: alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>
+#[non_exhaustive] pub struct ai6::directorates::registry::store::AuditQuery
+pub ai6::directorates::registry::store::AuditQuery::action_prefix: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::store::AuditQuery::before: core::option::Option<ai6::directorates::registry::store::AuditCursor>
+pub ai6::directorates::registry::store::AuditQuery::limit: usize
+pub ai6::directorates::registry::store::AuditQuery::operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::store::AuditQuery::station: core::option::Option<alloc::string::String>
+impl ai6::directorates::registry::store::AuditQuery
+pub fn ai6::directorates::registry::store::AuditQuery::action(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::before(self, ai6::directorates::registry::store::AuditCursor) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::new(usize) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::registry::store::AuditRecord
 pub ai6::directorates::registry::store::AuditRecord::action: alloc::string::String
 pub ai6::directorates::registry::store::AuditRecord::actor: alloc::string::String
@@ -10901,6 +10951,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str,
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
@@ -11060,8 +11111,11 @@ pub fn ai6::directorates::registry::store::FileRegistry::list_agent_roles(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::put_agent_role(&self, &str, &ai6::directorates::m::roster::AgentRole) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::remove_agent_role(&self, &str, &str) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::FileRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::BriefStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -11238,16 +11292,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::list_agent_roles(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::put_agent_role(&self, &str, &ai6::directorates::m::roster::AgentRole) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::remove_agent_role(&self, &str, &str) -> core::io::error::Result<bool>
 pub trait ai6::directorates::registry::store::AuditStore
+pub fn ai6::directorates::registry::store::AuditStore::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::AuditStore::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::AuditStore::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::AuditStore::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::AuditStore::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::AuditStore::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::sql::SqlRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::FileRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub trait ai6::directorates::registry::store::BriefStore
 pub fn ai6::directorates::registry::store::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -16185,6 +16248,7 @@ pub fn ai6::directorates::m::identity::AccessTokenRecord::issued_at(&self) -> f6
 pub fn ai6::directorates::m::identity::AccessTokenRecord::person_id(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::revoked_at(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::sign_in(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::m::identity::AccessTokenRecord::station_run(&self) -> core::option::Option<&ai6::directorates::m::identity::RunId>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::token_id(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::try_new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64, f64, core::option::Option<f64>) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 impl ai6::directorates::m::identity::AccessTokenRecord
@@ -16196,6 +16260,7 @@ pub struct ai6::AccessTokenRecordBuilder(_)
 impl ai6::directorates::m::identity::AccessTokenRecordBuilder
 pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::build(self) -> ai6::directorates::m::identity::AccessTokenRecord
 pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::factors(self, alloc::vec::Vec<ai6::directorates::m::identity::SignInFactor>) -> Self
+pub fn ai6::directorates::m::identity::AccessTokenRecordBuilder::station_run(self, ai6::directorates::m::identity::RunId) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 pub struct ai6::Account
 impl ai6::Account
 pub fn ai6::Account::by_standard_weakenings(&self, &str) -> alloc::vec::Vec<alloc::string::String>
@@ -17147,12 +17212,37 @@ pub ai6::AssistantWorkspace::personal: alloc::string::String
 pub ai6::AssistantWorkspace::shared: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 impl ai6::directorates::section_00::assistant::AssistantWorkspace
 pub fn ai6::directorates::section_00::assistant::AssistantWorkspace::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub struct ai6::AuditCursor
+pub ai6::AuditCursor::at: f64
+pub ai6::AuditCursor::id: alloc::string::String
+impl ai6::directorates::registry::store::AuditCursor
+pub fn ai6::directorates::registry::store::AuditCursor::after(&ai6::directorates::registry::store::AuditRecord) -> Self
+pub fn ai6::directorates::registry::store::AuditCursor::parse(&str) -> core::option::Option<Self>
+impl core::fmt::Display for ai6::directorates::registry::store::AuditCursor
+pub fn ai6::directorates::registry::store::AuditCursor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::AuditLimits
 pub ai6::AuditLimits::record_bytes: ai6::bounds::Limit
 pub ai6::AuditLimits::records: ai6::bounds::Limit
 pub ai6::AuditLimits::results: ai6::bounds::Limit
+pub ai6::AuditLimits::retention: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::AuditLimits
 pub fn ai6::directorates::registry::limits::AuditLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::AuditPage
+pub ai6::AuditPage::cut: bool
+pub ai6::AuditPage::next: core::option::Option<ai6::directorates::registry::store::AuditCursor>
+pub ai6::AuditPage::records: alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>
+#[non_exhaustive] pub struct ai6::AuditQuery
+pub ai6::AuditQuery::action_prefix: core::option::Option<alloc::string::String>
+pub ai6::AuditQuery::before: core::option::Option<ai6::directorates::registry::store::AuditCursor>
+pub ai6::AuditQuery::limit: usize
+pub ai6::AuditQuery::operation: core::option::Option<alloc::string::String>
+pub ai6::AuditQuery::station: core::option::Option<alloc::string::String>
+impl ai6::directorates::registry::store::AuditQuery
+pub fn ai6::directorates::registry::store::AuditQuery::action(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::before(self, ai6::directorates::registry::store::AuditCursor) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::new(usize) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::store::AuditQuery::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::AuditRecord
 pub ai6::AuditRecord::action: alloc::string::String
 pub ai6::AuditRecord::actor: alloc::string::String
@@ -18085,6 +18175,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str,
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
@@ -18244,8 +18335,11 @@ pub fn ai6::directorates::registry::store::FileRegistry::list_agent_roles(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::put_agent_role(&self, &str, &ai6::directorates::m::roster::AgentRole) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::remove_agent_role(&self, &str, &str) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::FileRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::BriefStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -20448,6 +20542,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
@@ -20607,8 +20702,11 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::list_agent_roles(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_agent_role(&self, &str, &ai6::directorates::m::roster::AgentRole) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::remove_agent_role(&self, &str, &str) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::sql::SqlRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::BriefStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
@@ -21181,6 +21279,7 @@ pub ai6::UnexGatewayLimits::fanout: u64
 pub ai6::UnexGatewayLimits::frame_bytes: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::input_frames_per_second: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::input_queue: u64
+pub ai6::UnexGatewayLimits::mcp_requests_per_minute: core::option::Option<u64>
 pub ai6::UnexGatewayLimits::origin_bytes: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::runs: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::scrollback_events: ai6::bounds::Limit
@@ -21212,6 +21311,7 @@ pub ai6::UnexLimits::secret_prompts: ai6::directorates::m::unex_limits::UnexSecr
 pub ai6::UnexLimits::text: ai6::directorates::m::unex_limits::TextLimits
 pub ai6::UnexLimits::timeline: ai6::directorates::m::unex_limits::UnexTimelineLimits
 impl ai6::directorates::m::unex_limits::UnexLimits
+pub fn ai6::directorates::m::unex_limits::UnexLimits::mcp_ceiling_differs(&self, ai6::bounds::Limit) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::UnexMovedCredentialLimits
@@ -21306,6 +21406,7 @@ pub ai6::UnexTimelineLimits::attention_history: ai6::bounds::TimeLimit
 pub ai6::UnexTimelineLimits::attention_items: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::attention_reads: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::audit_page: u64
+pub ai6::UnexTimelineLimits::audit_scan: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::max_audit_page: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::max_page: ai6::bounds::Limit
 pub ai6::UnexTimelineLimits::page: u64
@@ -21923,16 +22024,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 pub trait ai6::AuditStore
+pub fn ai6::AuditStore::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::AuditStore::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::AuditStore::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::AuditStore::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::AuditStore::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::AuditStore::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::sql::SqlRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 impl ai6::directorates::registry::store::AuditStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::audit_page(&self, &ai6::directorates::registry::store::AuditQuery) -> core::io::error::Result<ai6::directorates::registry::store::AuditPage>
 pub fn ai6::directorates::registry::store::FileRegistry::audit_records(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_audit(&self, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::list_audit_by_action(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::prune_audit(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::record_audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub trait ai6::BriefStore
 pub fn ai6::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
