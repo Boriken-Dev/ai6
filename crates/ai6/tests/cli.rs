@@ -1564,6 +1564,39 @@ fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     );
 }
 
+#[test]
+fn config_check_names_the_assistant_key_a_build_no_longer_reads_and_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    std::fs::write(
+        dir.path().join("agents.toml"),
+        "[assistant]\nallow_beside_local_missions = true\n",
+    )
+    .unwrap();
+    let before = files_under(dir.path());
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("assistant: 'allow_beside_local_missions' is not a declared field"),
+        "the record and the key are named: {said}"
+    );
+    assert!(
+        said.contains("the assistant record holds `allow_beside_local_missions`")
+            && said.contains("remove the key from the record and deploy")
+            && said.contains("facts.\"assistant.beside_local_missions\""),
+        "what to do first is told: {said}"
+    );
+    let (mut before, mut after) = (before, files_under(dir.path()));
+    before.sort();
+    after.sort();
+    assert_eq!(before, after, "the check changes nothing");
+}
+
 /// Every file under `root`, read whole, so a planted value can be looked for in all of them.
 fn files_under(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     let mut found = Vec::new();

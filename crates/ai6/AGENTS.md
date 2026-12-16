@@ -7434,6 +7434,19 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   a check (`tls`, `access`, `plugin`, `station`, `registry`, `roster`, and an `unex` record that sets `authorizer`,
   `sign_in_policy` or `proxy_user_header`) is never left out: the load fails and says `the FAMILY record is not
   left out: why`. A loadout that is left out takes its Agent.
+  A record the build cannot read at all, such as an `[assistant]` that still holds `allow_beside_local_missions`
+  (this build declares no such key and reads no old shape), fails the load whole: the error names the record and the
+  key (`assistant: 'allow_beside_local_missions' is not a declared field`) and `ai6 config check` adds what to do.
+- Deploying the build that moved `allow_beside_local_missions` into the policy (`facts.assistant.beside_local_missions`):
+  1. On the gateway and Stations still running the old build, remove `allow_beside_local_missions` from the
+     `assistant` record.
+  2. Run `ai6 config check` and `universal-exports config check` from the new build against the production
+     configuration; both must end `every record reads and the policy refuses nothing`.
+  3. Deploy and restart.
+  4. Moneypenny beside local Missions is refused by the default policy until a person relaxes it: write a `policies`
+     record with `use = "lab"`, a policy `lab` with `from = "default"` and
+     `[policy.lab.rules.facts] "assistant.beside_local_missions" = { expect = "any" }` (through `ai6ctl config policy`
+     or `PUT /v1/user/roster/policies/settings`); it is live at the next revision.
 - `ai6 config public [--output PATH] [--config PATH]` writes the public `ai6.cfg` a web page reads
   (`bootstrap::public`): an allow list of the gateway's address, written as `[unex] url` (the host's
   `[unex] public_origin`, else its `[unex] url`) and, of `[oo]`, its tables' numbers and booleans

@@ -1388,9 +1388,13 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         .or(located.value.station.id.as_deref())
         .unwrap_or_default();
     let snapshot = provider.load_degraded(station).map_err(|error| {
-        format!(
+        let reason = format!(
             "the configuration cannot be read, and no record can be left out to read it: {error}"
-        )
+        );
+        match ai6::directorates::m::config::removed_key_note(&error.to_string()) {
+            Some(note) => format!("{reason}\n{note}"),
+            None => reason,
+        }
     })?;
     for record in &snapshot.refused {
         println!("unreadable {record}");

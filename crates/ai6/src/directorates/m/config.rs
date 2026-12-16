@@ -2220,6 +2220,31 @@ pub(crate) fn check_placement(
     Ok(())
 }
 
+/// Keys a stored record held before this build that it no longer declares, each with the family
+/// that held it and what a person does about it. A record that still holds one is unreadable, and
+/// the load says so; this names what to do, and reads nothing.
+const REMOVED_KEYS: [(&str, &str, &str); 1] = [(
+    "assistant",
+    "allow_beside_local_missions",
+    "remove the key from the record and deploy; to keep Moneypenny beside local Missions, then write a \
+     `policies` record whose policy sets `facts.\"assistant.beside_local_missions\"` to \
+     `{ expect = \"any\" }`",
+)];
+
+/// What to do about a removed key `error` (a failed load's text) names, when it names one.
+#[must_use]
+pub fn removed_key_note(error: &str) -> Option<String> {
+    REMOVED_KEYS.iter().find_map(|(family, key, what)| {
+        error
+            .contains(&format!(": {family}: '{key}' is not a declared field"))
+            .then(|| {
+                format!(
+                    "the {family} record holds `{key}`, which this build no longer reads: {what}"
+                )
+            })
+    })
+}
+
 /// [`assemble`] for a provider's `load`: a view some of whose records cannot be read is built
 /// without them, and the snapshot names them in `refused`. Only a record that is refused alone
 /// is left out; a view that still fails without them fails as a whole, with the first error.
