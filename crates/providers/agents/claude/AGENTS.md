@@ -560,6 +560,15 @@ fake login and a loopback stand-in, never a real one:
   provider, which runs `claude auth status` only inside that window and refuses a login that is blank or gone, and the
   load refuses a `renew_command` or `renew_env` on an account whose `files` name `.claude/.credentials.json`.
 
+## Mission loadout measurement
+
+Claude Code ran on a throwaway Station in FedoraLinux-44 (WSL2, ARM64) with `bwrap`, `socat`, a
+scripted loopback model API and a stdio MCP server.
+
+| Harness | Version | Command write outside `read_write` | MCP tool in `deny` | HTTP fetch outside `allowedDomains` |
+| --- | --- | --- | --- | --- |
+| Claude Code | 2.1.335 | Bash returned a read-only filesystem error. The working-directory write succeeded. The native `Write` tool also refused the outside path. | Refused with “No such tool available.” The server recorded only the permitted call. | Refused with HTTP 403 and a sandbox allowlist message. The allowed hostname reached the same test listener. |
+
 ## Gotchas
 
 The Claude executable must be available to the terminal environment. The gate is best

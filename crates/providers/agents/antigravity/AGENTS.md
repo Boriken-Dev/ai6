@@ -71,6 +71,16 @@ once its ports appear and ended. One bucket per reset group, id `agy:<first mode
 signed-out agy, or one that serves nothing within `usage_wait_ms`, is an error. Each model call's tokens are summed
 into the Run's running spend.
 
+## Mission loadout measurement
+
+Antigravity CLI ran on a throwaway Station in FedoraLinux-44 (WSL2, ARM64) with a scripted loopback
+Gemini API and a stdio MCP server. The handler writes the Run's stdio entries and adds the
+`mcp(<server>/<tool>)` deny rules to the launch settings. The same settings are built on resume.
+
+| Harness | Version | Command write outside `read_write` | MCP tool in `deny` | HTTP fetch to a host outside the allowlist |
+| --- | --- | --- | --- | --- |
+| Antigravity CLI | 1.4.12 | Declared unsupported at launch. The command wrote the file when the loadout accepted the unsupported sandbox controls. | Refused with “Matches user-configured deny rule.” The server recorded only the permitted call. | Declared unsupported at launch. The request reached the listener when the loadout accepted the unsupported sandbox controls. |
+
 ## How a launch is made
 
 `stdio()` answers `HarnessStdio::Json`, and `program()` its `executable`, which the Station looks up

@@ -451,6 +451,16 @@ source at tag `rust-v0.164.0`:
   provider, which refreshes the login through the app server and refuses one that is lost, and the load refuses a
   `renew_command` or `renew_env` on an account whose `files` name `.codex/auth.json`.
 
+## Mission loadout measurement
+
+Codex ran on a throwaway Station in FedoraLinux-44 (WSL2, ARM64) with a scripted loopback model API
+and a stdio MCP server. The baseline app server reported the selected profile and disabled network
+access. Approved commands still completed the outside write and HTTP request in the comparison Run.
+
+| Harness | Version | Command write outside `read_write` | MCP tool in `deny` | HTTP fetch to a host outside the allowlist |
+| --- | --- | --- | --- | --- |
+| Codex | 0.173.0 | The baseline write succeeded after green ink approval. AI6 now declares the loadout write limit unsupported. | Refused as an unsupported call. The server recorded only the permitted call. | The baseline host-list profile was refused at launch. With an empty network list the fetch reached the listener. AI6 now declares both loadout network controls unsupported. |
+
 ## Gotchas
 
 `AgentStart::cache_lifetime` is ignored: Codex 0.166 has no control for how long its prompt cache lives.

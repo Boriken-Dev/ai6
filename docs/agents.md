@@ -1383,8 +1383,8 @@ env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
 
 ### MCP servers and a sandbox profile
 
-A loadout's `mcp` servers and its `sandbox` profile are applied to each Mission Run of the Agent
-by its handler, in the harness's own terms; the Station does not run a second sandbox of its own.
+For each Mission Run, the handler applies the parts of the Agent's `mcp` and `sandbox` loadout that
+the harness supports. The harness enforces those controls.
 
 ```toml
 [loadout.007]
@@ -1421,16 +1421,20 @@ network = []                                 # the hosts it may reach; none is n
 | Handler | MCP servers | `deny` | Write limit | Network limit |
 | --- | --- | --- | --- | --- |
 | `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | Claude Code's sandbox (`allowWrite`, `denyWrite`) and Edit rules; where it runs (macOS, Linux and WSL2 with `bwrap` and `socat`), and only with the working directory in `read_write`, since its commands may always write there | the sandbox's `allowedDomains`, none for an empty list |
-| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | a permission profile: everything readable, only `read_write` writable; where Codex's sandbox runs (probed) | none for an empty list; a list of hosts is declared unsupported, since the profile has no host list |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported for Mission loadouts | declared unsupported for Mission loadouts |
 | `acp` | `session/new` `mcpServers` stdio entries | declared unsupported: ACP cannot deny a tool | declared unsupported: the agent applies its own sandbox | declared unsupported |
-| `antigravity` | declared unsupported: only URL servers are measured | declared unsupported | declared unsupported: `--sandbox` is not measured | declared unsupported |
+| `antigravity` | stdio entries in the Run's `mcp_config.json` | `mcp(<server>/<tool>)` permission rules | declared unsupported | declared unsupported |
 
-AI6 hands the profile and the servers to the harness; whether a write outside `read_write` is
-stopped, a network host is refused or a denied tool is kept from the Run is the harness's own
-enforcement. What AI6 applies has been measured only against stand-ins (a fake Codex app server, a
-recording terminal, a fake ACP agent): the real Claude Code, Codex and Antigravity CLI sandboxes and
-MCP handling have not been run, so the write, network and `deny` limits are as each harness documents
-them, not as measured, until they are checked on a host.
+The following measurements used real CLIs on FedoraLinux-44 (WSL2, ARM64), a throwaway Station,
+scripted loopback model APIs and a stdio MCP server. Both tools were requested. The server recorded
+the permitted call and received no call for the denied tool.
+
+| Harness | Version | Command write outside `read_write` | MCP tool in `deny` | HTTP fetch to a host outside the allowlist |
+| --- | --- | --- | --- | --- |
+| Claude Code | 2.1.335 | Refused with a read-only filesystem error. The working-directory write succeeded. | Refused with “No such tool available.” | Refused with HTTP 403 and a sandbox allowlist message. The allowed-host request reached the same test listener. |
+| Codex | 0.173.0 | The baseline command succeeded after green ink approval. AI6 now declares the loadout write limit unsupported. | Refused as an unsupported call. | The baseline host-list request was refused at launch. The fetch reached the listener in a comparison Run with an empty network list. AI6 now declares both loadout network controls unsupported. |
+| Antigravity CLI | 1.4.12 | Declared unsupported at launch. The command wrote the file when the loadout accepted the unsupported sandbox controls. | Refused by the named MCP permission rule. | Declared unsupported at launch. The request reached the listener when the loadout accepted the unsupported sandbox controls. |
+
 The Theater's own sandbox (the container profile) is not driven by a loadout.
 
 ### Account pools
