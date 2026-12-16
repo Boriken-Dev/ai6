@@ -42,3 +42,432 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "sources.poll_deadline" = { expect = "within", max = "18446744073709551615s", note = "one poll that never returns holds the desk and stalls every Source until the Station restarts" }
 # Only `0` was listed, not a shorter wait.
 "sources.retry_after_max" = { expect = "within", min = "1ns", note = "a Source is polled again at its normal interval whatever wait its tracker asked for, so a rate-limited tracker is hit again while it is still refusing" }
+"overlays.manifest_bytes" = { expect = "at_least", value = "1048576", note = "Largest overlay manifest: a value above 1048576, or no bound, lets more through than the default does" }
+"overlays.manifest_depth" = { expect = "at_least", value = "64", note = "Deepest overlay manifest: a value above 64, or no bound, lets more through than the default does" }
+"overlays.files" = { expect = "at_least", value = "4096", note = "Files in an overlay: a value above 4096, or no bound, lets more through than the default does" }
+"overlays.bytes" = { expect = "at_least", value = "67108864", note = "Largest overlay: a value above 67108864, or no bound, lets more through than the default does" }
+"overlays.file_bytes" = { expect = "at_least", value = "16777216", note = "Largest overlay file: a value above 16777216, or no bound, lets more through than the default does" }
+"overlays.context_bytes" = { expect = "at_least", value = "24576", note = "Largest overlay context: a value above 24576, or no bound, lets more through than the default does" }
+"overlays.output_bytes" = { expect = "at_least", value = "1048576", note = "Largest output of an overlay's step: a value above 1048576, or no bound, lets more through than the default does" }
+"overlays.unpinned" = { expect = "equal", value = "false", note = "an overlay with no pin is issued, its files unchecked" }
+
+# Universal Exports' record: every bound its tables hold, as a number or no bound at all.
+[rules.unex]
+"provider_config_depth" = { expect = "at_least", value = "64", note = "Deepest provider configuration: a value above 64, or no bound, lets more through than the default does" }
+"gateway.runs" = { expect = "at_least", value = "16", note = "Live Runs: a value above 16, or no bound, lets more through than the default does" }
+"gateway.board_runs" = { expect = "at_least", value = "2000", note = "Runs on the Mission board: a value above 2000, or no bound, lets more through than the default does" }
+"gateway.clients_per_run" = { expect = "at_least", value = "12", note = "Browser connections per Run: a value above 12, or no bound, lets more through than the default does" }
+"gateway.scrollback_events" = { expect = "at_least", value = "64", note = "Frames kept for a late client: a value above 64, or no bound, lets more through than the default does" }
+"gateway.frame_bytes" = { expect = "at_least", value = "262144", note = "Largest frame: a value above 262144, or no bound, lets more through than the default does" }
+"gateway.input_frames_per_second" = { expect = "at_least", value = "40", note = "Browser input frames a second: a value above 40, or no bound, lets more through than the default does" }
+"gateway.buffer_budget_bytes" = { expect = "at_least", value = "536870912", note = "All the gateway's buffers: a value above 536870912, or no bound, lets more through than the default does" }
+"gateway.client_slots" = { expect = "at_least", value = "100000", note = "Browser connection slots: a value above 100000, or no bound, lets more through than the default does" }
+"gateway.station_token_min_bytes" = { expect = "at_least", value = "32", note = "Shortest Station token: a value below 32 accepts less than the default does" }
+"gateway.origin_bytes" = { expect = "at_least", value = "2048", note = "Longest public origin: a value above 2048, or no bound, lets more through than the default does" }
+"gateway.access_token_ttl" = { expect = "at_least", value = "3600s", note = "A sign-in lasts: a value above 3600s, or no bound, lets more through than the default does" }
+"gateway.access_token_max_ttl" = { expect = "at_least", value = "86400s", note = "Longest token a request may ask for: a value above 86400s, or no bound, lets more through than the default does" }
+"gateway.session_idle" = { expect = "at_least", value = "1800s", note = "Idle sign-in ends after: a value above 1800s, or no bound, lets more through than the default does" }
+"gateway.session_max" = { expect = "at_least", value = "none", note = "Longest renewed sign-in: a value above none, or no bound, lets more through than the default does" }
+"gateway.compartment_audit" = { expect = "at_least", value = "60s", note = "Between audit records of a compartment read: a value above 60s, or no bound, lets more through than the default does" }
+"gateway.browser_keys_per_sign_in" = { expect = "at_least", value = "16", note = "Browser keys per sign-in: a value above 16, or no bound, lets more through than the default does" }
+"gateway.browser_links" = { expect = "at_least", value = "64", note = "Proven browser links at once: a value above 64, or no bound, lets more through than the default does" }
+"gateway.browser_unproven_links" = { expect = "at_least", value = "8", note = "Unproven browser links at once: a value above 8, or no bound, lets more through than the default does" }
+"gateway.browser_unproven_per_address" = { expect = "at_least", value = "2", note = "Unproven browser links per address: a value above 2, or no bound, lets more through than the default does" }
+"gateway.browser_links_per_sign_in" = { expect = "at_least", value = "4", note = "Browser links per sign-in: a value above 4, or no bound, lets more through than the default does" }
+"gateway.browser_proof_wait" = { expect = "at_least", value = "10s", note = "A browser link must prove itself within: a value above 10s, or no bound, lets more through than the default does" }
+"gateway.browser_streams" = { expect = "at_least", value = "8", note = "Streams per browser link: a value above 8, or no bound, lets more through than the default does" }
+"gateway.station_links" = { expect = "at_least", value = "64", note = "Proven Station links at once: a value above 64, or no bound, lets more through than the default does" }
+"gateway.station_unproven_links" = { expect = "at_least", value = "8", note = "Unproven Station links at once: a value above 8, or no bound, lets more through than the default does" }
+"gateway.station_proof_wait" = { expect = "at_least", value = "10s", note = "A Station link must prove itself within: a value above 10s, or no bound, lets more through than the default does" }
+"gateway.station_recheck" = { expect = "at_least", value = "1s", note = "Check a Station link every: a value above 1s, or no bound, lets more through than the default does" }
+"gateway.station_link_staleness" = { expect = "at_least", value = "3s", note = "A Station link needs a Registry read within: a value above 3s, or no bound, lets more through than the default does" }
+"controls.controls" = { expect = "at_least", value = "1024", note = "Controls held: a value above 1024, or no bound, lets more through than the default does" }
+"controls.pending_per_station" = { expect = "at_least", value = "64", note = "Open controls per Station: a value above 64, or no bound, lets more through than the default does" }
+"controls.ttl" = { expect = "at_least", value = "120s", note = "An open control waits: a value above 120s, or no bound, lets more through than the default does" }
+"controls.max_poll_wait" = { expect = "at_least", value = "25s", note = "Longest poll a Station may ask for: a value above 25s, or no bound, lets more through than the default does" }
+"controls.idempotency_key_bytes" = { expect = "at_least", value = "128", note = "Longest idempotency key: a value above 128, or no bound, lets more through than the default does" }
+"controls.reason_chars" = { expect = "at_least", value = "512", note = "Longest operator reason: a value above 512, or no bound, lets more through than the default does" }
+"timeline.max_page" = { expect = "at_least", value = "200", note = "Most items a page may ask for: a value above 200, or no bound, lets more through than the default does" }
+"timeline.text_chars" = { expect = "at_least", value = "256", note = "Longest item text: a value above 256, or no bound, lets more through than the default does" }
+"timeline.max_audit_page" = { expect = "at_least", value = "500", note = "Most audit records a page may ask for: a value above 500, or no bound, lets more through than the default does" }
+"search.max_page" = { expect = "at_least", value = "200", note = "Most Missions a page may ask for: a value above 200, or no bound, lets more through than the default does" }
+"search.scan" = { expect = "at_least", value = "20000", note = "Briefs one search reads: a value above 20000, or no bound, lets more through than the default does" }
+"search.filter_bytes" = { expect = "at_least", value = "256", note = "Longest search filter: a value above 256, or no bound, lets more through than the default does" }
+"attach.clients" = { expect = "at_least", value = "16", note = "People attached to a Run: a value above 16, or no bound, lets more through than the default does" }
+"attach.queue" = { expect = "at_least", value = "256", note = "Requests waiting for a Station: a value above 256, or no bound, lets more through than the default does" }
+"attach.backlog" = { expect = "at_least", value = "1024", note = "Frames queued for one person: a value above 1024, or no bound, lets more through than the default does" }
+"attach.prompt_bytes" = { expect = "at_least", value = "16384", note = "Longest prompt: a value above 16384, or no bound, lets more through than the default does" }
+"attach.socket_bytes" = { expect = "at_least", value = "1048576", note = "Largest frame the socket takes: a value above 1048576, or no bound, lets more through than the default does" }
+"attach.detach_wait" = { expect = "at_least", value = "30s", note = "Detach waits for the Station: a value above 30s, or no bound, lets more through than the default does" }
+"login.name_bytes" = { expect = "at_least", value = "64", note = "Longest account name counted: a value above 64, or no bound, lets more through than the default does" }
+"login.pending_seconds" = { expect = "at_least", value = "300s", note = "A sign-in waits for its next step: a value above 300s, or no bound, lets more through than the default does" }
+"login.pending_tries" = { expect = "at_least", value = "5", note = "Tries at a waiting sign-in's next step: a value above 5, or no bound, lets more through than the default does" }
+"login.enrol_fresh_seconds" = { expect = "at_least", value = "300s", note = "A sign-in may replace a second factor for: a value above 300s, or no bound, lets more through than the default does" }
+"login.max_pins" = { expect = "at_least", value = "4", note = "Pins one account may hold: a value above 4, or no bound, lets more through than the default does" }
+"text.agent_reason_chars" = { expect = "at_least", value = "512", note = "Longest reason for lowering a clearance: a value above 512, or no bound, lets more through than the default does" }
+"text.green_ink_max_grant" = { expect = "at_least", value = "31536000s", note = "Longest green ink grant or clearance: a value above 31536000s, or no bound, lets more through than the default does" }
+"text.green_ink_note_bytes" = { expect = "at_least", value = "1024", note = "Longest green ink note: a value above 1024, or no bound, lets more through than the default does" }
+"text.green_ink_expired_window" = { expect = "at_least", value = "2592000s", note = "Expired green ink listed by default: a value above 2592000s, or no bound, lets more through than the default does" }
+"text.held_reason_chars" = { expect = "at_least", value = "1024", note = "Longest reason for a held brief's decision: a value above 1024, or no bound, lets more through than the default does" }
+"text.roster_target_bytes" = { expect = "at_least", value = "512", note = "Longest roster target line: a value above 512, or no bound, lets more through than the default does" }
+"text.attention_cause_bytes" = { expect = "at_least", value = "160", note = "Longest cause of an unread attention source: a value above 160, or no bound, lets more through than the default does" }
+"text.roster_key_bytes" = { expect = "at_least", value = "128", note = "Longest roster key: a value above 128, or no bound, lets more through than the default does" }
+"text.access_name_bytes" = { expect = "at_least", value = "128", note = "Longest role, Operation or account name: a value above 128, or no bound, lets more through than the default does" }
+"text.mission_title_chars" = { expect = "at_least", value = "512", note = "Longest Mission title: a value above 512, or no bound, lets more through than the default does" }
+"text.mission_prompt_bytes" = { expect = "at_least", value = "65536", note = "Longest Mission instructions: a value above 65536, or no bound, lets more through than the default does" }
+"text.document_bytes" = { expect = "at_least", value = "1048576", note = "Longest document: a value above 1048576, or no bound, lets more through than the default does" }
+"text.document_references" = { expect = "at_least", value = "256", note = "References resolved in a document: a value above 256, or no bound, lets more through than the default does" }
+"pairing.pending_per_station" = { expect = "at_least", value = "8", note = "Pairing requests per Station: a value above 8, or no bound, lets more through than the default does" }
+"pairing.pending_per_person" = { expect = "at_least", value = "4", note = "Pairing requests per person: a value above 4, or no bound, lets more through than the default does" }
+"pairing.wait" = { expect = "at_least", value = "30s", note = "A pairing request waits: a value above 30s, or no bound, lets more through than the default does" }
+"secret_prompts.device_certificate_lifetime" = { expect = "at_least", value = "28800s", note = "A device certificate lasts: a value above 28800s, or no bound, lets more through than the default does" }
+"secret_prompts.nonce_wait" = { expect = "at_least", value = "60s", note = "A device proof waits: a value above 60s, or no bound, lets more through than the default does" }
+"secret_prompts.nonces_per_person" = { expect = "at_least", value = "8", note = "Device nonces per person: a value above 8, or no bound, lets more through than the default does" }
+"secret_prompts.message_bytes" = { expect = "at_least", value = "81920", note = "Largest prompt answer: a value above 81920, or no bound, lets more through than the default does" }
+"relay.mail_ttl" = { expect = "at_least", value = "60s", note = "Mail waits: a value above 60s, or no bound, lets more through than the default does" }
+"moved_credentials.remove_attempts" = { expect = "at_least", value = "5", note = "Removals asked before giving up: a value above 5, or no bound, lets more through than the default does" }
+"key_ttl" = { expect = "at_most", value = "0.000001", note = "a personal API key made with no expiry of its own lasts until it is revoked" }
+
+# The Registry's record: what it keeps and accepts, and what its configuration provider reads.
+[rules.registry]
+"limits.accounts.record_bytes" = { expect = "at_least", value = "262144", note = "Largest account record: a value above 262144, or no bound, lets more through than the default does" }
+"limits.accounts.claims" = { expect = "at_least", value = "1024", note = "Live claims per account: a value above 1024, or no bound, lets more through than the default does" }
+"limits.accounts.windows" = { expect = "at_least", value = "8", note = "Quota windows per account: a value above 8, or no bound, lets more through than the default does" }
+"limits.accounts.kept_days" = { expect = "at_least", value = "8", note = "Days of token counts per account: a value above 8, or no bound, lets more through than the default does" }
+"limits.accounts.sealed_bytes" = { expect = "at_least", value = "4194304", note = "Largest sealed value: a value above 4194304, or no bound, lets more through than the default does" }
+"limits.agents.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest Agent record: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.agents.operations" = { expect = "at_least", value = "128", note = "Operations per Agent record: a value above 128, or no bound, lets more through than the default does" }
+"limits.agents.clearances" = { expect = "at_least", value = "8", note = "Clearances per Operation of an Agent record: a value above 8, or no bound, lets more through than the default does" }
+"limits.agents.counted" = { expect = "at_least", value = "256", note = "Mission outcomes remembered per Agent: a value above 256, or no bound, lets more through than the default does" }
+"limits.agents.model_history" = { expect = "at_least", value = "16", note = "Model changes kept per Agent: a value above 16, or no bound, lets more through than the default does" }
+"limits.agents.key_bytes" = { expect = "at_least", value = "512", note = "Longest outcome report key: a value above 512, or no bound, lets more through than the default does" }
+"limits.agents.agent_bytes" = { expect = "at_least", value = "256", note = "Longest Agent, Operation or model in a report: a value above 256, or no bound, lets more through than the default does" }
+"limits.agent_links.record_bytes" = { expect = "at_least", value = "4096", note = "Largest link record: a value above 4096, or no bound, lets more through than the default does" }
+"limits.agent_links.links" = { expect = "at_least", value = "100000", note = "Links kept: a value above 100000, or no bound, lets more through than the default does" }
+"limits.agent_links.revoked_keep" = { expect = "at_least", value = "7776000s", note = "Keep a revoked link for: a value above 7776000s, or no bound, lets more through than the default does" }
+"limits.agent_links.pending_ttl" = { expect = "at_least", value = "86400s", note = "A link waits to be confirmed for: a value above 86400s, or no bound, lets more through than the default does" }
+"limits.agent_links.text_bytes" = { expect = "at_least", value = "512", note = "Longest link label: a value above 512, or no bound, lets more through than the default does" }
+"limits.agent_roles.record_bytes" = { expect = "at_least", value = "32768", note = "Largest Agent role record: a value above 32768, or no bound, lets more through than the default does" }
+"limits.agent_roles.records" = { expect = "at_least", value = "256", note = "Agent roles per Operation: a value above 256, or no bound, lets more through than the default does" }
+"limits.api_keys.record_bytes" = { expect = "at_least", value = "16384", note = "Largest key record: a value above 16384, or no bound, lets more through than the default does" }
+"limits.api_keys.keys" = { expect = "at_least", value = "100000", note = "Keys kept: a value above 100000, or no bound, lets more through than the default does" }
+"limits.api_keys.scopes" = { expect = "at_least", value = "256", note = "Scopes on a key: a value above 256, or no bound, lets more through than the default does" }
+"limits.api_keys.text_bytes" = { expect = "at_least", value = "512", note = "Longest key name or scope: a value above 512, or no bound, lets more through than the default does" }
+"limits.approvals.record_bytes" = { expect = "at_least", value = "131072", note = "Largest approval record: a value above 131072, or no bound, lets more through than the default does" }
+"limits.approvals.pending" = { expect = "at_least", value = "1000", note = "Pending approval requests: a value above 1000, or no bound, lets more through than the default does" }
+"limits.approvals.class_authorizations" = { expect = "at_least", value = "1000", note = "Class authorizations: a value above 1000, or no bound, lets more through than the default does" }
+"limits.approvals.mission_requests" = { expect = "at_least", value = "64", note = "Requests per Mission: a value above 64, or no bound, lets more through than the default does" }
+"limits.approvals.reason_bytes" = { expect = "at_least", value = "2048", note = "Longest request reason: a value above 2048, or no bound, lets more through than the default does" }
+"limits.approvals.note_bytes" = { expect = "at_least", value = "1024", note = "Longest decision note: a value above 1024, or no bound, lets more through than the default does" }
+"limits.approvals.signer_bytes" = { expect = "at_least", value = "256", note = "Longest signer name: a value above 256, or no bound, lets more through than the default does" }
+"limits.approvals.idempotency_key_bytes" = { expect = "at_least", value = "256", note = "Longest idempotency key: a value above 256, or no bound, lets more through than the default does" }
+"limits.approvals.class_entries" = { expect = "at_least", value = "64", note = "Entries per class authorization: a value above 64, or no bound, lets more through than the default does" }
+"limits.approvals.pattern_bytes" = { expect = "at_least", value = "256", note = "Longest target pattern: a value above 256, or no bound, lets more through than the default does" }
+"limits.approvals.name_bytes" = { expect = "at_least", value = "128", note = "Longest name in a class authorization: a value above 128, or no bound, lets more through than the default does" }
+"limits.approvals.expired_listed" = { expect = "at_least", value = "200", note = "Expired requests listed: a value above 200, or no bound, lets more through than the default does" }
+"limits.approvals.links" = { expect = "at_least", value = "8", note = "Links per request: a value above 8, or no bound, lets more through than the default does" }
+"limits.approvals.link_label_bytes" = { expect = "at_least", value = "128", note = "Longest link label: a value above 128, or no bound, lets more through than the default does" }
+"limits.approvals.link_url_bytes" = { expect = "at_least", value = "1024", note = "Longest link address: a value above 1024, or no bound, lets more through than the default does" }
+"limits.approvals.thread_bytes" = { expect = "at_least", value = "65536", note = "Longest thread on a request: a value above 65536, or no bound, lets more through than the default does" }
+"limits.approvals.options" = { expect = "at_least", value = "5", note = "Options per request: a value above 5, or no bound, lets more through than the default does" }
+"limits.approvals.form_fields" = { expect = "at_least", value = "32", note = "Form fields per request: a value above 32, or no bound, lets more through than the default does" }
+"limits.assistant_log.entry_bytes" = { expect = "at_least", value = "1048576", note = "Largest log entry: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.audit.record_bytes" = { expect = "at_least", value = "16384", note = "Largest audit record: a value above 16384, or no bound, lets more through than the default does" }
+"limits.audit.records" = { expect = "at_least", value = "10000", note = "Audit records kept: a value above 10000, or no bound, lets more through than the default does" }
+"limits.audit.results" = { expect = "at_least", value = "500", note = "Most records in one listing: a value above 500, or no bound, lets more through than the default does" }
+"limits.briefs.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest brief: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.briefs.records" = { expect = "at_least", value = "1000", note = "Queued briefs: a value above 1000, or no bound, lets more through than the default does" }
+"limits.briefs.provenance_bytes" = { expect = "at_least", value = "16384", note = "Longest brief provenance: a value above 16384, or no bound, lets more through than the default does" }
+"limits.briefs.handle_bytes" = { expect = "at_least", value = "120", note = "Longest Mission handle: a value above 120, or no bound, lets more through than the default does" }
+"limits.briefs.cancel_settle_after" = { expect = "at_least", value = "300s", note = "Settle an unconfirmed cancel after: a value above 300s, or no bound, lets more through than the default does" }
+"limits.cables.record_bytes" = { expect = "at_least", value = "2097152", note = "Largest Cable record: a value above 2097152, or no bound, lets more through than the default does" }
+"limits.cables.records" = { expect = "at_least", value = "10000", note = "Cable records kept: a value above 10000, or no bound, lets more through than the default does" }
+"limits.cables.body_bytes" = { expect = "at_least", value = "16384", note = "Longest Cable body: a value above 16384, or no bound, lets more through than the default does" }
+"limits.cables.max_ttl" = { expect = "at_least", value = "86400s", note = "Longest a Cable lives: a value above 86400s, or no bound, lets more through than the default does" }
+"limits.cables.page" = { expect = "at_least", value = "1000", note = "Cables in one read: a value above 1000, or no bound, lets more through than the default does" }
+"limits.clearance.record_bytes" = { expect = "at_least", value = "16384", note = "Largest clearance grant: a value above 16384, or no bound, lets more through than the default does" }
+"limits.clearance.grants" = { expect = "at_least", value = "10000", note = "Clearance grants: a value above 10000, or no bound, lets more through than the default does" }
+"limits.clearance.text_bytes" = { expect = "at_least", value = "512", note = "Longest signer, approval, model or reason: a value above 512, or no bound, lets more through than the default does" }
+"limits.contexts.context_bytes" = { expect = "at_least", value = "8388608", note = "Largest Run context: a value above 8388608, or no bound, lets more through than the default does" }
+"limits.contexts.records" = { expect = "at_least", value = "2000", note = "Run contexts kept: a value above 2000, or no bound, lets more through than the default does" }
+"limits.ledgers.ledger_bytes" = { expect = "at_least", value = "67108864", note = "Largest Run ledger: a value above 67108864, or no bound, lets more through than the default does" }
+"limits.ledgers.ledgers" = { expect = "at_least", value = "2000", note = "Run ledgers kept: a value above 2000, or no bound, lets more through than the default does" }
+"limits.ledgers.line_bytes" = { expect = "at_least", value = "1048576", note = "Largest ledger line: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.files.rename_retry" = { expect = "at_least", value = "2s", note = "Retry replacing a held file for: a value above 2s, or no bound, lets more through than the default does" }
+"limits.files.lock_wait" = { expect = "at_least", value = "30s", note = "Wait for the directory lock: a value above 30s, or no bound, lets more through than the default does" }
+"limits.held.per_operation" = { expect = "at_least", value = "1000", note = "Held briefs per Operation: a value above 1000, or no bound, lets more through than the default does" }
+"limits.held.records" = { expect = "at_least", value = "10000", note = "Held briefs in all: a value above 10000, or no bound, lets more through than the default does" }
+"limits.held.results" = { expect = "at_least", value = "500", note = "Most held briefs in one listing: a value above 500, or no bound, lets more through than the default does" }
+"limits.held.clearance_bytes" = { expect = "at_least", value = "4096", note = "Largest stored clearance: a value above 4096, or no bound, lets more through than the default does" }
+"limits.held.reason_bytes" = { expect = "at_least", value = "1024", note = "Longest refusal reason: a value above 1024, or no bound, lets more through than the default does" }
+"limits.held.actor_bytes" = { expect = "at_least", value = "256", note = "Longest name of who decided: a value above 256, or no bound, lets more through than the default does" }
+"limits.holds.record_bytes" = { expect = "at_least", value = "16384", note = "Largest hold: a value above 16384, or no bound, lets more through than the default does" }
+"limits.holds.holds" = { expect = "at_least", value = "10000", note = "Holds: a value above 10000, or no bound, lets more through than the default does" }
+"limits.holds.text_bytes" = { expect = "at_least", value = "2048", note = "Longest reason, holder or route name: a value above 2048, or no bound, lets more through than the default does" }
+"limits.issues.links_per_mission" = { expect = "at_least", value = "32", note = "Linked issues per Mission: a value above 32, or no bound, lets more through than the default does" }
+"limits.issues.outbox_records" = { expect = "at_least", value = "1000", note = "Outbox entries kept: a value above 1000, or no bound, lets more through than the default does" }
+"limits.issues.entry_bytes" = { expect = "at_least", value = "131072", note = "Largest outbox entry: a value above 131072, or no bound, lets more through than the default does" }
+"limits.issues.replies_per_mission" = { expect = "at_least", value = "200", note = "Stored replies per Mission: a value above 200, or no bound, lets more through than the default does" }
+"limits.issues.reply_bytes" = { expect = "at_least", value = "65536", note = "Longest stored reply: a value above 65536, or no bound, lets more through than the default does" }
+"limits.logbook.entries" = { expect = "at_least", value = "20", note = "Reports per logbook: a value above 20, or no bound, lets more through than the default does" }
+"limits.logbook.summary_bytes" = { expect = "at_least", value = "4096", note = "Longest report summary: a value above 4096, or no bound, lets more through than the default does" }
+"limits.logbook.findings" = { expect = "at_least", value = "32", note = "Findings per report: a value above 32, or no bound, lets more through than the default does" }
+"limits.logbook.finding_bytes" = { expect = "at_least", value = "1024", note = "Longest finding: a value above 1024, or no bound, lets more through than the default does" }
+"limits.mail.body_bytes" = { expect = "at_least", value = "2097152", note = "Largest piece of mail: a value above 2097152, or no bound, lets more through than the default does" }
+"limits.principals.record_bytes" = { expect = "at_least", value = "16384", note = "Largest person record: a value above 16384, or no bound, lets more through than the default does" }
+"limits.principals.principals" = { expect = "at_least", value = "1000000", note = "People kept: a value above 1000000, or no bound, lets more through than the default does" }
+"limits.principals.groups" = { expect = "at_least", value = "1024", note = "Groups on a person: a value above 1024, or no bound, lets more through than the default does" }
+"limits.principals.text_bytes" = { expect = "at_least", value = "512", note = "Longest ID, name or group: a value above 512, or no bound, lets more through than the default does" }
+"limits.principals.refresh" = { expect = "at_least", value = "300s", note = "Sighting refresh: a value above 300s, or no bound, lets more through than the default does" }
+"limits.proposals.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest Mission proposal: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.proposals.records" = { expect = "at_least", value = "1000", note = "Pending proposals per Operation: a value above 1000, or no bound, lets more through than the default does" }
+"limits.proposals.results" = { expect = "at_least", value = "500", note = "Most proposals in one listing: a value above 500, or no bound, lets more through than the default does" }
+"limits.proposals.idempotency_key_bytes" = { expect = "at_least", value = "256", note = "Longest idempotency key: a value above 256, or no bound, lets more through than the default does" }
+"limits.quarantine.record_bytes" = { expect = "at_least", value = "16384", note = "Largest quarantine record: a value above 16384, or no bound, lets more through than the default does" }
+"limits.quarantine.records" = { expect = "at_least", value = "10000", note = "Quarantine records: a value above 10000, or no bound, lets more through than the default does" }
+"limits.quarantine.incidents" = { expect = "at_least", value = "256", note = "Incidents per Agent: a value above 256, or no bound, lets more through than the default does" }
+"limits.quarantine.keep_incidents" = { expect = "at_least", value = "604800s", note = "Keep an incident for: a value above 604800s, or no bound, lets more through than the default does" }
+"limits.reports.record_bytes" = { expect = "at_least", value = "2097152", note = "Largest Report: a value above 2097152, or no bound, lets more through than the default does" }
+"limits.reports.reports" = { expect = "at_least", value = "100000", note = "Reports kept: a value above 100000, or no bound, lets more through than the default does" }
+"limits.reports.text_bytes" = { expect = "at_least", value = "16384", note = "Longest Report text: a value above 16384, or no bound, lets more through than the default does" }
+"limits.reports.knowledge_text_bytes" = { expect = "at_least", value = "262144", note = "Longest knowledge text: a value above 262144, or no bound, lets more through than the default does" }
+"limits.reports.name_bytes" = { expect = "at_least", value = "256", note = "Longest title or name: a value above 256, or no bound, lets more through than the default does" }
+"limits.reports.links" = { expect = "at_least", value = "64", note = "Links on a Report: a value above 64, or no bound, lets more through than the default does" }
+"limits.reports.page" = { expect = "at_least", value = "1000", note = "Reports in one list: a value above 1000, or no bound, lets more through than the default does" }
+"limits.reports.per_run" = { expect = "at_least", value = "20", note = "Reports per Run in the window: a value above 20, or no bound, lets more through than the default does" }
+"limits.reports.per_operation" = { expect = "at_least", value = "200", note = "Agent Reports per scope in the window: a value above 200, or no bound, lets more through than the default does" }
+"limits.reports.window" = { expect = "at_least", value = "3600s", note = "Rate window: a value above 3600s, or no bound, lets more through than the default does" }
+"limits.reports.keep_closed" = { expect = "at_least", value = "none", note = "Keep a closed Report for: a value above none, or no bound, lets more through than the default does" }
+"limits.reports.versions" = { expect = "at_least", value = "8", note = "Prior revisions of a Report: a value above 8, or no bound, lets more through than the default does" }
+"limits.reports.summary_bytes" = { expect = "at_least", value = "1024", note = "Longest Report summary: a value above 1024, or no bound, lets more through than the default does" }
+"limits.reports.topics" = { expect = "at_least", value = "16", note = "Topics on a Report: a value above 16, or no bound, lets more through than the default does" }
+"limits.reports.scope_entries" = { expect = "at_least", value = "1024", note = "Standing Reports in a scope: a value above 1024, or no bound, lets more through than the default does" }
+"limits.reports.scope_bytes" = { expect = "at_least", value = "8388608", note = "All the standing Reports of a scope: a value above 8388608, or no bound, lets more through than the default does" }
+"limits.reports.proposals" = { expect = "at_least", value = "64", note = "Proposals waiting in a scope: a value above 64, or no bound, lets more through than the default does" }
+"limits.reports.index_bytes" = { expect = "at_least", value = "524288", note = "Words of a Report in the text index: a value above 524288, or no bound, lets more through than the default does" }
+"limits.reports.search_results" = { expect = "at_least", value = "50", note = "Reports a search answers: a value above 50, or no bound, lets more through than the default does" }
+"limits.reports.query_bytes" = { expect = "at_least", value = "4096", note = "Longest search: a value above 4096, or no bound, lets more through than the default does" }
+"limits.runs.record_bytes" = { expect = "at_least", value = "65536", note = "Largest Run record: a value above 65536, or no bound, lets more through than the default does" }
+"limits.runs.records" = { expect = "at_least", value = "100000", note = "Run records: a value above 100000, or no bound, lets more through than the default does" }
+"limits.runs.id_bytes" = { expect = "at_least", value = "128", note = "Longest Run ID: a value above 128, or no bound, lets more through than the default does" }
+"limits.runs.exposures" = { expect = "at_least", value = "32", note = "Exposures per Run: a value above 32, or no bound, lets more through than the default does" }
+"limits.runs.exposure_source_bytes" = { expect = "at_least", value = "128", note = "Longest exposure source: a value above 128, or no bound, lets more through than the default does" }
+"limits.runs.recent_events" = { expect = "at_least", value = "20", note = "Recent event lines per Run: a value above 20, or no bound, lets more through than the default does" }
+"limits.runs.recent_event_chars" = { expect = "at_least", value = "300", note = "Longest recent event line: a value above 300, or no bound, lets more through than the default does" }
+"limits.runs.exposure_sources" = { expect = "at_least", value = "32", note = "Sources of exposure per brief: a value above 32, or no bound, lets more through than the default does" }
+"limits.runs.final_report_bytes" = { expect = "at_least", value = "65536", note = "Longest final report: a value above 65536, or no bound, lets more through than the default does" }
+"limits.runs.verdict_note_bytes" = { expect = "at_least", value = "4096", note = "Longest verdict note: a value above 4096, or no bound, lets more through than the default does" }
+"limits.runs.amendment_bytes" = { expect = "at_least", value = "8192", note = "Longest redispatch amendment: a value above 8192, or no bound, lets more through than the default does" }
+"limits.runs.deliverables" = { expect = "at_least", value = "32", note = "Deliverables per attempt: a value above 32, or no bound, lets more through than the default does" }
+"limits.runs.evidence_entries" = { expect = "at_least", value = "64", note = "Probe findings per attempt: a value above 64, or no bound, lets more through than the default does" }
+"limits.runs.evidence_detail_chars" = { expect = "at_least", value = "300", note = "Longest probe finding: a value above 300, or no bound, lets more through than the default does" }
+"limits.runs.start_entries" = { expect = "at_least", value = "32", note = "Starts per Run: a value above 32, or no bound, lets more through than the default does" }
+"limits.runs.prompt_excerpt_chars" = { expect = "at_least", value = "200", note = "Longest prompt excerpt: a value above 200, or no bound, lets more through than the default does" }
+"limits.runs.refused_audit_window" = { expect = "at_least", value = "60s", note = "Audit a Run's refused compartment calls every: a value above 60s, or no bound, lets more through than the default does" }
+"limits.sleepers.prompt_bytes" = { expect = "at_least", value = "16384", note = "Longest Sleeper prompt: a value above 16384, or no bound, lets more through than the default does" }
+"limits.sleepers.lookback_days" = { expect = "at_least", value = "366", note = "Days searched back for a window: a value above 366, or no bound, lets more through than the default does" }
+"limits.sleepers.skipped_events" = { expect = "at_least", value = "64", note = "Skipped windows named one by one: a value above 64, or no bound, lets more through than the default does" }
+"limits.sources.item_text_bytes" = { expect = "at_least", value = "65536", note = "Longest Source item text: a value above 65536, or no bound, lets more through than the default does" }
+"limits.sources.report_attempts" = { expect = "at_least", value = "5", note = "Tries to report a finished brief: a value above 5, or no bound, lets more through than the default does" }
+"limits.sources.name_bytes" = { expect = "at_least", value = "256", note = "Longest name beside a Mission ID: a value above 256, or no bound, lets more through than the default does" }
+"limits.stations.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest Station record: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.stations.records" = { expect = "at_least", value = "1000", note = "Station records: a value above 1000, or no bound, lets more through than the default does" }
+"limits.stations.settings_bytes" = { expect = "at_least", value = "4096", note = "Largest Station settings record: a value above 4096, or no bound, lets more through than the default does" }
+"limits.stations.mission_capacity" = { expect = "at_least", value = "1024", note = "Most Missions a Station may run at once: a value above 1024, or no bound, lets more through than the default does" }
+"limits.stations.gone_dark_after" = { expect = "at_least", value = "180s", note = "A Station goes dark after: a value above 180s, or no bound, lets more through than the default does" }
+"limits.timeline.records" = { expect = "at_least", value = "10000", note = "Events kept: a value above 10000, or no bound, lets more through than the default does" }
+"limits.timeline.record_bytes" = { expect = "at_least", value = "8192", note = "Largest event: a value above 8192, or no bound, lets more through than the default does" }
+"limits.timeline.id_bytes" = { expect = "at_least", value = "128", note = "Longest event ID: a value above 128, or no bound, lets more through than the default does" }
+"limits.timeline.name_bytes" = { expect = "at_least", value = "64", note = "Longest kind, action or detail key: a value above 64, or no bound, lets more through than the default does" }
+"limits.timeline.text_bytes" = { expect = "at_least", value = "256", note = "Longest event text: a value above 256, or no bound, lets more through than the default does" }
+"limits.timeline.detail_entries" = { expect = "at_least", value = "8", note = "Details per event: a value above 8, or no bound, lets more through than the default does" }
+"limits.tokens.record_bytes" = { expect = "at_least", value = "16384", note = "Largest access token record: a value above 16384, or no bound, lets more through than the default does" }
+"limits.usage.ledger_bytes" = { expect = "at_least", value = "1048576", note = "Largest usage ledger: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.usage.kept_days" = { expect = "at_least", value = "8", note = "Days of usage kept: a value above 8, or no bound, lets more through than the default does" }
+"limits.charges.records" = { expect = "at_least", value = "1024", note = "Charge records: a value above 1024, or no bound, lets more through than the default does" }
+"limits.charges.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest charge record: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.charges.logbook" = { expect = "at_least", value = "100", note = "Logbook entries per charge: a value above 100, or no bound, lets more through than the default does" }
+"limits.charges.entry_bytes" = { expect = "at_least", value = "2048", note = "Longest logbook entry: a value above 2048, or no bound, lets more through than the default does" }
+"limits.charges.seen" = { expect = "at_least", value = "1024", note = "Events remembered per charge: a value above 1024, or no bound, lets more through than the default does" }
+"limits.charges.controls" = { expect = "at_least", value = "32", note = "Controls waiting per charge: a value above 32, or no bound, lets more through than the default does" }
+"provider.loadout_bytes" = { expect = "at_least", value = "1048576", note = "Loadout document: a value above 1048576, or no bound, lets more through than the default does" }
+"provider.loadout_value_chars" = { expect = "at_least", value = "4096", note = "One loadout value, in characters: a value above 4096, or no bound, lets more through than the default does" }
+"provider.access_policy_bytes" = { expect = "at_least", value = "1048576", note = "Access policy: a value above 1048576, or no bound, lets more through than the default does" }
+"limits.sleepers.catch_up" = { expect = "at_most", value = "18446744073709551615s", note = "a missed window still fires however late it is, with no bound" }
+
+# The roster's settings.
+[rules.roster]
+"max_operation_depth" = { expect = "at_least", value = "64", note = "Deepest Operation tree: a value above 64, or no bound, lets more through than the default does" }
+"max_compartment_rules" = { expect = "at_least", value = "10000", note = "Largest compartment: a value above 10000, or no bound, lets more through than the default does" }
+"model_check.every" = { expect = "at_least", value = "60s", note = "Keep a model check's answer for: a value above 60s, or no bound, lets more through than the default does" }
+
+# Moneypenny's record.
+[rules.assistant]
+"limits.cable_grants" = { expect = "at_least", value = "64", note = "Operations with Cables in one job: a value above 64, or no bound, lets more through than the default does" }
+"limits.message_bytes" = { expect = "at_least", value = "32768", note = "Longest message: a value above 32768, or no bound, lets more through than the default does" }
+"limits.context_bytes" = { expect = "at_least", value = "32768", note = "Standing context and recap: a value above 32768, or no bound, lets more through than the default does" }
+"limits.event_bytes" = { expect = "at_least", value = "65536", note = "Longest reported event: a value above 65536, or no bound, lets more through than the default does" }
+"limits.events" = { expect = "at_least", value = "64", note = "Events in one report: a value above 64, or no bound, lets more through than the default does" }
+"limits.change_bytes" = { expect = "at_least", value = "65536", note = "File content in one commit: a value above 65536, or no bound, lets more through than the default does" }
+"limits.change_files" = { expect = "at_least", value = "32", note = "Files in one commit: a value above 32, or no bound, lets more through than the default does" }
+"limits.commit_message_bytes" = { expect = "at_least", value = "4096", note = "Longest commit message: a value above 4096, or no bound, lets more through than the default does" }
+"limits.shared_bases" = { expect = "at_least", value = "32", note = "Shared change bases: a value above 32, or no bound, lets more through than the default does" }
+"limits.skills" = { expect = "at_least", value = "64", note = "Skills in one job: a value above 64, or no bound, lets more through than the default does" }
+"limits.personal_walk" = { expect = "at_least", value = "10000", note = "Files looked at per turn: a value above 10000, or no bound, lets more through than the default does" }
+"limits.page_file_bytes" = { expect = "at_least", value = "8388608", note = "Largest file read for a page: a value above 8388608, or no bound, lets more through than the default does" }
+"limits.page_files" = { expect = "at_least", value = "200", note = "Files read for a page: a value above 200, or no bound, lets more through than the default does" }
+"limits.page_bytes" = { expect = "at_least", value = "16777216", note = "All the files read for a page: a value above 16777216, or no bound, lets more through than the default does" }
+"limits.images" = { expect = "at_least", value = "4", note = "Images in one message: a value above 4, or no bound, lets more through than the default does" }
+"limits.image_bytes" = { expect = "at_least", value = "5242880", note = "Largest image in a message: a value above 5242880, or no bound, lets more through than the default does" }
+"limits.turn_cost_micro_usd" = { expect = "at_least", value = "none", note = "Spend in one turn (millionths of a dollar): a value above none, or no bound, lets more through than the default does" }
+"limits.conversation_cost_micro_usd" = { expect = "at_least", value = "none", note = "Spend in one conversation (millionths of a dollar): a value above none, or no bound, lets more through than the default does" }
+"desk.idle" = { expect = "at_least", value = "600s", note = "Close an idle harness after: a value above 600s, or no bound, lets more through than the default does" }
+"desk.live" = { expect = "at_least", value = "4", note = "Harnesses on one Station: a value above 4, or no bound, lets more through than the default does" }
+"desk.job_bytes" = { expect = "at_least", value = "262144", note = "Largest job: a value above 262144, or no bound, lets more through than the default does" }
+"desk.report_queue" = { expect = "at_least", value = "256", note = "Reports waiting to be sent: a value above 256, or no bound, lets more through than the default does" }
+"desk.known" = { expect = "at_least", value = "1024", note = "Conversations remembered for a resume: a value above 1024, or no bound, lets more through than the default does" }
+"desk.clone_timeout" = { expect = "at_least", value = "120s", note = "Longest clone: a value above 120s, or no bound, lets more through than the default does" }
+"desk.clone_bytes" = { expect = "at_least", value = "536870912", note = "Largest clone: a value above 536870912, or no bound, lets more through than the default does" }
+"desk.save_bytes" = { expect = "at_least", value = "16777216", note = "Largest save of her work: a value above 16777216, or no bound, lets more through than the default does" }
+"desk.held_cables" = { expect = "at_least", value = "32", note = "Cables held per conversation: a value above 32, or no bound, lets more through than the default does" }
+"desk.held_cable_ttl" = { expect = "at_least", value = "3600s", note = "A held Cable waits: a value above 3600s, or no bound, lets more through than the default does" }
+"gateway.conversations_per_person" = { expect = "at_least", value = "20", note = "Conversations per person: a value above 20, or no bound, lets more through than the default does" }
+"gateway.conversations" = { expect = "at_least", value = "2000", note = "Conversations in all: a value above 2000, or no bound, lets more through than the default does" }
+"gateway.conversation_age" = { expect = "at_least", value = "604800s", note = "Keep an untouched conversation for: a value above 604800s, or no bound, lets more through than the default does" }
+"gateway.conversation_entries" = { expect = "at_least", value = "500", note = "Entries per conversation: a value above 500, or no bound, lets more through than the default does" }
+"gateway.conversation_bytes" = { expect = "at_least", value = "1048576", note = "Entries kept per conversation, in size: a value above 1048576, or no bound, lets more through than the default does" }
+"gateway.person_bytes" = { expect = "at_least", value = "4194304", note = "Entries kept per person, in size: a value above 4194304, or no bound, lets more through than the default does" }
+"gateway.live_per_person" = { expect = "at_least", value = "2", note = "Live conversations per person: a value above 2, or no bound, lets more through than the default does" }
+"gateway.tool_calls_per_minute" = { expect = "at_least", value = "120", note = "Tool calls a minute: a value above 120, or no bound, lets more through than the default does" }
+"gateway.token_ttl" = { expect = "at_least", value = "3600s", note = "A tool token lasts: a value above 3600s, or no bound, lets more through than the default does" }
+"gateway.answer_timeout" = { expect = "at_least", value = "60s", note = "A Station takes up a message within: a value above 60s, or no bound, lets more through than the default does" }
+"gateway.answer_deadline" = { expect = "at_least", value = "600s", note = "Give up on a silent answer after: a value above 600s, or no bound, lets more through than the default does" }
+"gateway.proposal_ttl" = { expect = "at_least", value = "3600s", note = "A proposal waits: a value above 3600s, or no bound, lets more through than the default does" }
+"gateway.proposals" = { expect = "at_least", value = "32", note = "Proposals waiting per conversation: a value above 32, or no bound, lets more through than the default does" }
+"gateway.apply_records" = { expect = "at_least", value = "20", note = "Records in one proposed apply: a value above 20, or no bound, lets more through than the default does" }
+"gateway.message_bytes" = { expect = "at_least", value = "16384", note = "Longest message a person writes: a value above 16384, or no bound, lets more through than the default does" }
+"gateway.memory_context_bytes" = { expect = "at_least", value = "8192", note = "Memory summaries in her context: a value above 8192, or no bound, lets more through than the default does" }
+"gateway.change_message_chars" = { expect = "at_least", value = "200", note = "Longest shared change message: a value above 200, or no bound, lets more through than the default does" }
+"gateway.recap_bytes" = { expect = "at_least", value = "8192", note = "Longest recap: a value above 8192, or no bound, lets more through than the default does" }
+"gateway.ready_entries" = { expect = "at_least", value = "100", note = "Entries sent when a conversation opens: a value above 100, or no bound, lets more through than the default does" }
+"gateway.ready_bytes" = { expect = "at_least", value = "524288", note = "Size of the entries sent then: a value above 524288, or no bound, lets more through than the default does" }
+"gateway.socket_message_bytes" = { expect = "at_least", value = "65536", note = "Longest message on the app's socket: a value above 65536, or no bound, lets more through than the default does" }
+"gateway.hello_timeout" = { expect = "at_least", value = "10s", note = "The app's socket says hello within: a value above 10s, or no bound, lets more through than the default does" }
+"gateway.max_wait" = { expect = "at_least", value = "25s", note = "Longest job poll: a value above 25s, or no bound, lets more through than the default does" }
+"gateway.event_buffer" = { expect = "at_least", value = "256", note = "Events queued for open sockets: a value above 256, or no bound, lets more through than the default does" }
+"gateway.route_bytes" = { expect = "at_least", value = "4194304", note = "Largest route answer to her tools: a value above 4194304, or no bound, lets more through than the default does" }
+"gateway.result_chars" = { expect = "at_least", value = "200000", note = "Longest tool answer she is given: a value above 200000, or no bound, lets more through than the default does" }
+"gateway.author_chars" = { expect = "at_least", value = "200", note = "Longest name and email on her commits: a value above 200, or no bound, lets more through than the default does" }
+"gateway.audit_target_bytes" = { expect = "at_least", value = "512", note = "Longest audit record target: a value above 512, or no bound, lets more through than the default does" }
+"gateway.proposal_reads" = { expect = "at_least", value = "16", note = "Reads a proposal lists: a value above 16, or no bound, lets more through than the default does" }
+"gateway.log_age" = { expect = "at_least", value = "7776000s", note = "Keep her conversation log for: a value above 7776000s, or no bound, lets more through than the default does" }
+"gateway.log_bytes" = { expect = "at_least", value = "1073741824", note = "Her conversation log, in size: a value above 1073741824, or no bound, lets more through than the default does" }
+"gateway.source_comments" = { expect = "at_least", value = "10", note = "Comments read of a tracker item: a value above 10, or no bound, lets more through than the default does" }
+"gateway.source_items" = { expect = "at_least", value = "50", note = "Tracker items listed: a value above 50, or no bound, lets more through than the default does" }
+"gateway.source_wait" = { expect = "at_least", value = "30s", note = "Wait for a live tracker read: a value above 30s, or no bound, lets more through than the default does" }
+"gateway.source_reads" = { expect = "at_least", value = "32", note = "Live tracker reads waiting: a value above 32, or no bound, lets more through than the default does" }
+"gateway.source_answer_bytes" = { expect = "at_least", value = "1048576", note = "Longest live tracker read answer: a value above 1048576, or no bound, lets more through than the default does" }
+"own_agent.code_ttl" = { expect = "at_least", value = "300s", note = "A link code lasts: a value above 300s, or no bound, lets more through than the default does" }
+"own_agent.links_per_person" = { expect = "at_least", value = "4", note = "Links per person: a value above 4, or no bound, lets more through than the default does" }
+"own_agent.frame_bytes" = { expect = "at_least", value = "1048576", note = "Longest message on a link: a value above 1048576, or no bound, lets more through than the default does" }
+"own_agent.hello_timeout" = { expect = "at_least", value = "30s", note = "A link says hello within: a value above 30s, or no bound, lets more through than the default does" }
+"own_agent.permission_timeout" = { expect = "at_least", value = "120s", note = "A permission request waits: a value above 120s, or no bound, lets more through than the default does" }
+"own_agent.idle_release" = { expect = "at_least", value = "600s", note = "A quiet conversation keeps the link for: a value above 600s, or no bound, lets more through than the default does" }
+"own_agent.unlinked" = { expect = "at_least", value = "64", note = "Connections not yet linked: a value above 64, or no bound, lets more through than the default does" }
+"own_agent.pending_permissions" = { expect = "at_least", value = "2", note = "Permission requests waiting: a value above 2, or no bound, lets more through than the default does" }
+"own_agent.log_rows_per_minute" = { expect = "at_least", value = "120", note = "Log rows a minute: a value above 120, or no bound, lets more through than the default does" }
+"own_agent.token_ttl" = { expect = "at_least", value = "900s", note = "An agent's tool token lasts: a value above 900s, or no bound, lets more through than the default does" }
+"own_agent.page_token_ttl" = { expect = "at_least", value = "300s", note = "A page token lasts: a value above 300s, or no bound, lets more through than the default does" }
+"own_agent.page_tokens" = { expect = "at_least", value = "4", note = "Page tokens per conversation: a value above 4, or no bound, lets more through than the default does" }
+"own_agent.card_input_bytes" = { expect = "at_least", value = "2048", note = "Longest title and input on a permission request: a value above 2048, or no bound, lets more through than the default does" }
+"own_agent.unlinked_per_address" = { expect = "at_least", value = "2", note = "Connections not yet linked, per address: a value above 2, or no bound, lets more through than the default does" }
+"own_agent.sockets_per_address" = { expect = "at_least", value = "32", note = "Sockets proving a key, per address: a value above 32, or no bound, lets more through than the default does" }
+"own_agent.sockets" = { expect = "at_least", value = "256", note = "Sockets proving a key, in all: a value above 256, or no bound, lets more through than the default does" }
+"own_agent.proof_timeout" = { expect = "at_least", value = "5s", note = "A key is proved within: a value above 5s, or no bound, lets more through than the default does" }
+"own_agent.code_timeout" = { expect = "at_least", value = "5s", note = "A key without a link presents its code within: a value above 5s, or no bound, lets more through than the default does" }
+"own_agent.connections_per_person" = { expect = "at_least", value = "4", note = "Live links per person: a value above 4, or no bound, lets more through than the default does" }
+"external.session_token_ttl" = { expect = "at_least", value = "900s", note = "A session token lasts: a value above 900s, or no bound, lets more through than the default does" }
+"external.session_tokens" = { expect = "at_least", value = "4", note = "Session tokens per person: a value above 4, or no bound, lets more through than the default does" }
+"external.tool_calls_per_minute" = { expect = "at_least", value = "120", note = "Tool calls a minute, per key: a value above 120, or no bound, lets more through than the default does" }
+"external.proposals" = { expect = "at_least", value = "16", note = "Proposals waiting per person: a value above 16, or no bound, lets more through than the default does" }
+"external.proposal_ttl" = { expect = "at_least", value = "86400s", note = "An outside proposal waits: a value above 86400s, or no bound, lets more through than the default does" }
+"allow_elevated" = { expect = "equal", value = "false", note = "Moneypenny's harness runs on a Station running elevated or as root" }
+"allow_beside_local_missions" = { expect = "equal", value = "false", note = "Moneypenny's harness runs beside Missions on a Station's own host, whose commands can read her tokens as the same OS user and act as the person she serves" }
+"unsandboxed_scripts" = { expect = "equal", value = "false", note = "on a Station whose harness has no sandbox, Moneypenny's scripts run with no file or network limit" }
+"skills_allow_tools" = { expect = "equal", value = "false", note = "Moneypenny's skills may grant her tools, register hooks and run commands as they load" }
+"pages.network" = { expect = "one_of", values = ["own", "none"], note = "a page's script may send what its feeds read, as the person who opens it, to any host" }
+
+# An Operation's record: what its Agents may write to a tracker.
+[rules.operation]
+"issues.max_body_bytes" = { expect = "at_least", value = "8192", note = "Size of a post: a value above 8192, or no bound, lets more through than the default does" }
+"issues.posts_per_hour" = { expect = "at_least", value = "6", note = "Posts an hour, per Mission: a value above 6, or no bound, lets more through than the default does" }
+"issues.post_burst" = { expect = "at_least", value = "3", note = "Burst of posts: a value above 3, or no bound, lets more through than the default does" }
+"issues.posts_per_mission" = { expect = "at_least", value = "40", note = "Posts per Mission: a value above 40, or no bound, lets more through than the default does" }
+"issues.operation_posts_per_hour" = { expect = "at_least", value = "60", note = "Posts an hour, per Operation: a value above 60, or no bound, lets more through than the default does" }
+"issues.tracker_posts_per_hour" = { expect = "at_least", value = "300", note = "Writes an hour, per tracker: a value above 300, or no bound, lets more through than the default does" }
+"issues.status_interval_secs" = { expect = "at_least", value = "60", note = "Between status writes: a value below 60 accepts less than the default does" }
+"issues.reply_ttl_secs" = { expect = "at_least", value = "259200", note = "A question waits: a value above 259200, or no bound, lets more through than the default does" }
+"issues.max_created" = { expect = "at_least", value = "10", note = "Issues per Mission: a value above 10, or no bound, lets more through than the default does" }
+"issues.max_created_per_day" = { expect = "at_least", value = "50", note = "Issues a day, per Operation: a value above 50, or no bound, lets more through than the default does" }
+"issues.max_split_depth" = { expect = "at_least", value = "2", note = "Depth of a split: a value above 2, or no bound, lets more through than the default does" }
+"issues.max_split_children" = { expect = "at_least", value = "10", note = "Children of a split: a value above 10, or no bound, lets more through than the default does" }
+"issues.duplicate_window_secs" = { expect = "at_least", value = "2592000", note = "A title stays a duplicate for: a value below 2592000 accepts less than the default does" }
+"issues.creation_approval_secs" = { expect = "at_least", value = "3600", note = "A creation's approval lasts: a value above 3600, or no bound, lets more through than the default does" }
+"issues.preset" = { expect = "equal", value = "strict", note = "`00` Agents close and reopen issues without asking" }
+"issues.on_secret" = { expect = "equal", value = "refuse", note = "a post that holds a secret is posted with the secret replaced, not refused" }
+"issues.links" = { expect = "equal", value = "tracker", note = "links and images in an Agent's text may point at any host, not only the tracker's and the git remote's" }
+"issues.create" = { expect = "one_of", values = ["propose", "off"], note = "an Agent creates issues at once, with no one approving each" }
+
+# A compartment's limits.
+[rules.compartment]
+"limits.max_fanout" = { expect = "at_least", value = "100", note = "Recipients of one Cable: a value above 100, or no bound, lets more through than the default does" }
+"limits.rate" = { expect = "at_least", value = "10", note = "Cables a second: a value above 10, or no bound, lets more through than the default does" }
+"limits.burst" = { expect = "at_least", value = "50", note = "Burst of Cables: a value above 50, or no bound, lets more through than the default does" }
+"limits.max_product_bytes" = { expect = "at_least", value = "65536", note = "Size of a product text: a value above 65536, or no bound, lets more through than the default does" }
+
+# The Station TLS policy: every key at the library's own default.
+[rules.tls]
+"tls_versions" = { expect = "items_equal", values = ["1.2", "1.3"], note = "the TLS policy's tls_versions is not the default's" }
+"cipher_suites" = { expect = "absent", note = "the TLS policy sets cipher_suites, which the default leaves out" }
+"kx_groups" = { expect = "absent", note = "the TLS policy sets kx_groups, which the default leaves out" }
+"cipher_profiles" = { expect = "items_equal", values = ["mozilla"], note = "the TLS policy's cipher_profiles is not the default's" }
+"crypto" = { expect = "equal", value = "ring", note = "the TLS policy's crypto is not the default's" }
+"certificate" = { expect = "equal", value = "x509", note = "the TLS policy's certificate is not the default's" }
+"pin_digests" = { expect = "items_equal", values = ["sha256", "sha384", "sha512"], note = "the TLS policy's pin_digests is not the default's" }
+"check_validity" = { expect = "equal", value = "true", note = "the TLS policy's check_validity is not the default's" }
+"allow_chain_when_pinned" = { expect = "equal", value = "false", note = "the TLS policy's allow_chain_when_pinned is not the default's" }
+"allow_resumption" = { expect = "equal", value = "false", note = "the TLS policy's allow_resumption is not the default's" }
+"require_ems" = { expect = "equal", value = "true", note = "the TLS policy's require_ems is not the default's" }
+"waiting.per_source" = { expect = "equal", value = "16", note = "the TLS policy's waiting.per_source is not the default's" }
+"waiting.total" = { expect = "equal", value = "1000", note = "the TLS policy's waiting.total is not the default's" }
+"waiting.rerecord" = { expect = "equal", value = "60s", note = "the TLS policy's waiting.rerecord is not the default's" }
+
+# The Cable relay's record.
+[rules.cables]
+"cross_operation" = { expect = "equal", value = "compartments", note = "the Cable grants alone decide, so a grant a Station holds crosses every Operation on the Station" }
+
+# A review policy.
+[rules.review]
+"pass_at" = { expect = "at_least", value = "1", note = "less than the whole panel's weight can pass" }
+"reviewer_timeout_secs" = { expect = "at_least", value = "1", note = "a reviewer may never answer" }
+
+# What AI6 computes from several settings, or from a setting and the machine; a list names
+# what it holds, and `default` expects none.
+[rules.facts]
+"secrets.providers_outside_secrets_dir" = { expect = "items_equal", values = [], note = "a secret provider reads files from a directory other than the Station's secrets directory" }
+"secrets.outside_secrets_dir" = { expect = "items_equal", values = [], note = "a secret is read from a file outside the Station's secrets directory" }
+"secrets.from_environment_or_inline" = { expect = "items_equal", values = [], note = "a secret is read from the environment, which every process started from the Station inherits, or written inline in a configuration file, where it is copied and committed with the file" }
+"secrets.served_to_every_operation" = { expect = "items_equal", values = [], note = "a secret lists no operations, so a Run of any Operation may be leased it" }
+"secrets.green_ink_unlocked_by_any_target" = { expect = "items_equal", values = [], note = "a green ink secret is unlocked by an approval of any target" }
+"secrets.green_ink_from_station_files" = { expect = "items_equal", values = [], note = "a green ink secret is served from the Station's own files, environment or configuration, so revoking its lease cannot take the value back" }
+"assistant.network_reach" = { expect = "equal", value = "none", note = "Moneypenny's web tools and scripts reach the hosts a list names, or every host the Station reaches, which do not go through AI6's tools" }
+"assistant.shell_interpreters" = { expect = "items_equal", values = [], note = "a shell can launch any program the sandbox allows" }
+"assistant.runs_elevated_by_allowance" = { expect = "equal", value = "false", note = "this Station runs elevated, and assistant.allow_elevated lets Moneypenny's harness run on it" }
+"assistant.repositories_written_without_asking" = { expect = "items_equal", values = [], note = "Moneypenny commits a member's change to the repository without asking" }
+"operations.web_limited" = { expect = "items_equal", values = [], note = "the Missions' web tools reach the hosts the Operation lists from the Station, outside the Theater" }
+"operations.web_open" = { expect = "items_equal", values = [], note = "the Missions' web tools reach any host the Station reaches, less web_denied" }
+"operations.web_denied_missing" = { expect = "items_equal", values = [], note = "web_denied no longer names an entry of the default, so the Missions' web tools may reach it" }
+"operations.rewritten_base_allowed" = { expect = "items_equal", values = [], note = "the Operation's safe houses publish work whose base branch was rewritten since the Mission began, or whose history no longer descends from its base" }
+"plugins.sha1_pinned" = { expect = "items_equal", values = [], note = "a library is pinned by SHA-1, a digest that no longer rules out a different file" }
+"plugins.publisher_signature_alone" = { expect = "items_equal", values = [], note = "a publisher's signature alone admits its libraries: anything it signed loads, older builds included" }
+"plugins.reaches_other_providers" = { expect = "items_equal", values = [], note = "a script library may reach other providers through its host" }

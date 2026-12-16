@@ -269,8 +269,13 @@ like a shipped one replaces it; one that derives from its own name derives from 
 `use` or `from` that names no policy, a loop of `from`, a section that names nothing, and a rule its
 section's keys cannot hold are refused when the record is written.
 
-The settings of the `station` record are the first section judged: `default` holds the rules the
-Station's lists of settings outside their defaults were made from. The other families follow.
+The sections judged so far are the `station`, `unex`, `registry`, `roster`, `cables`, `tls`,
+`assistant`, `compartment` and `review` records, and `facts`: what AI6 computes from several
+settings, or from a setting and the machine (the secrets a Station reads from outside its secrets
+directory, the Operations whose Missions reach the web, whether Moneypenny's allowance runs her on an
+elevated Station). A fact that is a list is judged with `items_equal`; `default` expects none.
+`default` holds the rules the lists of settings outside their defaults were made from. The other
+families follow.
 
 <!-- schema:record.policies:begin -->
 | Key | Default | Meaning |
