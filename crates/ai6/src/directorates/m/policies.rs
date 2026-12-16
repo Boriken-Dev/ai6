@@ -1940,7 +1940,8 @@ impl EffectivePolicy {
         })
     }
 
-    /// Judges an [`AssistantSettings`] record against the `assistant` policy section and its
+    /// Judges an [`AssistantSettings`](crate::directorates::m::assistant::AssistantSettings)
+    /// record against the `assistant` policy section and its
     /// static `facts.assistant.*` rules.
     ///
     /// # Errors
@@ -1962,7 +1963,8 @@ impl EffectivePolicy {
         Ok(findings)
     }
 
-    /// Judges [`UnexLimits`] against the `unex` policy section.
+    /// Judges [`UnexLimits`](crate::directorates::m::unex_limits::UnexLimits) against the `unex`
+    /// policy section.
     ///
     /// # Errors
     ///
@@ -2001,7 +2003,8 @@ impl EffectivePolicy {
         self.judge_section("compartment", keys)
     }
 
-    /// Judges a [`Compartment`] against its `compartment:<id>` policy section.
+    /// Judges a [`Compartment`](crate::directorates::m::compartments::Compartment) against its
+    /// `compartment:<id>` policy section.
     ///
     /// # Errors
     ///

@@ -461,7 +461,7 @@ impl SecretDefinition {
     }
 
     /// The Operations whose Runs may be leased it, each covering its descendants; empty is every
-    /// Operation, which is a weakening ([`operations_weakening`](Self::operations_weakening)).
+    /// Operation, which a policy reports (`facts.secrets.served_to_every_operation`).
     pub fn operations(&self) -> &[String] {
         &self.operations
     }

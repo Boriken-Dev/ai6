@@ -248,7 +248,7 @@ impl VettingScope {
 ///
 /// The default checks every brief for size, duplicates and the day's budget, and untrusted
 /// briefs for rate and screening; a qualified Chief of Staff reviews untrusted briefs. Every
-/// field can be changed; [`VettingPolicy::weakenings`] lists those looser than the default.
+/// field can be changed; a policy (the `operation` section) reports those looser than the default.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VettingPolicy {

@@ -264,7 +264,7 @@ impl ReadIn {
 }
 
 /// How much one compartment may carry. Every bound can be lifted with `none`; a value looser
-/// than its default is reported by [`Compartment::weakenings`].
+/// than its default is reported by a policy (the `compartment` section).
 #[non_exhaustive]
 #[derive(
     Debug, Clone, Copy, PartialEq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,

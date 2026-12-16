@@ -746,7 +746,7 @@ impl AccountPool {
 
     /// Sets what Moneypenny's runs on this pool's accounts reach, in place of the `assistant`
     /// record's network: `policy` and, for [`NetworkPolicy::Limited`], `hosts`. Looser than
-    /// `denied` is a reported weakening ([`AccountPool::weakenings`]).
+    /// `denied` is reported by a policy (the `pool` section).
     #[must_use]
     pub fn assistant_network(
         mut self,

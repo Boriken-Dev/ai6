@@ -1272,7 +1272,7 @@ impl Plugins {
     }
 
     /// The effective policy this host checks the address a source or sign-in is built with by:
-    /// the one its program shares through [`PluginPolicy::policy_handle`], now in force.
+    /// the one its program shares through [`PluginPolicyBuilder::policy_handle`], now in force.
     pub fn effective_policy(&self) -> Arc<crate::directorates::m::policies::EffectivePolicy> {
         self.policy.get()
     }

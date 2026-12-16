@@ -118,7 +118,7 @@ impl From<BootstrapError> for io::Error {
 /// loads: `{ provider = "file", key = "PATH" }`, `{ provider = "env", key = "NAME" }`,
 /// `{ provider = "inline", value = "…" }`. A file is the strongest; an environment variable is
 /// inherited by every process the reader starts, and an inline value sits in a file people copy
-/// and commit, so both are reported as weakenings ([`SecretRef::weakening`]).
+/// and commit, so a policy reports both (the `bootstrap` section).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretRef {
