@@ -237,7 +237,8 @@ pub trait GatewayRelayStore {
     /// said yes, so a refused append costs a read (it is asked again under the write, on what is
     /// then held, and `admit` must answer the same for the same document and time). `build` is
     /// given the document, the next sequence for this stream and the same time, under the same
-    /// write lock, and returning `None` refuses the append.
+    /// write lock, and returning `None` refuses the append. A batch that alone passes the bounds
+    /// is kept whole, and the next append trims the stream back to them.
     ///
     /// # Errors
     ///
@@ -289,18 +290,14 @@ pub type FrameAdmit<'a> = dyn FnMut(&str, f64) -> io::Result<bool> + 'a;
 /// current Unix seconds.
 pub type FrameBatch<'a> = dyn FnMut(&str, u64, f64) -> io::Result<Option<Vec<(u64, Vec<u8>)>>> + 'a;
 
-pub(super) fn check_batch(
-    rows: &[(u64, Vec<u8>)],
-    keep_rows: u64,
-    keep_bytes: u64,
-) -> io::Result<()> {
+/// The bounds a batch is trimmed to as it is appended: the stream's, or the batch's own size
+/// where that is the greater, so a batch is kept whole and a reader is never given half of one.
+/// The next append trims the stream back to its bounds.
+pub(super) fn batch_bounds(rows: &[(u64, Vec<u8>)], keep_rows: u64, keep_bytes: u64) -> (u64, u64) {
     let bytes = rows.iter().fold(0_u64, |sum, (_, frame)| {
         sum.saturating_add(frame.len() as u64)
     });
-    if rows.len() as u64 > keep_rows || bytes > keep_bytes {
-        return Err(invalid_data("a frame batch exceeds the stream's retention"));
-    }
-    Ok(())
+    (keep_rows.max(rows.len() as u64), keep_bytes.max(bytes))
 }
 
 /// Trims `rows` (sequence number and size, newest first) to the bounds and returns the sequence
@@ -729,7 +726,7 @@ impl GatewayRelayStore for FileRegistry {
         let Some(rows) = build(&document, first, now())? else {
             return Ok(false);
         };
-        check_batch(&rows, keep_rows, keep_bytes)?;
+        let (keep_rows, keep_bytes) = batch_bounds(&rows, keep_rows, keep_bytes);
         for (seq, _) in &rows {
             seq_of(*seq)?;
         }
@@ -857,6 +854,7 @@ mod tests {
         a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again,
         a_sweep_removes_the_streams_nothing_wrote_to_since,
         a_sweep_spares_a_stream_whose_watch_is_held_so_its_sequence_never_restarts,
+        a_batch_past_the_bounds_is_kept_whole_and_the_next_append_trims_the_stream,
         factor_since_answers_only_what_was_written_after,
         frames_append_if_holds_write_lock_until_remove_completes_then_refuses_later_append
     );
@@ -1381,6 +1379,58 @@ mod tests {
             3,
             "with its watch gone, a stream nothing wrote to is swept"
         );
+    }
+
+    fn a_batch_past_the_bounds_is_kept_whole_and_the_next_append_trims_the_stream(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        registry
+            .factor_update("watch", "w", &mut |_| Ok(FactorChange::Put("v".to_owned())))
+            .unwrap();
+        let append = |keep_rows: u64, keep_bytes: u64, count: u64, size: usize| {
+            registry
+                .frames_append_if(
+                    "attach:w",
+                    ("watch", "w"),
+                    keep_rows,
+                    keep_bytes,
+                    &mut |_, _| Ok(true),
+                    &mut |_, first, _| {
+                        Ok(Some(
+                            (first..first + count)
+                                .map(|seq| (seq, vec![0; size]))
+                                .collect(),
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        let held = || -> Vec<u64> {
+            let mut seqs: Vec<u64> = registry
+                .frames_since(&["attach:w"], 0, 100)
+                .unwrap()
+                .iter()
+                .map(|row| row.seq)
+                .collect();
+            seqs.sort_unstable();
+            seqs
+        };
+        assert!(append(4, 1_000, 10, 3), "ten rows pass a bound of four");
+        assert_eq!(held(), (1..=10).collect::<Vec<_>>(), "and are all kept");
+        assert!(append(4, 1_000, 1, 3));
+        assert_eq!(
+            held(),
+            vec![8, 9, 10, 11],
+            "the next append trims to the bound"
+        );
+        assert!(
+            append(100, 250, 5, 100),
+            "five hundred bytes pass a bound of 250"
+        );
+        assert_eq!(held(), vec![12, 13, 14, 15, 16], "and are all kept");
+        assert!(append(100, 250, 1, 100));
+        assert_eq!(held(), vec![16, 17], "the next trims to the bytes");
     }
 
     fn factor_since_answers_only_what_was_written_after(store: &dyn Store) {

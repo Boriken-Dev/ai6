@@ -7,7 +7,7 @@ use super::SqlRegistry;
 use crate::directorates::registry::factors::{FactorStore, validate_factor_key};
 use crate::directorates::registry::gateway_relay::{
     BRIEF_FAMILY, FrameAdmit, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead,
-    RUN_FAMILY, RelayHeads, check_batch, check_mail, check_seq, check_stream, exists_error,
+    RUN_FAMILY, RelayHeads, batch_bounds, check_mail, check_seq, check_stream, exists_error,
     quota_error, revision_of, trim_below, whole_revisions,
 };
 
@@ -322,7 +322,7 @@ impl GatewayRelayStore for SqlRegistry {
             let Some(rows) = build(&document, first, now)? else {
                 return Ok(false);
             };
-            check_batch(&rows, keep_rows, keep_bytes)?;
+            let (keep_rows, keep_bytes) = batch_bounds(&rows, keep_rows, keep_bytes);
             append_frames(tx, revision, stream, &rows, keep_rows, keep_bytes)?;
             Ok(true)
         })

@@ -1894,7 +1894,9 @@ impl Relay {
 
     /// Appends straight to the watched stream. The factor check and the append share one
     /// Registry write, so neither a cached routing document nor a racing POST can revive a watch.
-    /// A batch larger than the stream's bounds is split across several appends.
+    /// The batch is one append, kept whole even where it alone passes the stream's bounds (the
+    /// next append trims the stream back), so a reader is given all of it or none, in order, and
+    /// nothing waits for it: a person that falls behind the bounds is let go by the gap it finds.
     pub(crate) fn deliver_attach_remote(
         &self,
         stream: &str,
@@ -1903,87 +1905,57 @@ impl Relay {
         payloads: &[(bool, Vec<u8>)],
     ) -> Result<RemoteDelivery, RelayError> {
         use crate::run_attach::shared::{ATTACH_WATCHES, Route};
-        let key = self.sealing_key()?;
-        let limits = self.limits().relay.clone();
-        let max_rows = usize::try_from(limits.frames_rows)
-            .unwrap_or(usize::MAX)
-            .max(1);
-        let max_bytes = usize::try_from(limits.frames_bytes).unwrap_or(usize::MAX);
-        let sealed_len = |plain_len: usize| {
-            ((plain_len + NONCE_LEN + CHACHA20_POLY1305.tag_len()) * 4).div_ceil(3)
-        };
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        while start < payloads.len() {
-            let mut end = start;
-            let mut bytes = 0_usize;
-            while end < payloads.len() && end - start < max_rows {
-                let next = sealed_len(payloads[end].1.len());
-                if end > start && bytes.saturating_add(next) > max_bytes {
-                    break;
-                }
-                bytes = bytes.saturating_add(next);
-                end += 1;
-            }
-            chunks.push(&payloads[start..end]);
-            start = end;
-        }
-        if chunks.is_empty() {
+        if payloads.is_empty() {
             return Ok(RemoteDelivery::Missing);
         }
-        let chunk_count = chunks.len();
-        for (index, chunk) in chunks.into_iter().enumerate() {
-            self.stats.write();
-            let mut expired = false;
-            let route_of = |sealed: &str| {
-                self.open_doc(ATTACH_WATCHES, stream, sealed)
-                    .and_then(|text| serde_json::from_str::<Route>(&text).ok())
-                    .filter(|route| route.gateway != self.instance && route.station == station)
-            };
-            let appended = self.registry.frames_append_if(
-                stream,
-                (ATTACH_WATCHES, stream),
-                limits.frames_rows,
-                limits.frames_bytes,
-                &mut |sealed, now| {
-                    expired = false;
-                    let Some(route) = route_of(sealed) else {
-                        return Ok(false);
-                    };
-                    expired = route.expires <= now;
-                    Ok(!expired)
-                },
-                &mut |sealed, first, _| {
-                    let Some(route) = route_of(sealed) else {
-                        return Ok(None);
-                    };
-                    let rows = chunk
-                        .iter()
-                        .filter(|(targeted, _)| *targeted || route.target == *target)
-                        .enumerate()
-                        .map(|(offset, (_, bytes))| {
-                            let seq = first + offset as u64;
-                            let sealed = key
-                                .seal(&frame_aad(stream, seq), bytes)
-                                .map_err(io::Error::other)?;
-                            Ok((seq, sealed.into_bytes()))
-                        })
-                        .collect::<io::Result<Vec<_>>>()?;
-                    Ok((!rows.is_empty()).then_some(rows))
-                },
-            )?;
-            if !appended {
-                return Ok(if expired {
-                    RemoteDelivery::Expired
-                } else {
-                    RemoteDelivery::Missing
-                });
-            }
-            if index + 1 < chunk_count {
-                std::thread::sleep((limits.poll.0 * 4).min(Duration::from_secs(1)));
-            }
-        }
-        Ok(RemoteDelivery::Taken)
+        let key = self.sealing_key()?;
+        let limits = self.limits().relay.clone();
+        self.stats.write();
+        let mut expired = false;
+        let route_of = |sealed: &str| {
+            self.open_doc(ATTACH_WATCHES, stream, sealed)
+                .and_then(|text| serde_json::from_str::<Route>(&text).ok())
+                .filter(|route| route.gateway != self.instance && route.station == station)
+        };
+        let appended = self.registry.frames_append_if(
+            stream,
+            (ATTACH_WATCHES, stream),
+            limits.frames_rows,
+            limits.frames_bytes,
+            &mut |sealed, now| {
+                expired = false;
+                let Some(route) = route_of(sealed) else {
+                    return Ok(false);
+                };
+                expired = route.expires <= now;
+                Ok(!expired)
+            },
+            &mut |sealed, first, _| {
+                let Some(route) = route_of(sealed) else {
+                    return Ok(None);
+                };
+                let rows = payloads
+                    .iter()
+                    .filter(|(targeted, _)| *targeted || route.target == *target)
+                    .enumerate()
+                    .map(|(offset, (_, bytes))| {
+                        let seq = first + offset as u64;
+                        let sealed = key
+                            .seal(&frame_aad(stream, seq), bytes)
+                            .map_err(io::Error::other)?;
+                        Ok((seq, sealed.into_bytes()))
+                    })
+                    .collect::<io::Result<Vec<_>>>()?;
+                Ok((!rows.is_empty()).then_some(rows))
+            },
+        )?;
+        Ok(if appended {
+            RemoteDelivery::Taken
+        } else if expired {
+            RemoteDelivery::Expired
+        } else {
+            RemoteDelivery::Missing
+        })
     }
 
     /// This gateway's wall clock in Unix seconds. Compare it only with moments other gateways
