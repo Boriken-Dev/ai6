@@ -4194,6 +4194,7 @@ mod tests {
     struct ResumeTerminal {
         spec: Arc<Mutex<Option<Spec>>>,
         input: Vec<u8>,
+        after_clear: &'static str,
         writes: Arc<Mutex<Vec<u8>>>,
     }
 
@@ -4210,10 +4211,9 @@ mod tests {
             value: &ai6::guatiao::Value,
         ) -> Result<Object<dyn TerminalRun>, ProviderError> {
             *self.spec.lock().unwrap() = Some(Spec::from_value(value).map_err(internal)?);
-            Ok(
-                ResumeTerminalRun::new(self.input.clone(), self.writes.clone(), false)
-                    .into_object(),
-            )
+            let mut run = ResumeTerminalRun::new(self.input.clone(), self.writes.clone(), false);
+            run.after_clear = self.after_clear;
+            Ok(run.into_object())
         }
     }
 
@@ -4288,12 +4288,14 @@ mod tests {
         answers: VecDeque<u8>,
         output: VecDeque<u8>,
         released: bool,
+        clear_replied: bool,
     }
 
     struct ResumeTerminalRun {
         script: Mutex<Script>,
         arrived: Condvar,
         stream: Vec<u8>,
+        after_clear: &'static str,
         writes: Arc<Mutex<Vec<u8>>>,
         eof: bool,
         /// While set, the stream is not read: only the answers to what was written.
@@ -4311,9 +4313,11 @@ mod tests {
                     answers: VecDeque::new(),
                     output: VecDeque::new(),
                     released: false,
+                    clear_replied: false,
                 }),
                 arrived: Condvar::new(),
                 stream,
+                after_clear: "",
                 writes,
                 eof,
                 hold: Arc::new(AtomicBool::new(false)),
@@ -4368,6 +4372,19 @@ mod tests {
                 let Ok(message) = serde_json::from_slice::<Value>(line) else {
                     continue;
                 };
+                if message["type"] == "user"
+                    && message
+                        .pointer("/message/content/0/text")
+                        .and_then(Value::as_str)
+                        == Some("/clear")
+                {
+                    let mut script = self.script.lock().unwrap();
+                    if !script.clear_replied {
+                        script.clear_replied = true;
+                        script.output.extend(self.after_clear.bytes());
+                        self.arrived.notify_all();
+                    }
+                }
                 if message["type"] != "control_request"
                     || message.pointer("/request/subtype") != Some(&json!("initialize"))
                 {
@@ -4492,6 +4509,7 @@ mod tests {
             ResumeTerminal {
                 spec: Arc::new(Mutex::new(None)),
                 input,
+                after_clear: "",
                 writes: Arc::new(Mutex::new(Vec::new())),
             },
             allowed,
@@ -4749,6 +4767,7 @@ mod tests {
         let terminal = ResumeTerminal {
             spec: spec.clone(),
             input,
+            after_clear: "",
             writes: Arc::new(Mutex::new(Vec::new())),
         };
         let handler = ClaudeHandler::try_from(ClaudeConfig {
@@ -4815,6 +4834,7 @@ mod tests {
         let terminal = ResumeTerminal {
             spec: Arc::new(Mutex::new(None)),
             input,
+            after_clear: "",
             writes: writes.clone(),
         };
         let handler = ClaudeHandler::try_from(ClaudeConfig {
@@ -4895,10 +4915,18 @@ mod tests {
 
     /// A resumed Run on a terminal whose Claude Code writes `stream`; the writes are kept.
     fn resumed_on(stream: &str) -> (Object<dyn ai6::AgentSession>, Arc<Mutex<Vec<u8>>>) {
+        resumed_on_with_clear(stream, "")
+    }
+
+    fn resumed_on_with_clear(
+        stream: &str,
+        after_clear: &'static str,
+    ) -> (Object<dyn ai6::AgentSession>, Arc<Mutex<Vec<u8>>>) {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let terminal = ResumeTerminal {
             spec: Arc::new(Mutex::new(None)),
             input: stream.as_bytes().to_vec(),
+            after_clear,
             writes: writes.clone(),
         };
         let handler = ClaudeHandler::try_from(ClaudeConfig {
@@ -5036,6 +5064,7 @@ mod tests {
         let terminal = ResumeTerminal {
             spec: Arc::new(Mutex::new(None)),
             input: stream.as_bytes().to_vec(),
+            after_clear: "",
             writes: writes.clone(),
         };
         let handler = ClaudeHandler::try_from(ClaudeConfig {
@@ -5094,25 +5123,33 @@ mod tests {
     /// Station asked for, is the one the Run holds from then on, and no line of it is refused.
     #[test]
     fn a_resumed_run_clears_and_takes_the_new_session_id() {
-        let stream = concat!(
-            "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"claude-session-42\"}\n",
+        let initial =
+            "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"claude-session-42\"}\n";
+        let after_clear = concat!(
             "{\"type\":\"conversation_reset\",\"new_conversation_id\":\"conv-9\",\"trigger\":\"clear\",\"session_id\":\"claude-session-42\"}\n",
             "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"claude-session-43\"}\n",
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":0,\"session_id\":\"claude-session-43\"}\n",
         );
-        let (run, writes) = resumed_on(stream);
+        let (run, writes) = resumed_on_with_clear(initial, after_clear);
+        let next_event = || {
+            run.next_event(5_000)
+                .unwrap_or_else(|error| panic!("Claude event refused: {error}"))
+                .expect("Claude wrote the next event")
+        };
+        let initial = next_event();
         run.send_message(AgentMessage {
             text: SessionCommand::Clear.encode(),
         })
         .unwrap();
+        let events = [initial, next_event(), next_event(), next_event()];
         assert_eq!(written_texts(&writes), ["/clear".to_owned()]);
-        let events = std::iter::from_fn(|| run.next_event(400).unwrap()).collect::<Vec<_>>();
         let kinds = events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>();
         assert_eq!(
             kinds,
             ["system", "cleared", "system", "completed"],
             "{events:?}"
         );
+        assert!(run.next_event(0).unwrap().is_none());
         assert_eq!(
             run.session_id().unwrap().as_deref(),
             Some("claude-session-43")
@@ -5222,6 +5259,7 @@ mod tests {
                     ResumeTerminal {
                         spec: Arc::new(Mutex::new(None)),
                         input,
+                        after_clear: "",
                         writes: Arc::new(Mutex::new(Vec::new())),
                     }
                     .into_object(),
@@ -5251,6 +5289,7 @@ mod tests {
             spec: Arc::new(Mutex::new(None)),
             input: b"{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"different-run\"}\n"
                 .to_vec(),
+            after_clear: "",
             writes: Arc::new(Mutex::new(Vec::new())),
         };
         let handler = ClaudeHandler::try_from(ClaudeConfig {
@@ -7246,6 +7285,7 @@ denied_tools = [\"Bash(rm *)\"]
         let terminal = ResumeTerminal {
             spec: Arc::new(Mutex::new(None)),
             input,
+            after_clear: "",
             writes: Arc::new(Mutex::new(Vec::new())),
         };
         ClaudeHandler::try_from(ClaudeConfig::default())
