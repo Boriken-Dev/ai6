@@ -218,7 +218,7 @@ pub struct UnexGatewayLimits {
     #[map(default = UnexGatewayLimits::default().attach_tries)]
     pub attach_tries: u64,
     /// Requests to `/v1/mcp` per person in one minute across all credentials and gateways.
-    /// If omitted, uses the `assistant.external.tool_calls_per_minute` setting (default 120).
+    /// Default: the `assistant.external.tool_calls_per_minute` setting (120).
     #[schema(title = "Outside assistant requests a minute per person")]
     pub mcp_requests_per_minute: Option<u64>,
 }

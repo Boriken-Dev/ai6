@@ -1239,7 +1239,7 @@ pending_per_station = 8
 | `station_link_heartbeat` | 15 | **Heartbeat on a Station link.** Seconds between the gateway's heartbeats on a Station link; a link that answers none within `station_link_heartbeat_misses` of them is taken as lost and ends. |
 | `station_link_heartbeat_misses` | 3 | **Heartbeats a Station link may miss.** Heartbeats a Station link may miss before it is taken as lost. |
 | `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
-| `mcp_requests_per_minute` | none | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. If omitted, uses the `assistant.external.tool_calls_per_minute` setting (default 120). |
+| `mcp_requests_per_minute` | see meaning | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120). |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`

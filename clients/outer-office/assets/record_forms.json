@@ -9100,7 +9100,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Outside assistant requests a minute per person",
-              "description": "Requests to `/v1/mcp` per person in one minute across all credentials and gateways. If omitted, uses the `assistant.external.tool_calls_per_minute` setting (default 120)."
+              "description": "Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120)."
             }
           },
           "additionalProperties": false,
