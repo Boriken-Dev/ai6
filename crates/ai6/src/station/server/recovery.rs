@@ -29,8 +29,11 @@ use crate::directorates::q::safehouse::{CheckpointSpec, SafeHouseCheckpoint};
 use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::RunLimits;
+use crate::directorates::registry::logbook::Severity;
+use crate::directorates::registry::outcome::{Ended, MissionOutcome};
+use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::runs::{
-    RunEnd, RunEndKind, RunError, RunLaunch, RunRecord, RunStatus, RunUpdate,
+    RunEnd, RunEndKind, RunError, RunLaunch, RunRecord, RunResult, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{Lease, LeaseRecovery};
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -971,6 +974,188 @@ fn adoption_choice(
     };
     adopter(&policy, &request, &facts, record).map(|choice| choice.station)
 }
+
+/// How the Registry's record of a Run says it ended its Mission, when it did. A Run another
+/// replaced (after a limit, a full window, a verdict or a later window) ended nothing.
+pub(super) fn ended_mission(record: &RunRecord) -> Option<MissionState> {
+    if record.status != RunStatus::Ended {
+        return None;
+    }
+    let result = record.result.as_ref()?;
+    match result.state.as_str() {
+        "done" => Some(MissionState::Done),
+        "failed" => Some(MissionState::Failed),
+        "blown" => Some(MissionState::Blown),
+        "abandoned"
+            if !matches!(
+                result.reason.as_deref(),
+                Some(
+                    RunResult::HANDED_OFF
+                        | RunResult::WINDOW_FULL
+                        | RunResult::SUPERSEDED
+                        | RunResult::REDISPATCHED
+                )
+            ) =>
+        {
+            Some(MissionState::Abandoned)
+        }
+        _ => None,
+    }
+}
+
+/// The Station-book sweep's first half: a brief of another Station whose claim ran out, though
+/// the Registry already holds that its latest Run ended the Mission, is filed from that Run's
+/// record, as a verdict files one, and not queued for a second run. Answers whether it was.
+pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
+    let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
+    let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+        return false;
+    };
+    let Some(ended) = ended_mission(&record) else {
+        return false;
+    };
+    let reason =
+        (ended != MissionState::Done).then(|| {
+            record.result.as_ref().and_then(|result| result.reason.clone()).unwrap_or_else(|| {
+            format!(
+                "its Run {} ended {} on Station {:?}, which went away before filing the brief",
+                record.id,
+                ended.as_str(),
+                lease.station()
+            )
+        })
+        });
+    let outcome = MissionOutcome::ended(
+        ended,
+        Ended {
+            mission_id: Some(mission_id.to_owned()),
+            reason,
+            verdict: record.verdict.clone(),
+            station: Some(lease.station().to_owned()),
+            ..Ended::default()
+        },
+    );
+    let settled =
+        super::finish_intake_claim(state, lease, &outcome, ended == MissionState::Done).is_some();
+    if settled {
+        tracing::info!(
+            "Mission {mission_id:?} ended {} on Station {:?} and its claim ran out; filed from \
+             the Registry's record of Run {}",
+            ended.as_str(),
+            lease.station(),
+            record.id
+        );
+    }
+    settled
+}
+
+/// The Station-book sweep's second half: a Mission verifying on a Station that has been away
+/// longer than `[registry.limits.stations] verifying_gone_after` is put in front of a person
+/// in a Report naming the Station and since when. The Mission is never failed by it, and its
+/// Run is not given up: it holds its Operation's place until the Station is back or a person
+/// settles it. One Report per Mission, so a sweep seen again files nothing.
+pub(super) fn report_gone_verifying(state: &DaemonState) {
+    let limits = state.intake.limits();
+    let (dark, after) = (
+        limits.stations.gone_dark_after.0,
+        limits.stations.verifying_gone_after,
+    );
+    let Some(bound) = after.get() else {
+        return;
+    };
+    let Ok(stations) = state.intake.stations(Duration::MAX) else {
+        return;
+    };
+    let now = unix_now();
+    let gone: BTreeMap<&str, f64> = stations
+        .iter()
+        .filter(|record| record.station() != state.station_id)
+        .filter(|record| {
+            let away = now - record.seen();
+            away > dark.as_secs_f64() && !after.allows_secs(away)
+        })
+        .map(|record| (record.station(), record.seen()))
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    let Ok(leases) = state.intake.leases() else {
+        return;
+    };
+    for lease in &leases {
+        let Some(&seen) = gone.get(lease.station()) else {
+            continue;
+        };
+        let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
+        let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+            continue;
+        };
+        let Some(result) = record
+            .result
+            .as_ref()
+            .filter(|result| result.state == "verifying")
+        else {
+            continue;
+        };
+        let Some(operation) = lease
+            .meta()
+            .operation
+            .as_deref()
+            .or(record.operation.as_deref())
+        else {
+            continue;
+        };
+        let filer = ReportFiler::Watchdog;
+        if super::observations::observed(state, operation, &filer, GONE_VERIFYING, mission_id) {
+            continue;
+        }
+        let began = record.closed_at.or(result.since.map(|since| since as f64));
+        let verifying = match began {
+            Some(_) => format!("verifying since {}", utc_text(began)),
+            None => format!("verifying; its Run opened {}", utc_text(record.opened_at)),
+        };
+        super::observations::observe(
+            state,
+            super::observations::Observed {
+                operation,
+                filer,
+                kind: GONE_VERIFYING,
+                severity: Severity::Warning,
+                about: mission_id,
+                title: format!(
+                    "Mission {mission_id} is verifying on Station {}, which has not been back",
+                    lease.station()
+                ),
+                text: format!(
+                    "Mission {mission_id} of Operation {operation} is {verifying} (Run {}). \
+                     Station {:?}, which holds its claim, last checked in at {}, longer ago than \
+                     `verifying_gone_after` ({} seconds). The Mission was not failed and its Run \
+                     was not given up: it holds its Operation's place until the Station returns \
+                     and takes the verdict, or a person settles it.",
+                    record.id,
+                    lease.station(),
+                    utc_text(Some(seen)),
+                    bound.as_secs(),
+                ),
+                mission: Some(mission_id),
+                links: Vec::new(),
+            },
+        );
+    }
+}
+
+/// `at` as an RFC 3339 time, or `-` when there is none.
+fn utc_text(at: Option<f64>) -> String {
+    at.and_then(|at| time::OffsetDateTime::from_unix_timestamp(at as i64).ok())
+        .and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+/// The kind of Report that names a verifying Mission on a Station that has not been back.
+const GONE_VERIFYING: &str = "verifying_gone";
 
 /// What became of a brief lease that may ask this Station to adopt a Run.
 pub(super) enum Adoption {

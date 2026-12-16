@@ -129,6 +129,21 @@ pub(super) fn observe(state: &DaemonState, observed: Observed<'_>) {
     }
 }
 
+/// Whether a Report about `about` in `operation` of `kind`, filed by `filer`, is already in the
+/// Registry, however it stands now. A sweep that saw the same thing last round files nothing.
+pub(super) fn observed(
+    state: &DaemonState,
+    operation: &str,
+    filer: &ReportFiler,
+    kind: &str,
+    about: &str,
+) -> bool {
+    state
+        .intake
+        .report(&id_of(operation, filer, kind, about))
+        .is_ok_and(|found| found.is_some())
+}
+
 /// A link to a decision (a green ink request).
 pub(super) fn decision(id: &str) -> ReportLink {
     ReportLink::new(ReportLinkKind::Decision, id)

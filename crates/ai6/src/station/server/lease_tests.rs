@@ -9,7 +9,12 @@ use super::placement_tests::{empty_book, pinned_brief};
 use super::tests::{wait_for_state, wait_for_verifying};
 use super::*;
 use crate::bounds::Seconds;
+use crate::bounds::TimeLimit;
+use crate::directorates::registry::brief_data::LeaseMeta;
+use crate::directorates::registry::limits::RegistryLimits;
 use crate::directorates::registry::runs::{MissionVerdict, OutcomeVerdict};
+use crate::directorates::registry::runs::{NewRun, RunResult, RunStatus, RunUpdate};
+use crate::directorates::registry::store::FileRegistry;
 use crate::directorates::registry::store::LeaseRecovery;
 use crate::station::limits::StationLimits;
 
@@ -318,6 +323,165 @@ async fn a_claim_with_no_live_run_is_reported_not_renewed_and_given_back_once_it
         ),
         "the lapsed claim was handed back"
     );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// A brief another Station (`away`) claimed and left, its claim run out, with the Run that
+/// Station opened for it reporting `result`, closed when `ended`.
+fn left_behind(state: &DaemonState, name: &str, result: RunResult, ended: bool) -> String {
+    let brief = pinned_brief(&format!("sweep-{name}-{}", std::process::id()), &[]);
+    let key = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    state
+        .intake
+        .claim_with_lease(
+            Some(key.as_str()),
+            "away",
+            Duration::from_nanos(1),
+            LeaseMeta::mission(&key),
+        )
+        .unwrap()
+        .expect("the brief is claimed");
+    let new = NewRun::builder(format!("run-{key}"), &key, "away")
+        .operation("G")
+        .number(1, None)
+        .build();
+    let opened = state
+        .intake
+        .open_run(new, Duration::from_secs(600))
+        .unwrap();
+    let mut update = RunUpdate::default().result(result);
+    if ended {
+        update = update.status(RunStatus::Ended);
+    }
+    state
+        .intake
+        .update_run(&opened.id, "away", opened.fence, update)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    key
+}
+
+#[tokio::test]
+async fn a_claimed_brief_whose_run_ended_is_settled_by_the_sweep() {
+    let root = tempfile::tempdir().unwrap();
+    let state = empty_book(root.path(), AGENTS);
+    let done = left_behind(&state, "done", RunResult::new("done"), true);
+    let failed = left_behind(
+        &state,
+        "failed",
+        RunResult::new("failed").reason(Some("the harness broke".to_owned())),
+        true,
+    );
+    let replaced = left_behind(
+        &state,
+        "replaced",
+        RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
+        true,
+    );
+    let ended =
+        |key: &str| recovery::ended_mission(&state.intake.latest_run(key).unwrap().unwrap());
+    assert_eq!(ended(&done), Some(MissionState::Done));
+    assert_eq!(ended(&failed), Some(MissionState::Failed));
+    assert_eq!(
+        ended(&replaced),
+        None,
+        "a Run another replaced ended nothing"
+    );
+
+    assert!(schedule_intake_once(&state));
+
+    let filed = |key: &str| state.intake.filed_brief(key).unwrap().unwrap();
+    let done = filed(&done);
+    assert_eq!(done.state, "done", "queued again instead: {done:?}");
+    assert_eq!(
+        done.outcome.as_ref().map(crate::MissionOutcome::state),
+        Some("done")
+    );
+    let failed = filed(&failed);
+    assert_eq!(failed.state, "failed", "queued again instead: {failed:?}");
+    assert_eq!(
+        failed
+            .outcome
+            .as_ref()
+            .and_then(crate::MissionOutcome::reason),
+        Some("the harness broke")
+    );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_verifying_mission_on_a_gone_station_is_reported_after_the_setting() {
+    use crate::directorates::registry::reports::ReportFilter;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(root.path(), AGENTS);
+    let registry = |after: TimeLimit| -> Arc<FileRegistry> {
+        let mut limits = RegistryLimits::default();
+        limits.stations.gone_dark_after = Seconds(Duration::from_millis(10));
+        limits.stations.verifying_gone_after = after;
+        Arc::new(
+            FileRegistry::builder(root.path().join("registry"))
+                .limits(limits)
+                .build(),
+        )
+    };
+    state.intake = registry(TimeLimit::secs(3_600));
+    let key = left_behind(&state, "gone", RunResult::new("verifying"), false);
+    state.intake.check_in("away", Default::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let reports = |state: &DaemonState| {
+        state
+            .intake
+            .reports(&ReportFilter::default())
+            .unwrap()
+            .into_iter()
+            .filter(|report| report.kind == "verifying_gone")
+            .collect::<Vec<_>>()
+    };
+
+    // Dark, but not yet away for as long as the setting says.
+    schedule_intake_once(&state);
+    assert!(reports(&state).is_empty());
+
+    // The setting has no floor: nothing stops it from being as short as the Station is dark.
+    state.intake = registry(TimeLimit::secs(0));
+    schedule_intake_once(&state);
+    let found = reports(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].title.contains("away"), "{}", found[0].title);
+    assert!(
+        found[0].text.contains("verifying since"),
+        "{}",
+        found[0].text
+    );
+    assert!(found[0].text.contains("\"away\""), "{}", found[0].text);
+    schedule_intake_once(&state);
+    assert_eq!(
+        reports(&state).len(),
+        1,
+        "one Report for the Mission, not one a round"
+    );
+
+    // It is put in front of a person, never failed.
+    let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+    assert_eq!(filed.state, "claimed");
+    let run = state.intake.latest_run(&key).unwrap().unwrap();
+    assert!(!run.status.is_closed());
+    assert_eq!(
+        run.result.map(|result| result.state).as_deref(),
+        Some("verifying")
+    );
+
+    // And `none` never reports.
+    let other = left_behind(&state, "never", RunResult::new("verifying"), false);
+    state.intake = registry(TimeLimit::UNBOUNDED);
+    schedule_intake_once(&state);
+    assert_eq!(reports(&state).len(), 1, "{other} was not reported");
     state
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);

@@ -1352,6 +1352,13 @@ pub struct StationLimits {
     #[schema(title = "A Station goes dark after")]
     #[map(default = StationLimits::default().gone_dark_after)]
     pub gone_dark_after: Seconds,
+    /// Seconds after its last check-in that a Station which holds a verifying Mission counts as
+    /// gone for it: the Headquarters Station then files a Report for a person. The Mission is
+    /// never failed by it; `none` never reports one, and a Station counts only once it is dark
+    /// as well.
+    #[schema(title = "A verifying Mission's Station is gone after")]
+    #[map(default = StationLimits::default().verifying_gone_after)]
+    pub verifying_gone_after: TimeLimit,
 }
 
 impl Default for StationLimits {
@@ -1362,6 +1369,7 @@ impl Default for StationLimits {
             settings_bytes: Limit::at(4_096),
             mission_capacity: Limit::at(1_024),
             gone_dark_after: Seconds::new(180),
+            verifying_gone_after: TimeLimit::secs(6 * 3_600),
         }
     }
 }

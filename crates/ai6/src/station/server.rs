@@ -2274,6 +2274,11 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
     let orphans = health::orphaned(state);
     if is_headquarters && let Ok(expired) = state.intake.expired() {
         for lease in expired {
+            // A Run the Registry already holds ended the Mission is filed as it ended, not run
+            // again.
+            if lease.station() != station && recovery::settle_ended_run(state, &lease) {
+                continue;
+            }
             if lease.station() != station
                 && let Some(max_runs) = recovery::extract(state, &lease)
                     .max_runs(state.station.limits().scheduler.intake_runs)
@@ -2283,6 +2288,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 standing::recovered_failed(state, lease.key());
             }
         }
+        recovery::report_gone_verifying(state);
     }
 
     let Ok(leases) = state.intake.leases() else {
