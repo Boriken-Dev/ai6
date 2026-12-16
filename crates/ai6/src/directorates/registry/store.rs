@@ -3587,9 +3587,143 @@ impl CableStore for FileRegistry {
     }
 }
 
+/// Where a page of the audit log stopped: the record after which the next page starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditCursor {
+    /// The record's Unix time.
+    pub at: f64,
+    /// The record's ID.
+    pub id: String,
+}
+
+impl AuditCursor {
+    /// The cursor that follows `record`.
+    #[must_use]
+    pub fn after(record: &AuditRecord) -> Self {
+        Self {
+            at: record.at,
+            id: record.id.clone(),
+        }
+    }
+
+    /// Reads `AT~ID` as [`Display`](std::fmt::Display) writes it; `None` for anything else.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (at, id) = text.split_once('~')?;
+        let at = at.parse::<f64>().ok().filter(|at| at.is_finite())?;
+        (!id.is_empty() && id.len() <= 128).then(|| Self {
+            at,
+            id: id.to_owned(),
+        })
+    }
+
+    /// Whether `record` is older than the cursor's record.
+    fn is_after(&self, record: &AuditRecord) -> bool {
+        record.at < self.at || (record.at == self.at && record.id < self.id)
+    }
+}
+
+impl std::fmt::Display for AuditCursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}~{}", self.at, self.id)
+    }
+}
+
+/// Which audit records to read, newest first.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct AuditQuery {
+    /// Only records whose action starts with this.
+    pub action_prefix: Option<String>,
+    /// Only the records of this Operation: its own, and the crossings that name it
+    /// (`operation:<id>` as their resource).
+    pub operation: Option<String>,
+    /// Only the records whose resource is `station:<id>`.
+    pub station: Option<String>,
+    /// Only records older than this one.
+    pub before: Option<AuditCursor>,
+    /// Most records in the page, within `[registry.limits.audit] results`.
+    pub limit: usize,
+}
+
+impl AuditQuery {
+    /// A query for the newest `limit` records.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            action_prefix: None,
+            operation: None,
+            station: None,
+            before: None,
+            limit,
+        }
+    }
+
+    /// Only records whose action starts with `prefix`.
+    #[must_use]
+    pub fn action(mut self, prefix: impl Into<String>) -> Self {
+        self.action_prefix = Some(prefix.into());
+        self
+    }
+
+    /// Only the records of the Operation `id`.
+    #[must_use]
+    pub fn operation(mut self, id: impl Into<String>) -> Self {
+        self.operation = Some(id.into());
+        self
+    }
+
+    /// Only the records of the Station `id`.
+    #[must_use]
+    pub fn station(mut self, id: impl Into<String>) -> Self {
+        self.station = Some(id.into());
+        self
+    }
+
+    /// Only records older than `cursor`'s.
+    #[must_use]
+    pub fn before(mut self, cursor: AuditCursor) -> Self {
+        self.before = Some(cursor);
+        self
+    }
+
+    fn matches(&self, record: &AuditRecord) -> bool {
+        let resource = record.resource.as_deref();
+        self.action_prefix
+            .as_deref()
+            .is_none_or(|prefix| record.action.starts_with(prefix))
+            && self.operation.as_deref().is_none_or(|operation| {
+                record.operation == operation
+                    || resource.and_then(|resource| resource.strip_prefix("operation:"))
+                        == Some(operation)
+            })
+            && self.station.as_deref().is_none_or(|station| {
+                resource.and_then(|resource| resource.strip_prefix("station:")) == Some(station)
+            })
+            && self
+                .before
+                .as_ref()
+                .is_none_or(|before| before.is_after(record))
+    }
+}
+
+/// One page of the audit log, newest first.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct AuditPage {
+    /// The matching records, at most the query's `limit`.
+    pub records: Vec<AuditRecord>,
+    /// Where the next page starts; `None` when no older record matches.
+    pub next: Option<AuditCursor>,
+    /// Whether the log held more than `[registry.limits.audit] records` and the oldest were not
+    /// read. Retention (`[registry.limits.audit] retention`) is what brings a log back within it.
+    pub cut: bool,
+}
+
 /// Metadata-only audit records.
 pub trait AuditStore {
-    /// Stores one metadata-only audit event without retaining request content.
+    /// Stores one metadata-only audit event without retaining request content, and removes the
+    /// records older than `[registry.limits.audit] retention` before it.
     fn record_audit(&self, entry: &AuditRecord) -> io::Result<()>;
 
     /// Returns the newest audit events, bounded to 500 metadata-only entries.
@@ -3598,8 +3732,117 @@ pub trait AuditStore {
     /// Returns the newest audit events whose action starts with `prefix`, up to `limit` matches.
     fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>>;
 
-    /// Returns every stored audit event, in no particular order; at most 10,000 exist.
+    /// One page of the records `query` names, newest first. A log past `[registry.limits.audit]
+    /// records` does not fail the read: the page says it was cut.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a `limit` of 0 or past `[registry.limits.audit] results`; the store's
+    /// own errors.
+    fn audit_page(&self, query: &AuditQuery) -> io::Result<AuditPage>;
+
+    /// Returns the stored audit events, in no particular order: every one, or the newest
+    /// `[registry.limits.audit] records` of a log past that.
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>>;
+
+    /// Removes the audit events older than `before` (Unix seconds); how many went.
+    fn prune_audit(&self, before: f64) -> io::Result<usize>;
+}
+impl FileRegistry {
+    /// The audit files, in no order.
+    fn audit_files(&self) -> io::Result<Vec<PathBuf>> {
+        let directory = self.root.join("audit");
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+            {
+                found.push(entry.path());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The audit records to read: every one, or the newest `audit.records` when there are more
+    /// (then the flag says so).
+    fn audit_read(&self) -> io::Result<(Vec<AuditRecord>, bool)> {
+        let mut records: Vec<AuditRecord> = self
+            .audit_files()?
+            .iter()
+            .filter_map(|path| self.read_audit(path))
+            .collect();
+        let bound = self.current_limits().audit.records;
+        let cut = !bound.allows(records.len());
+        if cut {
+            let kept = bound
+                .get()
+                .and_then(|bound| usize::try_from(bound).ok())
+                .unwrap_or(usize::MAX);
+            records = newest_audit(records, kept);
+        }
+        Ok((records, cut))
+    }
+
+    /// The audit record in `path`, when it is one this Registry accepts.
+    fn read_audit(&self, path: &Path) -> Option<AuditRecord> {
+        let metadata = fs::metadata(path).ok()?;
+        if !self
+            .current_limits()
+            .audit
+            .record_bytes
+            .allows(metadata.len())
+        {
+            return None;
+        }
+        let entry = serde_json::from_slice::<AuditRecord>(&fs::read(path).ok()?).ok()?;
+        entry.validate().ok()?;
+        Some(entry)
+    }
+
+    /// Removes the records before `before`; the caller holds the Registry lock.
+    fn prune_audit_locked(&self, before: f64) -> io::Result<usize> {
+        let paths = self.audit_files()?;
+        let mut removed = 0;
+        for path in paths {
+            if self
+                .read_audit(&path)
+                .is_some_and(|record| record.at < before)
+                && fs::remove_file(&path).is_ok()
+            {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Prunes when the newest record is a twenty-fourth of the retention past the last prune,
+    /// so a write costs a read of the log only that often. Best effort: a failed prune leaves
+    /// the log as it was.
+    fn prune_audit_due(&self, at: f64) {
+        let Some(keep) = self.current_limits().audit.retention.get() else {
+            return;
+        };
+        let keep = keep.as_secs_f64();
+        let marker = self.root.join("audit-pruned");
+        let last = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(f64::NEG_INFINITY);
+        if at - last < keep / 24.0 {
+            return;
+        }
+        let _ = self.prune_audit_locked(at - keep);
+        let _ = self.write_atomic(&marker, format!("{at:?}").as_bytes());
+    }
 }
 
 impl AuditStore for FileRegistry {
@@ -3620,70 +3863,43 @@ impl AuditStore for FileRegistry {
             return Err(invalid_data("audit entry exceeds the size limit"));
         }
         self.write_atomic(&path, &bytes)?;
+        self.prune_audit_due(entry.at);
         Ok(())
     }
 
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        validate_audit_limit(self.current_limits().audit.results, limit)?;
-        Ok(newest_audit(self.audit_records()?, limit))
+        Ok(self.audit_page(&AuditQuery::new(limit))?.records)
     }
 
     fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        validate_audit_limit(self.current_limits().audit.results, limit)?;
-        let mut records = self.audit_records()?;
-        records.retain(|record| record.action.starts_with(prefix));
-        Ok(newest_audit(records, limit))
+        Ok(self
+            .audit_page(&AuditQuery::new(limit).action(prefix))?
+            .records)
+    }
+
+    fn audit_page(&self, query: &AuditQuery) -> io::Result<AuditPage> {
+        validate_audit_limit(self.current_limits().audit.results, query.limit)?;
+        let (read, cut) = self.audit_read()?;
+        let mut records: Vec<AuditRecord> = read
+            .into_iter()
+            .filter(|record| query.matches(record))
+            .collect();
+        records = newest_audit(records, usize::MAX);
+        let more = records.len() > query.limit;
+        records.truncate(query.limit);
+        let next = more
+            .then(|| records.last().map(AuditCursor::after))
+            .flatten();
+        Ok(AuditPage { records, next, cut })
     }
 
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>> {
-        let directory = self.root.join("audit");
-        let entries = match fs::read_dir(directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let mut paths = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "json")
-            {
-                if !self.current_limits().audit.records.allows(paths.len() + 1) {
-                    return Err(invalid_data(format!(
-                        "Registry has more than {} audit entries",
-                        self.current_limits().audit.records
-                    )));
-                }
-                paths.push(entry.path());
-            }
-        }
-        let mut records = Vec::new();
-        for path in paths {
-            let Ok(metadata) = fs::metadata(&path) else {
-                continue;
-            };
-            if !self
-                .current_limits()
-                .audit
-                .record_bytes
-                .allows(metadata.len())
-            {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            let Ok(entry) = serde_json::from_slice::<AuditRecord>(&bytes) else {
-                continue;
-            };
-            if entry.validate().is_ok() {
-                records.push(entry);
-            }
-        }
-        Ok(records)
+        Ok(self.audit_read()?.0)
+    }
+
+    fn prune_audit(&self, before: f64) -> io::Result<usize> {
+        let _registry_lock = self.lock()?;
+        self.prune_audit_locked(before)
     }
 }
 
@@ -4650,6 +4866,8 @@ mod tests {
         proposal_approval_promotes_once_and_rejection_stays_out_of_intake,
         submit_brief_writes_once_to_shared_queue,
         audit_entries_are_metadata_only_bounded_and_sorted_newest_first,
+        an_audit_log_past_its_bound_still_lists_and_retention_prunes_it,
+        audit_pages_filter_in_the_query_and_read_on,
         an_account_pools_lookup_is_audited_under_its_pool,
         one_station_claims_a_brief,
         a_leased_claim_is_listed_and_renewed_only_by_its_holder,
@@ -5157,7 +5375,140 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
-        assert_eq!(store.handle().audit_records().unwrap().len(), 2);
+        // Three were accepted; the one with a line break in its target was not.
+        assert_eq!(store.handle().audit_records().unwrap().len(), 3);
+    }
+
+    fn audit_event(n: u32, at: f64) -> AuditRecord {
+        AuditRecord {
+            id: format!("event-{n:03}"),
+            actor: "operator-007".to_owned(),
+            action: "assistant.external.mcp_refused".to_owned(),
+            operation: "operation-a".to_owned(),
+            resource: None,
+            target: "key=k".to_owned(),
+            at,
+        }
+    }
+
+    fn an_audit_log_past_its_bound_still_lists_and_retention_prunes_it(store: &dyn Store) {
+        let mut limits = RegistryLimits::default();
+        limits.audit.records = Limit::at(5);
+        limits.audit.retention = TimeLimit::UNBOUNDED;
+        let registry = store.handle_with(limits.clone());
+        for n in 0..8 {
+            registry
+                .record_audit(&audit_event(n, 1000.0 + f64::from(n)))
+                .unwrap();
+        }
+        // Past its bound the log still lists, as its newest records, and says it was cut.
+        let page = registry.audit_page(&AuditQuery::new(10)).unwrap();
+        assert!(page.cut);
+        let ids: Vec<_> = page
+            .records
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "event-007",
+                "event-006",
+                "event-005",
+                "event-004",
+                "event-003"
+            ]
+        );
+        assert_eq!(registry.list_audit(3).unwrap().len(), 3);
+        assert_eq!(
+            registry
+                .list_audit_by_action("assistant.", 10)
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(registry.audit_records().unwrap().len(), 5);
+
+        // A record older than the retention goes as the next one is written.
+        limits.audit.retention = TimeLimit::secs(100);
+        let registry = store.handle_with(limits);
+        registry
+            .record_audit(&audit_event(8, 1000.0 + 10_000.0))
+            .unwrap();
+        let page = registry.audit_page(&AuditQuery::new(10)).unwrap();
+        assert!(!page.cut);
+        assert_eq!(page.records, [audit_event(8, 11_000.0)]);
+        assert_eq!(registry.prune_audit(20_000.0).unwrap(), 1);
+        assert!(registry.audit_records().unwrap().is_empty());
+    }
+
+    fn audit_pages_filter_in_the_query_and_read_on(store: &dyn Store) {
+        let registry = store.handle();
+        // One old record of operation-b behind twelve newer ones that belong to others.
+        registry
+            .record_audit(&AuditRecord {
+                operation: "operation-b".to_owned(),
+                ..audit_event(0, 100.0)
+            })
+            .unwrap();
+        registry
+            .record_audit(&AuditRecord {
+                operation: "operation-a".to_owned(),
+                resource: Some("operation:operation-b".to_owned()),
+                ..audit_event(1, 101.0)
+            })
+            .unwrap();
+        registry
+            .record_audit(&AuditRecord {
+                operation: String::new(),
+                resource: Some("station:hq".to_owned()),
+                ..audit_event(2, 102.0)
+            })
+            .unwrap();
+        for n in 3..15 {
+            registry
+                .record_audit(&AuditRecord {
+                    operation: String::new(),
+                    resource: Some("config:assistant".to_owned()),
+                    ..audit_event(n, 200.0 + f64::from(n))
+                })
+                .unwrap();
+        }
+        let ids = |page: &AuditPage| -> Vec<String> {
+            page.records
+                .iter()
+                .map(|record| record.id.clone())
+                .collect()
+        };
+        // An Operation's own records and the crossings that name it, however many are newer.
+        let page = registry
+            .audit_page(&AuditQuery::new(5).operation("operation-b"))
+            .unwrap();
+        assert_eq!(ids(&page), ["event-001", "event-000"]);
+        assert!(page.next.is_none() && !page.cut);
+        let page = registry
+            .audit_page(&AuditQuery::new(5).station("hq"))
+            .unwrap();
+        assert_eq!(ids(&page), ["event-002"]);
+        // Reading on: three pages of five, then what is left, with no record twice.
+        let mut seen = Vec::new();
+        let mut query = AuditQuery::new(5);
+        for expected in [5, 5, 5, 0] {
+            let page = registry.audit_page(&query).unwrap();
+            assert_eq!(page.records.len(), expected.min(15 - seen.len()));
+            seen.extend(ids(&page));
+            match page.next {
+                Some(next) => query.before = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen.len(), 15);
+        let mut sorted = seen.clone();
+        sorted.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(seen, sorted, "newest first, each once");
+        // A cursor reads as it is written.
+        let cursor = AuditCursor::after(&audit_event(7, 1234.5));
+        assert_eq!(AuditCursor::parse(&cursor.to_string()), Some(cursor));
     }
 
     fn an_account_pools_lookup_is_audited_under_its_pool(store: &dyn Store) {

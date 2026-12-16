@@ -146,6 +146,8 @@ CREATE TABLE IF NOT EXISTS ai6_audit (
     revision BIGINT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS ai6_audit_at ON ai6_audit (at, id);
+
 CREATE TABLE IF NOT EXISTS ai6_agent_roles (
     operation TEXT NOT NULL,
     id TEXT NOT NULL,

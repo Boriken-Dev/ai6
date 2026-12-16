@@ -298,9 +298,9 @@ pub use directorates::registry::sql::PostgresTestSchema;
 pub use directorates::registry::sql::{SqlOptions, SqlOptionsBuilder, SqlRegistry};
 pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 pub use directorates::registry::store::{
-    AuditRecord, Brief, BriefSearch, DEFAULT_LEASE, FileRegistry, FileRegistryBuilder, FiledBrief,
-    HeadquartersLease, Lease, LeaseRecovery, MissionProposal, Reentry, StationRecord,
-    StationSettings, StationSettingsBuilder,
+    AuditCursor, AuditPage, AuditQuery, AuditRecord, Brief, BriefSearch, DEFAULT_LEASE,
+    FileRegistry, FileRegistryBuilder, FiledBrief, HeadquartersLease, Lease, LeaseRecovery,
+    MissionProposal, Reentry, StationRecord, StationSettings, StationSettingsBuilder,
 };
 pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
 pub use directorates::registry::tracker::{

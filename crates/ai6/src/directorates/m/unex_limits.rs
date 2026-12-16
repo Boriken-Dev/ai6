@@ -419,6 +419,11 @@ pub struct UnexTimelineLimits {
     #[schema(title = "Most audit records a page may ask for")]
     #[map(default = UnexTimelineLimits::default().max_audit_page)]
     pub max_audit_page: Limit,
+    /// Audit records one request reads to fill a page: past it the answer stops and gives the
+    /// cursor to go on from.
+    #[schema(title = "Audit records read for a page")]
+    #[map(default = UnexTimelineLimits::default().audit_scan)]
+    pub audit_scan: Limit,
     /// Items the attention summary lists; past it the oldest go, and the summary says so.
     #[schema(title = "Attention items listed")]
     #[map(default = UnexTimelineLimits::default().attention_items)]
@@ -444,6 +449,7 @@ impl Default for UnexTimelineLimits {
             text_chars: Limit::at(256),
             audit_page: 100,
             max_audit_page: Limit::at(500),
+            audit_scan: Limit::at(10_000),
             attention_items: Limit::at(100),
             attention_history: TimeLimit::secs(7 * DAY),
             attention_reads: Limit::at(500),
@@ -1009,13 +1015,22 @@ impl UnexLimits {
         {
             return Err("gateway.access_token_ttl: at most access_token_max_ttl".to_owned());
         }
+        if self.gateway.mcp_requests_per_minute == Some(0) {
+            return Err("gateway.mcp_requests_per_minute: at least 1".to_owned());
+        }
         if self.timeline.page == 0 {
             return Err("timeline.page: at least 1".to_owned());
         }
         if self.timeline.audit_page == 0 {
             return Err("timeline.audit_page: at least 1".to_owned());
         }
-        at_least_one("timeline", &[("max_page", self.timeline.max_page)])?;
+        at_least_one(
+            "timeline",
+            &[
+                ("max_page", self.timeline.max_page),
+                ("audit_scan", self.timeline.audit_scan),
+            ],
+        )?;
         if self.search.page == 0 {
             return Err("search.page: at least 1".to_owned());
         }
@@ -1099,6 +1114,21 @@ impl UnexLimits {
         Ok(())
     }
 
+    /// The line for `[gateway] mcp_requests_per_minute` when it is set and is not `effective`, the
+    /// `[assistant.external] tool_calls_per_minute` it overrides: the request ceiling in force
+    /// differs from the one the assistant settings give. Neither is judged here; the line is data
+    /// for a settings report.
+    #[must_use]
+    pub fn mcp_ceiling_differs(&self, effective: Limit) -> Option<String> {
+        let set = self.gateway.mcp_requests_per_minute?;
+        (effective.get() != Some(set)).then(|| {
+            format!(
+                "unex.gateway.mcp_requests_per_minute is set to {set} (default {effective}: the \
+                 assistant.external.tool_calls_per_minute it overrides)"
+            )
+        })
+    }
+
     /// One line per bound looser than its default; the keys that pace the gateway are left
     /// out. The Station token's smallest size is looser the smaller it is.
     pub fn weakenings(&self) -> Vec<String> {
@@ -1121,6 +1151,29 @@ impl UnexLimits {
 mod tests {
     use super::*;
     use crate::directorates::m::config::UnexRecord;
+
+    #[test]
+    fn a_gateway_request_ceiling_that_differs_from_the_assistants_is_named_and_zero_is_refused() {
+        let mut limits = UnexLimits::default();
+        assert_eq!(limits.mcp_ceiling_differs(Limit::at(120)), None);
+        limits.gateway.mcp_requests_per_minute = Some(120);
+        assert_eq!(limits.mcp_ceiling_differs(Limit::at(120)), None);
+        limits.gateway.mcp_requests_per_minute = Some(100_000);
+        let line = limits.mcp_ceiling_differs(Limit::at(120)).unwrap();
+        assert_eq!(
+            line,
+            "unex.gateway.mcp_requests_per_minute is set to 100000 (default 120: the \
+             assistant.external.tool_calls_per_minute it overrides)"
+        );
+        // A smaller value differs as well.
+        limits.gateway.mcp_requests_per_minute = Some(3);
+        assert!(limits.mcp_ceiling_differs(Limit::at(120)).is_some());
+        limits.gateway.mcp_requests_per_minute = Some(0);
+        assert_eq!(
+            limits.validate().unwrap_err(),
+            "gateway.mcp_requests_per_minute: at least 1"
+        );
+    }
 
     #[test]
     fn the_sweep_of_moved_credentials_is_strict_by_default_and_asking_longer_is_a_weakening() {

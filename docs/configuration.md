@@ -410,6 +410,7 @@ much, is `[assistant.gateway] log_age` and `log_bytes` ([Moneypenny](assistant.m
 | `record_bytes` | 16 KiB | **Largest audit record.** Bytes of one audit record. |
 | `records` | 10,000 | Audit records kept. |
 | `results` | 500 | **Most records in one listing.** Records one listing may ask for. |
+| `retention` | 7,776,000 (90 days) | **Keep audit records for.** Seconds an audit record is kept: writing a record removes those older than this before it. Null keeps every record, and a log past `records` is then read as its newest ones. |
 <!-- schema:record.registry.limits.audit:end -->
 
 `[registry.limits.briefs]`
@@ -1265,6 +1266,7 @@ pending_per_station = 8
 | `text_chars` | 256 | **Longest item text.** Characters of one item's text; longer text is cut. |
 | `audit_page` | 100 | **Audit records in a page.** Records in a page of the audit log when the request names no limit, at least 1. |
 | `max_audit_page` | 500 | **Most audit records a page may ask for.** The most records a page of the audit log may ask for. |
+| `audit_scan` | 10,000 | **Audit records read for a page.** Audit records one request reads to fill a page: past it the answer stops and gives the cursor to go on from. |
 | `attention_items` | 100 | **Attention items listed.** Items the attention summary lists; past it the oldest go, and the summary says so. |
 | `attention_history` | 604,800 (7 days) | **Past conditions the attention summary shows.** How far back, in seconds, the attention summary looks for a condition that has since passed, such as a refused configuration a later revision replaced. `"none"` looks as far as the audit log goes. |
 | `attention_reads` | 500 | **Mission briefs read for a brief.** Missions whose briefs one brief or tasks read looks at, the ones that changed last first; the rest are counted and the answer says it is incomplete. |

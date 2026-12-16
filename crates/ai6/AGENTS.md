@@ -2173,7 +2173,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   File: cancels/KEY.json; SQL: ai6_briefs.cancel_requested_at (step briefs.cancel_requested_at)
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
-pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update(family,
+pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
                              //   key, edit) (one atomic change from what is held: Keep, Put(text), Remove), factor_retain(family,
                              //   keep) (factors.rs; SQL: ai6_factors). Pending sign-ins and one-time code accounts
 pub trait PinStore: FactorStore; // certificate pins and explicit map entries per account (pins.rs), kept as `pins` factor
@@ -2531,7 +2531,9 @@ pub const DEFAULT_LEASE: Duration = Duration::from_secs(60);
 record_audit(entry: &AuditRecord) -> io::Result<()>
 list_audit(limit: usize) -> io::Result<Vec<AuditRecord>>
 list_audit_by_action(prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>>
-audit_records() -> io::Result<Vec<AuditRecord>>
+audit_records() -> io::Result<Vec<AuditRecord>>   // the newest `[registry.limits.audit] records` of a log past that
+audit_page(&AuditQuery) -> io::Result<AuditPage>       // newest first; AuditQuery::new(limit).action(p).operation(id).station(id).before(AuditCursor); AuditPage { records, next: Option<AuditCursor>, cut }
+prune_audit(before: f64) -> io::Result<usize>          // records older than `before`; record_audit also prunes by `[registry.limits.audit] retention` (90 days, TimeLimit)
 record_event(event: &TimelineEvent) -> io::Result<()>
 timeline_events(operation: &str) -> io::Result<Vec<TimelineEvent>>
 station_settings(station: &str) -> io::Result<Option<StationSettings>>
@@ -2631,10 +2633,15 @@ audited as `mission.proposal.approved` with actor `class:ID`; the promoted brief
 `review`. Run identity is bound by AI6, never supplied in the proposed brief.
 
 `record_audit` stores a validated metadata-only `AuditRecord` under `audit/` and rejects
-duplicate IDs. Each entry is bounded to 16 KiB and the listing scans at most 10,000
-records. `list_audit` returns newest entries first and defaults to a maximum result limit of
-500. `list_audit_by_action` applies a literal action prefix before retaining the newest
-matches. `audit_records` returns every stored record unsorted. Operation events contain actor,
+duplicate IDs, and removes the records older than `[registry.limits.audit] retention` before it
+(the file Registry at most every retention/24 by the record's own time, the SQL Registry on each
+write). Each entry is bounded to 16 KiB. A log past `[registry.limits.audit] records` never fails a
+read: it is read as its newest records, and `AuditPage::cut` says so. `list_audit` returns newest
+entries first and defaults to a maximum result limit of 500. `list_audit_by_action` applies a
+literal action prefix before retaining the newest matches. `audit_page` filters by action prefix,
+Operation (its own records and the crossings that name it) and Station in the query and takes
+`before` (`AuditCursor`, written `AT~ID`) to read on. `audit_records` returns the stored records
+unsorted. Operation events contain actor,
 action, Operation, target and Unix timestamp;
 Station events use the explicit `resource = "station:<id>"` scope. Request prompts,
 terminal data and credential values are not audit fields.

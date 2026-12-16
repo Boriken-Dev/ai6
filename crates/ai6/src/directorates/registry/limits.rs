@@ -512,6 +512,11 @@ pub struct AuditLimits {
     #[schema(title = "Most records in one listing")]
     #[map(default = AuditLimits::default().results)]
     pub results: Limit,
+    /// Seconds an audit record is kept: writing a record removes those older than this before
+    /// it. Null keeps every record, and a log past `records` is then read as its newest ones.
+    #[schema(title = "Keep audit records for")]
+    #[map(default = AuditLimits::default().retention)]
+    pub retention: TimeLimit,
 }
 
 impl Default for AuditLimits {
@@ -520,6 +525,7 @@ impl Default for AuditLimits {
             record_bytes: Limit::at(16 * KIB),
             records: Limit::at(10_000),
             results: Limit::at(500),
+            retention: TimeLimit::secs(90 * 24 * 3_600),
         }
     }
 }

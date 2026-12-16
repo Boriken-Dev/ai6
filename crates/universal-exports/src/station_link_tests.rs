@@ -1172,6 +1172,15 @@ impl ai6::directorates::registry::factors::FactorStore for Counting {
         self.inner.factor_documents(family)
     }
 
+    fn factor_update_timed(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>,
+    ) -> std::io::Result<()> {
+        self.inner.factor_update_timed(family, key, edit)
+    }
+
     fn factor_since(
         &self,
         family: &str,

@@ -9360,6 +9360,26 @@
               "description": "The most records a page of the audit log may ask for.",
               "default": 500
             },
+            "audit_scan": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Audit records read for a page",
+              "description": "Audit records one request reads to fill a page: past it the answer stops and gives the cursor to go on from.",
+              "default": 10000
+            },
             "attention_items": {
               "anyOf": [
                 {
@@ -9432,6 +9452,7 @@
             "text_chars": 256,
             "audit_page": 100,
             "max_audit_page": 500,
+            "audit_scan": 10000,
             "attention_items": 100,
             "attention_history": 604800.0,
             "attention_reads": 500
@@ -16085,6 +16106,28 @@
                   "title": "Most records in one listing",
                   "description": "Records one listing may ask for.",
                   "default": 500
+                },
+                "retention": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "Keep audit records for",
+                  "description": "Seconds an audit record is kept: writing a record removes those older than this before it. Null keeps every record, and a log past `records` is then read as its newest ones.",
+                  "default": 7776000.0
                 }
               },
               "additionalProperties": false,
@@ -16093,7 +16136,8 @@
               "default": {
                 "record_bytes": 16384,
                 "records": 10000,
-                "results": 500
+                "results": 500,
+                "retention": 7776000.0
               }
             },
             "briefs": {
@@ -18825,7 +18869,8 @@
             "audit": {
               "record_bytes": 16384,
               "records": 10000,
-              "results": 500
+              "results": 500,
+              "retention": 7776000.0
             },
             "briefs": {
               "record_bytes": 1048576,

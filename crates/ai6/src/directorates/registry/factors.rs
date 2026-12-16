@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::store::{FileRegistry, hex_digest, invalid_data, validate_registry_key};
+use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_registry_key};
 
 /// What a change made to a document comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,11 @@ pub enum FactorChange {
 
 /// A change to one document: sees the text held under the key, if any, and says what to do.
 pub type FactorEdit<'a> = dyn FnMut(Option<&str>) -> io::Result<FactorChange> + 'a;
+
+/// [`FactorEdit`] that also sees the Registry's own clock, in Unix seconds, read in the same
+/// step: the SQL database's clock for a SQL Registry, so gateways whose own clocks differ
+/// agree on it.
+pub type FactorTimedEdit<'a> = dyn FnMut(Option<&str>, f64) -> io::Result<FactorChange> + 'a;
 
 /// Whether to keep a document: sees its key and text.
 pub type FactorKeep<'a> = dyn FnMut(&str, &str) -> bool + 'a;
@@ -76,6 +81,20 @@ pub trait FactorStore {
     /// What `edit` returns, `InvalidData` for a document past the size limit, and the
     /// store's own errors.
     fn factor_update(&self, family: &str, key: &str, edit: &mut FactorEdit<'_>) -> io::Result<()>;
+
+    /// [`factor_update`](Self::factor_update) with the Registry's clock: `edit` is given the time
+    /// the Registry reads when the step starts, so a window kept in a document is the Registry's
+    /// and not each gateway's.
+    ///
+    /// # Errors
+    ///
+    /// As [`factor_update`](Self::factor_update).
+    fn factor_update_timed(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut FactorTimedEdit<'_>,
+    ) -> io::Result<()>;
 
     /// Removes every document of `family` that `keep` refuses, and answers how many went.
     ///
@@ -153,6 +172,15 @@ impl FileRegistry {
 }
 
 impl FactorStore for FileRegistry {
+    fn factor_update_timed(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut FactorTimedEdit<'_>,
+    ) -> io::Result<()> {
+        self.factor_update(family, key, &mut |held| edit(held, unix_time()?))
+    }
+
     fn factor_get(&self, family: &str, key: &str) -> io::Result<Option<String>> {
         validate_registry_key(family)?;
         validate_factor_key(key)?;
