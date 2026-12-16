@@ -833,9 +833,16 @@ async fn the_v1_stations_response_keeps_the_same_json() {
     let wrong_shape =
         include_str!("../../ai6/src/directorates/registry/fixtures/station-malformed.json");
     std::fs::write(path.join("hq.json"), wrong_shape).unwrap();
+    // A row of the wrong shape reads as a default: no capacity, no settings.
+    let mut unread: Value = serde_json::from_str(expected).unwrap();
+    unread["stations"][0]["capacity"] = json!(0);
+    unread["stations"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("settings");
     assert_eq!(
-        read().await,
-        expected.replace(r#""capacity":2"#, r#""capacity":0"#)
+        serde_json::from_str::<Value>(&read().await).unwrap(),
+        unread
     );
 }
 
