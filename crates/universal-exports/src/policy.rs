@@ -37,6 +37,8 @@ pub struct GatewaySubject {
 #[derive(Debug, Default)]
 pub struct GatewayPolicy {
     state: Mutex<State>,
+    /// The install the layers are built on; the shipped one when none was given.
+    install: Option<Install>,
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +90,26 @@ impl GatewayPolicy {
                 system,
                 ..State::default()
             }),
+            install: None,
+        }
+    }
+
+    /// A gateway judging with `install` in place of the shipped one: a packager's own policies and
+    /// limits, and what a test builds the layers on.
+    #[must_use]
+    pub fn with_install(install: Install, system: Option<SystemFile>) -> Self {
+        Self {
+            install: Some(install),
+            ..Self::new(system)
+        }
+    }
+
+    fn install(&self) -> Result<Install, String> {
+        match &self.install {
+            Some(install) => Ok(install.clone()),
+            None => Install::shipped()
+                .map(Clone::clone)
+                .map_err(|error| error.to_string()),
         }
     }
 
@@ -139,7 +161,10 @@ impl GatewayPolicy {
             state.system.as_ref().map(|system| system.limits().clone())
         };
         PolicyLayers::new(
-            Install::shipped()?.clone(),
+            self.install().map_err(|reason| PolicyError::Document {
+                what: "the install".to_owned(),
+                reason,
+            })?,
             limits,
             PoliciesRecord::default(),
         )?
@@ -190,17 +215,13 @@ impl GatewayPolicy {
         record: PoliciesRecord,
     ) -> Result<Arc<EffectivePolicy>, String> {
         let limits = state.system.as_ref().map(|system| system.limits().clone());
-        let built = Install::shipped()
-            .map_err(|error| error.to_string())
-            .and_then(|install| {
-                // A rule of the record at a key the system file holds is left out and told, so a
-                // limit the machine's administrator adds never keeps the gateway from starting.
-                PolicyLayers::new_setting_aside_held(install.clone(), limits, record)
-                    .and_then(|(layers, dropped)| {
-                        layers.effective().map(|policy| (policy, dropped))
-                    })
-                    .map_err(|error| error.to_string())
-            });
+        let built = self.install().and_then(|install| {
+            // A rule of the record at a key the system file holds is left out and told, so a
+            // limit the machine's administrator adds never keeps the gateway from starting.
+            PolicyLayers::new_setting_aside_held(install, limits, record)
+                .and_then(|(layers, dropped)| layers.effective().map(|policy| (policy, dropped)))
+                .map_err(|error| error.to_string())
+        });
         match built {
             Ok((effective, dropped)) => {
                 state.dropped = dropped;
@@ -245,6 +266,17 @@ impl GatewayPolicy {
     ) -> Result<(Arc<EffectivePolicy>, Findings), String> {
         let effective = self.effective(source)?;
         let subject = self.lock().subject.clone();
+        let findings = Self::judge_under(&effective, &subject, snapshot)?;
+        Ok((effective, findings))
+    }
+
+    /// The gateway's own settings in `snapshot` judged against `effective`, with what this process
+    /// was started with.
+    fn judge_under(
+        effective: &EffectivePolicy,
+        subject: &GatewaySubject,
+        snapshot: &ConfigSnapshot,
+    ) -> Result<Findings, String> {
         let mut found = Vec::new();
         found.extend(effective.judge_unex_bootstrap(&subject.bootstrap)?.found);
         found.extend(
@@ -259,10 +291,59 @@ impl GatewayPolicy {
         );
         let facts = StationFacts::default()
             .with_unex(&snapshot.settings.unex)
-            .with_gateway(subject.gateway)
-            .with_sealing(subject.sealing);
+            .with_gateway(subject.gateway.clone())
+            .with_sealing(subject.sealing.clone());
         found.extend(effective.judge_facts(&facts)?.found);
-        Ok((effective, Findings { found }))
+        Ok(Findings { found })
+    }
+
+    /// The policy `next` would make as the stored `policies` record, under the install's and the
+    /// system file's limits, without making it the one in force.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when `next` does not make a policy.
+    pub fn effective_with(&self, next: &PoliciesRecord) -> Result<Arc<EffectivePolicy>, String> {
+        let limits = {
+            let mut state = self.lock();
+            Self::refresh(&mut state);
+            state.system.as_ref().map(|system| system.limits().clone())
+        };
+        let install = self.install()?;
+        PolicyLayers::new(install, limits, next.clone())
+            .and_then(|layers| layers.effective())
+            .map(Arc::new)
+            .map_err(|error| error.to_string())
+    }
+
+    /// What the stored configuration of `source` (the global records) would be outside `next` as
+    /// the `policies` record, each finding with its response: what a program following the
+    /// provider would refuse the day `next` is stored.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when `next` does not make a policy, or the stored configuration does not read.
+    pub fn stored_under(
+        &self,
+        next: &PoliciesRecord,
+        source: &dyn ConfigProvider,
+    ) -> Result<Findings, String> {
+        let effective = self.effective_with(next)?;
+        let snapshot = source
+            .load_degraded("")
+            .map_err(|error| error.to_string())?;
+        let subject = self.lock().subject.clone();
+        let mut found = Vec::new();
+        for finding in Self::judge_under(&effective, &subject, &snapshot)?
+            .found
+            .into_iter()
+            .chain(effective.judge_snapshot(&snapshot, None, None)?.found)
+        {
+            if !found.contains(&finding) {
+                found.push(finding);
+            }
+        }
+        Ok(Findings { found })
     }
 
     /// Judges `snapshot` as the gateway starting on it would, without serving anything or keeping

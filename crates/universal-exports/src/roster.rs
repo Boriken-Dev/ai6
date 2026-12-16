@@ -964,12 +964,85 @@ pub(crate) async fn judged(
     scope: &ai6::ConfigScope,
     records: Vec<(ConfigRecord, String, StoredRecord)>,
 ) -> Result<Leaves, ApiError> {
+    judged_under(gateway, source, scope, records, None).await
+}
+
+/// [`judged`] under the policy `candidate` would make as the stored `policies` record, when the
+/// write holds one: the records written with it are judged against the policy they arrive with,
+/// and what is stored is judged against it too, so a policy that would refuse anything stored is
+/// refused before it is.
+pub(crate) async fn judged_under(
+    gateway: &Gateway,
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    scope: &ai6::ConfigScope,
+    records: Vec<(ConfigRecord, String, StoredRecord)>,
+    candidate: Option<ai6::directorates::m::policies::PoliciesRecord>,
+) -> Result<Leaves, ApiError> {
     let (gateway, source, scope) = (gateway.clone(), source.clone(), scope.clone());
     tokio::task::spawn_blocking(move || {
-        let policy = gateway
-            .effective_policy()
+        let policy = match &candidate {
+            Some(next) => gateway
+                .policies()
+                .effective_with(next)
+                .map_err(|_| ApiError::unavailable())?,
+            None => gateway
+                .effective_policy()
+                .map_err(|_| ApiError::unavailable())?,
+        };
+        let mut leaves = judge_write(&policy, source.as_ref(), &scope, &records)
             .map_err(|_| ApiError::unavailable())?;
-        judge_write(&policy, source.as_ref(), &scope, &records).map_err(|_| ApiError::unavailable())
+        if let Some(next) = &candidate {
+            let stored = gateway
+                .policies()
+                .stored_under(next, source.as_ref())
+                .map_err(|_| ApiError::unavailable())?;
+            // A record written in the same change replaces the stored one, and was judged above.
+            let written: Vec<String> = records
+                .iter()
+                .map(|(record, key, _)| {
+                    if record.is_singleton() {
+                        record.name().to_owned()
+                    } else {
+                        format!("{}:{key}", record.name())
+                    }
+                })
+                .collect();
+            for finding in stored
+                .refused()
+                .filter(|finding| !written.contains(&finding.section))
+            {
+                if !leaves
+                    .refused
+                    .iter()
+                    .any(|held| held.line() == finding.line())
+                {
+                    leaves.refused.push(finding.clone());
+                }
+            }
+        }
+        Ok(leaves)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+/// What the stored configuration would refuse if `next` were the stored `policies` record: the
+/// findings that refuse, for a removal of the record (which leaves the default) to be judged.
+pub(crate) async fn refused_by_stored(
+    gateway: &Gateway,
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    next: ai6::directorates::m::policies::PoliciesRecord,
+) -> Result<Leaves, ApiError> {
+    let (gateway, source) = (gateway.clone(), source.clone());
+    tokio::task::spawn_blocking(move || {
+        let stored = gateway
+            .policies()
+            .stored_under(&next, source.as_ref())
+            .map_err(|_| ApiError::unavailable())?;
+        Ok(Leaves {
+            refused: stored.refused().cloned().collect(),
+            ..Leaves::default()
+        })
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -1094,12 +1167,20 @@ pub(crate) async fn put_record(
     }
     // What the policy in force says of the records this would leave, before anything is asked of a
     // Station or stored: a refusing rule answers 422, and a record of a trust-root family with a new
-    // finding waits for `confirm`.
-    let leaves = judged(
+    // finding waits for `confirm`. A `policies` record is also judged against everything stored.
+    let candidate = (record == ConfigRecord::Policies)
+        .then(|| {
+            definition
+                .read::<ai6::directorates::m::policies::PoliciesRecord>()
+                .ok()
+        })
+        .flatten();
+    let leaves = judged_under(
         &gateway,
         &source,
         &scope,
         vec![(record, key.clone(), definition.clone())],
+        candidate,
     )
     .await?;
     if let Some(reason) = leaves.refusal() {
@@ -1327,6 +1408,27 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
+    // Without its record the policy is the shipped `default`: what that would refuse of what is
+    // stored is refused before the record is removed.
+    if record == ConfigRecord::Policies {
+        let leaves = refused_by_stored(
+            &gateway,
+            &source,
+            ai6::directorates::m::policies::PoliciesRecord::default(),
+        )
+        .await?;
+        if let Some(reason) = leaves.refusal() {
+            return refused_by_policy(
+                &gateway,
+                &person,
+                &family.resource,
+                &target,
+                &leaves,
+                reason,
+            )
+            .await;
+        }
+    }
     let (retiring, retiring_scope, retiring_key) = (source.clone(), scope.clone(), key.clone());
     let outcome = tokio::task::spawn_blocking(move || -> Result<Removal, RosterError> {
         if let Some(expected) = expected {
@@ -1641,8 +1743,18 @@ pub(crate) async fn apply(
     }
     let (dry_run, confirm) = (request.dry_run, request.confirm);
     // What the policy in force says of the records this would leave, read before anything is asked of a Station:
-    // a refusing rule answers 422 (a dry run included), and records held for `confirm` ask nothing.
-    let leaves = judged(
+    // a refusing rule answers 422 (a dry run included), and records held for `confirm` ask nothing. When the
+    // apply holds a `policies` record, the others are judged against the policy it makes, and everything stored
+    // is judged against it too.
+    let candidate = records
+        .iter()
+        .find(|(family, _, _)| family.record == ConfigRecord::Policies)
+        .and_then(|(_, _, definition)| {
+            definition
+                .read::<ai6::directorates::m::policies::PoliciesRecord>()
+                .ok()
+        });
+    let leaves = judged_under(
         &gateway,
         &source,
         &scope,
@@ -1650,6 +1762,7 @@ pub(crate) async fn apply(
             .iter()
             .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
             .collect(),
+        candidate,
     )
     .await?;
     if let Some(reason) = leaves.refusal() {
@@ -4434,7 +4547,26 @@ mod tests {
         };
         assert_eq!(effective(&served).await["policy"], "default");
 
-        // A policy that refuses a PIN is in force at the next write, with no restart.
+        // A policy that refuses a PIN is refused while one is stored, and in force once there is
+        // none, at the next write, with no restart.
+        let held = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(lab_refusing_a_pin()),
+        )
+        .await;
+        assert_eq!(held.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let unset = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings?confirm=true",
+            Some(json!({"peers": {"pin": false}})),
+        )
+        .await;
+        assert_eq!(unset.status(), StatusCode::OK);
         let revision = source.revision("").unwrap();
         let lab = call(
             &served,
@@ -4463,6 +4595,110 @@ mod tests {
         let stored: serde_json::Value = pin("").await.json().await.unwrap();
         assert!(stored["revision"].is_string(), "{stored}");
         assert!(stored.get("findings").is_none(), "{stored}");
+    }
+
+    /// A packager's `default` that refuses a PIN, and an `open` that asks for nothing.
+    const DEFAULT_REFUSING_A_PIN: &str = "[rules.station]\n\"peers.pin\" = { expect = \"equal\", value = \"false\", on_unmet = \"refuse\" }\n";
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_policies_write_that_would_refuse_what_is_stored_answers_422_and_changes_nothing() {
+        use ai6::ConfigProvider;
+        use ai6::directorates::m::policies::Install;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, _) = sql_source(&directory);
+        let install = Install::read(
+            DEFAULT_REFUSING_A_PIN,
+            "description = \"no rules\"\n",
+            "# no limits\n",
+        )
+        .unwrap();
+        let served = crate::controls::tests::served_configured(
+            POLICY_ROLES,
+            Some(source.clone()),
+            None,
+            |gateway| gateway.policy(Arc::new(crate::GatewayPolicy::with_install(install, None))),
+        )
+        .await;
+        let send =
+            |method: reqwest::Method, path: &'static str, body: Option<serde_json::Value>| {
+                call(&served, &served.operator, method, path, body)
+            };
+
+        // Under `open` a PIN is stored.
+        let open = send(
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(json!({"use": "open"})),
+        )
+        .await;
+        assert_eq!(open.status(), StatusCode::OK, "{:?}", open.text().await);
+        let pin = send(
+            reqwest::Method::PUT,
+            "roster/station/settings?confirm=true",
+            Some(json!({"peers": {"pin": true}})),
+        )
+        .await;
+        assert_eq!(pin.status(), StatusCode::OK, "{:?}", pin.text().await);
+        let before = source.revision("").unwrap();
+
+        // A policy that refuses what is stored is refused, naming the rule and its layer.
+        let put = send(
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(json!({"use": "default"})),
+        )
+        .await;
+        assert_eq!(put.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let put: serde_json::Value = put.json().await.unwrap();
+        assert!(
+            put["refused"]
+                .as_str()
+                .unwrap()
+                .contains("refused by policy \"default\" (install)")
+                && put["refused"].as_str().unwrap().contains("peers.pin"),
+            "{put}"
+        );
+        assert_eq!(put["findings"][0]["response"], "refuse", "{put}");
+
+        // So is the removal of the record, which would leave the `default`.
+        let removed = send(reqwest::Method::DELETE, "roster/policies/settings", None).await;
+        assert_eq!(removed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(source.revision("").unwrap(), before, "nothing was changed");
+        assert_eq!(
+            source
+                .definitions(ai6::ConfigRecord::Policies, &ai6::ConfigScope::Global)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        assert_eq!(audits(&served, "roster.refused").len(), 2);
+
+        // An apply is judged as a whole: the other records against the policy it brings, and what
+        // is stored against it too. One that keeps the PIN is refused, one that drops it is stored.
+        let apply = |pin: bool| {
+            send(
+                reqwest::Method::POST,
+                "resources/apply",
+                Some(json!({"confirm": true, "records": [
+                    {"kind": "policies", "key": "settings", "definition": {"use": "default"}},
+                    {"kind": "station", "key": "settings", "definition": {"peers": {"pin": pin}}},
+                ]})),
+            )
+        };
+        let kept = apply(true).await;
+        assert_eq!(kept.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(source.revision("").unwrap(), before);
+        let dropped = apply(false).await;
+        assert_eq!(
+            dropped.status(),
+            StatusCode::OK,
+            "{:?}",
+            dropped.text().await
+        );
+        assert_ne!(source.revision("").unwrap(), before);
     }
 
     #[cfg(feature = "cli")]
