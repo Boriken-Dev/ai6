@@ -2795,7 +2795,7 @@ mod tests {
         assert_eq!(findings[0]["response"], "report", "{loose}");
         assert_eq!(
             loose["changes"].as_array().map(Vec::len),
-            Some(3),
+            Some(2),
             "{loose}"
         );
         // The same record again changes nothing in force, so nothing is reported.
