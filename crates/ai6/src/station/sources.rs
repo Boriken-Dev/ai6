@@ -4923,7 +4923,7 @@ Branch: `agent/br-1`"
         let facts = crate::directorates::m::policies::facts::StationFacts::of(
             &roster, None, None, None, false,
         );
-        assert_eq!(facts.operations.sources_ca_file, ["G"]);
+        assert_eq!(facts.operations.sources_ca_file, ["G.fake"]);
         let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
             .judge_facts(&facts)
             .unwrap();
@@ -5441,7 +5441,7 @@ mod reopen_tests {
         let facts = crate::directorates::m::policies::facts::StationFacts::of(
             &roster, None, None, None, false,
         );
-        assert_eq!(facts.operations.sources_reopen_comment, ["G"]);
+        assert_eq!(facts.operations.sources_reopen_comment, ["G.gh"]);
         let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
             .judge_facts(&facts)
             .unwrap();

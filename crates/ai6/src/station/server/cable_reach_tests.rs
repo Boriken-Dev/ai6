@@ -589,6 +589,16 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
         .harness("mock-cables")
         .agents(crate::AgentMode::Local)
         .cables(crate::CableReach::Optional);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_section(
+            "theater",
+            &crate::directorates::m::policies::views::TheaterKeys::of(&accepting),
+        )
+        .unwrap();
+    assert!(
+        findings.iter().any(|finding| finding.key == "cables"),
+        "{findings:?}"
+    );
     let state = remote_station(
         root.path(),
         accepting,
@@ -597,13 +607,6 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
             forward: false,
             forwards: &forwards,
         },
-    );
-    let weakened = state.transports.summary("box", false).unwrap().weakened;
-    assert!(
-        weakened
-            .iter()
-            .any(|line| line.contains("cables = \"optional\"")),
-        "{weakened:?}"
     );
     start(&state, "mission-1", "[]").await;
     let said = said(&state, &["mission-1"]).await;

@@ -419,7 +419,7 @@ async fn a_merged_linked_pull_settles_the_brief_at_once_when_the_instance_skips_
         None,
         false,
     );
-    assert_eq!(facts.operations.sources_settle_unverified, ["G"]);
+    assert_eq!(facts.operations.sources_settle_unverified, ["G.gh"]);
     let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
         .judge_facts(&facts)
         .unwrap();

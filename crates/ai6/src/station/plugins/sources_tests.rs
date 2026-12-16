@@ -743,20 +743,21 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
             .bundle_limits(raised)
             .build(),
     );
-    for line in [
-        "script library limit files is raised to 20000 (default 10000)",
-        "script library limit depth is raised to 9 (default 8)",
-    ] {
-        assert!(
-            summary.weakened.iter().any(|held| held == line),
-            "{summary:?}"
-        );
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_plugin_scan(&summary.policy_keys)
+        .unwrap();
+    for key in ["bundle_limits.files", "bundle_limits.depth"] {
+        assert!(findings.iter().any(|f| f.key == key), "{findings:?}");
     }
+    let default_scan = scan(scratch.path(), &PluginPolicy::default());
+    let default_findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_plugin_scan(&default_scan.policy_keys)
+        .unwrap();
     assert!(
-        !scan(scratch.path(), &PluginPolicy::default())
-            .weakened
+        !default_findings
             .iter()
-            .any(|line| line.contains("limit"))
+            .any(|f| f.key.starts_with("bundle_limits.")),
+        "{default_findings:?}"
     );
 }
 

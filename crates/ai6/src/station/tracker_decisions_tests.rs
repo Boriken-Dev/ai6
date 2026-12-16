@@ -300,7 +300,7 @@ fn listing_approvers_is_outside_default_policy() {
         None,
         false,
     );
-    assert_eq!(facts.operations.sources_decisions, ["G"]);
+    assert_eq!(facts.operations.sources_decisions, ["G.gh"]);
     let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
         .judge_facts(&facts)
         .unwrap();
