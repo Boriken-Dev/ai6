@@ -11,14 +11,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::relay::{MailBody, Relay, RelayError, Waiting};
-use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user};
+use crate::station_auth::StationCaller;
+use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user, unix_timestamp};
 use ai6::directorates::registry::mission_issues::LinkState;
 use ai6::wire::refusal::Refusal;
 use ai6::{SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -293,50 +294,103 @@ pub(crate) struct StationQuery {
     wait_ms: Option<u64>,
 }
 
+/// The remaining Headquarters lease for a certified caller, or no cap for the shared token.
+async fn headquarters_remaining(
+    gateway: &Gateway,
+    caller: &StationCaller,
+    route: &str,
+) -> Result<Option<Duration>, ApiError> {
+    let StationCaller::Station { id, .. } = caller else {
+        return Ok(None);
+    };
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let id = id.clone();
+    let remaining = tokio::task::spawn_blocking(move || {
+        let now = unix_timestamp()?;
+        let lease = crate::controls::current_headquarters(registry.as_ref(), now)
+            .map_err(|_| ApiError::internal())?;
+        Ok::<_, ApiError>(
+            lease
+                .filter(|lease| lease.station() == id)
+                .and_then(|lease| Duration::try_from_secs_f64(lease.expires() - now).ok()),
+        )
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    remaining.map(Some).ok_or_else(|| {
+        ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("{route} requires the Headquarters lease"),
+        )
+    })
+}
+
 /// `GET /v1/station/source-reads/next?station=&wait_ms=`: the oldest read waiting, `204` when
 /// none comes within `wait_ms`, held to `[assistant.gateway] max_wait`.
 pub(crate) async fn next(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Query(query): Query<StationQuery>,
 ) -> Result<Response, ApiError> {
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(|_| ApiError::unauthorized())?;
+    const ROUTE: &str = "GET /v1/station/source-reads/next";
     let most = crate::moneypenny::gateway_limits(&gateway).max_wait.0;
     let wait = Duration::from_millis(query.wait_ms.unwrap_or_default()).min(most);
+    let remaining = headquarters_remaining(&gateway, &caller, ROUTE).await?;
     let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
     // Only the reads of this post: what else comes to be left there is for its own taker.
-    let taken = relay
-        .take(POST, &[READ_KIND], wait)
+    let taken = match remaining {
+        Some(remaining) => match tokio::time::timeout(
+            remaining,
+            relay.take(POST, &[READ_KIND], remaining.min(wait)),
+        )
         .await
-        .map_err(|error| {
-            tracing::warn!("a tracker read cannot be taken: {error}");
-            ApiError::unavailable()
-        })?;
+        {
+            Ok(taken) => taken,
+            Err(_) => return Ok(StatusCode::NO_CONTENT.into_response()),
+        },
+        None => relay.take(POST, &[READ_KIND], wait).await,
+    }
+    .map_err(|error| {
+        tracing::warn!("a tracker read cannot be taken: {error}");
+        ApiError::unavailable()
+    })?;
     Ok(match taken.map(|delivered| delivered.body) {
-        Some(MailBody::SourceRead { read }) => Json(read).into_response(),
+        Some(MailBody::SourceRead { read }) => {
+            headquarters_remaining(&gateway, &caller, ROUTE).await?;
+            Json(read).into_response()
+        }
         _ => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
 /// `POST /v1/station/source-reads/{id}/result?station=`: the Station's answer to read `id`,
-/// held to `[assistant.gateway] source_answer_bytes`; `404` when nobody waits for it any more.
+/// held to `[assistant.gateway] source_answer_bytes`. Returns `204` even when the asker stopped waiting.
 pub(crate) async fn result(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Path(id): Path<String>,
     body: Body,
 ) -> Result<StatusCode, ApiError> {
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(|_| ApiError::unauthorized())?;
+    const ROUTE: &str = "POST /v1/station/source-reads/{id}/result";
+    let started = tokio::time::Instant::now();
+    let remaining = headquarters_remaining(&gateway, &caller, ROUTE).await?;
     let most = crate::moneypenny::gateway_limits(&gateway).source_answer_bytes;
     let bytes = axum::body::to_bytes(body, most.or_max())
         .await
         .map_err(|_| ApiError::payload_too_large())?;
     let answer: SourceReadAnswer =
         serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
+    if remaining.is_some_and(|remaining| started.elapsed() >= remaining) {
+        headquarters_remaining(&gateway, &caller, ROUTE).await?;
+    }
     let relay = gateway.relay().ok_or_else(ApiError::unavailable)?;
     // The asker, at whichever gateway it is, takes the answer from its own address.
     relay

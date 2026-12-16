@@ -206,6 +206,7 @@ pub use roster::{
 };
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
+use station_auth::StationCaller;
 pub use station_auth::{DEFAULT_REPLAY_ENTRIES, SharedStationToken};
 pub use timeline::{TimelineItem, TimelinePage};
 pub use tls::tls_server_config;
@@ -1694,11 +1695,32 @@ impl Gateway {
         run_id: RunId,
         station: Option<&str>,
     ) -> Result<(), GatewayError> {
+        self.register_run_as(
+            station_token,
+            &StationCaller::Shared,
+            operation_id,
+            mission_id,
+            run_id,
+            station,
+        )
+        .await
+    }
+
+    async fn register_run_as(
+        &self,
+        station_token: &str,
+        caller: &StationCaller,
+        operation_id: OperationId,
+        mission_id: MissionId,
+        run_id: RunId,
+        station: Option<&str>,
+    ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
+        let may_claim = matches!(caller, StationCaller::Shared);
         // The Registry holds the one registration of a Run, whichever gateway it came to.
         if self.shared.is_some() {
             self.serve_history();
-            self.register_shared(&run_id, &operation_id, &mission_id, station)
+            self.register_shared(&run_id, &operation_id, &mission_id, station, may_claim)
                 .await?;
         }
         let mut inner = self.inner.lock().await;
@@ -1708,6 +1730,9 @@ impl Gateway {
             }
             match (&record.station, station) {
                 (Some(held), Some(named)) if held != named => return Err(GatewayError::Conflict),
+                (None, Some(_)) if !may_claim && self.shared.is_none() => {
+                    return Err(GatewayError::Conflict);
+                }
                 (None, Some(named)) => record.station = Some(named.to_owned()),
                 _ => {}
             }
@@ -4875,6 +4900,7 @@ async fn health() -> StatusCode {
 struct IssueAccessTokenRequest {
     person_id: String,
     ttl_seconds: u64,
+    run_id: Option<String>,
 }
 
 /// What `POST /v1/auth/renew` answers: the token's times, and no secret.
@@ -5017,15 +5043,29 @@ struct RevokedAccessToken {
 async fn issue_access_token(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Json(request): Json<IssueAccessTokenRequest>,
 ) -> Result<(StatusCode, Json<IssuedAccessToken>), ApiError> {
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(ApiError::from)?;
+    const ROUTE: &str = "POST /v1/station/access-tokens";
+    let station_run = match caller {
+        StationCaller::Shared => None,
+        StationCaller::Station { .. } => {
+            let run = request
+                .run_id
+                .ok_or_else(|| StationCaller::run_refusal(ROUTE))?;
+            let run = RunId::new(run).map_err(|_| ApiError::bad_request())?;
+            caller.admits_run(&gateway, &run, ROUTE).await?;
+            Some(ai6::RunId::try_new(run.to_string()).map_err(|_| ApiError::bad_request())?)
+        }
+    };
     let ttl = access_token_ttl(&gateway, Some(request.ttl_seconds))?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let session_max = gateway.config.unex().gateway.session_max;
-    let issued = issue_access_token_record(registry, request.person_id, ttl, session_max).await?;
+    let issued =
+        issue_station_bearer(registry, request.person_id, ttl, session_max, station_run).await?;
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
@@ -5233,6 +5273,7 @@ async fn complete_login(
         session_max,
         sign_in.clone(),
         factors,
+        None,
     )
     .await?;
     let page_cookie = from_browser
@@ -5439,6 +5480,7 @@ async fn resumed_token(
         table.session_max,
         Some(cookie.token_id().to_owned()),
         cookie.factors().to_vec(),
+        None,
     )
     .await?;
     Ok(Some((issued, cookie.token_id().to_owned())))
@@ -5634,11 +5676,22 @@ async fn authenticate_password(
     Ok((person, provider))
 }
 
+#[cfg(test)]
 async fn issue_access_token_record(
     registry: Arc<dyn RegistryBackend>,
     person_id: String,
     ttl: Duration,
     session_max: TimeLimit,
+) -> Result<IssuedAccessToken, ApiError> {
+    issue_station_bearer(registry, person_id, ttl, session_max, None).await
+}
+
+async fn issue_station_bearer(
+    registry: Arc<dyn RegistryBackend>,
+    person_id: String,
+    ttl: Duration,
+    session_max: TimeLimit,
+    station_run: Option<ai6::RunId>,
 ) -> Result<IssuedAccessToken, ApiError> {
     let issued_at = unix_timestamp()?;
     // The record says a Station issued it: no sign-in made it, and none is decided again.
@@ -5656,6 +5709,7 @@ async fn issue_access_token_record(
         session_max,
         None,
         vec![issuer],
+        station_run,
     )
     .await
 }
@@ -5684,6 +5738,7 @@ async fn store_bearer(
     session_max: TimeLimit,
     sign_in: Option<String>,
     factors: Vec<SignInFactor>,
+    station_run: Option<ai6::RunId>,
 ) -> Result<IssuedAccessToken, ApiError> {
     let Times {
         issued_at,
@@ -5694,7 +5749,7 @@ async fn store_bearer(
     let token_id = Uuid::new_v4().to_string();
     let token = new_secret();
     let digest = access_token_digest(&token);
-    let mut record = AccessTokenRecord::try_new(
+    let mut record = AccessTokenRecord::try_builder(
         token_id.clone(),
         digest,
         person_id,
@@ -5703,9 +5758,11 @@ async fn store_bearer(
         None,
     )
     .map_err(|_| ApiError::bad_request())?
-    .into_builder()
-    .factors(factors)
-    .build();
+    .factors(factors);
+    if let Some(run) = station_run {
+        record = record.station_run(run).map_err(|_| ApiError::internal())?;
+    }
+    let mut record = record.build();
     if let Some(sign_in) = sign_in {
         record = record
             .in_sign_in(sign_in)
@@ -6915,12 +6972,27 @@ async fn revoke_token_record(
 async fn revoke_access_token(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Path(token_id): Path<String>,
 ) -> Result<Json<RevokedAccessToken>, ApiError> {
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(ApiError::from)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
+    if let StationCaller::Station { .. } = &caller {
+        const ROUTE: &str = "DELETE /v1/station/access-tokens/{token_id}";
+        let (lookup, id) = (registry.clone(), token_id.clone());
+        let record = tokio::task::spawn_blocking(move || lookup.login_by_id(&id))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::internal())?;
+        let run = record
+            .as_ref()
+            .and_then(AccessTokenRecord::station_run)
+            .ok_or_else(|| StationCaller::run_refusal(ROUTE))?;
+        let run = RunId::new(run.as_str()).map_err(|_| ApiError::internal())?;
+        caller.admits_run(&gateway, &run, ROUTE).await?;
+    }
     let revoked = tokio::task::spawn_blocking(move || registry.revoke_access_token(&token_id))
         .await
         .map_err(|_| ApiError::internal())?
@@ -7072,25 +7144,10 @@ struct AfterQuery {
 async fn register_run(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-    Extension(caller): Extension<crate::station_auth::StationCaller>,
+    Extension(caller): Extension<StationCaller>,
     Json(request): Json<ai6::wire::RunRegistration>,
 ) -> Result<(StatusCode, Json<ai6_diptel::station::RunRegistered>), ApiError> {
-    // A certified Station is its certificate's; one holding the shared token names itself in the
-    // registration (and a certified one may name only itself), or names none and holds a Run whose
-    // input any Station that names itself may take.
-    let station = match (&caller, request.station.clone()) {
-        (crate::station_auth::StationCaller::Station { id, .. }, named) => {
-            if let Some(named) = &named {
-                caller.admits(named)?;
-            }
-            Some(id.clone())
-        }
-        (crate::station_auth::StationCaller::Shared, named) => named,
-    };
-    if let Some(station) = &station {
-        ai6::StationSettings::try_new(station.clone(), 1).map_err(|_| ApiError::bad_request())?;
-    }
-    let registered = register_for_station(&gateway, bearer(&headers)?, request, station).await?;
+    let registered = register_for_station(&gateway, &caller, bearer(&headers)?, request).await?;
     Ok((StatusCode::CREATED, Json(registered)))
 }
 
@@ -7098,17 +7155,30 @@ async fn register_run(
 /// The HTTP route and the Station's link both come here, so a Run is registered one way.
 pub(crate) async fn register_for_station(
     gateway: &Gateway,
+    caller: &StationCaller,
     token: &str,
     request: ai6::wire::RunRegistration,
-    station: Option<String>,
 ) -> Result<ai6_diptel::station::RunRegistered, ApiError> {
+    let station = match caller {
+        StationCaller::Station { id, .. } => {
+            if let Some(named) = &request.station {
+                caller.admits(named)?;
+            }
+            Some(id.clone())
+        }
+        StationCaller::Shared => request.station,
+    };
+    if let Some(station) = &station {
+        ai6::StationSettings::try_new(station.clone(), 1).map_err(|_| ApiError::bad_request())?;
+    }
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let operation_id =
         OperationId::new(request.operation_id).map_err(|_| ApiError::bad_request())?;
     let mission_id = MissionId::new(request.mission_id).map_err(|_| ApiError::bad_request())?;
     gateway
-        .register_run_for(
+        .register_run_as(
             token,
+            caller,
             operation_id.clone(),
             mission_id.clone(),
             run_id.clone(),
@@ -7131,10 +7201,11 @@ pub(crate) async fn register_for_station(
 async fn publish_lifecycle(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Path((run, sequence)): Path<(String, u64)>,
     Json(request): Json<ai6_diptel::station::LifecycleReport>,
 ) -> Result<StatusCode, ApiError> {
-    lifecycle_for_station(&gateway, bearer(&headers)?, run, sequence, request).await?;
+    lifecycle_for_station(&gateway, &caller, bearer(&headers)?, run, sequence, request).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -7142,11 +7213,20 @@ async fn publish_lifecycle(
 /// here.
 pub(crate) async fn lifecycle_for_station(
     gateway: &Gateway,
+    caller: &StationCaller,
     token: &str,
     run: String,
     sequence: u64,
     request: ai6_diptel::station::LifecycleReport,
 ) -> Result<(), ApiError> {
+    let run_id = RunId::new(run).map_err(|_| ApiError::bad_request())?;
+    caller
+        .admits_run(
+            gateway,
+            &run_id,
+            "POST /v1/station/runs/{run_id}/lifecycle/{sequence}",
+        )
+        .await?;
     let state = RunState::parse(&request.state).ok_or_else(ApiError::bad_request)?;
     if request
         .reason
@@ -7163,7 +7243,7 @@ pub(crate) async fn lifecycle_for_station(
                     .map_err(|_| ApiError::bad_request())?,
                 mission_id: MissionId::new(request.mission_id)
                     .map_err(|_| ApiError::bad_request())?,
-                run_id: RunId::new(run).map_err(|_| ApiError::bad_request())?,
+                run_id,
                 state,
                 reason: request.reason,
                 sequence,
@@ -7176,28 +7256,41 @@ pub(crate) async fn lifecycle_for_station(
 async fn publish_terminal_output(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Path((run, sequence)): Path<(String, u64)>,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    terminal_for_station(&gateway, bearer(&headers)?, run, sequence, body.to_vec()).await?;
+    terminal_for_station(
+        &gateway,
+        &caller,
+        bearer(&headers)?,
+        run,
+        sequence,
+        body.to_vec(),
+    )
+    .await?;
     Ok(StatusCode::ACCEPTED)
 }
 
 /// Publishes terminal output of a Run for a Station; the HTTP route and the link both come here.
 pub(crate) async fn terminal_for_station(
     gateway: &Gateway,
+    caller: &StationCaller,
     token: &str,
     run: String,
     sequence: u64,
     bytes: Vec<u8>,
 ) -> Result<(), ApiError> {
-    gateway
-        .publish_terminal_output(
-            token,
-            RunId::new(run).map_err(|_| ApiError::bad_request())?,
-            sequence,
-            bytes,
+    let run_id = RunId::new(run).map_err(|_| ApiError::bad_request())?;
+    caller
+        .admits_run(
+            gateway,
+            &run_id,
+            "POST /v1/station/runs/{run_id}/terminal/{sequence}",
         )
+        .await?;
+    gateway
+        .publish_terminal_output(token, run_id, sequence, bytes)
         .await?;
     Ok(())
 }
@@ -7205,16 +7298,20 @@ pub(crate) async fn terminal_for_station(
 async fn ingest_event(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Path((run, sequence)): Path<(String, u64)>,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    gateway
-        .ingest(
-            bearer(&headers)?,
-            &RunId::new(run).map_err(|_| ApiError::bad_request())?,
-            sequence,
-            body.to_vec(),
+    let run_id = RunId::new(run).map_err(|_| ApiError::bad_request())?;
+    caller
+        .admits_run(
+            &gateway,
+            &run_id,
+            "POST /v1/station/runs/{run_id}/events/{sequence}",
         )
+        .await?;
+    gateway
+        .ingest(bearer(&headers)?, &run_id, sequence, body.to_vec())
         .await?;
     Ok(StatusCode::ACCEPTED)
 }
@@ -7222,8 +7319,13 @@ async fn ingest_event(
 async fn issue_attach_token(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
     Json(request): Json<GrantRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
+    let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
+    caller
+        .admits_run(&gateway, &run_id, "POST /v1/station/attach-grants")
+        .await?;
     let mode = match request.mode.as_str() {
         "read" => AttachMode::Read,
         "write" => AttachMode::Write,
@@ -7237,7 +7339,7 @@ async fn issue_attach_token(
                     .map_err(|_| ApiError::bad_request())?,
                 mission_id: MissionId::new(request.mission_id)
                     .map_err(|_| ApiError::bad_request())?,
-                run_id: RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?,
+                run_id,
                 mode,
             },
         )

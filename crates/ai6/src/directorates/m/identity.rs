@@ -126,6 +126,9 @@ pub struct AccessTokenRecord {
     /// Noise peer IDs paired to this sign-in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     browser_keys: Vec<String>,
+    /// The Run whose registration authorized a certified Station to issue this bearer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    station_run: Option<RunId>,
 }
 
 impl AccessTokenRecord {
@@ -168,12 +171,18 @@ impl AccessTokenRecord {
             session_cookie: false,
             factors: Vec::new(),
             browser_keys: Vec::new(),
+            station_run: None,
         })
     }
 
     /// The steps the sign-in passed; empty when no sign-in made this token.
     pub fn factors(&self) -> &[SignInFactor] {
         &self.factors
+    }
+
+    /// The Run whose registration authorized issuance by a certified Station.
+    pub fn station_run(&self) -> Option<&RunId> {
+        self.station_run.as_ref()
     }
 
     /// Whether this sign-in has paired the browser's Noise key.
@@ -224,6 +233,7 @@ impl AccessTokenRecord {
     pub fn into_session_cookie(mut self) -> Self {
         self.session_cookie = true;
         self.sign_in = None;
+        self.station_run = None;
         self
     }
 
@@ -232,7 +242,7 @@ impl AccessTokenRecord {
     pub fn in_sign_in(mut self, sign_in: impl Into<String>) -> Result<Self, InvalidIdentity> {
         let sign_in = sign_in.into();
         let canonical = uuid::Uuid::parse_str(&sign_in).map_err(|_| InvalidIdentity)?;
-        if canonical.to_string() != sign_in || self.session_cookie {
+        if canonical.to_string() != sign_in || self.session_cookie || self.station_run.is_some() {
             return Err(InvalidIdentity);
         }
         self.sign_in = Some(sign_in);
@@ -246,6 +256,9 @@ impl AccessTokenRecord {
         revoked_at: Option<f64>,
     ) -> Result<Self, InvalidIdentity> {
         if self.session_cookie && self.sign_in.is_some() {
+            return Err(InvalidIdentity);
+        }
+        if self.station_run.is_some() && (self.session_cookie || self.sign_in.is_some()) {
             return Err(InvalidIdentity);
         }
         let record = Self::try_new(
@@ -263,6 +276,7 @@ impl AccessTokenRecord {
         let mut record = record;
         record.factors.clone_from(&self.factors);
         record.browser_keys.clone_from(&self.browser_keys);
+        record.station_run.clone_from(&self.station_run);
         Ok(if self.session_cookie {
             record.into_session_cookie()
         } else {
@@ -356,6 +370,15 @@ impl AccessTokenRecordBuilder {
     pub fn factors(mut self, factors: Vec<SignInFactor>) -> Self {
         self.0.factors = factors;
         self
+    }
+
+    /// Records the Run that authorized a certified Station to issue this bearer.
+    pub fn station_run(mut self, run: RunId) -> Result<Self, InvalidIdentity> {
+        if self.0.session_cookie || self.0.sign_in.is_some() {
+            return Err(InvalidIdentity);
+        }
+        self.0.station_run = Some(run);
+        Ok(self)
     }
 }
 

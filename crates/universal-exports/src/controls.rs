@@ -915,8 +915,7 @@ fn control_target(
         }
         _ => Routing::NoStation,
     };
-    let headquarters = match registry
-        .headquarters()
+    let headquarters = match current_headquarters(registry, now)
         .map_err(SourceFailed::of("Headquarters record"))
     {
         Ok(lease) => lease,
@@ -926,13 +925,23 @@ fn control_target(
         }
     };
     Ok(headquarters
-        .filter(|lease| lease.expires() > now && is_live(lease.station()))
+        .filter(|lease| is_live(lease.station()))
         .map_or(nobody, |lease| {
             Routing::To(Target {
                 station: lease.station().to_owned(),
                 run,
             })
         }))
+}
+
+/// Reads the Headquarters lease that still stands at `now`.
+pub(crate) fn current_headquarters(
+    registry: &dyn StationStore,
+    now: f64,
+) -> std::io::Result<Option<ai6::HeadquartersLease>> {
+    Ok(registry
+        .headquarters()?
+        .filter(|lease| lease.expires() > now))
 }
 
 /// Records a cancel of the claimed brief whose lease names `mission`; a Mission no lease names

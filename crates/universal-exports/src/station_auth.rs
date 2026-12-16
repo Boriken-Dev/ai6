@@ -82,6 +82,28 @@ impl StationCaller {
             _ => Ok(()),
         }
     }
+
+    /// Checks the Run's registration at the gateway that received this request.
+    pub(crate) async fn admits_run(
+        &self,
+        gateway: &Gateway,
+        run: &ai6_diptel::RunId,
+        route: &str,
+    ) -> Result<(), ApiError> {
+        if let Self::Station { id, .. } = self
+            && gateway.registered_station(run).await?.as_ref() != Some(id)
+        {
+            return Err(Self::run_refusal(route));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn run_refusal(route: &str) -> ApiError {
+        ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("{route}: the Run belongs to another Station"),
+        )
+    }
 }
 
 /// The nonces of proofs the gateway has accepted lately, so a proof is used once.

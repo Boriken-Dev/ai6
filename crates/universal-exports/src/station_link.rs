@@ -319,6 +319,7 @@ struct Binding {
     gateway: Gateway,
     cache: Arc<LinkCache>,
     station: String,
+    caller: StationCaller,
     peer: String,
     revision: u64,
     epoch: u64,
@@ -352,6 +353,13 @@ impl Binding {
             gateway: gateway.clone(),
             cache,
             station: station.to_owned(),
+            caller: match claimed.serial {
+                Some(serial) => StationCaller::Station {
+                    id: station.to_owned(),
+                    serial,
+                },
+                None => StationCaller::Shared,
+            },
             peer: peer.to_owned(),
             revision: claimed.revision,
             epoch: claimed.epoch,
@@ -618,9 +626,10 @@ fn run<C: Channel>(
     options.recheck = recheck;
     let services = {
         let (gateway, runtime, station) = (gateway.clone(), runtime.clone(), station.clone());
+        let caller = binding.caller.clone();
         Services::default().with(
             DIPTEL,
-            Box::new(move |stream, _| publishing(stream, &gateway, &runtime, &station)),
+            Box::new(move |stream, _| publishing(stream, &gateway, &runtime, &station, &caller)),
         )
     };
     let host = Host {
@@ -648,10 +657,13 @@ fn publishing(
     gateway: &Gateway,
     runtime: &Handle,
     station: &str,
+    caller: &StationCaller,
 ) {
     while let Ok(Some(message)) = stream.receive(None) {
         let reply = match unframe::<Publish>(&message) {
-            Some((publish, bytes)) => publish_one(gateway, runtime, station, publish, bytes),
+            Some((publish, bytes)) => {
+                publish_one(gateway, runtime, station, caller, publish, bytes)
+            }
             None => Reply {
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 registered: None,
@@ -685,25 +697,35 @@ fn publish_one(
     gateway: &Gateway,
     runtime: &Handle,
     station: &str,
+    caller: &StationCaller,
     publish: Publish,
     bytes: &[u8],
 ) -> Reply {
     let gateway = gateway.clone();
     let station = station.to_owned();
+    let caller = caller.clone();
     let bytes = bytes.to_vec();
     let answered = on_runtime(runtime, async move {
         let token = gateway.config.station_token.clone();
         let status = |outcome: Result<(), ApiError>| Reply {
             status: match outcome {
                 Ok(()) => StatusCode::ACCEPTED,
-                Err(error) => error.status,
+                Err(error) => {
+                    if error.status == StatusCode::FORBIDDEN {
+                        tracing::debug!("{}", error.message);
+                    }
+                    error.status
+                }
             }
             .as_u16(),
             registered: None,
         };
         match publish {
-            Publish::Register(request) => {
-                match register_for_station(&gateway, &token, *request, Some(station)).await {
+            Publish::Register(mut request) => {
+                if matches!(caller, StationCaller::Shared) {
+                    request.station = Some(station);
+                }
+                match register_for_station(&gateway, &caller, &token, *request).await {
                     Ok(registered) => Reply {
                         status: StatusCode::CREATED.as_u16(),
                         registered: Some(registered),
@@ -718,10 +740,12 @@ fn publish_one(
                 run_id,
                 sequence,
                 report,
-            } => status(lifecycle_for_station(&gateway, &token, run_id, sequence, report).await),
-            Publish::Terminal { run_id, sequence } => {
-                status(terminal_for_station(&gateway, &token, run_id, sequence, bytes).await)
-            }
+            } => status(
+                lifecycle_for_station(&gateway, &caller, &token, run_id, sequence, report).await,
+            ),
+            Publish::Terminal { run_id, sequence } => status(
+                terminal_for_station(&gateway, &caller, &token, run_id, sequence, bytes).await,
+            ),
         }
     });
     answered.unwrap_or(Reply {

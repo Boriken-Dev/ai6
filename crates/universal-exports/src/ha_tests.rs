@@ -195,6 +195,10 @@ async fn node(
         Some(key) => gateway.relay_key(key),
         None => gateway,
     };
+    serve_node(gateway).await
+}
+
+async fn serve_node(gateway: Gateway) -> Node {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let router = gateway.clone().router();
@@ -3255,6 +3259,42 @@ fn reading(
         }
         frames
     })
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_writes_follow_the_certified_station_across_gateways() {
+    use crate::station_link_tests::certified;
+    use reqwest::StatusCode;
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    let other = certified::credential(&root, "y", 2);
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = serve_node(pair.a.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let b = serve_node(pair.b.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let run = "run-ha";
+        assert_eq!(
+            certified::register(&a.base, &owner, run, None)
+                .await
+                .status(),
+            StatusCode::CREATED,
+            "{name}"
+        );
+        let denied = certified::run_writes(&b.base, &other, run).await;
+        assert_eq!(
+            denied.each_ref().map(reqwest::Response::status),
+            [StatusCode::FORBIDDEN; 3],
+            "{name}: lifecycle, terminal, events"
+        );
+        let accepted = certified::run_writes(&b.base, &owner, run).await;
+        assert_eq!(
+            accepted.each_ref().map(reqwest::Response::status),
+            [StatusCode::ACCEPTED; 3],
+            "{name}: lifecycle, terminal, events"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

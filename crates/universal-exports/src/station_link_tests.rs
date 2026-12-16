@@ -726,7 +726,7 @@ impl Held {
 }
 
 #[cfg(feature = "cli")]
-mod certified {
+pub(crate) mod certified {
     use super::*;
     use ai6::directorates::q::sealing::{
         Certificate, STATION_PROOF_HEADER, SealingKey, SigningKey, StationCertificate,
@@ -741,12 +741,12 @@ mod certified {
             .as_secs_f64()
     }
 
-    pub(super) fn root() -> SigningKey {
+    pub(crate) fn root() -> SigningKey {
         SigningKey::generate()
     }
 
     /// A Station's credential under a certificate `root` signed with `serial`.
-    pub(super) fn credential(root: &SigningKey, station: &str, serial: u64) -> StationCredential {
+    pub(crate) fn credential(root: &SigningKey, station: &str, serial: u64) -> StationCredential {
         let answers = Arc::new(SigningKey::generate());
         let sealing = SealingKey::generate().public_key().to_text();
         let held = StationCertificate {
@@ -765,7 +765,7 @@ mod certified {
     }
 
     /// A Trust that pins `root` and reads revocations at once.
-    pub(super) fn trust(root: &SigningKey) -> Trust {
+    pub(crate) fn trust(root: &SigningKey) -> Trust {
         Trust::builder(vec![root.public_key()])
             .revocation_refresh(0.0)
             .build()
@@ -804,7 +804,7 @@ mod certified {
     }
 
     /// Registers `run` over HTTP with the proof of `credential`, naming `station` when given.
-    pub(super) async fn register(
+    pub(crate) async fn register(
         base: &str,
         credential: &StationCredential,
         run: &str,
@@ -855,6 +855,51 @@ mod certified {
             .send()
             .await
             .unwrap()
+    }
+
+    pub(crate) fn request(
+        base: &str,
+        credential: &StationCredential,
+        method: reqwest::Method,
+        target: &str,
+    ) -> reqwest::RequestBuilder {
+        let proof = credential
+            .header_value(method.as_str(), target, now())
+            .unwrap();
+        reqwest::Client::new()
+            .request(method, format!("{base}{target}"))
+            .header(STATION_PROOF_HEADER, proof)
+    }
+
+    pub(crate) async fn run_writes(
+        base: &str,
+        credential: &StationCredential,
+        run: &str,
+    ) -> [reqwest::Response; 3] {
+        let post = |tail: &str| {
+            request(
+                base,
+                credential,
+                reqwest::Method::POST,
+                &format!("/v1/station/runs/{run}/{tail}"),
+            )
+        };
+        let lifecycle = post("lifecycle/1")
+            .json(&LifecycleReport::new("G", "mission-g", "working", None))
+            .send()
+            .await
+            .unwrap();
+        let terminal = post("terminal/2").body("output").send().await.unwrap();
+        let term = TerminalData::new(
+            RunId::new(run).unwrap(),
+            3,
+            TerminalDirection::Output,
+            b"event".to_vec(),
+        )
+        .unwrap();
+        let (schema, _) = terminal_frames(&term).unwrap();
+        let events = post("events/0").body(schema).send().await.unwrap();
+        [lifecycle, terminal, events]
     }
 }
 
@@ -1490,6 +1535,286 @@ async fn a_certified_station_registers_a_run_as_itself_and_never_names_another_s
     let mine = certified::next_input(base, &worker).await;
     assert_eq!(mine.status(), StatusCode::OK);
     assert_eq!(mine.headers()["x-ai6-run-id"].to_str().unwrap(), "run-c");
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_station_cannot_write_another_stations_run() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let owner = certified::credential(&root, "worker", 1);
+    let other = certified::credential(&root, "hq", 2);
+    let base = &rig.served.base;
+    let run = "run-owned";
+    assert_eq!(
+        certified::register(base, &owner, run, None).await.status(),
+        StatusCode::CREATED
+    );
+    let refused = certified::run_writes(base, &other, run).await;
+    assert_eq!(
+        refused.each_ref().map(reqwest::Response::status),
+        [StatusCode::FORBIDDEN; 3],
+        "lifecycle, terminal, events"
+    );
+    for (response, route) in refused.into_iter().zip(["lifecycle", "terminal", "events"]) {
+        let body = response.text().await.unwrap();
+        assert!(
+            body.contains(route) && body.contains("Run belongs to another Station"),
+            "{body}"
+        );
+        assert!(!body.contains("worker"), "{body}");
+    }
+    assert_eq!(
+        certified::run_writes(base, &owner, run)
+            .await
+            .map(|response| response.status()),
+        [StatusCode::ACCEPTED; 3]
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_station_cannot_mint_tokens_for_another_stations_run() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let owner = certified::credential(&root, "worker", 1);
+    let other = certified::credential(&root, "hq", 2);
+    let base = &rig.served.base;
+    let run = "run-owned";
+    assert_eq!(
+        certified::register(base, &owner, run, None).await.status(),
+        StatusCode::CREATED
+    );
+    let attach = "/v1/station/attach-grants";
+    let access = "/v1/station/access-tokens";
+    let grant =
+        json!({"operation_id": "G", "mission_id": "mission-g", "run_id": run, "mode": "read"});
+    let token = json!({"person_id": "test-person", "ttl_seconds": 60, "run_id": run});
+    let mut statuses = Vec::new();
+    for (route, body) in [(attach, &grant), (access, &token)] {
+        let response = certified::request(base, &other, reqwest::Method::POST, route)
+            .json(body)
+            .send()
+            .await
+            .unwrap();
+        statuses.push(response.status());
+        if response.status() == StatusCode::FORBIDDEN {
+            let text = response.text().await.unwrap();
+            assert!(
+                text.contains(route) && text.contains("Run belongs to another Station"),
+                "{text}"
+            );
+            assert!(!text.contains("worker"), "{text}");
+        }
+    }
+    assert_eq!(
+        statuses,
+        [StatusCode::FORBIDDEN; 2],
+        "attach grant, access token"
+    );
+    assert_eq!(
+        certified::request(base, &owner, reqwest::Method::POST, attach)
+            .json(&grant)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let issued = certified::request(base, &owner, reqwest::Method::POST, access)
+        .json(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(issued.status(), StatusCode::CREATED);
+    let issued: serde_json::Value = issued.json().await.unwrap();
+    let revoke = format!("{access}/{}", issued["token_id"].as_str().unwrap());
+    let denied = certified::request(base, &other, reqwest::Method::DELETE, &revoke)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let revoked = certified::request(base, &owner, reqwest::Method::DELETE, &revoke)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    assert_eq!(
+        revoked.json::<serde_json::Value>().await.unwrap()["revoked"],
+        true
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_headquarters_station_takes_source_reads() {
+    use ai6::directorates::registry::backend::StationStore;
+
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let worker = certified::credential(&root, "worker", 1);
+    let hq = certified::credential(&root, "hq", 2);
+    let base = &rig.served.base;
+    assert!(rig.served.registry.elect("hq", WAIT).unwrap());
+    let read = ai6::SourceRead {
+        id: "read-a".into(),
+        operation: "G".into(),
+        tracker: None,
+        item: None,
+        query: None,
+        comments: 0,
+        items: 0,
+        boards: true,
+    };
+    let route = "/v1/station/source-reads/next";
+    let result = "/v1/station/source-reads/read-a/result";
+    let relay = rig.gateway.relay().unwrap();
+    relay
+        .send(
+            "source-reads:",
+            &crate::relay::MailBody::SourceRead { read: read.clone() },
+        )
+        .await
+        .unwrap();
+    let refused_poll = certified::request(base, &worker, reqwest::Method::GET, route)
+        .send()
+        .await
+        .unwrap();
+    let answer = ai6::SourceReadAnswer::default();
+    let refused_answer = certified::request(base, &worker, reqwest::Method::POST, result)
+        .json(&answer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        [refused_poll.status(), refused_answer.status()],
+        [StatusCode::FORBIDDEN; 2],
+        "take and result"
+    );
+    let assigned = certified::request(base, &hq, reqwest::Method::GET, route)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(assigned.status(), StatusCode::OK);
+    assert_eq!(
+        assigned.json::<ai6::SourceRead>().await.unwrap().id,
+        read.id
+    );
+    assert_eq!(
+        certified::request(base, &hq, reqwest::Method::POST, result)
+            .json(&answer)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_station_cannot_claim_a_run_registered_without_a_station() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| {
+        gateway.secret_trust(trust).station_auth(
+            crate::SharedStationToken::Allowed,
+            crate::DEFAULT_REPLAY_ENTRIES,
+        )
+    })
+    .await;
+    let worker = certified::credential(&root, "worker", 1);
+    let base = &rig.served.base;
+    let run = "run-unassigned";
+    let registered = reqwest::Client::new()
+        .post(format!("{base}/v1/station/runs"))
+        .bearer_auth(STATION_TOKEN)
+        .json(&json!({"operation_id": "G", "mission_id": "mission-g", "run_id": run}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), StatusCode::CREATED);
+    let claimed = certified::register(base, &worker, run, None).await;
+    assert_eq!(claimed.status(), StatusCode::CONFLICT);
+    let output = format!("{base}/v1/station/runs/{run}/terminal/1");
+    assert_eq!(
+        certified::request(
+            base,
+            &worker,
+            reqwest::Method::POST,
+            &format!("/v1/station/runs/{run}/terminal/1")
+        )
+        .body("output")
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        reqwest::Client::new()
+            .post(output)
+            .bearer_auth(STATION_TOKEN)
+            .body("output")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::ACCEPTED
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_station_cannot_write_another_stations_run_on_the_link() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let owner = certified::credential(&root, "hq", 1);
+    let worker = certified::credential(&root, "worker", 2);
+    let base = rig.served.base.clone();
+    let run = "run-other";
+    assert_eq!(
+        certified::register(&base, &owner, run, None).await.status(),
+        StatusCode::CREATED
+    );
+    let key = identity();
+    let offer = certified::offer(&base, "worker", &key, &worker).await;
+    let statuses = tokio::task::spawn_blocking(move || {
+        connect(&base, &offer, &key, "worker", |sealed| {
+            let (orders, _taken) = mpsc::channel();
+            let mut statuses = None;
+            serve(sealed, &offer, Script { orders }, |mux| {
+                let stream = mux.open(DIPTEL).unwrap();
+                let lifecycle = publish(
+                    &stream,
+                    &Publish::Lifecycle {
+                        run_id: run.to_owned(),
+                        sequence: 1,
+                        report: LifecycleReport::new("G", "mission-g", "working", None),
+                    },
+                    &[],
+                );
+                let terminal = publish(
+                    &stream,
+                    &Publish::Terminal {
+                        run_id: run.to_owned(),
+                        sequence: 2,
+                    },
+                    b"output",
+                );
+                statuses = Some([lifecycle.status, terminal.status]);
+            });
+            statuses
+        })
+        .flatten()
+    })
+    .await
+    .unwrap();
+    assert_eq!(statuses, Some([403; 2]));
 }
 
 /// Types `count` keystrokes into `run` as one person attached with the write lease, and returns

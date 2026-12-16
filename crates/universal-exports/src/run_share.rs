@@ -487,13 +487,22 @@ impl Gateway {
 
     /// Reads the document under `key` from the Registry.
     async fn read_doc(&self, family: &'static str, key: String) -> Option<String> {
-        let relay = self.relay.clone()?;
+        self.read_doc_checked(family, key).await.ok().flatten()
+    }
+
+    async fn read_doc_checked(
+        &self,
+        family: &'static str,
+        key: String,
+    ) -> Result<Option<String>, GatewayError> {
+        let relay = self.relay.clone().ok_or(GatewayError::RelayUnavailable)?;
         tokio::task::spawn_blocking(move || relay.doc_get(family, &key))
             .await
-            .ok()?
-            .map_err(|error| tracing::warn!("a Run's document cannot be read: {error}"))
-            .ok()
-            .flatten()
+            .map_err(|_| GatewayError::RelayUnavailable)?
+            .map_err(|error| {
+                tracing::warn!("a Run's document cannot be read: {error}");
+                GatewayError::RelayUnavailable
+            })
     }
 
     /// What the Registry says of a Run: this gateway's mirror of it, then the document itself, so a
@@ -504,6 +513,31 @@ impl Gateway {
             return Some(doc);
         }
         serde_json::from_str(&self.read_doc(RUN_FAMILY, run.to_owned()).await?).ok()
+    }
+
+    /// The Station the active registration names, if any. Read the shared
+    /// document directly because a cached registration may predate a deletion or registration.
+    pub(crate) async fn registered_station(
+        &self,
+        run: &RunId,
+    ) -> Result<Option<String>, GatewayError> {
+        if self.shared.is_some() {
+            self.require_run_relay().await?;
+            return self
+                .read_doc_checked(RUN_FAMILY, run.to_string())
+                .await?
+                .and_then(|text| serde_json::from_str::<RunDoc>(&text).ok())
+                .filter(|doc| doc.ended_at.is_none())
+                .map(|doc| doc.station)
+                .ok_or(GatewayError::NotFound);
+        }
+        self.inner
+            .lock()
+            .await
+            .runs
+            .get(run)
+            .map(|held| held.station.clone())
+            .ok_or(GatewayError::NotFound)
     }
 
     /// Whose Run this is, as this gateway's copy of it, or the Registry's, says.
@@ -612,6 +646,7 @@ impl Gateway {
         operation: &OperationId,
         mission: &MissionId,
         station: Option<&str>,
+        may_claim: bool,
     ) -> Result<(), GatewayError> {
         let (operation, mission) = (operation.to_string(), mission.to_string());
         let station = station.map(str::to_owned);
@@ -653,6 +688,7 @@ impl Gateway {
                 doc.registered_by.clone_from(&me);
                 match (&doc.station, &station) {
                     (Some(held), Some(named)) if held != named => (FactorChange::Keep, true),
+                    (None, Some(_)) if !may_claim => (FactorChange::Keep, true),
                     (None, Some(named)) => {
                         doc.station = Some(named.clone());
                         (write(&doc), false)
