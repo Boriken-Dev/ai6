@@ -1202,6 +1202,62 @@ digest on the Operation's timeline (kind `harness`, `project-settings-pinned` or
 `decision.mcp` under `pinned` is whether the manifest holds `.mcp.json`, `.agents/mcp_config.json` or `.agent/mcp_config.json`. `ai6 harness pin DIR`
 prints the manifest and its pin. Weakenings are printed at start.
 
+## Policies (`ai6::directorates::m::policies`, no feature; `ai6::station::config_check`, feature `daemon`)
+
+AI6 does not judge a setting. A person's policy does: named data holding, per section and key, what a value may be
+(`equal`, `within`, `one_of`, `at_least`, `at_most`, `subset_of`, `items_equal`, `required`, `absent`, `arms`, or `any` to
+drop a rule) and whether a value outside it is only reported or refused (`on_unmet`, `report` by default), with the person's
+own note. A finding is data: `SettingFinding { policy, layer, section, key, value, rule, note, reason, response }`, with
+`line()` and `refusal_line()` for a sentence built from it, never parsed back.
+
+```rust
+pub const DEFAULT_POLICY: &str = "default"; pub const SYSTEM_FILE_NAME: &str = "policies.cfg";
+pub struct PoliciesRecord { using: String /* `use` */, policy: BTreeMap<String, PolicyRecord> } // the root `policies` record
+pub struct PolicyRecord { description, base: Option<String> /* `from` */, rules: BTreeMap<section, BTreeMap<key, PolicyRule>> }
+pub struct PolicyRule { expect: RuleKind, value, values, min, max, on_unmet: Option<OnUnmet>, note }
+pub struct LimitsFile { limits: BTreeMap<section, BTreeMap<key, PolicyRule>> }       // the system file and the install's limits
+pub struct Install; impl Install { shipped() -> Result<&'static Install, PolicyError>; read(default, open, limits); policy(name); names() }
+pub struct SystemFile; impl SystemFile { find(bootstrap_dir, policies_file); read(path); limits(); stamp(); reload_if_changed() }
+pub struct PolicyLayers; impl PolicyLayers {
+    fresh(); new(install, system, record) -> Result<Self, PolicyError>;          // refuses a rule at a key a refusing limit holds
+    new_setting_aside_held(install, system, record) -> Result<(Self, Vec<String>), PolicyError>; // leaves such a rule out and says so
+    with_record(record); with_system(limits); check_record(&record); effective() -> Result<EffectivePolicy, PolicyError> }
+pub struct EffectivePolicy; impl EffectivePolicy {
+    name(); view(); section(family, key, station) -> Section;
+    judge_record(family, key, station, &value); judge_section(name, &subject); judge_snapshot(&snapshot, station, theaters);
+    judge_stored_records(record, station, &records) -> Result<Findings, String>; judge_stored_agents(&records, &providers);
+    judge_secret_records(&secrets, &providers); judge_route(handler, &settings, &env, defaults); judge_handler_settings(handler, &value);
+    judge_bootstrap(&keys); judge_unex_bootstrap(&keys); judge_plugin_scan(&keys); judge_facts(&facts); judge_assistant(&settings);
+    // moments: judge_beside_local_missions, judge_charge_keeper, judge_address_login, judge_peer, judge_certificate_dates
+    shipped_default() -> &'static Self }
+pub struct PolicyHandle; impl PolicyHandle { new(Arc<EffectivePolicy>); get(); set(policy) } // Default: the shipped `default`
+pub struct Findings { found: Vec<SettingFinding> }  // refused(), places(), to_wire(policy, notices)
+```
+
+Three layers lay one policy (`PolicyLayers::effective`): the **install** (`crates/ai6/policies/default.toml` and `open.toml`,
+the install's `limits.toml`), the **system file** (`policies.cfg` beside the bootstrap file, or `policies_file`; limits only; read
+again when its modification time or size changes) and the **record** (the `policies` record: `use` names the policy in force,
+each recorded policy is `from` another and its rules lay over it). A limit with `on_unmet = "refuse"` fixes its key: no layer
+below may write a rule at it, in the section it is written at or in any section merged over that one (`operation` holds
+`operation:G`, `operation:G@alpha` and `operation@alpha`), and `EffectivePolicy::section` lays those limits again last, so no
+policy takes it back. A limit that reports is a default the record replaces. A Station or gateway that starts on a record that
+already holds a rule at a key a limit now fixes leaves the rule out and tells it (`PolicyLayers::new_setting_aside_held`:
+check-in notices, the gateway's settings, `config check`); writing such a rule through the gateway is refused with the layer
+named (`check_record`).
+
+A Station judges its configuration with `check::evaluate_with_notices` at start (any refusing finding stops the start) and at
+each revision and change of the system file (a refused one keeps the previous configuration, is audited once and, when it is the
+system file, not judged again until it changes); `Findings::to_wire` puts the findings in the check-in. The gateway judges its own
+`unex`, `registry`, bootstrap and facts (`GatewayPolicy`), and judges each write of a record against the policy in force and a
+write of the `policies` record against everything stored under the policy it would make. The checks made at a moment, not on a
+record (a pin's digest, a certificate outside its dates, an address with a login, the Agent keeping a charge, Moneypenny beside
+local Missions), judge with the policy in force through a `PolicyHandle` the program shares: `ServeConfig::policy_handle`,
+`PluginPolicyBuilder::policy_handle`, `TrustBuilder::policy`, `PeerService::use_policy`.
+
+`ai6 config check` and `universal-exports config check` judge a stored configuration before a build is activated
+(`check::PolicyCheck`, `station::config_check::check_station`): see Command line. Every rule of `default.toml` is listed in
+`crates/ai6/policies/default_rules.txt` and tripped by a fixture; a rule added or deleted without both fails a test.
+
 ## Bootstrap files (`ai6::bootstrap`, no feature)
 
 One file, `ai6.cfg`, holds only what a process needs before it reaches its configuration
