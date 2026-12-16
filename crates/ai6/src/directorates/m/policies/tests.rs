@@ -1166,7 +1166,7 @@ fn snapshot_of(files: &[(&str, &str)]) -> crate::directorates::m::config::Config
 #[test]
 fn a_handler_is_judged_as_built_over_the_stations_provider_table() {
     let policy = EffectivePolicy::shipped_default();
-    let agents = "[agent.007]\nhandler = \"claude\"\n[agent.007.handler_settings]\nallowed_tools = [\"Read\"]\n";
+    let agents = "[agent.007]\nhandler = \"claude\"\n[agent.007.handler_settings]\nallowed_tools = [\"Edit(/**)\"]\n";
     // The Station's `[providers.claude]` turns the hook plugin on for every route that sets any.
     let with = snapshot_of(&[
         ("agents.toml", agents),

@@ -254,6 +254,7 @@ registry limits.assistant_log.entry_bytes
 registry limits.audit.record_bytes
 registry limits.audit.records
 registry limits.audit.results
+registry limits.audit.retention
 registry limits.briefs.cancel_settle_after
 registry limits.briefs.handle_bytes
 registry limits.briefs.provenance_bytes
@@ -361,6 +362,7 @@ registry limits.stations.mission_capacity
 registry limits.stations.record_bytes
 registry limits.stations.records
 registry limits.stations.settings_bytes
+registry limits.stations.verifying_gone_after
 registry limits.timeline.detail_entries
 registry limits.timeline.id_bytes
 registry limits.timeline.name_bytes
@@ -500,6 +502,7 @@ unex text.mission_prompt_bytes
 unex text.mission_title_chars
 unex text.roster_key_bytes
 unex text.roster_target_bytes
+unex timeline.audit_scan
 unex timeline.max_audit_page
 unex timeline.max_page
 unex timeline.text_chars

@@ -1136,7 +1136,7 @@ pub(super) fn remaining_cases(policy: &Judges) {
     );
     let claude_safe = parse_as(
         Format::Toml,
-        "allowed_tools = [\"Read\", \"Edit(/**)\", \"WebSearch\"]\ndenied_tools = [\"WebSearch\"]\n",
+        "allowed_tools = [\"Edit(/**)\", \"WebSearch\"]\ndenied_tools = [\"WebSearch\"]\n",
     )
     .unwrap();
     assert!(
@@ -1146,6 +1146,19 @@ pub(super) fn remaining_cases(policy: &Judges) {
             .unwrap()
             .is_empty()
     );
+    // A bare Read, Glob or Grep lifts the working-directory rooting of a desk Run's reads.
+    for tool in ["Read", "Glob", "Grep"] {
+        let bare = parse_as(Format::Toml, &format!("allowed_tools = [\"{tool}\"]\n")).unwrap();
+        assert_eq!(
+            policy
+                .default
+                .judge_handler_settings("claude", &bare)
+                .unwrap()
+                .places(),
+            [("provider:agent/claude", "allowed_tools")],
+            "{tool}"
+        );
+    }
     let claude_loose = parse_as(
         Format::Toml,
         "allowed_tools = [\"Bash(git:*)\"]\nhook_plugin = true\n",

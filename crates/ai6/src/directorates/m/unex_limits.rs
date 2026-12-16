@@ -465,6 +465,7 @@ pub struct UnexTimelineLimits {
     /// cursor to go on from.
     #[schema(title = "Audit records read for a page")]
     #[map(default = UnexTimelineLimits::default().audit_scan)]
+    #[builder(rank = "descending")]
     pub audit_scan: Limit,
     /// Items the attention summary lists; past it the oldest go, and the summary says so.
     #[schema(title = "Attention items listed")]

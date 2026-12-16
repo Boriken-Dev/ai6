@@ -533,6 +533,7 @@ pub struct AuditLimits {
     /// it. Null keeps every record, and a log past `records` is then read as its newest ones.
     #[schema(title = "Keep audit records for")]
     #[map(default = AuditLimits::default().retention)]
+    #[builder(rank = "descending")]
     pub retention: TimeLimit,
 }
 
@@ -1479,6 +1480,7 @@ pub struct StationLimits {
     /// as well.
     #[schema(title = "A verifying Mission's Station is gone after")]
     #[map(default = StationLimits::default().verifying_gone_after)]
+    #[builder(rank = "descending")]
     pub verifying_gone_after: TimeLimit,
 }
 

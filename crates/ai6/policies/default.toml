@@ -89,6 +89,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "controls.reason_chars" = { expect = "at_least", value = "512", note = "Longest operator reason: a value above 512, or no bound, lets more through than the default does" }
 "timeline.max_page" = { expect = "at_least", value = "200", note = "Most items a page may ask for: a value above 200, or no bound, lets more through than the default does" }
 "timeline.text_chars" = { expect = "at_least", value = "256", note = "Longest item text: a value above 256, or no bound, lets more through than the default does" }
+"timeline.audit_scan" = { expect = "at_least", value = "10000", note = "Audit records one request reads to fill a page: a value above 10000, or no bound, lets one request read more than the default does" }
 "timeline.max_audit_page" = { expect = "at_least", value = "500", note = "Most audit records a page may ask for: a value above 500, or no bound, lets more through than the default does" }
 "search.max_page" = { expect = "at_least", value = "200", note = "Most Missions a page may ask for: a value above 200, or no bound, lets more through than the default does" }
 "search.scan" = { expect = "at_least", value = "20000", note = "Briefs one search reads: a value above 20000, or no bound, lets more through than the default does" }
@@ -174,6 +175,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.assistant_log.entry_bytes" = { expect = "at_least", value = "1048576", note = "Largest log entry: a value above 1048576, or no bound, lets more through than the default does" }
 "limits.audit.record_bytes" = { expect = "at_least", value = "16384", note = "Largest audit record: a value above 16384, or no bound, lets more through than the default does" }
 "limits.audit.records" = { expect = "at_least", value = "10000", note = "Audit records kept: a value above 10000, or no bound, lets more through than the default does" }
+"limits.audit.retention" = { expect = "at_least", value = "2160h", note = "Audit records are kept: a value above 90 days, or no bound, keeps them longer than the default does" }
 "limits.audit.results" = { expect = "at_least", value = "500", note = "Most records in one listing: a value above 500, or no bound, lets more through than the default does" }
 "limits.briefs.record_bytes" = { expect = "at_least", value = "1048576", note = "Largest brief: a value above 1048576, or no bound, lets more through than the default does" }
 "limits.briefs.records" = { expect = "at_least", value = "1000", note = "Queued briefs: a value above 1000, or no bound, lets more through than the default does" }
@@ -274,6 +276,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.stations.records" = { expect = "at_least", value = "1000", note = "Station records: a value above 1000, or no bound, lets more through than the default does" }
 "limits.stations.settings_bytes" = { expect = "at_least", value = "4096", note = "Largest Station settings record: a value above 4096, or no bound, lets more through than the default does" }
 "limits.stations.mission_capacity" = { expect = "at_least", value = "1024", note = "Most Missions a Station may run at once: a value above 1024, or no bound, lets more through than the default does" }
+"limits.stations.verifying_gone_after" = { expect = "at_least", value = "6h", note = "A verifying Mission's Station is gone after: a value above 6h, or no bound, reports a verifying Mission on a Station that never returns later than the default does" }
 "limits.stations.gone_dark_after" = { expect = "at_least", value = "180s", note = "A Station goes dark after: a value above 180s, or no bound, lets more through than the default does" }
 "limits.timeline.records" = { expect = "at_least", value = "10000", note = "Events kept: a value above 10000, or no bound, lets more through than the default does" }
 "limits.timeline.record_bytes" = { expect = "at_least", value = "8192", note = "Largest event: a value above 8192, or no bound, lets more through than the default does" }
@@ -509,7 +512,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "allowed_tools" = { expect = "subset_of", values = ["read_file", "grep_search", "find_by_name", "list_dir", "write_file", "edit_file"], note = "allowed_tools adds a tool outside the default read and edit set" }
 
 [rules."provider:agent/claude"]
-"allowed_tools" = { expect = "subset_of", values = ["Read", "Glob", "Grep", "Edit(/**)", "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"], note = "allowed_tools adds a tool that a restricted clearance excludes" }
+"allowed_tools" = { expect = "subset_of", values = ["Edit(/**)", "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"], note = "allowed_tools adds a tool that a restricted clearance excludes; a bare Read, Glob or Grep lifts the working-directory rooting of a desk Run's reads" }
 "hook_plugin" = { expect = "equal", value = "false", note = "Claude Code reports events to a loopback listener whose token the Run's commands can read" }
 
 [rules."provider:agent/codex"]
