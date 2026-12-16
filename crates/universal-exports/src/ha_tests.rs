@@ -5359,3 +5359,139 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_whole() {
+    use ai6::directorates::section_00::hub::RunTarget;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let target = RunTarget::Charge {
+        scope: "operation:G".to_owned(),
+    };
+
+    // 1. Trimmed gap before A polls closes A's socket with 1013 and delivers no hole.
+    let mut gap_limits = test_limits();
+    gap_limits.relay.frames_rows = 4;
+    gap_limits.relay.poll = ai6::Seconds(Duration::from_millis(600));
+    for pair in pairs(gap_limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client = attach_receive(&mut socket).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+
+        // Two back-to-back batches of 4 frames trim rows 1..=4 before A polls.
+        for range in [1..=4u64, 5..=8u64] {
+            let batch: Vec<_> = range
+                .map(|i| attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")})).to(&client))
+                .collect();
+            assert_eq!(
+                attach_deliver(b, "worker", &target, batch).await,
+                reqwest::StatusCode::NO_CONTENT,
+                "{name}"
+            );
+        }
+
+        let msg = tokio::time::timeout(Duration::from_secs(5), attach_receive_raw(&mut socket))
+            .await
+            .unwrap_or_else(|_| panic!("{name}: expected close 1013 after trimmed gap"));
+        match msg {
+            WsMessage::Close(Some(frame)) => {
+                assert_eq!(u16::from(frame.code), 1013, "{name}: {frame:?}");
+            }
+            other => panic!("{name}: expected close 1013 without delivering gap, got {other:?}"),
+        }
+    }
+
+    // 2. An oversized batch (over frames_rows, and over frames_bytes) is split and delivered whole, in order.
+    let mut split_rows_limits = test_limits();
+    split_rows_limits.relay.frames_rows = 4;
+    for pair in pairs(split_rows_limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client = attach_receive(&mut socket).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+
+        let batch: Vec<_> = (1..=10u64)
+            .map(|i| {
+                attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")})).to(&client)
+            })
+            .collect();
+        assert_eq!(
+            attach_deliver(b, "worker", &target, batch).await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}: oversized row batch must be split, not refused"
+        );
+        let mut got = Vec::new();
+        for _ in 0..10 {
+            let msg = attach_receive(&mut socket).await;
+            assert_eq!(msg["type"], "frame", "{name}: {msg}");
+            got.push(msg["frame"]["data"]["text"].as_str().unwrap().to_owned());
+        }
+        let want: Vec<String> = (1..=10).map(|i| format!("{i:02}")).collect();
+        assert_eq!(got, want, "{name}: all 10 arrived whole and in order");
+    }
+
+    let mut split_bytes_limits = test_limits();
+    split_bytes_limits.relay.frames_rows = 100;
+    split_bytes_limits.relay.frames_bytes = 500;
+    for pair in pairs(split_bytes_limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client = attach_receive(&mut socket).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+
+        let batch: Vec<_> = (1..=6u64)
+            .map(|i| {
+                attach_frame(
+                    "event",
+                    json!({"kind": "text", "text": format!("{i:02}-{}", "x".repeat(80))}),
+                )
+                .to(&client)
+            })
+            .collect();
+        assert_eq!(
+            attach_deliver(b, "worker", &target, batch).await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}: oversized byte batch must be split, not refused"
+        );
+        let mut got = Vec::new();
+        for _ in 0..6 {
+            let msg = attach_receive(&mut socket).await;
+            assert_eq!(msg["type"], "frame", "{name}: {msg}");
+            let text = msg["frame"]["data"]["text"].as_str().unwrap();
+            got.push(text[..2].to_owned());
+        }
+        let want: Vec<String> = (1..=6).map(|i| format!("{i:02}")).collect();
+        assert_eq!(got, want, "{name}: byte-split batch delivered whole in order");
+    }
+}

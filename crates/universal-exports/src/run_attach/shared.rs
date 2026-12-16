@@ -412,6 +412,10 @@ impl FrameSender {
         self.tx = None;
     }
 
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tx.is_none()
+    }
+
     pub(crate) fn push(&mut self, frame: Vec<u8>, backlog: Limit) -> bool {
         let Some(tx) = &self.tx else {
             return false;

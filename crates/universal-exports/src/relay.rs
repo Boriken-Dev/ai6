@@ -878,6 +878,8 @@ struct Subscriber {
     needs_history: bool,
     /// Rows of revision up to this one were given to it by that catch-up.
     after: u64,
+    /// The last Registry row sequence number delivered to this subscriber.
+    last_seq: u64,
 }
 
 enum FrameSender {
@@ -1813,6 +1815,7 @@ impl Relay {
                 frames: sender,
                 needs_history: true,
                 after: 0,
+                last_seq: 0,
             });
             id
         };
@@ -1863,6 +1866,9 @@ impl Relay {
                 return Ok(false);
             };
             self.deliver_rows(key, &rows, sub);
+            if matches!(&sub.frames, FrameSender::Attach(sender) if sender.is_closed()) {
+                return Ok(false);
+            }
             if let Some(row) = rows.last() {
                 sub.after = row.revision;
             }
@@ -1883,6 +1889,7 @@ impl Relay {
 
     /// Appends straight to the watched stream. The factor check and the append share one
     /// Registry write, so neither a cached routing document nor a racing POST can revive a watch.
+    /// A batch larger than the stream's bounds is split across several appends.
     pub(crate) fn deliver_attach_remote(
         &self,
         stream: &str,
@@ -1893,48 +1900,81 @@ impl Relay {
         use crate::run_attach::shared::{ATTACH_WATCHES, Route};
         let key = self.sealing_key()?;
         let limits = self.limits().relay.clone();
-        self.stats.write();
-        let mut expired = false;
-        let appended = self.registry.frames_append_if(
-            stream,
-            (ATTACH_WATCHES, stream),
-            limits.frames_rows,
-            limits.frames_bytes,
-            &mut |sealed, first, now| {
-                expired = false;
-                let Some(route) = self
-                    .open_doc(ATTACH_WATCHES, stream, sealed)
-                    .and_then(|text| serde_json::from_str::<Route>(&text).ok())
-                    .filter(|route| route.gateway != self.instance && route.station == station)
-                else {
-                    return Ok(None);
-                };
-                if route.expires <= now {
-                    expired = true;
-                    return Ok(None);
+        let max_rows = usize::try_from(limits.frames_rows)
+            .unwrap_or(usize::MAX)
+            .max(1);
+        let max_bytes = usize::try_from(limits.frames_bytes).unwrap_or(usize::MAX);
+        let sealed_len = |plain_len: usize| {
+            ((plain_len + NONCE_LEN + CHACHA20_POLY1305.tag_len()) * 4).div_ceil(3)
+        };
+        let mut chunks = Vec::new();
+        let mut start = 0;
+        while start < payloads.len() {
+            let mut end = start;
+            let mut bytes = 0_usize;
+            while end < payloads.len() && end - start < max_rows {
+                let next = sealed_len(payloads[end].1.len());
+                if end > start && bytes.saturating_add(next) > max_bytes {
+                    break;
                 }
-                let rows = payloads
-                    .iter()
-                    .filter(|(targeted, _)| *targeted || route.target == *target)
-                    .enumerate()
-                    .map(|(offset, (_, bytes))| {
-                        let seq = first + offset as u64;
-                        let sealed = key
-                            .seal(&frame_aad(stream, seq), bytes)
-                            .map_err(io::Error::other)?;
-                        Ok((seq, sealed.into_bytes()))
-                    })
-                    .collect::<io::Result<Vec<_>>>()?;
-                Ok((!rows.is_empty()).then_some(rows))
-            },
-        )?;
-        Ok(if appended {
-            RemoteDelivery::Taken
-        } else if expired {
-            RemoteDelivery::Expired
-        } else {
-            RemoteDelivery::Missing
-        })
+                bytes = bytes.saturating_add(next);
+                end += 1;
+            }
+            chunks.push(&payloads[start..end]);
+            start = end;
+        }
+        if chunks.is_empty() {
+            return Ok(RemoteDelivery::Missing);
+        }
+        let chunk_count = chunks.len();
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            self.stats.write();
+            let mut expired = false;
+            let appended = self.registry.frames_append_if(
+                stream,
+                (ATTACH_WATCHES, stream),
+                limits.frames_rows,
+                limits.frames_bytes,
+                &mut |sealed, first, now| {
+                    expired = false;
+                    let Some(route) = self
+                        .open_doc(ATTACH_WATCHES, stream, sealed)
+                        .and_then(|text| serde_json::from_str::<Route>(&text).ok())
+                        .filter(|route| route.gateway != self.instance && route.station == station)
+                    else {
+                        return Ok(None);
+                    };
+                    if route.expires <= now {
+                        expired = true;
+                        return Ok(None);
+                    }
+                    let rows = chunk
+                        .iter()
+                        .filter(|(targeted, _)| *targeted || route.target == *target)
+                        .enumerate()
+                        .map(|(offset, (_, bytes))| {
+                            let seq = first + offset as u64;
+                            let sealed = key
+                                .seal(&frame_aad(stream, seq), bytes)
+                                .map_err(io::Error::other)?;
+                            Ok((seq, sealed.into_bytes()))
+                        })
+                        .collect::<io::Result<Vec<_>>>()?;
+                    Ok((!rows.is_empty()).then_some(rows))
+                },
+            )?;
+            if !appended {
+                return Ok(if expired {
+                    RemoteDelivery::Expired
+                } else {
+                    RemoteDelivery::Missing
+                });
+            }
+            if index + 1 < chunk_count {
+                std::thread::sleep((limits.poll.0 * 4).min(Duration::from_secs(1)));
+            }
+        }
+        Ok(RemoteDelivery::Taken)
     }
 
     /// How long remains before `stream`'s last successful renewal passes `ttl`, or `None` when
@@ -2583,9 +2623,19 @@ impl Relay {
     }
 
     /// Opens each of `rows` and gives it to `to`; a row that does not open for its own stream and
-    /// sequence number was not written by a gateway holding the key, and is dropped.
+    /// sequence number was not written by a gateway holding the key, and is dropped. Attach streams
+    /// are contiguous, so any skipped sequence closes the attachment instead of delivering a hole.
     fn deliver_rows(&self, key: &RelayKey, rows: &[FrameRow], to: &mut Subscriber) {
         for row in rows {
+            if let FrameSender::Attach(sender) = &mut to.frames {
+                if row.seq <= to.last_seq {
+                    continue;
+                }
+                if row.seq != to.last_seq + 1 {
+                    sender.close();
+                    return;
+                }
+            }
             let opened = std::str::from_utf8(&row.frame)
                 .ok()
                 .and_then(|sealed| key.open(&frame_aad(&row.stream, row.seq), sealed));
@@ -2603,6 +2653,7 @@ impl Relay {
                     let _ = sender.send(opened);
                 }
                 FrameSender::Attach(sender) => {
+                    to.last_seq = row.seq;
                     sender.push(frame, self.limits().attach.backlog);
                 }
             }
