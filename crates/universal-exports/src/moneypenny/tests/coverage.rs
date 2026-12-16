@@ -1014,6 +1014,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/user/reports/unassessed", Cover::Tool("reports")),
     ("GET", "/v1/user/resources", Cover::Tool("resources")),
     (
+        "GET",
+        "/v1/user/policies/effective",
+        Cover::Exempt(
+            "the rules in force with their layers: read with the operator's command (`ai6ctl config policy effective`), and her own settings' findings come with her proposals",
+        ),
+    ),
+    (
         "POST",
         "/v1/user/resources/apply",
         Cover::Propose("propose_resources_apply"),
