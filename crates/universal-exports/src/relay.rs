@@ -392,7 +392,7 @@ pub enum MailBody {
         /// What the note said.
         note: String,
     },
-    /// A person's attach request for a Station's Run: mailed to `station:<id>`.
+    /// A person's attach request for a Station's Run: mailed to `hub:<id>`.
     HubCommand {
         /// The command for the Station's hub.
         command: ai6::directorates::section_00::hub::HubCommand,

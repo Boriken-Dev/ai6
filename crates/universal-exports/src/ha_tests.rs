@@ -4604,7 +4604,7 @@ async fn ha_attach_a_person_at_a_sends_a_prompt_and_the_station_polling_at_b_tak
             let heads = pair.registry.mail_since(0, 100).unwrap();
             if heads
                 .iter()
-                .any(|head| head.addressee == "station:worker" && head.kind == "hub_command")
+                .any(|head| head.addressee == "hub:worker" && head.kind == "hub_command")
             {
                 let docs = pair
                     .registry
@@ -4620,7 +4620,7 @@ async fn ha_attach_a_person_at_a_sends_a_prompt_and_the_station_polling_at_b_tak
                 );
                 let taken = pair
                     .registry
-                    .mail_take_next("station:worker", &["hub_command"])
+                    .mail_take_next("hub:worker", &["hub_command"])
                     .unwrap()
                     .unwrap();
                 assert!(
@@ -5147,5 +5147,84 @@ async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal
             }
             other => panic!("{name}: expected close frame 1013, got {other:?}"),
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_full_command_post_does_not_refuse_terminal_input_and_reverse() {
+    let mut limits = test_limits();
+    limits.attach.queue = ai6::Limit::at(2);
+    limits.relay.mail_per_addressee = 2;
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        known_station(&pair, "worker");
+        assert_eq!(register_run(a, "run-x", Some("worker")).await.status(), 201);
+        let writer = writer_at(a, "run-x").await;
+        let run = ai6_diptel::RunId::new("run-x").unwrap();
+
+        // Fill hub:worker with 2 attach commands.
+        let mut s1 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(attach_receive(&mut s1).await["type"], "attached", "{name}");
+        let mut s2 = attach_connect(
+            b,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(attach_receive(&mut s2).await["type"], "attached", "{name}");
+        let mut s3 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(
+            attach_receive(&mut s3).await["code"],
+            "busy",
+            "{name}: hub post is full"
+        );
+
+        // Terminal input to the same Station is not refused when hub:worker is full.
+        let frame = keystroke("run-x", 1);
+        a.gateway
+            .submit_input(&run, &writer.connection_id, frame.clone())
+            .await
+            .expect("terminal input succeeds while hub post is full");
+        let (got_run, got_frame) = next_input(b, Some("worker"), 5_000).await.expect(name);
+        assert_eq!((got_run.as_str(), got_frame), ("run-x", frame), "{name}");
+
+        // Drain hub:worker, then fill station:worker with terminal input.
+        assert_eq!(attach_poll(b, "worker", 5_000).await.len(), 2, "{name}");
+        for seq in 2..=3u64 {
+            a.gateway
+                .submit_input(&run, &writer.connection_id, keystroke("run-x", seq))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            a.gateway
+                .submit_input(&run, &writer.connection_id, keystroke("run-x", 4))
+                .await
+                .unwrap_err(),
+            crate::GatewayError::Backpressure,
+            "{name}: terminal input post is full"
+        );
+
+        // Attaching to the same Station is not refused when station:worker is full.
+        let mut s4 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        assert_eq!(
+            attach_receive(&mut s4).await["type"],
+            "attached",
+            "{name}: attach succeeds while terminal input post is full"
+        );
+        assert_eq!(attach_poll(b, "worker", 5_000).await.len(), 1, "{name}");
     }
 }

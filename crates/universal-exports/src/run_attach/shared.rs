@@ -137,11 +137,7 @@ impl Shared {
         queue: Limit,
     ) -> Result<(), RelayError> {
         self.relay
-            .send_bounded(
-                &format!("station:{station}"),
-                &MailBody::HubCommand { command },
-                queue.or_max(),
-            )
+            .send_bounded(&post(station), &MailBody::HubCommand { command }, queue.or_max())
             .await
             .map(|_| ())
     }
@@ -171,7 +167,7 @@ impl Shared {
         wait: Duration,
         queue: Limit,
     ) -> Result<Vec<HubCommand>, RelayError> {
-        let post = format!("station:{station}");
+        let post = post(station);
         let page = usize::try_from(self.relay.limits().relay.mail_page).unwrap_or(usize::MAX);
         let batch = queue.or_max().min(page);
         let mut commands = Vec::new();
@@ -297,6 +293,10 @@ impl Shared {
             DeliveryOutcome::Missing
         })
     }
+}
+
+fn post(station: &str) -> String {
+    format!("hub:{station}")
 }
 
 fn stream(client: &str) -> String {
