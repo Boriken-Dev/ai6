@@ -1716,6 +1716,11 @@ impl Gateway {
         station: Option<&str>,
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
+        if let StationCaller::Station { id, .. } = caller
+            && self.mission_held_by_another(&mission_id, &run_id, id).await
+        {
+            return Err(GatewayError::Forbidden);
+        }
         let may_claim = matches!(caller, StationCaller::Shared);
         // The Registry holds the one registration of a Run, whichever gateway it came to.
         if self.shared.is_some() {

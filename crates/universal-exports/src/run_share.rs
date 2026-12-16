@@ -954,6 +954,36 @@ impl Gateway {
         (by_run, by_brief)
     }
 
+    /// Whether a Run of the Mission other than `run` is held by a Station other than `station`,
+    /// on this gateway or in the Registry: such a Mission is that Station's to extend and to brief.
+    pub(crate) async fn mission_held_by_another(
+        &self,
+        mission: &MissionId,
+        run: &RunId,
+        station: &str,
+    ) -> bool {
+        let other = |held: Option<&str>| held.is_some_and(|held| held != station);
+        {
+            let inner = self.inner.lock().await;
+            if inner.runs.iter().any(|(id, record)| {
+                id != run && record.mission_id == *mission && other(record.station.as_deref())
+            }) {
+                return true;
+            }
+        }
+        let Some((_, share)) = self.sharing() else {
+            return false;
+        };
+        let mut held = false;
+        share.runs.visit(|id, doc| {
+            held |= id != run.as_str()
+                && doc.mission == mission.as_str()
+                && doc.ended_at.is_none()
+                && other(doc.station.as_deref());
+        });
+        held
+    }
+
     /// The brief of a Mission: this gateway's, else one another published.
     pub(crate) fn brief_of(
         &self,

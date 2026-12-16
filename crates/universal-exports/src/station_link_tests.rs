@@ -1688,6 +1688,88 @@ async fn a_certified_station_cannot_mint_or_revoke_a_persons_bearer() {
     );
 }
 
+fn named_brief(name: &str, station: &str) -> crate::LaunchManifest {
+    crate::LaunchManifest {
+        name: Some(name.to_owned()),
+        prompt: "Review the requested change".to_owned(),
+        agent_id: Some("technical-officer".to_owned()),
+        role_id: None,
+        handler_provider: "claude".to_owned(),
+        terminal_provider: "pty".to_owned(),
+        working_directory: "/work".to_owned(),
+        model: None,
+        effort: None,
+        environment_keys: Vec::new(),
+        station_id: station.to_owned(),
+        theater_id: None,
+        mode: ai6::ExecutionMode::RemoteHands,
+        provenance: None,
+    }
+}
+
+/// Registers `run` under the Mission `certified::register` uses, with `brief` as its brief.
+async fn register_with_brief(
+    base: &str,
+    credential: &ai6::directorates::q::sealing::StationCredential,
+    run: &str,
+    brief: &crate::LaunchManifest,
+) -> reqwest::Response {
+    let target = "/v1/station/runs";
+    certified::request(base, credential, reqwest::Method::POST, target)
+        .json(&json!({
+            "operation_id": "G",
+            "mission_id": "mission-g",
+            "run_id": run,
+            "mission": brief,
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_station_cannot_register_under_another_stations_mission() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let owner = certified::credential(&root, "worker", 1);
+    let other = certified::credential(&root, "hq", 2);
+    let base = &rig.served.base;
+    let held =
+        register_with_brief(base, &owner, "run-owned", &named_brief("owned", "worker")).await;
+    assert_eq!(held.status(), StatusCode::CREATED);
+    // Another Station's new Run under the same Mission is refused, with a brief or without.
+    let stolen =
+        register_with_brief(base, &other, "run-theirs", &named_brief("stolen", "hq")).await;
+    assert_eq!(stolen.status(), StatusCode::FORBIDDEN);
+    let bare = certified::register(base, &other, "run-bare", None).await;
+    assert_eq!(bare.status(), StatusCode::FORBIDDEN);
+    // The refused Station's Runs are not on the board, and the brief is still the owner's.
+    let board = rig.gateway.board_missions().await;
+    let mission = board
+        .iter()
+        .find(|mission| mission.mission_id == "mission-g")
+        .expect("the Mission is on the board");
+    let runs: Vec<&str> = mission.runs.iter().map(|run| run.run_id.as_str()).collect();
+    assert!(runs.contains(&"run-owned"), "{runs:?}");
+    assert!(
+        !runs.contains(&"run-theirs") && !runs.contains(&"run-bare"),
+        "{runs:?}"
+    );
+    assert_eq!(
+        mission
+            .brief
+            .as_ref()
+            .and_then(|brief| brief.name.as_deref()),
+        Some("owned")
+    );
+    // The owner registers more Runs and refreshes its brief, as before.
+    let again =
+        register_with_brief(base, &owner, "run-next", &named_brief("renewed", "worker")).await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+}
+
 #[cfg(feature = "cli")]
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_headquarters_station_takes_source_reads() {
