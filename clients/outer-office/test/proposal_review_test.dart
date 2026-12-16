@@ -7,6 +7,9 @@ import 'package:outer_office/assistant/entry_kind.dart';
 import 'package:outer_office/assistant/navigation_card.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
+
+import 'setting_findings.dart';
+
 import 'package:outer_office/forms/form_host.dart'
     show flutterMaterialLocalizations;
 
@@ -88,6 +91,27 @@ void main() {
     expect(find.text('Nothing changes until you confirm.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('proposal-opens')));
     expect(opened, ['app:/missions?operation_id=G&mission_id=m-12']);
+  });
+
+  testWidgets('a proposal shows its changes and findings under the summary', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      proposal(
+        extra: {
+          'changes': ['sets peers.pin to true'],
+          'findings': [peersPinFinding],
+        },
+      ),
+    );
+    expect(find.text('• sets peers.pin to true'), findsOneWidget);
+    expect(find.text('Outside policy default'), findsOneWidget);
+    expect(find.text('station peers.pin'), findsOneWidget);
+    expect(
+      find.text('Based on: missions (G), mission (G/m-12), profile'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a roster proposal names its record the way the page does', (

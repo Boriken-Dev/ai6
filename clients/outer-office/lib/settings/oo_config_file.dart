@@ -39,7 +39,7 @@ OoConfig loadDesktopConfig() {
 }
 
 /// Trusts [OoConfig.caFile] for this process's connections, as well as the system's roots. A file
-/// that cannot be used is logged: too little trust refuses the connection, so nothing is weakened.
+/// that cannot be used is logged: too little trust refuses the connection, so no connection is accepted on less trust than is configured.
 void trustDesktopCa(OoConfig config) {
   final caFile = config.caFile;
   if (caFile == null) return;

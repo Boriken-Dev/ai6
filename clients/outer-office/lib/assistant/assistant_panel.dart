@@ -391,9 +391,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final controller = widget.controller;
     final look = context.chatLook;
     return switch (entry.role) {
-      'notice' when data.text.startsWith('Risk status: ') => RiskStatusBadge(
-        data.text.substring('Risk status: '.length),
-      ),
       'person' => switch (_imagesOf(entry)) {
         final images when images.isEmpty => null,
         final images => MessageBox(
@@ -1114,6 +1111,10 @@ class _ProposalCardState extends State<ProposalCard> {
     final body = request['body'];
     final result = proposal['result'] as String?;
     final reads = proposalReads(proposal['read']);
+    final findings = SettingFinding.listFromJson(proposal['findings']);
+    final changes = ((proposal['changes'] as List<dynamic>?) ?? const [])
+        .whereType<String>()
+        .toList(growable: false);
     final shown = proposalStatus(status, overdue: _overdue);
     OoRoute? opens;
     if (proposal['opens'] case final String link) {
@@ -1164,6 +1165,17 @@ class _ProposalCardState extends State<ProposalCard> {
                 ),
               ],
             ),
+            for (final change in changes)
+              Text(
+                revealInvisible('• $change'),
+                style: theme.textTheme.bodySmall,
+              ),
+            if (findings.isNotEmpty)
+              SettingsFindings(
+                key: const ValueKey('proposal-findings'),
+                policy: findings.first.policy,
+                findings: findings,
+              ),
             if (reads.isNotEmpty)
               Text(
                 revealInvisible('Based on: $reads'),

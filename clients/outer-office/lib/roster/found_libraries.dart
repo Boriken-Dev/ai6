@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../settings/settings_status.dart';
 import 'record_editor.dart';
 import 'roster_page.dart';
 
@@ -61,7 +62,7 @@ class LibraryApproval {
   const LibraryApproval({
     required this.applied,
     this.changes = const [],
-    this.weakened = const [],
+    this.findings = const [],
     this.revision,
     this.recordRevision,
     this.publisher,
@@ -72,8 +73,8 @@ class LibraryApproval {
   /// What will load that did not, in the gateway's words (a held answer only).
   final List<String> changes;
 
-  /// What the record then gives up that the stored ones do not.
-  final List<String> weakened;
+  /// What the record would then hold outside the policy in force.
+  final List<SettingFinding> findings;
 
   /// The configuration revision it was stored at.
   final String? revision;
@@ -84,16 +85,16 @@ class LibraryApproval {
   /// For a publisher trust, the key the preview named; sent back with the confirmation.
   final String? publisher;
 
-  factory LibraryApproval.fromJson(
-    Map<String, dynamic> json,
-  ) => LibraryApproval(
-    applied: json['applied'] as bool? ?? json['revision'] != null,
-    changes: ((json['changes'] as List<dynamic>?) ?? const []).cast<String>(),
-    weakened: ((json['weakened'] as List<dynamic>?) ?? const []).cast<String>(),
-    revision: json['revision'] as String?,
-    recordRevision: json['record_revision'] as String?,
-    publisher: json['publisher'] as String?,
-  );
+  factory LibraryApproval.fromJson(Map<String, dynamic> json) =>
+      LibraryApproval(
+        applied: json['applied'] as bool? ?? json['revision'] != null,
+        changes: ((json['changes'] as List<dynamic>?) ?? const [])
+            .cast<String>(),
+        findings: SettingFinding.listFromJson(json['findings']),
+        revision: json['revision'] as String?,
+        recordRevision: json['record_revision'] as String?,
+        publisher: json['publisher'] as String?,
+      );
 }
 
 /// The libraries each Station found and did not load, each with the approval that admits it.
@@ -347,24 +348,14 @@ class _ApproveDialog extends StatelessWidget {
                       : 'Publisher: not signed',
                 ),
               for (final change in held.changes) Text(change),
-              if (held.weakened.isNotEmpty)
+              if (held.findings.isNotEmpty)
                 Card(
                   color: colors.errorContainer,
                   child: Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'This also gives up:',
-                          style: TextStyle(color: colors.onErrorContainer),
-                        ),
-                        for (final line in held.weakened)
-                          Text(
-                            line,
-                            style: TextStyle(color: colors.onErrorContainer),
-                          ),
-                      ],
+                    child: SettingsFindings(
+                      policy: held.findings.first.policy,
+                      findings: held.findings,
                     ),
                   ),
                 ),

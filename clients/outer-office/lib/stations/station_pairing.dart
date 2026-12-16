@@ -291,9 +291,16 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
     final tokens = OoTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final status = _status;
-    final notices = (status?.peersWeakened ?? widget.station.peersWeakened)
-        .map(SettingsNotice.legacyPeer)
-        .toList(growable: false);
+    final findings =
+        status?.findings ??
+        widget.station.settings?.findings
+            .where(
+              (finding) =>
+                  finding.section == 'station' &&
+                  finding.key.startsWith('peers.'),
+            )
+            .toList(growable: false) ??
+        const <SettingFinding>[];
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -331,7 +338,8 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
               child: Text(_notice!),
             ),
           ),
-        if (notices.isNotEmpty) SettingsNotices(notices),
+        if (findings.isNotEmpty)
+          SettingsFindings(policy: findings.first.policy, findings: findings),
         if (status != null) ...[
           const SizedBox(height: 12),
           Card(

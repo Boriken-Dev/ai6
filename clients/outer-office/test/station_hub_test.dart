@@ -13,6 +13,7 @@ import 'package:outer_office/stations/station_hub.dart';
 import 'package:outer_office/stations/station_pairing.dart';
 
 import 'routes_test.dart' show browserBackTo, locations;
+import 'setting_findings.dart';
 
 const _hq = 'station-control-01';
 const _remote = 'station-remote-02';
@@ -498,7 +499,7 @@ void main() {
     expect(find.text('No charge keeps this area.'), findsOneWidget);
   });
 
-  testWidgets('a Theater that reports a weakened setting says so on the '
+  testWidgets('a Theater that reports a finding says so on the '
       'Theaters tab', (tester) async {
     await _open(
       tester,
@@ -521,44 +522,54 @@ void main() {
                 'access': 'ssh',
                 'agents': 'auto',
                 'egress': 'direct',
-                'weakened': ['existing wire format'],
-                'settings_status': [
-                  {
-                    'class': 'configured',
-                    'text': 'cables is set to optional (default required)',
-                  },
-                  {
-                    'class': 'risk_status',
-                    'text': 'SSH trusts the first host key',
-                  },
-                  {
-                    'class': 'fallback',
-                    'text': 'ambient credential on the Theater: shell login',
-                  },
+                'findings': [
+                  settingFinding(
+                    section: 'theater:box',
+                    key: 'cables',
+                    value: 'optional',
+                    expect: 'equal',
+                    ruleValue: 'required',
+                  ),
+                  settingFinding(
+                    section: 'theater:box',
+                    key: 'trust_on_first_use',
+                    value: 'true',
+                    expect: 'equal',
+                    ruleValue: 'false',
+                    note: 'SSH trusts the first host key',
+                    response: 'refuse',
+                    layer: 'system',
+                  ),
                 ],
+                'notices': ['ambient credential on the Theater: shell login'],
               },
             ],
           }),
         ],
       ),
     );
-    expect(find.text('Settings that differ from the default'), findsOneWidget);
+    expect(find.text('Outside policy default'), findsOneWidget);
+    expect(find.text('theater:box cables'), findsOneWidget);
+    expect(find.text('= optional'), findsOneWidget);
     expect(
-      find.text('cables is set to optional (default required)'),
+      find.text('expects equal required (record layer, policy default)'),
       findsOneWidget,
     );
+    expect(find.text('SSH trusts the first host key'), findsOneWidget);
     expect(
-      find.widgetWithText(Chip, 'Risk status: SSH trusts the first host key'),
+      find.text('expects equal false (system layer, policy default)'),
       findsOneWidget,
     );
+    expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'report'), findsOneWidget);
     expect(
-      find.text('Warning: ambient credential on the Theater: shell login'),
+      find.text('ambient credential on the Theater: shell login'),
       findsOneWidget,
     );
   });
 
   testWidgets(
-    'Station settings displays defaults, risk badges and fallback warnings',
+    'Station settings displays the findings of the policy and the notices',
     (tester) async {
       await _open(
         tester,
@@ -576,44 +587,50 @@ void main() {
                 'running': 0,
                 'capacity': 2,
                 'operations': <String>[],
-                'settings_status': [
-                  {
-                    'class': 'configured',
-                    'text': 'invitation_uses is set to 8 (default 1)',
-                  },
-                  {
-                    'class': 'risk_status',
-                    'text': 'The Agent inherits the credential',
-                  },
-                  {
-                    'class': 'fallback',
-                    'text': 'Handler settings could not be applied',
-                  },
-                ],
+                'settings': {
+                  'policy': 'lab',
+                  'findings': [
+                    settingFinding(
+                      policy: 'lab',
+                      key: 'peers.invitation_uses',
+                      value: '8',
+                      expect: 'at_most',
+                      ruleValue: '1',
+                    ),
+                    settingFinding(
+                      policy: 'lab',
+                      section: 'pool:p',
+                      key: 'inherit_credential',
+                      value: 'true',
+                      expect: 'equal',
+                      ruleValue: 'false',
+                      response: 'refuse',
+                    ),
+                  ],
+                  'notices': ['Handler settings could not be applied'],
+                },
               }),
             ],
           );
         },
       );
+      expect(find.text('Outside policy lab'), findsOneWidget);
+      expect(find.text('station peers.invitation_uses'), findsOneWidget);
+      expect(find.text('= 8'), findsOneWidget);
       expect(
-        find.text('invitation_uses is set to 8 (default 1)'),
+        find.text('expects at most 1 (record layer, policy lab)'),
         findsOneWidget,
       );
+      expect(find.text('pool:p inherit_credential'), findsOneWidget);
+      expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
       expect(
-        find.widgetWithText(
-          Chip,
-          'Risk status: The Agent inherits the credential',
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Warning: Handler settings could not be applied'),
+        find.text('Handler settings could not be applied'),
         findsOneWidget,
       );
     },
   );
 
-  testWidgets('a Station that reports peers_weakened shows it in the hub', (
+  testWidgets('a Station that reports a finding shows it in the hub', (
     tester,
   ) async {
     await _open(
@@ -631,7 +648,10 @@ void main() {
             'running': 0,
             'capacity': 2,
             'operations': <String>[],
-            'peers_weakened': ['station.peers.pin = true'],
+            'settings': {
+              'policy': 'default',
+              'findings': [peersPinFinding],
+            },
           }),
         ],
       ),
@@ -643,7 +663,8 @@ void main() {
         matching: find.byType(Tooltip),
       ),
     );
-    expect(chip.message, contains('station.peers.pin = true'));
+    expect(chip.message, contains('station peers.pin = true'));
+    expect(chip.message, contains('expects equal false'));
   });
 
   testWidgets(
@@ -659,7 +680,10 @@ void main() {
         'running': 0,
         'capacity': 4,
         'operations': <String>[],
-        'peers_weakened': ['station.peers.pin = true'],
+        'settings': {
+          'policy': 'default',
+          'findings': [peersPinFinding],
+        },
       });
       final board = MissionBoard(
         apiOrigin: Uri.parse('https://oo.example'),
@@ -682,7 +706,7 @@ void main() {
                 },
                 'pin': null,
                 'slots': <dynamic>[],
-                'peers_weakened': ['station.peers.pin = true'],
+                'findings': [peersPinFinding],
               }),
               200,
             );
@@ -744,10 +768,9 @@ void main() {
         StationPairingPanel(board: board, station: hqStation),
       );
       expect(find.text('Listening on 127.0.0.1:7443'), findsOneWidget);
-      expect(
-        find.text('Risk status: station.peers.pin = true'),
-        findsOneWidget,
-      );
+      expect(find.text('Outside policy default'), findsOneWidget);
+      expect(find.text('station peers.pin'), findsOneWidget);
+      expect(find.textContaining('expects equal false'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const ValueKey('pairing-device-code-input')),
@@ -859,7 +882,7 @@ void main() {
                 },
                 'pin': null,
                 'slots': <dynamic>[],
-                'peers_weakened': <String>[],
+                'findings': <Object>[],
               }),
               200,
             );

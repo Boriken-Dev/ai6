@@ -29,7 +29,7 @@ class ReportedAccountKind {
   /// The standards an account of the kind provides.
   final List<String> provides;
 
-  /// What using the kind weakens.
+  /// What to know before using the kind.
   final List<String> notices;
 
   factory ReportedAccountKind.fromJson(

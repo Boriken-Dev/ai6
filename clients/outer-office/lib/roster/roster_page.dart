@@ -6,6 +6,7 @@ import '../forms/form_host.dart';
 import 'config_status.dart';
 import 'record_summary.dart';
 import '../main.dart';
+import '../settings/settings_status.dart';
 import '../wire/station.g.dart';
 import 'found_libraries.dart';
 import 'secret_values.dart';
@@ -159,36 +160,54 @@ class RosterRecords {
 
 /// The source refused a roster change: the roster it would leave is not acceptable.
 class RosterRefused implements Exception {
-  const RosterRefused(this.reason);
+  const RosterRefused(this.reason, {this.findings = const []});
 
+  /// The sentence naming the policy, layer and rule that refused it.
   final String reason;
+
+  /// The values the refusal judged.
+  final List<SettingFinding> findings;
+
+  factory RosterRefused.fromJson(Map<String, dynamic> json) => RosterRefused(
+    json['refused'] as String,
+    findings: SettingFinding.listFromJson(json['findings']),
+  );
 
   @override
   String toString() => reason;
 }
 
-/// The gateway held a change back: it loosens what is in force. Sending it again with the
-/// confirmation stores it.
+/// The gateway held a change back: the record would be outside the policy in force in a way it
+/// is not now. Sending it again with the confirmation stores it.
 class RosterHeld implements Exception {
-  const RosterHeld(this.weakened);
+  const RosterHeld({this.findings = const [], this.changes = const []});
 
-  /// Each setting the change loosens, in the gateway's words.
-  final List<String> weakened;
+  /// The new values outside the policy.
+  final List<SettingFinding> findings;
+
+  /// What the change does, in the gateway's words.
+  final List<String> changes;
 }
 
-/// An accepted roster change: the revision it moved to, and each setting of the stored
-/// `assistant` record looser than its default.
+/// An accepted roster change: the revision it moved to, the values of the stored record outside
+/// the policy in force and what the change did.
 @immutable
 class RosterChange {
-  const RosterChange({required this.revision, this.weakened = const []});
+  const RosterChange({
+    required this.revision,
+    this.findings = const [],
+    this.changes = const [],
+  });
 
   /// In decimal.
   final String revision;
-  final List<String> weakened;
+  final List<SettingFinding> findings;
+  final List<String> changes;
 
   factory RosterChange.fromJson(Map<String, dynamic> json) => RosterChange(
     revision: json['revision'] as String,
-    weakened: ((json['weakened'] as List<dynamic>?) ?? const []).cast<String>(),
+    findings: SettingFinding.listFromJson(json['findings']),
+    changes: ((json['changes'] as List<dynamic>?) ?? const []).cast<String>(),
   );
 }
 
@@ -540,7 +559,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
         if (settingsDiffer.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-            child: _Weakened(settingsDiffer),
+            child: _SettingsDiffer(settingsDiffer),
           ),
         Expanded(
           child: switch (records) {
@@ -609,8 +628,8 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
 
 /// The settings the stored record leaves looser than their defaults, one line each, after an
 /// accepted edit.
-class _Weakened extends StatelessWidget {
-  const _Weakened(this.lines);
+class _SettingsDiffer extends StatelessWidget {
+  const _SettingsDiffer(this.lines);
 
   final List<String> lines;
 

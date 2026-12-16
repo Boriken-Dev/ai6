@@ -609,10 +609,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(
-      find.widgetWithText(
-        Chip,
-        'Risk status: Scripts can reach the Station network.',
-      ),
+      find.text('Risk status: Scripts can reach the Station network.'),
       findsOneWidget,
     );
     expect(find.textContaining('keeps in her memory'), findsOneWidget);

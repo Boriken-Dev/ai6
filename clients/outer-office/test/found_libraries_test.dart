@@ -7,10 +7,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/found_libraries.dart';
 
+import 'setting_findings.dart';
+
 const _digest =
     'sha256:abababababababababababababababababababababababababababababababab';
 const _key =
     'ed25519:1212121212121212121212121212121212121212121212121212121212121212';
+
+final _libraryFinding = settingFinding(
+  layer: 'system',
+  section: 'plugin',
+  key: 'publishers',
+  value: '$_key alone admits 1 library',
+  expect: 'subset_of',
+  ruleValue: 'none',
+);
 
 /// A board whose gateway reports one Station that found a signed library, and answers an
 /// approval as held until it carries `confirm`.
@@ -58,14 +69,14 @@ MissionBoard _board(
             confirmed
                 ? {
                     'revision': '13',
-                    'weakened': ['publisher $_key alone admits 1 library'],
+                    'findings': [_libraryFinding],
                   }
                 : {
                     'applied': false,
                     'changes': [
                       'station-a will load ai6_extra.dll when its bytes are $_digest',
                     ],
-                    'weakened': ['publisher $_key alone admits 1 library'],
+                    'findings': [_libraryFinding],
                     'record_revision': 'r1',
                     if (trust == 'publisher') 'publisher': _key,
                   },
@@ -175,7 +186,12 @@ void main() {
         find.textContaining('when its bytes are $_digest'),
         findsOneWidget,
       );
-      expect(find.textContaining('alone admits 1 library'), findsOneWidget);
+      expect(find.text('Outside policy default'), findsOneWidget);
+      expect(find.text('plugin publishers'), findsOneWidget);
+      expect(
+        find.text('expects subset of none (system layer, policy default)'),
+        findsOneWidget,
+      );
       expect(_approvals(requests), [
         {
           'file': 'ai6_extra.dll',

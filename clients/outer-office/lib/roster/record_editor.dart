@@ -6,6 +6,7 @@ import '../forms/form_host.dart';
 import '../forms/form_tools.dart';
 import '../main.dart';
 import '../operations/operation_tree.dart';
+import '../settings/settings_status.dart';
 import '../pools/models_section.dart';
 import 'changes_panel.dart';
 import 'config_status.dart';
@@ -297,8 +298,12 @@ class _RecordEditorState extends State<_RecordEditor> {
   Map<String, String> _problems = const {};
   bool _saving = false;
 
-  /// What the gateway held the change back for: it loosens these, and saving again confirms it.
-  List<String>? _held;
+  /// What the gateway held the change back for: the new values outside the policy in force, and
+  /// saving again confirms it.
+  RosterHeld? _held;
+
+  /// The values a refusal judged; a refused change cannot be confirmed.
+  List<SettingFinding> _refusedFindings = const [];
   bool _changed = false;
 
   /// The parent whose ceilings are kept, and what they are: what binds this Operation.
@@ -746,6 +751,7 @@ class _RecordEditorState extends State<_RecordEditor> {
       _problems = const {};
       _changed = false;
       _held = null;
+      _refusedFindings = const [];
     });
     try {
       final change = await widget.board.saveRosterRecord(
@@ -758,11 +764,12 @@ class _RecordEditorState extends State<_RecordEditor> {
       );
       if (mounted) Navigator.of(context).pop(change);
     } on RosterHeld catch (held) {
-      if (mounted) setState(() => _held = held.weakened);
+      if (mounted) setState(() => _held = held);
     } on RosterRefused catch (refused) {
       if (!mounted) return;
       final field = model.fieldNamedIn(refused.reason);
       setState(() {
+        _refusedFindings = refused.findings;
         if (field == null) {
           _problem = refused.reason;
         } else {
@@ -885,7 +892,7 @@ class _RecordEditorState extends State<_RecordEditor> {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: _HeldNotice(
-                            weakened: held,
+                            held: held,
                             onConfirm: _saving
                                 ? null
                                 : () => unawaited(_save(confirm: true)),
@@ -898,6 +905,15 @@ class _RecordEditorState extends State<_RecordEditor> {
                             problem,
                             key: const Key('record-form-problem'),
                             style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ),
+                      if (_refusedFindings.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: SettingsFindings(
+                            key: const Key('record-form-refused-findings'),
+                            policy: _refusedFindings.first.policy,
+                            findings: _refusedFindings,
                           ),
                         ),
                       if (widget.station != null)
@@ -1123,12 +1139,12 @@ class _SettingsSection extends StatelessWidget {
   }
 }
 
-/// A change the gateway held back because it loosens what is in force: what it loosens, and the
-/// button that saves it anyway.
+/// A change the gateway held back because it leaves the record outside the policy in force: what
+/// the change does, the values outside the policy, and the button that saves it anyway.
 class _HeldNotice extends StatelessWidget {
-  const _HeldNotice({required this.weakened, required this.onConfirm});
+  const _HeldNotice({required this.held, required this.onConfirm});
 
-  final List<String> weakened;
+  final RosterHeld held;
   final VoidCallback? onConfirm;
 
   @override
@@ -1145,11 +1161,16 @@ class _HeldNotice extends StatelessWidget {
           spacing: 4,
           children: [
             Text(
-              'Nothing was saved. This change loosens what is in force:',
+              'Nothing was saved. This change leaves the record outside the policy in force:',
               style: TextStyle(color: colors.onErrorContainer),
             ),
-            for (final line in weakened)
+            for (final line in held.changes)
               Text('• $line', style: TextStyle(color: colors.onErrorContainer)),
+            if (held.findings.isNotEmpty)
+              SettingsFindings(
+                policy: held.findings.first.policy,
+                findings: held.findings,
+              ),
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton(

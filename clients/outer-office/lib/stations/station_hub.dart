@@ -9,7 +9,6 @@ import '../main.dart';
 import '../roster/record_editor.dart';
 import '../roster/roster_page.dart';
 import '../routes/oo_route.dart';
-import '../settings/settings_status.dart';
 import '../shell/missions_board.dart' show DemoBanner, ErrorBanner;
 import '../shell/oo_freshness.dart';
 import '../shell/oo_shell.dart' show OoPage;
@@ -259,20 +258,15 @@ class StationHub extends StatelessWidget {
     final config = station.config;
     final refused = config?.refused ?? const <String>[];
     final restart = config?.needsRestart ?? const <String>[];
-    final notices = [
-      ...station.settingsStatus,
-      if (station.settingsStatus.isEmpty)
-        ...station.peersWeakened.map(SettingsNotice.legacyPeer),
-      for (final theater in station.theaters)
-        for (final notice in theater.notices)
-          SettingsNotice(notice.kind, '${theater.id}: ${notice.text}'),
+    final findings = [
+      ...?station.settings?.findings,
+      for (final theater in station.theaters) ...theater.findings,
     ];
-    final risks = notices.where(
-      (notice) => notice.kind == SettingsClass.riskStatus,
-    );
-    final fallbacks = notices.where(
-      (notice) => notice.kind == SettingsClass.fallback,
-    );
+    final notices = [
+      ...?station.settings?.notices,
+      for (final theater in station.theaters)
+        for (final notice in theater.notices) '${theater.id}: $notice',
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -328,21 +322,28 @@ class StationHub extends StatelessWidget {
                 tokens.muted,
                 tip: 'The roster revision this Station runs.',
               ),
-            if (risks.isNotEmpty)
+            if (findings.isNotEmpty)
               chip(
                 'hub-posture',
                 Icons.info_outline,
-                'Risk status (${risks.length})',
-                tokens.muted,
-                tip: risks.map((notice) => notice.text).join('\n'),
+                'Outside policy ${findings.first.policy} (${findings.length})',
+                findings.any((finding) => finding.refuses)
+                    ? tokens.danger
+                    : tokens.muted,
+                tip: findings
+                    .map(
+                      (finding) =>
+                          '${finding.name} = ${finding.value}: ${finding.rule.text}',
+                    )
+                    .join('\n'),
               ),
-            if (fallbacks.isNotEmpty)
+            if (notices.isNotEmpty)
               chip(
                 'hub-fallback',
                 Icons.warning_amber,
-                'Warnings (${fallbacks.length})',
+                'Notices (${notices.length})',
                 tokens.warning,
-                tip: fallbacks.map((notice) => notice.text).join('\n'),
+                tip: notices.join('\n'),
               ),
           ],
         ),

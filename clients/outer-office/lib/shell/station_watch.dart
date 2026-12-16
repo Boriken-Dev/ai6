@@ -375,13 +375,15 @@ class _StationStatus extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall;
     final config = station.config;
-    final weakened = [
+    final outside = [
       for (final theater in station.theaters)
-        for (final setting in theater.weakened) '${theater.id}: $setting',
+        for (final finding in theater.findings)
+          '${theater.id}: ${finding.name} = ${finding.value} '
+              '(${finding.rule.text}; policy ${finding.policy}, ${finding.layer} layer)',
     ];
     final refused = config?.refused ?? const <String>[];
     final restart = config?.needsRestart ?? const <String>[];
-    if (config == null && weakened.isEmpty) return const SizedBox.shrink();
+    if (config == null && outside.isEmpty) return const SizedBox.shrink();
     Widget chip(
       Key key,
       IconData icon,
@@ -431,13 +433,13 @@ class _StationStatus extends StatelessWidget {
                   tokens.muted,
                   'The roster revision this Station runs.',
                 ),
-              if (weakened.isNotEmpty)
+              if (outside.isNotEmpty)
                 chip(
                   Key('station-posture-${station.stationId}'),
                   Icons.warning_amber,
-                  'Weakened (${weakened.length})',
+                  'Outside policy (${outside.length})',
                   tokens.warning,
-                  weakened.join('\n'),
+                  outside.join('\n'),
                 ),
             ],
           ),
@@ -452,9 +454,9 @@ class _StationStatus extends StatelessWidget {
               '$file changed; restart to apply',
               style: small?.copyWith(color: tokens.warning),
             ),
-          for (final line in weakened)
+          for (final line in outside)
             Text(
-              'Weakened: $line',
+              'Outside policy: $line',
               style: small?.copyWith(color: tokens.warning),
             ),
         ],

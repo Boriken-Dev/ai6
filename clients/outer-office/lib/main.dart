@@ -3212,9 +3212,8 @@ class MissionBoard extends ChangeNotifier
           jsonDecode(response.body) as Map<String, dynamic>,
         );
       case 422:
-        throw RosterRefused(
-          (jsonDecode(response.body) as Map<String, dynamic>)['refused']
-              as String,
+        throw RosterRefused.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
         );
       case 409:
         throw const RosterChanged();
@@ -3413,7 +3412,7 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// Stores one record's definition; returns the roster revision it moved to and what the
-  /// stored record weakens. Throws [RosterRefused] with the reason when the roster it would
+  /// stored record has outside the policy in force. Throws [RosterRefused] with the reason when the roster it would
   /// leave is not acceptable, and [RosterChanged] when `revision`, the one the record was read
   /// at (`0`: there was none), is no longer its own.
   Future<RosterChange> saveRosterRecord(
@@ -3460,14 +3459,15 @@ class MissionBoard extends ChangeNotifier
         // with the confirmation.
         if (answer['applied'] == false) {
           throw RosterHeld(
-            ((answer['weakened'] as List<dynamic>?) ?? const []).cast<String>(),
+            findings: SettingFinding.listFromJson(answer['findings']),
+            changes: ((answer['changes'] as List<dynamic>?) ?? const [])
+                .cast<String>(),
           );
         }
         return RosterChange.fromJson(answer);
       case 422:
-        throw RosterRefused(
-          (jsonDecode(response.body) as Map<String, dynamic>)['refused']
-              as String,
+        throw RosterRefused.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
         );
       case 409:
         final answer = jsonDecode(response.body.isEmpty ? '{}' : response.body);
@@ -5875,12 +5875,14 @@ class StationBoardSummary {
   const StationBoardSummary({
     required this.headquartersStation,
     required this.stations,
-    this.gatewaySettingsStatus = const [],
+    this.gatewaySettings,
   });
 
   final String? headquartersStation;
   final List<StationSummary> stations;
-  final List<SettingsNotice> gatewaySettingsStatus;
+
+  /// The settings of the gateway the board came from, judged against the policy in force.
+  final SettingsStatus? gatewaySettings;
 
   factory StationBoardSummary.fromJson(Map<String, dynamic> json) =>
       StationBoardSummary.fromWire(WireStationBoard.fromJson(json));
@@ -5888,10 +5890,10 @@ class StationBoardSummary {
   factory StationBoardSummary.fromWire(WireStationBoard wire) =>
       StationBoardSummary(
         headquartersStation: wire.headquartersStation,
-        gatewaySettingsStatus: [
-          for (final notice in wire.gatewaySettingsStatus)
-            ?SettingsNotice.classified(notice.classValue, notice.text),
-        ],
+        gatewaySettings: switch (wire.gatewaySettings) {
+          final settings? => SettingsStatus.fromWire(settings),
+          _ => null,
+        },
         stations: wire.stations
             .map(StationSummary.fromWire)
             .toList(growable: false),
@@ -5913,9 +5915,7 @@ class StationSummary {
     this.resources,
     this.config,
     this.headOfStation,
-    this.issuesWeakened = const [],
-    this.peersWeakened = const [],
-    this.settingsStatus = const [],
+    this.settings,
     this.degraded = const [],
   });
 
@@ -5925,12 +5925,9 @@ class StationSummary {
   /// The Agent handlers it has loaded.
   final List<String> handlers;
 
-  /// Lines naming each Operation's issue settings looser than the default.
-  final List<String> issuesWeakened;
-
-  /// Lines naming `[peers]` settings looser than the strict defaults.
-  final List<String> peersWeakened;
-  final List<SettingsNotice> settingsStatus;
+  /// Its settings judged against the policy in force; `null` from a Station that does not
+  /// report them.
+  final SettingsStatus? settings;
 
   final String stationId;
   final bool healthy;
@@ -5980,12 +5977,10 @@ class StationSummary {
           final report? => StationLogReport.fromWire(report),
           _ => null,
         },
-        issuesWeakened: wire.issuesWeakened,
-        peersWeakened: wire.peersWeakened,
-        settingsStatus: [
-          for (final notice in wire.settingsStatus)
-            ?SettingsNotice.classified(notice.classValue, notice.text),
-        ],
+        settings: switch (wire.settings) {
+          final settings? => SettingsStatus.fromWire(settings),
+          _ => null,
+        },
         degraded: wire.degraded
             .map(StationDegradation.fromWire)
             .toList(growable: false),
@@ -6045,7 +6040,7 @@ class StationPairingStatus {
     required this.options,
     this.pinExpires,
     this.slots = const [],
-    this.peersWeakened = const [],
+    this.findings = const [],
   });
 
   final String stationId;
@@ -6055,7 +6050,7 @@ class StationPairingStatus {
   final StationPairingOptions options;
   final double? pinExpires;
   final List<StationPairingSlot> slots;
-  final List<String> peersWeakened;
+  final List<SettingFinding> findings;
 
   factory StationPairingStatus.fromJson(Map<String, dynamic> json) =>
       StationPairingStatus(
@@ -6076,8 +6071,7 @@ class StationPairingStatus {
                   StationPairingSlot.fromJson(item as Map<String, dynamic>),
             )
             .toList(growable: false),
-        peersWeakened: ((json['peers_weakened'] as List<dynamic>?) ?? const [])
-            .cast<String>(),
+        findings: SettingFinding.listFromJson(json['findings']),
       );
 }
 
@@ -6434,8 +6428,8 @@ class TheaterSummary {
     this.egress = 'direct',
     this.harnesses = const [],
     this.unavailable,
-    this.weakened = const [],
-    this.settingsStatus = const [],
+    this.findings = const [],
+    this.notices = const [],
     this.requires,
     this.report,
     this.madeFor,
@@ -6460,14 +6454,11 @@ class TheaterSummary {
   /// Why the Station cannot reach the Theater now, when it cannot.
   final String? unavailable;
 
-  /// Settings looser than their defaults, and credentials found on the Theater outside
-  /// AI6's leases.
-  final List<String> weakened;
-  final List<SettingsNotice> settingsStatus;
+  /// What its record is outside the policy in force.
+  final List<SettingFinding> findings;
 
-  List<SettingsNotice> get notices => settingsStatus.isNotEmpty
-      ? settingsStatus
-      : weakened.map(SettingsNotice.legacyTheater).toList(growable: false);
+  /// Credentials found on the Theater outside AI6's leases.
+  final List<String> notices;
 
   /// What the Theater must have before Runs run there.
   final TheaterRequirements? requires;
@@ -6502,11 +6493,8 @@ class TheaterSummary {
         egress: wire.egress ?? 'direct',
         harnesses: wire.harnesses,
         unavailable: wire.unavailable,
-        weakened: wire.weakened,
-        settingsStatus: [
-          for (final notice in wire.settingsStatus)
-            ?SettingsNotice.classified(notice.classValue, notice.text),
-        ],
+        findings: wire.findings.map(SettingFinding.fromWire).toList(),
+        notices: wire.notices,
         requires: switch (wire.requires) {
           final requires? => TheaterRequirements.fromWire(requires),
           _ => null,
@@ -8639,8 +8627,12 @@ class StationTheatersTab extends StatelessWidget {
                     key: Key('theater-unavailable-${theater.id}'),
                     style: TextStyle(color: tokens.danger),
                   ),
-                if (theater.notices.isNotEmpty)
-                  SettingsNotices(theater.notices),
+                if (theater.findings.isNotEmpty || theater.notices.isNotEmpty)
+                  SettingsFindings(
+                    policy: theater.findings.firstOrNull?.policy ?? '',
+                    findings: theater.findings,
+                    notices: theater.notices,
+                  ),
               ],
             ),
             isThreeLine: true,
@@ -9216,21 +9208,21 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
                 }
                 final settings = snapshot.requireData;
                 final board = widget.board.stationBoard;
-                final notices = [
-                  ...?board.stations
+                final reported = [
+                  board.stations
                       .where((item) => item.stationId == settings.stationId)
                       .firstOrNull
-                      ?.settingsStatus,
-                  ...board.gatewaySettingsStatus,
-                ];
+                      ?.settings,
+                  board.gatewaySettings,
+                ].nonNulls.where((status) => !status.isEmpty).toList();
                 final canConfigure =
                     !widget.board.demo &&
                     settings.executionEnabled &&
                     widget.board.canConfigureStation(settings.stationId);
                 return ListView(
                   children: [
-                    if (notices.isNotEmpty) ...[
-                      SettingsNotices(notices),
+                    for (final status in reported) ...[
+                      SettingsFindings.status(status),
                       const SizedBox(height: 20),
                     ],
                     Text(

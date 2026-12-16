@@ -43,14 +43,28 @@ class _OperationSummaryState extends State<OperationSummary> {
 
   String get _id => widget.operation.operationId;
 
-  /// What the Stations report as looser than the default for this Operation.
-  List<String> _issuesWeakened(MissionBoard board) {
-    final marker = 'Operation "$_id" issues is weakened: ';
-    return {
-      for (final station in board.stationBoard.stations)
-        for (final line in station.issuesWeakened)
-          if (line.startsWith(marker)) line.substring(marker.length),
-    }.toList(growable: false);
+  /// What the Stations report as outside the policy in force for this Operation, by policy.
+  List<SettingsStatus> _outsidePolicy(MissionBoard board) {
+    final byPolicy = <String, List<SettingFinding>>{};
+    for (final station in board.stationBoard.stations) {
+      final settings = station.settings?.ofOperation(_id);
+      if (settings == null) continue;
+      final seen = byPolicy.putIfAbsent(settings.policy, () => []);
+      for (final finding in settings.findings) {
+        final same = seen.any(
+          (other) =>
+              other.name == finding.name &&
+              other.value == finding.value &&
+              other.layer == finding.layer,
+        );
+        if (!same) seen.add(finding);
+      }
+    }
+    return [
+      for (final entry in byPolicy.entries)
+        if (entry.value.isNotEmpty)
+          SettingsStatus(policy: entry.key, findings: entry.value),
+    ];
   }
 
   /// The newest items of its timeline, only for a person who may read it.
@@ -99,12 +113,9 @@ class _OperationSummaryState extends State<OperationSummary> {
         Text('YOUR ACCESS', style: ooSectionLabel(context)),
         const SizedBox(height: 6),
         OoAccessSummary(widget.operation.actions),
-        if (_issuesWeakened(board) case final weakened
-            when weakened.isNotEmpty) ...[
+        for (final status in _outsidePolicy(board)) ...[
           const SizedBox(height: 20),
-          SettingsNotices(
-            weakened.map(SettingsNotice.legacyConfigured).toList(),
-          ),
+          SettingsFindings.status(status),
         ],
         const SizedBox(height: 20),
         Text('MISSIONS', style: ooSectionLabel(context)),

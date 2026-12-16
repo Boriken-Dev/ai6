@@ -13,6 +13,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
 import 'package:outer_office/settings/config_format.dart';
 
+import 'setting_findings.dart';
 import 'shell_navigation.dart';
 import 'routes_test.dart' show browserBackTo;
 
@@ -49,11 +50,13 @@ class FakeRoster {
   final requests = <http.Request>[];
   int revision = 12;
 
-  /// Refuses a save with this reason, once.
+  /// Refuses a save with this reason, once, naming `refuseFindings`.
   String? refuse;
+  List<Map<String, Object?>> refuseFindings = const [];
 
-  /// Holds a save back with these weakenings until it is sent with `confirm=true`.
-  List<String>? hold;
+  /// Holds a save back with these findings and changes until it is sent with `confirm=true`.
+  List<Map<String, Object?>>? hold;
+  List<String> holdChanges = const [];
 
   /// An Operation's effective view by codename, as `roster/operation/ID/effective` answers it.
   final effective = <String, Map<String, dynamic>>{};
@@ -97,14 +100,18 @@ class FakeRoster {
     if (expected != null && expected != now) {
       return _json({'changed': now}, 409);
     }
-    if (hold case final weakened? when request.method == 'PUT') {
+    if (hold case final findings? when request.method == 'PUT') {
       if (request.url.queryParameters['confirm'] != 'true') {
-        return _json({'applied': false, 'weakened': weakened});
+        return _json({
+          'applied': false,
+          'findings': findings,
+          'changes': holdChanges,
+        });
       }
     }
     if (refuse case final reason?) {
       refuse = null;
-      return _json({'refused': reason}, 422);
+      return _json({'refused': reason, 'findings': refuseFindings}, 422);
     }
     if (request.method == 'DELETE') {
       if (records.remove(id) == null) return http.Response('', 404);
@@ -852,27 +859,48 @@ void main() {
       });
     });
 
-    testWidgets('a trust-root family shows what a change loosens and saves it '
-        'when confirmed', (tester) async {
-      final roster = FakeRoster()
-        ..hold = ['an inline credential in a provider'];
-      final board = _signedIn(roster);
-      await _open(tester, board, OoRecordHome.unex);
-      await tester.tap(find.text('Add'));
-      await tester.pumpAndSettle();
-      await _type(tester, 'directory', 'people');
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('record-form-held')), findsOneWidget);
-      expect(find.textContaining('an inline credential'), findsOneWidget);
-      expect(roster.records.containsKey('unex/settings'), isFalse);
-      await tester.ensureVisible(find.byKey(const Key('record-form-confirm')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('record-form-confirm')));
-      await tester.pumpAndSettle();
-      expect(roster.records['unex/settings']!['directory'], 'people');
-      expect(roster.lastWrite.url.queryParameters['confirm'], 'true');
-    });
+    testWidgets(
+      'a trust-root family shows the findings of a change and saves it '
+      'when confirmed',
+      (tester) async {
+        final roster = FakeRoster()
+          ..holdChanges = ['stores a credential in the record']
+          ..hold = [
+            settingFinding(
+              section: 'provider:secret/vault',
+              key: 'inline_credential',
+              value: 'true',
+              ruleValue: 'false',
+            ),
+          ];
+        final board = _signedIn(roster);
+        await _open(tester, board, OoRecordHome.unex);
+        await tester.tap(find.text('Add'));
+        await tester.pumpAndSettle();
+        await _type(tester, 'directory', 'people');
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('record-form-held')), findsOneWidget);
+        expect(find.text('Outside policy default'), findsOneWidget);
+        expect(
+          find.text('provider:secret/vault inline_credential'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('• stores a credential in the record'),
+          findsOneWidget,
+        );
+        expect(roster.records.containsKey('unex/settings'), isFalse);
+        await tester.ensureVisible(
+          find.byKey(const Key('record-form-confirm')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('record-form-confirm')));
+        await tester.pumpAndSettle();
+        expect(roster.records['unex/settings']!['directory'], 'people');
+        expect(roster.lastWrite.url.queryParameters['confirm'], 'true');
+      },
+    );
 
     testWidgets('lets the ID be typed when no host reports a catalog', (
       tester,
@@ -1048,6 +1076,37 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Save'), findsOneWidget, reason: 'it stays open');
+    });
+
+    testWidgets('a write a rule refuses shows the refusal and cannot be '
+        'confirmed', (tester) async {
+      final roster = FakeRoster();
+      final board = _signedIn(roster);
+      await _open(tester, board, OoRecordHome.agent);
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('record-form-key')), 'x');
+      const sentence =
+          'policy lab (system layer) refuses station peers.pin = true: expects equal false';
+      roster
+        ..refuse = sentence
+        ..refuseFindings = [
+          settingFinding(
+            policy: 'lab',
+            layer: 'system',
+            key: 'peers.pin',
+            value: 'true',
+            ruleValue: 'false',
+            response: 'refuse',
+          ),
+        ];
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget);
+      expect(find.text('Outside policy lab'), findsOneWidget);
+      expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
+      expect(find.byKey(const Key('record-form-confirm')), findsNothing);
+      expect(find.byKey(const Key('record-form-held')), findsNothing);
     });
 
     testWidgets('a refusal naming no field shows above the form', (
@@ -1451,11 +1510,18 @@ void main() {
       expect(roster.records['plugins/ai6_claude.dll'], {'pin': pin});
     });
 
-    testWidgets('a TLS change that loosens is held, then confirmed', (
+    testWidgets('a TLS change outside the policy is held, then confirmed', (
       tester,
     ) async {
       final roster = FakeRoster()
-        ..hold = ['tls.allow_resumption = true (default false)'];
+        ..hold = [
+          settingFinding(
+            section: 'tls',
+            key: 'allow_resumption',
+            value: 'true',
+            ruleValue: 'false',
+          ),
+        ];
       final board = _signedIn(roster);
       await _open(tester, board, OoRecordHome.tls);
       await tester.tap(find.text('Add'));
@@ -1467,7 +1533,8 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('record-form-held')), findsOneWidget);
-      expect(find.textContaining('allow_resumption = true'), findsOneWidget);
+      expect(find.text('tls allow_resumption'), findsOneWidget);
+      expect(find.text('= true'), findsOneWidget);
       expect(roster.records.containsKey('tls/settings'), isFalse);
       await tester.ensureVisible(find.byKey(const Key('record-form-confirm')));
       await tester.pumpAndSettle();
@@ -1679,7 +1746,7 @@ void main() {
       );
     });
 
-    testWidgets('a weakened Theater shows on its Station\'s card', (
+    testWidgets('a Theater outside the policy shows on its Station\'s card', (
       tester,
     ) async {
       final board = _signedIn(FakeRoster());
@@ -1699,7 +1766,14 @@ void main() {
               {
                 'id': 'lab',
                 'access': 'ssh',
-                'weakened': ['trust_on_first_use = true'],
+                'findings': [
+                  settingFinding(
+                    section: 'theater:lab',
+                    key: 'trust_on_first_use',
+                    value: 'true',
+                    ruleValue: 'false',
+                  ),
+                ],
                 'agents': 'auto',
                 'egress': 'direct',
               },
@@ -1713,7 +1787,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('lab: trust_on_first_use = true'),
+        find.textContaining('lab: theater:lab trust_on_first_use = true'),
         findsWidgets,
       );
     });

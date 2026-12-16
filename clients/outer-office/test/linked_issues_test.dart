@@ -8,6 +8,7 @@ import 'package:outer_office/issues/linked_issues.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 
+import 'setting_findings.dart';
 import 'work_views_test.dart' show openAt;
 
 const _issues = {
@@ -346,7 +347,7 @@ void main() {
     );
   });
 
-  /// A board with one Mission waiting on its issue and a Station reporting weakened settings.
+  /// A board with one Mission waiting on its issue and a Station reporting a value outside the policy.
   Future<MissionBoard> waitingBoard() async {
     final board = MissionBoard(
       apiOrigin: Uri.parse('https://oo.example'),
@@ -382,10 +383,23 @@ void main() {
                 'running': 0,
                 'capacity': 1,
                 'operations': ['G'],
-                'issues_weakened': [
-                  'Operation "G" issues is weakened: issues.create direct is '
-                      'looser than the default propose',
-                ],
+                'settings': {
+                  'policy': 'default',
+                  'findings': [
+                    settingFinding(
+                      section: 'operation:G',
+                      key: 'issues.create',
+                      value: 'direct',
+                      ruleValue: 'propose',
+                    ),
+                    settingFinding(
+                      section: 'operation:H',
+                      key: 'issues.create',
+                      value: 'direct',
+                      ruleValue: 'propose',
+                    ),
+                  ],
+                },
               },
             ],
           }),
@@ -440,13 +454,15 @@ void main() {
     expect(find.text('gh:o/r#1'), findsOneWidget);
   });
 
-  testWidgets('an Operation lists its issue settings looser than the default', (
+  testWidgets('an Operation lists its issue settings outside the policy', (
     tester,
   ) async {
     await openAt(tester, await waitingBoard(), '/operations?operation_id=G');
-    expect(find.text('Settings that differ from the default'), findsOneWidget);
+    expect(find.text('Outside policy default'), findsOneWidget);
+    expect(find.text('operation:G issues.create'), findsOneWidget);
+    expect(find.text('operation:H issues.create'), findsNothing);
     expect(
-      find.text('issues.create is set to direct (default propose)'),
+      find.text('expects equal propose (record layer, policy default)'),
       findsOneWidget,
     );
   });

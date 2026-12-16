@@ -103,7 +103,7 @@ String stationBoardResponse() => jsonEncode({
               },
             ],
           },
-          'weakened': [
+          'notices': [
             'ambient credential on the Theater: an SSH agent (SSH_AUTH_SOCK)',
           ],
         },
