@@ -110,6 +110,10 @@
       "limit": {
         "type": "integer",
         "description": "How many records, newest first; at most 500."
+      },
+      "before": {
+        "type": "string",
+        "description": "Only records older than one: its `at` and its `id` joined by `~`, as `1760000000.5~abc`. Read on past a page with the last record you were given."
       }
     },
     "required": [],

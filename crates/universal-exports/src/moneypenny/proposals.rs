@@ -31,7 +31,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::mcp::external::{ACTION, Credential, External};
+use super::mcp::external::{ACTION, Credential, External, SESSIONS};
 use super::stand::stand;
 use super::tools::Outcome;
 use super::{Assistant, actions, audit, digest, links, now, plan_proposal, show_proposal_to};
@@ -291,14 +291,6 @@ pub(crate) async fn withdraw(gateway: &Gateway, kind: ProposalOriginKind, id: &s
     withdraw_origins(gateway, kind, vec![id.to_owned()]).await
 }
 
-/// Withdraws the proposals of the session tokens that ended since the last call.
-pub(crate) async fn withdraw_ended(gateway: &Gateway, assistant: &Assistant) {
-    let ended = assistant.take_ended_sessions();
-    if !ended.is_empty() {
-        withdraw_origins(gateway, ProposalOriginKind::Session, ended).await;
-    }
-}
-
 /// Whether the key or session token a proposal was made through still stands. A Registry that
 /// cannot say is a no.
 async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored) -> bool {
@@ -319,8 +311,16 @@ async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored
             }
             // The sign-in the token was made with, asked after in the Registry, which every
             // gateway shares.
-            let (digest, person) = (stored.sign_in.clone(), stored.person.clone());
+            let (digest, person, key) = (
+                stored.sign_in.clone(),
+                stored.person.clone(),
+                stored.origin.id.clone(),
+            );
             let signed_in = on_registry(gateway, move |registry| {
+                // The token itself, which a revoke at any gateway removes, and then its sign-in.
+                if registry.factor_get(SESSIONS, &key)?.is_none() {
+                    return Ok(false);
+                }
                 let Some(digest) = digest else {
                     return Ok(false);
                 };
@@ -331,7 +331,9 @@ async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored
             .await
             .unwrap_or(false);
             if !signed_in {
-                assistant.end_session_by_id(&stored.origin.id);
+                assistant
+                    .end_session_by_id(gateway, &stored.origin.id)
+                    .await;
             }
             signed_in
         }
@@ -345,7 +347,6 @@ async fn standing(
     assistant: &Assistant,
     person: &ai6::Person,
 ) -> Result<Vec<(String, Stored)>, String> {
-    withdraw_ended(gateway, assistant).await;
     let holds =
         authorize_resource_action(gateway, person.clone(), links::RESOURCE.to_owned(), ACTION)
             .await
@@ -640,7 +641,7 @@ impl Assistant {
         }
         // Marked before it is written, so an end in between withdraws it.
         if kind == ProposalOriginKind::Session {
-            self.note_session_proposed(&origin_id);
+            self.note_session_proposed(gateway, &origin_id).await;
         }
         let key = id.clone();
         if let Err(why) = on_registry(gateway, move |registry| {
@@ -682,7 +683,7 @@ async fn signed_in(
     headers: &HeaderMap,
 ) -> Result<ai6::Person, ApiError> {
     let token = bearer(headers)?;
-    if assistant.is_session_token(token) {
+    if assistant.is_session_token(gateway, token).await {
         return Err(ApiError::forbidden());
     }
     links::signed_in(gateway, headers).await

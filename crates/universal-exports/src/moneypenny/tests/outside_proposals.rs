@@ -480,14 +480,10 @@ async fn a_session_token_that_ends_takes_its_proposals_with_it() {
     assert!(left.iter().all(|item| item["origin"]["id"] != tokens[0].id));
 
     // The second runs out.
-    {
-        let mut desk = served.assistant.desk();
-        for session in desk.sessions.values_mut() {
-            if session.id == tokens[1].id {
-                session.expires_at = now() - 1.0;
-            }
-        }
-    }
+    crate::moneypenny::mcp::external::run_out_sessions(
+        served.gateway.registry.clone().unwrap().as_ref(),
+        Some(&tokens[1].id),
+    );
     assert_eq!(
         status_of(&served, &tokens[1].token).await,
         StatusCode::UNAUTHORIZED

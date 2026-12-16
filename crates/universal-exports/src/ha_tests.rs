@@ -3799,6 +3799,11 @@ async fn ha_mcp_gateways_share_the_persons_ceiling_on_sqlite() {
     mcp_gateways_share_the_persons_ceiling(Backing::Sqlite).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_gateways_share_the_persons_ceiling_on_postgres() {
+    mcp_gateways_share_the_persons_ceiling(Backing::Postgres).await;
+}
+
 async fn mcp_gateways_share_the_persons_ceiling(backing: Backing) {
     async fn mint(client: &reqwest::Client, node: &Node, operator: &str) -> String {
         let token: ai6::wire::mcp_tokens::McpToken = client
@@ -3819,7 +3824,13 @@ async fn mcp_gateways_share_the_persons_ceiling(backing: Backing) {
     let mut limits = test_limits();
     limits.gateway.mcp_requests_per_minute = Some(1);
     let client = reqwest::Client::new();
-    let pair = pair(backing, limits).await.unwrap();
+    let Some(pair) = pair(backing, limits).await else {
+        eprintln!(
+            "skipped the {} case: AI6_TEST_POSTGRES_URL is not set",
+            backing.name()
+        );
+        return;
+    };
     let a = mint(&client, &pair.a, &pair.operator).await;
     let b = mint(&client, &pair.b, &pair.operator).await;
     let ping = |node: &Node, token: &str| {
@@ -3833,6 +3844,168 @@ async fn mcp_gateways_share_the_persons_ceiling(backing: Backing) {
     let mut statuses = [a.unwrap().status().as_u16(), b.unwrap().status().as_u16()];
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 429], "{}", pair.backing.name());
+}
+
+/// A session token for `/v1/mcp`, made by the operator at `node`.
+async fn mint_mcp_session(
+    client: &reqwest::Client,
+    node: &Node,
+    operator: &str,
+) -> ai6::wire::mcp_tokens::McpToken {
+    client
+        .post(format!("{}/v1/user/assistant/mcp-tokens", node.base))
+        .bearer_auth(operator)
+        .json(&json!({"kind": "session"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// The status `/v1/mcp` of `node` answers a `ping` sent with `token`.
+async fn mcp_ping(client: &reqwest::Client, node: &Node, token: &str) -> u16 {
+    client
+        .post(format!("{}/v1/mcp", node.base))
+        .bearer_auth(token)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_a_session_token_revoked_at_one_gateway_stops_at_the_other_on_file() {
+    mcp_session_token_revoked_at_the_other_gateway(Backing::File).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_a_session_token_revoked_at_one_gateway_stops_at_the_other_on_sqlite() {
+    mcp_session_token_revoked_at_the_other_gateway(Backing::Sqlite).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_a_session_token_revoked_at_one_gateway_stops_at_the_other_on_postgres() {
+    mcp_session_token_revoked_at_the_other_gateway(Backing::Postgres).await;
+}
+
+async fn mcp_session_token_revoked_at_the_other_gateway(backing: Backing) {
+    let client = reqwest::Client::new();
+    let Some(pair) = pair(backing, test_limits()).await else {
+        eprintln!(
+            "skipped the {} case: AI6_TEST_POSTGRES_URL is not set",
+            backing.name()
+        );
+        return;
+    };
+    let name = pair.backing.name();
+    let minted = mint_mcp_session(&client, &pair.a, &pair.operator).await;
+    // Made at A, it is a token at B too.
+    assert_eq!(
+        mcp_ping(&client, &pair.a, &minted.token).await,
+        200,
+        "{name}"
+    );
+    assert_eq!(
+        mcp_ping(&client, &pair.b, &minted.token).await,
+        200,
+        "{name}"
+    );
+    let revoked = client
+        .delete(format!(
+            "{}/v1/user/assistant/mcp-tokens/{}",
+            pair.b.base, minted.id
+        ))
+        .bearer_auth(&pair.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status().as_u16(), 200, "{name}: revoked at B");
+    // At once, at the gateway that made it and at the one that revoked it.
+    assert_eq!(
+        mcp_ping(&client, &pair.a, &minted.token).await,
+        401,
+        "{name}"
+    );
+    assert_eq!(
+        mcp_ping(&client, &pair.b, &minted.token).await,
+        401,
+        "{name}"
+    );
+    let again = client
+        .delete(format!(
+            "{}/v1/user/assistant/mcp-tokens/{}",
+            pair.a.base, minted.id
+        ))
+        .bearer_auth(&pair.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        again.status().as_u16(),
+        404,
+        "{name}: nothing left to revoke"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_the_session_token_cap_counts_across_gateways_on_file() {
+    mcp_session_token_cap_counts_across_gateways(Backing::File).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_the_session_token_cap_counts_across_gateways_on_sqlite() {
+    mcp_session_token_cap_counts_across_gateways(Backing::Sqlite).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_the_session_token_cap_counts_across_gateways_on_postgres() {
+    mcp_session_token_cap_counts_across_gateways(Backing::Postgres).await;
+}
+
+async fn mcp_session_token_cap_counts_across_gateways(backing: Backing) {
+    let client = reqwest::Client::new();
+    let Some(pair) = pair(backing, test_limits()).await else {
+        eprintln!(
+            "skipped the {} case: AI6_TEST_POSTGRES_URL is not set",
+            backing.name()
+        );
+        return;
+    };
+    let name = pair.backing.name();
+    let cap = usize::try_from(
+        pair.a
+            .gateway
+            .assistant()
+            .unwrap()
+            .config()
+            .session_tokens()
+            .get()
+            .unwrap(),
+    )
+    .unwrap();
+    // Made one after the other, alternately at A and at B: more than the cap in all, though no
+    // gateway made more than it.
+    let mut minted = Vec::new();
+    for round in 0..cap + 2 {
+        let node = if round % 2 == 0 { &pair.a } else { &pair.b };
+        minted.push(mint_mcp_session(&client, node, &pair.operator).await);
+    }
+    for (round, token) in minted.iter().enumerate() {
+        let expected = if round < 2 { 401 } else { 200 };
+        // Asked at the gateway that did not make it.
+        let node = if round % 2 == 0 { &pair.b } else { &pair.a };
+        assert_eq!(
+            mcp_ping(&client, node, &token.token).await,
+            expected,
+            "{name}: token {round}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

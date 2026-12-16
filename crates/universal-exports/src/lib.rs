@@ -3362,6 +3362,31 @@ async fn board(
     Ok(Json(authorized_board_runs(&gateway, &headers).await?))
 }
 
+/// What the settings report says of the gateway itself: the choices its record makes that the
+/// defaults do not, and the ceiling of `/v1/mcp` when it differs from the assistant settings.
+fn gateway_settings(gateway: &Gateway) -> Vec<ai6::station::settings_status::SettingsNotice> {
+    gateway
+        .config
+        .unex()
+        .weakenings()
+        .into_iter()
+        .chain(gateway.assistant().and_then(|assistant| {
+            gateway
+                .config
+                .unex()
+                .mcp_ceiling_differs(assistant.config().tool_calls_per_minute())
+        }))
+        .map(ai6::station::settings_status::SettingsNotice::configured)
+        .chain(
+            gateway
+                .station_auth_weakenings()
+                .into_iter()
+                .map(ai6::station::settings_status::SettingsNotice::risk),
+        )
+        .map(|notice| notice.in_context("Universal Exports"))
+        .collect()
+}
+
 async fn stations(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -3385,20 +3410,7 @@ async fn stations(
         .as_secs_f64();
     let tree = OperationTree::from_check_ins(&station_records);
     let degraded = gateway.degraded.clone();
-    let gateway_settings_status = gateway
-        .config
-        .unex()
-        .weakenings()
-        .into_iter()
-        .map(ai6::station::settings_status::SettingsNotice::configured)
-        .chain(
-            gateway
-                .station_auth_weakenings()
-                .into_iter()
-                .map(ai6::station::settings_status::SettingsNotice::risk),
-        )
-        .map(|notice| notice.in_context("Universal Exports"))
-        .collect();
+    let gateway_settings_status = gateway_settings(&gateway);
     let visible = tokio::task::spawn_blocking(move || {
         let mut stations = Vec::new();
         // The gateway is read as a Station is: by a rule that reads Stations at `*`, which holds
@@ -5885,7 +5897,12 @@ async fn resolve_user_unnoted(gateway: &Gateway, token: &str) -> Result<Person, 
 /// The person a sign-in token belongs to, for what only that person's own sign-in may do: an API key
 /// of any kind, a personal one or a service account's, is refused whatever it is narrowed to.
 async fn resolve_sign_in_token(gateway: &Gateway, token: &str) -> Result<Person, ApiError> {
-    let person = resolve_digest(gateway, access_token_digest(token)).await?;
+    resolve_sign_in_digest(gateway, access_token_digest(token)).await
+}
+
+/// [`resolve_sign_in_token`] for a sign-in known by its digest.
+async fn resolve_sign_in_digest(gateway: &Gateway, digest: String) -> Result<Person, ApiError> {
+    let person = resolve_digest(gateway, digest).await?;
     principals::note(gateway, &person);
     Ok(person)
 }
@@ -6764,11 +6781,45 @@ struct AuditEntry {
     actor_name: Option<String>,
 }
 
+/// One read of the audit log: what the person may read, and where to go on from.
+struct AuditListing {
+    entries: Vec<AuditEntry>,
+    /// Where the next page starts, when there are older records to look at.
+    next: Option<ai6::AuditCursor>,
+    /// Whether the log held more than the Registry reads, so the oldest were not looked at.
+    cut: bool,
+}
+
 async fn user_audit(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<UserAuditQuery>,
-) -> Result<Json<Vec<AuditEntry>>, ApiError> {
+) -> Result<Response, ApiError> {
+    let listing = audit_listing(gateway, headers, query).await?;
+    let mut response = Json(listing.entries).into_response();
+    // Where the next page starts, and whether the log held more than the Registry reads.
+    if let Some(cursor) = listing
+        .next
+        .and_then(|cursor| HeaderValue::from_str(&cursor.to_string()).ok())
+    {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("x-audit-next"), cursor);
+    }
+    if listing.cut {
+        response.headers_mut().insert(
+            HeaderName::from_static("x-audit-cut"),
+            HeaderValue::from_static("true"),
+        );
+    }
+    Ok(response)
+}
+
+async fn audit_listing(
+    gateway: Gateway,
+    headers: HeaderMap,
+    query: UserAuditQuery,
+) -> Result<AuditListing, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_filter = query
         .operation_id
@@ -6831,58 +6882,86 @@ async fn user_audit(
             return Err(ApiError::forbidden());
         }
     }
-    let entries = tokio::task::spawn_blocking(move || {
-        let records = match action_filter.as_deref() {
-            Some(prefix) => registry.list_audit_by_action(prefix, 500),
-            None => registry.list_audit(500),
+    let before = query
+        .before
+        .as_deref()
+        .map(|text| ai6::AuditCursor::parse(text).ok_or_else(ApiError::bad_request))
+        .transpose()?;
+    let timeline = &gateway.config.unex().timeline;
+    let page_size = timeline
+        .max_audit_page
+        .get()
+        .and_then(|most| usize::try_from(most).ok())
+        .unwrap_or(500);
+    let scan = timeline.audit_scan;
+    let (entries, next, cut) = tokio::task::spawn_blocking(move || {
+        // The Operation and the Station are asked of the Registry, so a record is found however
+        // many newer ones there are; what the person may read is judged here, page after page,
+        // until `limit` of them are found, the records run out or `scan` records were read.
+        let mut asked = ai6::AuditQuery::new(page_size);
+        if let Some(prefix) = action_filter {
+            asked = asked.action(prefix);
         }
-        .map_err(|_| ApiError::internal())?;
+        if let Some(operation_id) = &operation_filter {
+            asked = asked.operation(operation_id.clone());
+        }
+        if let Some(station_id) = &station_filter {
+            asked = asked.station(station_id.clone());
+        }
+        asked.before = before;
         let mut visible = Vec::new();
-        for record in records {
-            // A crossing belongs to both sides: the reader's Operation and what it read.
-            let crossed = record
-                .resource
-                .as_deref()
-                .and_then(|resource| resource.strip_prefix("operation:"));
-            if operation_filter.as_ref().is_some_and(|operation_id| {
-                operation_id != &record.operation && crossed != Some(operation_id.as_str())
-            }) {
-                continue;
-            }
-            let resource = tree::audit_resource(record.resource.as_deref(), &record.operation);
-            if station_filter
-                .as_ref()
-                .is_some_and(|station_id| resource != format!("station:{station_id}"))
-            {
-                continue;
-            }
-            let allowed = authorizer
-                .authorize(resource_request(
-                    person.clone(),
-                    "audit.read",
-                    resource,
-                    &tree,
-                ))
-                .map_err(|_| ApiError::internal())?
-                .allowed
-                || (crossed.is_some()
-                    && authorizer
-                        .authorize(operation_request(
-                            person.clone(),
-                            "audit.read",
-                            &record.operation,
-                            &tree,
-                        ))
-                        .map_err(|_| ApiError::internal())?
-                        .allowed);
-            if allowed {
-                visible.push(record);
-                if visible.len() == limit {
-                    break;
+        let (mut scanned, mut next, mut cut) = (0_u64, None, false);
+        'pages: loop {
+            let page = registry
+                .audit_page(&asked)
+                .map_err(|_| ApiError::internal())?;
+            cut |= page.cut;
+            let held = page.records.len();
+            for (index, record) in page.records.into_iter().enumerate() {
+                scanned += 1;
+                let after = ai6::AuditCursor::after(&record);
+                // A crossing belongs to both sides: the reader's Operation and what it read.
+                let crossed = record
+                    .resource
+                    .as_deref()
+                    .and_then(|resource| resource.strip_prefix("operation:"));
+                let resource = tree::audit_resource(record.resource.as_deref(), &record.operation);
+                let allowed = authorizer
+                    .authorize(resource_request(
+                        person.clone(),
+                        "audit.read",
+                        resource,
+                        &tree,
+                    ))
+                    .map_err(|_| ApiError::internal())?
+                    .allowed
+                    || (crossed.is_some()
+                        && authorizer
+                            .authorize(operation_request(
+                                person.clone(),
+                                "audit.read",
+                                &record.operation,
+                                &tree,
+                            ))
+                            .map_err(|_| ApiError::internal())?
+                            .allowed);
+                if allowed {
+                    visible.push(record);
+                }
+                let spent = scan.get().is_some_and(|most| scanned >= most);
+                if visible.len() == limit || spent {
+                    if index + 1 < held || page.next.is_some() {
+                        next = Some(after);
+                    }
+                    break 'pages;
                 }
             }
+            match page.next {
+                Some(cursor) => asked.before = Some(cursor),
+                None => break,
+            }
         }
-        Ok::<_, ApiError>(visible)
+        Ok::<_, ApiError>((visible, next, cut))
     })
     .await
     .map_err(|_| ApiError::internal())??;
@@ -6894,17 +6973,16 @@ async fn user_audit(
             .collect(),
     )
     .await?;
-    Ok(Json(
-        entries
-            .into_iter()
-            .map(|record| AuditEntry {
-                actor_name: people
-                    .get(principals::actor_person(&record.actor))
-                    .map(|person| person.label().to_owned()),
-                record,
-            })
-            .collect(),
-    ))
+    let entries = entries
+        .into_iter()
+        .map(|record| AuditEntry {
+            actor_name: people
+                .get(principals::actor_person(&record.actor))
+                .map(|person| person.label().to_owned()),
+            record,
+        })
+        .collect();
+    Ok(AuditListing { entries, next, cut })
 }
 
 /// `POST /v1/auth/logout`: ends the sign-in of the presented token, of the session cookie when
@@ -7041,6 +7119,9 @@ struct UserAuditQuery {
     station_id: Option<String>,
     /// Only the records whose action starts with this (`run.context`, `internal.read`).
     action: Option<String>,
+    /// Only the records older than the one whose `AT~ID` this is: what the `x-audit-next` header of
+    /// the answer before gave.
+    before: Option<String>,
     limit: Option<usize>,
 }
 

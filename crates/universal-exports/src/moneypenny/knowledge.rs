@@ -574,7 +574,7 @@ impl Assistant {
     ) -> Result<(), String> {
         // Marked before it is written, so the session token's end closes it.
         if let super::mcp::external::Credential::Session(id) = &external.credential {
-            self.note_session_proposed(id);
+            self.note_session_proposed(gateway, id).await;
         }
         self.room_for_one_more(gateway, &external.person).await
     }

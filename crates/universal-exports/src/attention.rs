@@ -729,18 +729,19 @@ pub(crate) async fn read(
         let scope = format!("station:{}", station.station_id);
         // This Station's audit log, which the person may or may not read.
         let refusals = match Read::of(
-            crate::user_audit(
-                State(gateway.clone()),
+            crate::audit_listing(
+                gateway.clone(),
                 headers.clone(),
-                Query(UserAuditQuery {
+                UserAuditQuery {
                     operation_id: None,
                     station_id: Some(station.station_id.clone()),
                     action: Some(REFUSED_ACTION.to_owned()),
+                    before: None,
                     limit: Some(limits.max_audit_page.or_max()),
-                }),
+                },
             )
             .await
-            .map(|Json(records)| records),
+            .map(|listing| listing.entries),
         ) {
             Read::Done(records) => {
                 audit_read.checked.push(scope.clone());

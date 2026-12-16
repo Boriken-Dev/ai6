@@ -385,12 +385,10 @@ async fn a_session_token_serves_a_person_for_session_token_ttl_and_not_longer() 
     );
 
     // Past its life it is refused, and the person's sign-in is untouched.
-    {
-        let mut desk = served.assistant.desk();
-        for session in desk.sessions.values_mut() {
-            session.expires_at = now() - 1.0;
-        }
-    }
+    crate::moneypenny::mcp::external::run_out_sessions(
+        served.gateway.registry.clone().unwrap().as_ref(),
+        None,
+    );
     assert_eq!(
         status_of(&served, &minted.token).await,
         StatusCode::UNAUTHORIZED
@@ -617,15 +615,17 @@ async fn mcp_unknown_and_refused_tools_count_and_are_audited() {
         status_of(&served, &key).await,
         StatusCode::TOO_MANY_REQUESTS
     );
-    // The over-limit request counts too, even after the setting is raised.
+    // Once over, the window stays refused even after the setting is raised.
     limits.gateway.mcp_requests_per_minute = Some(3);
     served.gateway.config().set_unex_limits(limits);
     assert_eq!(
         status_of(&served, &key).await,
         StatusCode::TOO_MANY_REQUESTS
     );
+    // The two refused calls and the request that crossed the ceiling; once over it, the rest of
+    // the window is refused and writes nothing, whatever the setting says.
     let records = audits(&served, "assistant.external.mcp_refused");
-    assert_eq!(records.len(), 4);
+    assert_eq!(records.len(), 3);
     for record in records {
         assert_eq!(record.actor, format!("operator-007 via key {id}"));
         assert!(record.target.starts_with(&format!("key={id} ")));
@@ -788,7 +788,10 @@ async fn a_service_accounts_key_cannot_make_a_session_token_or_use_one_made_for_
     // A token whose sign-in is a key is refused at the endpoint, whoever made it.
     let minted = served
         .assistant
-        .mint_session_token(&served.gateway, "key-1", &robot);
+        .mint_session_token(&served.gateway, "key-1", &robot)
+        .await
+        .ok()
+        .expect("a token is made");
     assert_eq!(
         status_of(&served, &minted.token).await,
         StatusCode::UNAUTHORIZED
@@ -797,7 +800,10 @@ async fn a_service_accounts_key_cannot_make_a_session_token_or_use_one_made_for_
     let (_, key) = operator_key(&served).await;
     let other = served
         .assistant
-        .mint_session_token(&served.gateway, "operator-007", &key);
+        .mint_session_token(&served.gateway, "operator-007", &key)
+        .await
+        .ok()
+        .expect("a token is made");
     assert_eq!(
         status_of(&served, &other.token).await,
         StatusCode::UNAUTHORIZED
@@ -1007,6 +1013,9 @@ async fn a_key_reads_its_person_s_transcripts_only_with_run_context_on_her_recor
             served
                 .assistant
                 .mint_session_token(&served.gateway, "operator-007", &served.operator)
+                .await
+                .ok()
+                .expect("a token is made")
                 .token,
         )
     };
@@ -1028,4 +1037,129 @@ pub(super) async fn served_with_limits(limits: ai6::UnexLimits) -> Served {
         unex: Some(limits),
     })
     .await
+}
+
+fn budget_of(served: &Served, person: &str) -> Value {
+    let text = served
+        .gateway
+        .registry
+        .clone()
+        .unwrap()
+        .factor_get(
+            crate::moneypenny::mcp::external::REQUEST_BUDGET,
+            &crate::moneypenny::digest(person),
+        )
+        .unwrap()
+        .expect("the person has a budget");
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+async fn mcp_a_burst_over_the_ceiling_leaves_one_refusal_and_writes_nothing_more() {
+    let mut limits = ai6::UnexLimits::default();
+    limits.gateway.mcp_requests_per_minute = Some(2);
+    let served = served_with_limits(limits).await;
+    let (_, key) = operator_key(&served).await;
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    assert_eq!(status_of(&served, &key).await, StatusCode::OK);
+    assert_eq!(
+        status_of(&served, &key).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let registry = served.gateway.registry.clone().unwrap();
+    let family = crate::moneypenny::mcp::external::REQUEST_BUDGET;
+    let settled = registry
+        .factor_since(family, 0, 10)
+        .unwrap()
+        .iter()
+        .map(|(_, _, revision)| *revision)
+        .max()
+        .unwrap();
+    for _ in 0..60 {
+        assert_eq!(
+            status_of(&served, &key).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    assert!(
+        registry
+            .factor_since(family, settled, 10)
+            .unwrap()
+            .is_empty(),
+        "no write to the budget after the first refusal of the window"
+    );
+    assert_eq!(audits(&served, "assistant.external.mcp_refused").len(), 1);
+}
+
+#[tokio::test]
+async fn mcp_a_request_refused_at_the_door_counts_and_is_audited_once_a_window() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, without) = make_key(&served, &served.operator, &["mission.read@operation:G"]).await;
+    for _ in 0..5 {
+        assert_eq!(status_of(&served, &without).await, StatusCode::FORBIDDEN);
+    }
+    let records = audits(&served, "assistant.external.mcp_refused");
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(records[0].target.contains("assistant.external not held"));
+    assert!(records[0].actor.starts_with("operator-007 via key "));
+    assert_eq!(budget_of(&served, "operator-007")["requests"], 5);
+}
+
+#[tokio::test]
+async fn mcp_a_session_refused_for_its_ended_sign_in_counts_and_is_audited() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let minted: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status_of(&served, &minted.token).await, StatusCode::OK);
+    served
+        .registry
+        .revoke_person_logins("operator-007", &[])
+        .unwrap();
+    assert_eq!(
+        status_of(&served, &minted.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let records = audits(&served, "assistant.external.mcp_refused");
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(
+        records[0]
+            .target
+            .starts_with(&format!("session={} sign-in ended", minted.id)),
+        "{}",
+        records[0].target
+    );
+    // The ended request and the one before it were both counted.
+    assert_eq!(budget_of(&served, "operator-007")["requests"], 2);
+}
+
+async fn gateway_settings_report(served: &Served) -> String {
+    serde_json::to_string(&crate::gateway_settings(&served.gateway)).unwrap()
+}
+
+#[tokio::test]
+async fn the_settings_report_names_a_gateway_ceiling_that_differs_from_the_assistants() {
+    let mut limits = ai6::UnexLimits::default();
+    limits.gateway.mcp_requests_per_minute = Some(100_000);
+    let served = served_with_limits(limits).await;
+    let report = gateway_settings_report(&served).await;
+    assert!(
+        report.contains("mcp_requests_per_minute is set to 100000 (default 120"),
+        "{report}"
+    );
+    for forbidden in ["weak", "loose"] {
+        assert!(!report.contains(forbidden), "{report}");
+    }
+
+    // The value the assistant settings already give is no difference.
+    let mut same = ai6::UnexLimits::default();
+    same.gateway.mcp_requests_per_minute = Some(120);
+    let served = served_with_limits(same).await;
+    assert!(
+        !gateway_settings_report(&served)
+            .await
+            .contains("mcp_requests_per_minute")
+    );
 }

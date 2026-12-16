@@ -144,6 +144,18 @@ impl Default for AssistantConfig {
 }
 
 impl AssistantConfig {
+    /// The requests a person may make at `/v1/mcp` in a minute when the gateway record names no
+    /// ceiling of its own.
+    pub(crate) fn tool_calls_per_minute(&self) -> Limit {
+        self.external.tool_calls_per_minute
+    }
+
+    /// The session tokens one person holds at once.
+    #[cfg(test)]
+    pub(crate) fn session_tokens(&self) -> Limit {
+        self.external.session_tokens
+    }
+
     /// Moneypenny is the roster Agent `agent_id`; every other setting at its default.
     ///
     /// # Errors
@@ -315,11 +327,6 @@ struct Desk {
     tokens: HashMap<String, Grant>,
     /// Tool calls in the current minute, by conversation.
     calls: HashMap<String, (Instant, u32)>,
-    /// The session tokens of assistants outside AI6, by their SHA-256.
-    sessions: HashMap<String, mcp::external::Session>,
-    /// IDs of session tokens that made proposals and have ended since, whose waiting proposals
-    /// the next [`proposals::withdraw_ended`] withdraws.
-    ended_sessions: Vec<String>,
     /// Jobs that close or interrupt a harness, by the Station that runs it.
     controls: Vec<(String, AssistantJob)>,
     /// The control jobs a Station has not answered yet, by ID, with the Station given each.

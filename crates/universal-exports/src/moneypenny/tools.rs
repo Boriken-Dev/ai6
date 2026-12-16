@@ -440,6 +440,9 @@ struct AuditArgs {
     action: Option<String>,
     /// How many records, newest first; at most 500.
     limit: Option<ToolInteger>,
+    /// Only records older than one: its `at` and its `id` joined by `~`, as `1760000000.5~abc`. Read
+    /// on past a page with the last record you were given.
+    before: Option<String>,
 }
 
 #[derive(FromValue, Schema)]
@@ -714,7 +717,7 @@ static READ_TOOLS: &[ReadTool] = &[
         "audit",
         "The newest audit records (who did what, when) of an Operation or a \
                       Station (not both, as on the Audit page), or of everything the person \
-                      may audit. Filter by action prefix when looking for a particular action. \
+                      may audit. Filter by action prefix when looking for a particular action. Read on past a full page with `before`. \
                       Call it when asked who changed something. Needs audit.read; \
                       a refusal means the person may not read the audit log.",
         AuditArgs,
@@ -727,6 +730,9 @@ static READ_TOOLS: &[ReadTool] = &[
             }
             if let Some(limit) = input.limit.map(|limit| limit.0) {
                 query.push(format!("limit={}", limit.clamp(1, 500)));
+            }
+            if let Some(before) = &input.before {
+                query.push(format!("before={}", encode(before)));
             }
             let query = if query.is_empty() {
                 String::new()

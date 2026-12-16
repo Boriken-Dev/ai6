@@ -727,6 +727,57 @@ async fn audit_action_window_survives_newer_assistant_calls() {
 }
 
 #[tokio::test]
+async fn audit_operation_and_station_filters_survive_newer_assistant_calls() {
+    let fixture = fixture().await;
+    let now = now();
+    // An Operation's record and a Station's, each older than everything below.
+    for (id, operation, resource) in [
+        ("old-in-g", "G", "operation:G"),
+        ("old-at-worker", "", "station:worker"),
+    ] {
+        fixture
+            .served
+            .registry
+            .record_audit(&AuditRecord {
+                id: id.to_owned(),
+                actor: "operator-007".to_owned(),
+                action: "mission.create".to_owned(),
+                operation: operation.to_owned(),
+                resource: Some(resource.to_owned()),
+                target: "mission-1".to_owned(),
+                at: now - 1_000.0,
+            })
+            .unwrap();
+    }
+    for index in 0..500 {
+        fixture
+            .served
+            .registry
+            .record_audit(&AuditRecord {
+                id: format!("mcp-call-{index}"),
+                actor: "operator-007".to_owned(),
+                action: "assistant.external.mcp".to_owned(),
+                operation: String::new(),
+                resource: Some("config:assistant".to_owned()),
+                target: "session=fixture board".to_owned(),
+                at: now - f64::from(index) / 1_000.0,
+            })
+            .unwrap();
+    }
+    let operator = fixture.served.operator.clone();
+    let (status, found) = fixture
+        .get(&operator, "/v1/user/audit?operation_id=G")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found[0]["id"], "old-in-g", "{found}");
+    let (status, found) = fixture
+        .get(&operator, "/v1/user/audit?station_id=worker")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found[0]["id"], "old-at-worker", "{found}");
+}
+
+#[tokio::test]
 async fn a_lapsed_unspent_approval_report_is_an_attention_item_for_one_who_may_assess_it() {
     let fixture = fixture().await;
     fixture.report(json!({"revision": "79"}));
