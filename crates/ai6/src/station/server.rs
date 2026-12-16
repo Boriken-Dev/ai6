@@ -3448,11 +3448,18 @@ fn launch_plan_in(
     theater: Option<&str>,
 ) -> Result<LaunchPlan, String> {
     let operation = operation_id.and_then(|id| state.roster.operation(id).ok());
+    let terminal_available = station_terminal(state, HarnessStdio::Terminal).is_ok();
+    // No path, Theater or workspace source: the Mission works in the `workdir` of a Theater here.
+    let workdir_only = theater.is_none() && operation.is_some_and(|op| op.has_nowhere_to_work());
     let theater_id = theater
         .map(str::to_owned)
         .or_else(|| operation.and_then(|operation| operation.theater.clone()))
+        .or_else(|| {
+            workdir_only
+                .then(|| workdir_theater(state, terminal_available))
+                .flatten()
+        })
         .unwrap_or_else(|| LOCAL_THEATER.to_owned());
-    let terminal_available = station_terminal(state, HarnessStdio::Terminal).is_ok();
     let summary = state
         .transports
         .summary(&theater_id, terminal_available)
@@ -3464,7 +3471,7 @@ fn launch_plan_in(
         .theater(&theater_id)
         .is_none_or(|theater| theater.access == TheaterAccess::Local);
     let root = match mode {
-        ExecutionMode::Field if own_host => None,
+        ExecutionMode::Field if own_host && !workdir_only => None,
         _ => remote_root(state, operation, &theater_id),
     };
     Ok(LaunchPlan {
@@ -3475,6 +3482,18 @@ fn launch_plan_in(
         root,
         summary,
     })
+}
+
+/// The Theater of this Station that an Operation with no place of its own works in: the Station's
+/// own host first, then by id, among those that can host a Run and name a `workdir`.
+fn workdir_theater(state: &DaemonState, terminal_available: bool) -> Option<String> {
+    let mut summaries = state.transports.summaries(terminal_available);
+    summaries.sort_by_key(|summary| (summary.id != LOCAL_THEATER, summary.id.clone()));
+    summaries
+        .into_iter()
+        .filter(|summary| summary.made_for.is_none() && summary.workdir.is_some())
+        .find(|summary| placement::execution_choice(summary).is_ok())
+        .map(|summary| summary.id)
 }
 
 /// The runner that supervises harnesses on a Theater; `None` when the Theater declares none.
@@ -4302,9 +4321,6 @@ fn resolve_brief_assignment(
         .roster
         .operation(station_key)
         .map_err(|error| error.to_string())?;
-    if operation.has_nowhere_to_work() {
-        return Err(format!("Operation {:?} has nowhere to work", operation.id));
-    }
     let role = brief
         .role
         .as_deref()
@@ -6215,6 +6231,8 @@ async fn start_mission(
     let area_mission = mission.clone();
     let remote_hands = plan.mode == ExecutionMode::RemoteHands;
     let (area_theater, area_root) = (theater_id.clone(), plan.root.clone());
+    // On this host, a root is only set for an Operation with no checkout of its own.
+    let own_host_workdir = plan.own_host && plan.root.is_some() && !remote_hands && !remote_field;
     // An earlier run another Station recorded, when this Station holds none of its own.
     let earlier = match run_hold(&state, &mission_id) {
         Some(_) => None,
@@ -6236,7 +6254,7 @@ async fn start_mission(
         } else if remote_hands {
             remote_hands_area(requested_directory.as_deref(), &area_mission, &state_dir)
                 .map_err(AreaError::from)
-        } else if remote_field {
+        } else if remote_field || own_host_workdir {
             theater_area(
                 requested_directory.as_deref(),
                 area_root.as_deref(),
@@ -18592,6 +18610,23 @@ handler = \"mock-recorder\"
             ("local", ExecutionMode::Field)
         );
         assert!(plan.root.is_none());
+    }
+
+    #[test]
+    fn an_operation_without_a_path_works_in_the_theater_workdir() {
+        let root = tempfile::tempdir().unwrap();
+        let theater_root = tempfile::tempdir().unwrap();
+        let (mut state, _) = remote_hands_state(root.path(), theater_root.path(), phone());
+        // Nothing but an id: no path, no Theater, no workspace source.
+        fs::write(root.path().join("operations.toml"), "[operation.G]\n").unwrap();
+        state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
+        assert!(state.roster.operation("G").unwrap().has_nowhere_to_work());
+
+        let plan = launch_plan(&state, Some("G")).unwrap();
+        assert_eq!(plan.theater_id, "phone");
+        assert_eq!(plan.root.as_deref(), Some("/work"));
+        let area = theater_area(None, plan.root.as_deref(), &plan.theater_id).unwrap();
+        assert_eq!(area.path, "/work");
     }
 
     /// Ticks the drip harness emits before it completes, one every [`DRIP_INTERVAL`].

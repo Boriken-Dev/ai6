@@ -48,6 +48,10 @@ pub struct OperationPolicy {
     /// Whether the Operation lives in a local checkout that the Station must have.
     #[serde(default)]
     pub checkout: bool,
+    /// Whether the Operation has no checkout, Theater or workspace source of its own, so a
+    /// Mission works in the `workdir` of the Theater that takes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workdir_only: bool,
     /// The Agents posted to the Operation.
     #[serde(default)]
     pub agents: Vec<AgentFacts>,
@@ -179,6 +183,7 @@ impl OperationPolicy {
             stations: Vec::new(),
             theater: None,
             checkout: false,
+            workdir_only: false,
             agents: Vec::new(),
             placement: PlacementStrategy::Spread,
             scorecard: ScorecardPolicy::default(),
@@ -200,6 +205,7 @@ impl OperationPolicy {
             stations: operation.stations.clone(),
             theater: operation.theater.clone(),
             checkout: operation.path.is_some(),
+            workdir_only: operation.has_nowhere_to_work(),
             agents,
             placement: operation.placement,
             scorecard: operation.scorecard,
@@ -900,6 +906,13 @@ fn theater_verdict(
         return Err(format!(
             "labels do not satisfy station_labels: {}",
             unmet.join(", ")
+        ));
+    }
+    // No checkout, binding or workspace source: the Theater says where Missions work.
+    if policy.workdir_only && theater.workdir.is_none() {
+        return Err(format!(
+            "Operation {:?} has no `path`, `theater` or `workspace.source`, and this Theater has no `workdir` to work in: bind the Operation or set the Theater's `workdir`",
+            policy.operation
         ));
     }
     if policy.checkout {
@@ -1854,6 +1867,38 @@ mod tests {
             (best.theater.as_str(), best.mode),
             ("box", ExecutionMode::Field)
         );
+    }
+
+    #[test]
+    fn an_operation_without_a_path_is_placed_only_where_a_theater_names_a_workdir() {
+        let mut bare = policy();
+        bare.checkout = false;
+        bare.workdir_only = true;
+        let mut runner_box = remote(
+            "box",
+            Some(Capabilities {
+                run: true,
+                ..Capabilities::default()
+            }),
+        );
+        runner_box.runner = true;
+        let mut with_workdir = runner_box.clone();
+        with_workdir.id = "worksite".to_owned();
+        with_workdir.workdir = Some("/work".to_owned());
+        let mut station = station("a", 0);
+        station.checkouts.clear();
+        station.theaters = vec![runner_box, with_workdir];
+
+        let placement = place(&bare, &PlacementRequest::default(), &[station]);
+        assert!(placement.choices.iter().all(|c| c.theater == "worksite"));
+        assert!(!placement.choices.is_empty(), "{placement:?}");
+        let reason = placement
+            .rejections
+            .iter()
+            .find(|r| r.theater.as_deref() == Some("box"))
+            .map(|r| r.reason.as_str())
+            .unwrap_or_default();
+        assert!(reason.contains("has no `workdir`"), "{reason}");
     }
 
     #[test]

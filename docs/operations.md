@@ -553,7 +553,10 @@ path = "~/projects/fortitude-south"
 ```
 
 - **A grouping Operation** is an ordinary Operation with no `path`, `theater` or
-  `workspace.source`. A brief for it is refused: `Operation BODYGUARD has nowhere to work`.
+  `workspace.source`. A Mission of it works in the `workdir` of the Theater that takes it, so
+  placement rules out a Theater with none (`Operation BODYGUARD has no path, theater or
+  workspace.source, and this Theater has no workdir to work in`); with no Theater that names a
+  `workdir`, its brief waits with that reason.
 - **Policy is layered**, the ancestors' keys first and the Operation's own last. Tables merge
   key by key at any depth (`station_labels`, `green_ink`, `budget`, `vetting`, `workspace`);
   scalars and arrays replace (`roster`, `stations`, `pools`, `clearance`, `cover`,

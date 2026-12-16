@@ -243,7 +243,8 @@ refused.
 Relative paths are resolved against the Mission's working directory on the Theater: the
 Operation's `path` when the Operation is bound to this Theater (its checkout is there), else
 the Theater's `workdir`. An Operation with a `path` that is not bound to a Theater is placed
-on a remote-hands Theater only if that Theater has a `workdir`. A Theater without `files` offers no file
+on a remote-hands Theater only if that Theater has a `workdir`, and so is an Operation with no `path`,
+`theater` or `workspace.source`, which works in the `workdir`. A Theater without `files` offers no file
 tools and the harness is pointed at `exec`.
 
 ## Ephemeral Theaters
