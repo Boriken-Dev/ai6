@@ -5,11 +5,10 @@
 //! default (and, where a bound can be lifted, lifted), the old producer is asked what it listed,
 //! and the `(section, key)` of its lines must be the findings of `default` one to one.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use coqui_builder::describe::Rank;
-use coqui_builder::{Describe, Description, Inspect, Leaf};
+use coqui_builder::{Describe, Description, Leaf};
 use guatiao::{FromValue, Map, ToValue, TryAsRef, Value};
 
 use super::*;
@@ -69,13 +68,13 @@ pub(super) fn with(value: &Value, path: &[&str], new: &Value) -> Value {
         .cloned()
         .unwrap_or_else(Map::new);
     match path {
-        [last] => copy.set(*last, new.clone()),
+        [last] => copy.set(last, new.clone()),
         [first, rest @ ..] => {
             let inner = copy
                 .get(first)
                 .cloned()
                 .unwrap_or_else(|| Map::new().into());
-            copy.set(*first, with(&inner, rest, new));
+            copy.set(first, with(&inner, rest, new));
         }
         [] => {}
     }
@@ -260,17 +259,6 @@ impl<V: Describe> Family<V> {
         assert_eq!(old, keys, "{} {path:?}: the producer", self.record);
         assert_eq!(found, old, "{} {path:?}: (new | old)", self.record);
     }
-}
-
-/// Every key the type ranks, as the shipped policy has a rule for it.
-pub(super) fn rule_keys(policy: &EffectivePolicy, family: &str) -> BTreeSet<String> {
-    policy
-        .section(family, None, None)
-        .profile()
-        .entries()
-        .iter()
-        .map(|(path, _)| path.to_string())
-        .collect()
 }
 
 /// The rules of a family's ranked keys as `default.toml` writes them, one line each.
