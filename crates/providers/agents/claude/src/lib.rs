@@ -1920,7 +1920,16 @@ fn add_field_tools(
         FIELD_ALLOWED
             .iter()
             .copied()
-            .filter(|rule| !own(rule_tool(rule)) && !kept_out(rule_tool(rule))),
+            .filter(|rule| !own(rule_tool(rule)) && !kept_out(rule_tool(rule)))
+            .filter_map(|rule| {
+                // At desk nothing else bounds a read (no shell), so it is rooted at the working
+                // directory as the read clearance's is; the one rule covers `Glob` and `Grep`.
+                if commands || !READ_TOOLS.contains(&rule) {
+                    Some(rule)
+                } else {
+                    (rule == "Read").then_some(READ_WITHIN_CHECKOUT)
+                }
+            }),
     );
     let web_rules = mission_web_rules(&web_tools, web);
     allowed.extend(web_rules.iter().map(String::as_str));
@@ -2093,6 +2102,9 @@ fn add_read_only_tools(argv: &mut Vec<String>, environment: &BTreeMap<String, St
 
 /// The allow rule for reading under the working directory only.
 const READ_WITHIN_CHECKOUT: &str = "Read(/**)";
+
+/// The built-in tools that read, which [`READ_WITHIN_CHECKOUT`] roots.
+const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 
 /// What a Run held to reading is denied besides [`FIELD_DENIED`]: everything that writes or runs.
 const READ_ONLY_DENIED: [&str; 14] = [
@@ -6629,7 +6641,7 @@ denied_tools = [\"Bash(rm *)\"]
 
     const DESK_OFFERED: &str = "Read,Glob,Grep,Edit,Write,NotebookEdit,\
                                 TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate";
-    const DESK_ALLOWED: &str = "Read,Glob,Grep,Edit(/**),\
+    const DESK_ALLOWED: &str = "Read(/**),Edit(/**),\
                                 TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate";
 
     /// The tool flags of a start, then a resume, at `clearance` under `text`.
@@ -6892,6 +6904,60 @@ denied_tools = [\"Bash(rm *)\"]
         assert_eq!(offered, DESK_OFFERED);
         assert_eq!(denied, "WebFetch,WebSearch,Agent,Bash,PowerShell");
         assert_eq!(allowed, DESK_ALLOWED);
+    }
+
+    /// The argv `add_settings` builds for a Mission Run holding the Station's Cable server, at the
+    /// clearance whose mode is given.
+    fn argv_of_mode(commands: bool, reads_only: bool) -> Vec<String> {
+        let mut argv = Vec::new();
+        add_settings(
+            &mut argv,
+            &cable_environment(),
+            "wd",
+            Mode {
+                project_settings: false,
+                project_mcp: false,
+                answer_only: false,
+                commands,
+                reads_only,
+                web: &RunNetwork::default(),
+            },
+            &ClaudeSettings::default(),
+            None,
+            &RunOverlays::default(),
+        )
+        .unwrap();
+        argv
+    }
+
+    #[test]
+    fn a_desk_run_reads_only_under_its_working_directory() {
+        let allowed = |argv: &[String]| {
+            flag(argv, "--allowedTools")
+                .unwrap()
+                .split(',')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let desk = allowed(&argv_of_mode(false, false));
+        assert!(
+            desk.iter().any(|rule| rule == READ_WITHIN_CHECKOUT),
+            "{desk:?}"
+        );
+        for bare in ["Read", "Glob", "Grep"] {
+            assert!(
+                !desk.iter().any(|rule| rule == bare),
+                "a bare {bare} reads any file the Station user can: {desk:?}"
+            );
+        }
+        // A field Run has a shell, which the working directory's rules do not bound anyway.
+        let field = allowed(&argv_of_mode(true, false));
+        assert!(
+            ["Read", "Glob", "Grep"]
+                .iter()
+                .all(|bare| field.iter().any(|rule| rule == bare)),
+            "{field:?}"
+        );
     }
 
     #[test]

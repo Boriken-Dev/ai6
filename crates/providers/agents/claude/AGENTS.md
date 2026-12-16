@@ -212,8 +212,20 @@ one included:
 --tools Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,the tool of each allowed_tools rule][,ToolSearch]
 --permission-mode dontAsk
 --disallowedTools WebFetch,WebSearch,Agent,Bash,PowerShell[,denied_tools]
---allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read,Glob,Grep,Edit(/**),TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,allowed_tools]
+--allowedTools [mcp__ai6-cables,][mcp__ai6-theater,]Read(/**),Edit(/**),TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate[,allowed_tools]
 ```
+
+`Read(/**)` is the read clearance's rule below: a `Read` rule given as a flag is rooted at the working
+directory and covers `Glob` and `Grep`, so a desk Run, which has no shell, reads nothing outside it. A
+`field` and `00` Run keeps the bare `Read,Glob,Grep`, since its `Bash` reads anything the Station user
+can anyway. Measured 2026-12-16 with Claude Code 2.1.345 on Windows against the loopback stand-in
+(`.agents/tools/claude_standin/tool_probe.py`, `PROBE_SET=read`, flags `--tools
+Read,Glob,Grep,Edit,Write,NotebookEdit --permission-mode dontAsk --disallowedTools Bash
+--allowedTools RULES`): with `Read,Glob,Grep,Edit(/**)` a `Read` of a file beside the working directory,
+a `Glob` and a `Grep` with `path` set to the directory above it all ran; with `Read(/**),Edit(/**)` those
+three were denied (`permission_denials`: `Read`, `Glob`, `Grep`) and the same calls inside the working
+directory ran. An `allowed_tools` rule of a bare `Read`, `Glob` or `Grep` is still on the default list
+(no weakening is reported for it) and lifts the rooting for that tool.
 
 At `ai6::READ_CLEARANCE` (`read`, a Run held to reading until its plan passes) `--tools
 Read,Glob,Grep`, `--permission-mode dontAsk`, the deny list of `desk` and all that writes or
