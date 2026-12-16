@@ -212,9 +212,12 @@ tool check's included) and for the app server. It holds the `auth.json` of the c
 (`CODEX_HOME`, else `~/.codex`) and nothing else AI6 put there: an `AGENTS.md`, `AGENTS.override.md` or
 `config.toml` left in it is removed at the next start, and the app server also gets `-c
 cli_auth_credentials_store="file"`, so the login is the copied file. The directory and the copy are private to
-the Station user. The home is kept per Mission so a resume finds the thread's rollout; when the Run closes
-the login Codex renewed there (its refresh token is single use) is written back to the configured home and the
-copy is removed. An assistant keeps its configured home. A login that lives in the OS keyring is keyed to the
+the Station user. The home is kept per Mission so a resume finds the thread's rollout. When the Run closes, a
+login Codex renewed in the copy (its refresh token is single use) is written back to the configured home only if
+the copy changed since it was made and the configured login still is the bytes that were copied, compared and
+written under a lock; if the configured one changed meanwhile, the one with the later `last_refresh` stays and
+the other is dropped (neither is written without a `last_refresh`). The copy is then removed. Unit tests run with a
+state directory and `HOME` of their own. An assistant keeps its configured home. A login that lives in the OS keyring is keyed to the
 home it was made for, so an answer-only thread has no login in that case: the Station user needs `auth.json` (or
 an API key in the Run's environment). Measured 2026-12-16 with Codex 0.166.0 on Windows (`codex debug
 prompt-input -c project_doc_max_bytes=0 -c mcp_servers={}`, a working directory with an `AGENTS.md` of its own,

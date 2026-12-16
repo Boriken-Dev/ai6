@@ -3,6 +3,7 @@
 #[cfg(feature = "acp")]
 pub mod acp;
 pub mod agent;
+pub mod answer_only;
 pub mod assistant;
 pub mod content;
 pub mod denied;

@@ -5895,6 +5895,14 @@ mod tests {
             "CODEX_FIXTURE_THREAD_ID".to_owned(),
             "codex-review-thread".to_owned(),
         );
+        // A thread's login is copied from `CODEX_HOME` (else `HOME`'s `.codex`): never the real one.
+        let throwaway = home::tests::state_root().join("home");
+        environment
+            .entry("HOME".to_owned())
+            .or_insert_with(|| throwaway.to_string_lossy().into_owned());
+        environment
+            .entry("CODEX_HOME".to_owned())
+            .or_insert_with(|| throwaway.join(".codex").to_string_lossy().into_owned());
         AgentStart {
             mission_id: "review--brief".parse().unwrap(),
             agent_id: "m".to_owned(),
