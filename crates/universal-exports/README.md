@@ -141,8 +141,8 @@ All `/v1/station/` paths require the Station bearer credential.
 | `GET` | `/v1/operations/{operation_id}/missions/{mission_id}` | Return one authorized Mission and its AI6-published brief and sanitized launch manifest. |
 | `GET` | `/v1/auth/session` | Validate the bearer access token against the shared Registry and return its person and expiry. |
 | `GET` | `/v1/user/gateways` | List the gateways sharing this Registry that said they were up within `[unex.relay] presence_ttl`, each with `instance`, `started_at`, `seen`, `public_origin`, `key_fingerprint` (a short name of its relay key: two that differ cannot read each other's mail) and `this` (the one that answered). Needs `config.read` on `config:unex`; `503` without a Registry. |
-| `POST` | `/v1/station/access-tokens` | Issue a person-bound access token after M authenticates the user; the raw token is returned once. Body: `{"person_id":"…","ttl_seconds":600}`. |
-| `DELETE` | `/v1/station/access-tokens/{token_id}` | Revoke a token across gateway replicas sharing the Registry. |
+| `POST` | `/v1/station/access-tokens` | Issue a person-bound access token after M authenticates the user; the raw token is returned once. Body: `{"person_id":"…","ttl_seconds":600}`. Shared Station token only: a Station with a certificate gets `403`. |
+| `DELETE` | `/v1/station/access-tokens/{token_id}` | Revoke a token across gateway replicas sharing the Registry. Shared Station token only (`403` to a certified Station). |
 | `POST` | `/v1/station/runs` | Register an Operation, Mission ID and provider ID, optionally with the authoritative Mission brief and sanitized launch manifest; returns `{"next_sequence": N}`. |
 | `POST` | `/v1/station/runs/{run_id}/lifecycle/{sequence}` | Publish JSON lifecycle state; the gateway encodes the guatiao event. |
 | `POST` | `/v1/station/runs/{run_id}/terminal/{sequence}` | Publish raw terminal bytes; the gateway encodes the guatiao event. |

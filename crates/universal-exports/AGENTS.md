@@ -109,7 +109,7 @@ drains `station:`, where older gateways left input of Runs no Station held (`rec
 mail not yet past its expiry; input waits at most `[unex.relay] mail_ttl`, and what expires unread is
 counted in `RelayStats::expired`. A Station that holds the
 shared token names itself in `RunRegistration.station` (as it does in `?station=` of the input and
-control polls), and a certified one is its certificate's and may name no other (`403`). While a Station's
+control polls), and a certified one is its certificate's and may name no other (`403`). A certified Station that registers a new Run under a Mission another Station holds a live Run of is refused (`403`), brief or none, so it neither extends that Mission nor replaces its brief; the check reads this gateway's Runs and the Registry's mirror, so a registration at another gateway within one mirror poll is not yet seen. A Run unknown to the caller answers `404` and another Station's `403` on the Run routes: that tells a certified Station a Run exists, not whose it is, and is left as it is. While a Station's
 link is up the gateway holding it keeps `station-link-up/<station>` (`{gateway, link, since}`; the link id keeps the end of an old link from taking away the note of a new one) in the Registry.
 Controls are copied from the Registry by one read of the newer ones, made when one is newer, so a
 control asked at one gateway is offered by another: each change of a control is a compare-and-swap on
@@ -1371,8 +1371,8 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/station/runs/{run_id}/terminal/{sequence}` | Raw terminal output bytes. A certified caller must own the Run's registration. |
 | `POST /v1/station/runs/{run_id}/events/{sequence}` | Binary Guatiao frame. A certified caller must own the Run's registration. |
 | `POST /v1/station/attach-grants` | Returns the grant token in JSON. A certified caller must own the Run's registration. |
-| `POST /v1/station/access-tokens` | Issues a person-bound bearer with `person_id` and `ttl_seconds`. A certified caller must include `run_id` for a Run it owns. The token record keeps that Run for revocation. |
-| `DELETE /v1/station/access-tokens/{token_id}` | Revokes the bearer and returns `{"revoked": bool}`. A certified caller must own the Run recorded with the token. |
+| `POST /v1/station/access-tokens` | Issues a person-bound bearer with `person_id` and `ttl_seconds` to a caller of the shared Station token. A Station with a certificate is refused (`403`, naming the route): a Station never acts for a person. |
+| `DELETE /v1/station/access-tokens/{token_id}` | Revokes the bearer and returns `{"revoked": bool}`. Shared-token callers only: a certified Station is refused (`403`, naming the route). |
 | `GET /v1/station/credential` | Station proof. Returns `{"station_id","serial"}` from the verified certificate after recording `station.certificate.verified` in the Registry. Used to check a replacement before activation. |
 | `GET /v1/station/inputs/next?wait_ms=<n>` | Bearer-authenticated long poll, held as a control poll is (`wait_ms` default 1000, capped at 25000; `204` when nothing came); returns one binary Guatiao terminal input or resize frame with `x-ai6-operation-id`, `x-ai6-mission-id` and `x-ai6-run-id` headers. AI6 validates the frame and dispatches it to that live Run's terminal. |
 | `GET /v1/station/controls/next?station=<id>&wait_ms=<n>` | Bearer-authenticated long poll for that Station's next control (`wait_ms` default 1000, capped at 25000); `200` with one `application/vnd.ai6.guatiao` control value frame on channel 4 (the receiver builds the schema from any control) and the control becomes `delivered`, or `204`. Stations share one credential, so `station` is the caller's own word. |
