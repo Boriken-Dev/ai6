@@ -882,6 +882,63 @@ impl PolicyLayers {
         Ok(Self { record, ..layers })
     }
 
+    /// The layers for a program that judges what is stored (a Station, the gateway): as
+    /// [`new`](Self::new), except that a rule of the record at a key the limits hold is not an
+    /// error. It is left out of the policy and told in the second answer, one line each, so a
+    /// machine's administrator holding a key never stops a program that a person's record, written
+    /// before the limit, would otherwise keep from starting. [`check_record`](Self::check_record)
+    /// still refuses such a rule when a record is written.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new) for everything but a held rule.
+    pub fn new_setting_aside_held(
+        install: Install,
+        system: Option<LimitsFile>,
+        record: PoliciesRecord,
+    ) -> Result<(Self, Vec<String>), PolicyError> {
+        let base = Self {
+            install,
+            system,
+            record: PoliciesRecord::default(),
+        };
+        base.check_limits()?;
+        let mut kept = record;
+        let mut notices = Vec::new();
+        for (name, policy) in &mut kept.policy {
+            for (section, keys) in &mut policy.rules {
+                keys.retain(|key, _| {
+                    let normal = key
+                        .parse::<KeyPath>()
+                        .map(|path| path.to_string())
+                        .unwrap_or_else(|_| key.clone());
+                    match base
+                        .held_by(section, key)
+                        .or_else(|| base.held_by(section, &normal))
+                    {
+                        Some(layer) => {
+                            let held = PolicyError::Held {
+                                at: format!("policies.policy.{name}.rules.{section}.{key:?}"),
+                                layer,
+                            };
+                            notices.push(format!("{held} and is not applied"));
+                            false
+                        }
+                        None => true,
+                    }
+                });
+            }
+        }
+        base.check_record(&kept)?;
+        Ok((
+            Self {
+                record: kept,
+                ..base
+            },
+            notices,
+        ))
+    }
+
     /// These layers with another record.
     ///
     /// # Errors

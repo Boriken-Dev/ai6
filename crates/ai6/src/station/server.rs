@@ -1057,7 +1057,11 @@ where
     }
     let system_policies = config.system_policies.take();
     let bootstrap_keys = config.bootstrap_keys.take();
-    let (effective_policy, initial_findings) = {
+    let settings_report::Evaluation {
+        effective: effective_policy,
+        findings: initial_findings,
+        dropped: initial_dropped,
+    } = {
         let catalog = config.station.credentials.catalog();
         let sealing = config
             .station
@@ -1083,7 +1087,7 @@ where
                 .as_ref()
                 .map(crate::directorates::m::policies::SystemFile::limits),
         };
-        settings_report::evaluate_candidate(&input)
+        settings_report::evaluate_with_notices(&input)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
     };
     if let Some(first) = initial_findings.refused().next() {
@@ -1094,6 +1098,9 @@ where
             io::ErrorKind::InvalidData,
             first.refusal_line(),
         ));
+    }
+    for line in &initial_dropped {
+        tracing::info!("ai6: {line}");
     }
     settings_report::log_finding_changes(&Default::default(), &initial_findings);
     for finding in initial_findings
@@ -1160,7 +1167,7 @@ where
         .secrets_dir(secrets_dir.clone())
         .bootstrap_keys(bootstrap_keys)
         .system_policies(system_policies)
-        .evaluated_policy(effective_policy, initial_findings)
+        .evaluated_policy(effective_policy, initial_findings, initial_dropped)
         .build(),
     );
     let missions = Arc::new(Mutex::new(missions));

@@ -53,6 +53,8 @@ struct State {
     /// The newest revision the policy refused, with what it said: asked again, it is refused again
     /// and never applied, until a newer revision or a changed system file is judged.
     refused: Option<Refused>,
+    /// The rules of the stored record that the system file's limits hold, set aside.
+    dropped: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -191,12 +193,17 @@ impl GatewayPolicy {
         let built = Install::shipped()
             .map_err(|error| error.to_string())
             .and_then(|install| {
-                PolicyLayers::new(install.clone(), limits, record)
-                    .and_then(|layers| layers.effective())
+                // A rule of the record at a key the system file holds is left out and told, so a
+                // limit the machine's administrator adds never keeps the gateway from starting.
+                PolicyLayers::new_setting_aside_held(install.clone(), limits, record)
+                    .and_then(|(layers, dropped)| {
+                        layers.effective().map(|policy| (policy, dropped))
+                    })
                     .map_err(|error| error.to_string())
             });
         match built {
-            Ok(effective) => {
+            Ok((effective, dropped)) => {
+                state.dropped = dropped;
                 let effective = Arc::new(effective);
                 state.cached = Some(Cached {
                     revision,
@@ -285,6 +292,7 @@ impl GatewayPolicy {
             Ok((effective, findings)) => {
                 check.policy = effective.name().to_owned();
                 check.findings = findings;
+                check.notices.extend(self.lock().dropped.iter().cloned());
             }
             Err(error) => check.errors.push(error),
         }
@@ -389,6 +397,7 @@ impl GatewayPolicy {
     pub fn status(&self, notices: Vec<String>) -> SettingsStatus {
         let state = self.lock();
         let mut notices = notices;
+        notices.extend(state.dropped.iter().cloned());
         if let Some(problem) = &state.problem {
             notices.push(problem.clone());
         }

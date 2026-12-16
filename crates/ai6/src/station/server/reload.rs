@@ -102,6 +102,8 @@ struct Live {
     system_policies: Option<SystemFile>,
     /// Latest policy findings for this Station's active configuration.
     policy_findings: Findings,
+    /// The rules of the `policies` record the system file's limits hold, set aside, one line each.
+    policy_dropped: Vec<String>,
     /// The system file the newest judgement refused, so that a file already refused is neither
     /// judged nor audited again until it changes once more.
     refused_system: Option<(std::time::SystemTime, u64)>,
@@ -110,6 +112,11 @@ struct Live {
 }
 
 impl LiveConfig {
+    /// The rules of the `policies` record that the system file's limits hold, set aside.
+    pub(super) fn policy_dropped(&self) -> Vec<String> {
+        self.lock().policy_dropped.clone()
+    }
+
     /// Returns the Station's effective policy, falling back to the shipped `default` policy
     /// when this `LiveConfig` was not seeded from a snapshot.
     pub(crate) fn effective_policy(&self) -> Arc<EffectivePolicy> {
@@ -398,11 +405,13 @@ impl LiveConfigBuilder {
         self,
         effective: EffectivePolicy,
         findings: Findings,
+        dropped: Vec<String>,
     ) -> Self {
         {
             let mut live = self.0.lock();
             live.effective_policy = Some(Arc::new(effective));
             live.policy_findings = findings;
+            live.policy_dropped = dropped;
         }
         self
     }
@@ -626,8 +635,8 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 candidate_system.as_ref(),
             );
             match evaluated {
-                Ok((effective, findings)) => {
-                    if let Some(refused) = findings.refused().next() {
+                Ok(evaluation) => {
+                    if let Some(refused) = evaluation.findings.refused().next() {
                         let _ = refused_revision(
                             state,
                             revision,
@@ -639,12 +648,13 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                     let mut live = state.config.lock();
                     super::settings_report::log_finding_changes(
                         &live.policy_findings,
-                        &findings,
+                        &evaluation.findings,
                     );
                     live.system_policies = candidate_system;
                     live.refused_system = None;
-                    live.effective_policy = Some(Arc::new(effective));
-                    live.policy_findings = findings;
+                    live.effective_policy = Some(Arc::new(evaluation.effective));
+                    live.policy_findings = evaluation.findings;
+                    live.policy_dropped = evaluation.dropped;
                     live.refused = None;
                     return (true, false);
                 }
@@ -670,7 +680,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             let catalog = loadouts
                 .as_deref()
                 .or_else(|| state.station.credentials.catalog());
-            let (effective_policy, policy_findings) = match evaluate_revision(
+            let evaluation = match evaluate_revision(
                 state,
                 &snapshot,
                 theaters.as_ref(),
@@ -680,19 +690,20 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 Ok(evaluated) => evaluated,
                 Err(reason) => return refused_revision(state, revision, &reason, judged_system),
             };
-            if let Some(refused) = policy_findings.refused().next() {
+            if let Some(refused) = evaluation.findings.refused().next() {
                 return refused_revision(state, revision, &refused.refusal_line(), judged_system);
             }
             restart_families(state, &snapshot);
             let mut live = state.config.lock();
             super::settings_report::log_finding_changes(
                 &live.policy_findings,
-                &policy_findings,
+                &evaluation.findings,
             );
             live.system_policies = candidate_system;
             live.refused_system = None;
-            live.effective_policy = Some(Arc::new(effective_policy));
-            live.policy_findings = policy_findings;
+            live.effective_policy = Some(Arc::new(evaluation.effective));
+            live.policy_findings = evaluation.findings;
+            live.policy_dropped = evaluation.dropped;
             live.current_snapshot = Some(snapshot.clone());
             let loadouts_changed =
                 live.catalog.is_some() && live.catalog.as_ref() != Some(&loadouts);
@@ -768,7 +779,7 @@ fn evaluate_revision(
     effective_theaters: Option<&Theaters>,
     catalog: Option<&LoadoutCatalog>,
     system: Option<&SystemFile>,
-) -> Result<(EffectivePolicy, Findings), String> {
+) -> Result<super::settings_report::Evaluation, String> {
     let sealing = state
         .station
         .credentials
@@ -793,7 +804,7 @@ fn evaluate_revision(
         plugin_scan: Some(&state.plugins.scan_summary().policy_keys),
         system_limits: system.map(SystemFile::limits),
     };
-    super::settings_report::evaluate_candidate(&input)
+    super::settings_report::evaluate_with_notices(&input)
 }
 
 /// Records that `revision` was refused for `reason`, logs and audits it, and reports that nothing

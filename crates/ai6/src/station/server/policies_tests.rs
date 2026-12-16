@@ -186,7 +186,7 @@ fn a_refused_revision_keeps_the_previous_one() {
             None,
         )
         .runtime_base(runtime_base)
-        .evaluated_policy(policy, findings)
+        .evaluated_policy(policy, findings, Vec::new())
         .build(),
     );
     assert_eq!(
@@ -273,4 +273,63 @@ fn a_charge_kept_by_a_non_00_agent_is_refused_by_default() {
     )
     .unwrap();
     assert!(Roster::read_dir(root.path()).is_ok());
+}
+
+fn judged_with_system_limits(
+    root: &Path,
+    system: &Path,
+) -> Result<(crate::directorates::m::policies::Findings, Vec<String>), String> {
+    let snapshot = FileProvider::new(root).load_degraded("test").unwrap();
+    let system = crate::directorates::m::policies::SystemFile::read(system).unwrap();
+    super::settings_report::evaluate_with_notices(&StationEvalInput {
+        station_id: "test",
+        snapshot: &snapshot,
+        effective_theaters: None,
+        catalog: None,
+        secrets_dir: None,
+        elevated: false,
+        sealing: Default::default(),
+        inline_pool_credentials: Vec::new(),
+        bootstrap: None,
+        plugin_scan: None,
+        system_limits: Some(system.limits()),
+    })
+    .map(|evaluation| (evaluation.findings, evaluation.dropped))
+}
+
+const PIN_REFUSED: &str = "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\non_unmet = \"refuse\"\n";
+const PIN_OPENED: &str = "use = \"lab\"\n[policy.lab]\nfrom = \"default\"\n\
+    [policy.lab.rules.station]\n\"peers.pin\" = { expect = \"any\" }\n";
+
+#[test]
+fn a_record_rule_at_a_key_the_system_file_holds_is_dropped_at_the_station_not_a_refusal_of_everything()
+ {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("policies.toml"), PIN_OPENED).unwrap();
+    fs::write(root.path().join("station.toml"), "[peers]\npin = true\n").unwrap();
+    let system = tempfile::tempdir().unwrap();
+    let path = system.path().join("policies.cfg");
+    fs::write(&path, PIN_REFUSED).unwrap();
+
+    let (findings, dropped) = judged_with_system_limits(root.path(), &path)
+        .expect("the configuration is judged, with the rule set aside");
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert!(
+        dropped[0].contains("policies.policy.lab.rules.station.\"peers.pin\"")
+            && dropped[0].contains("the system file's limits"),
+        "{dropped:?}"
+    );
+    // The limit stands where the record tried to lift it: the PIN is refused by the system layer.
+    let refused: Vec<_> = findings.refused().collect();
+    assert_eq!(refused.len(), 1, "{findings:?}");
+    assert_eq!(
+        (refused[0].key.as_str(), refused[0].layer.as_str()),
+        ("peers.pin", "system")
+    );
+
+    // With the PIN off, nothing is outside the limit: the same record starts the Station.
+    fs::write(root.path().join("station.toml"), "[peers]\npin = false\n").unwrap();
+    let (findings, dropped) = judged_with_system_limits(root.path(), &path).unwrap();
+    assert!(findings.refused().next().is_none(), "{findings:?}");
+    assert_eq!(dropped.len(), 1);
 }

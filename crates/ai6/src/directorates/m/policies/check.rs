@@ -38,6 +38,18 @@ pub struct StationEvalInput<'a> {
     pub system_limits: Option<&'a LimitsFile>,
 }
 
+/// What judging a Station's configuration made: the policy, the findings and the rules of the
+/// `policies` record that were set aside.
+#[derive(Debug, Clone)]
+pub struct Evaluation {
+    /// The policy the configuration was judged against.
+    pub effective: EffectivePolicy,
+    /// Every setting outside it.
+    pub findings: Findings,
+    /// A line for each rule of the record that was not applied, and why.
+    pub dropped: Vec<String>,
+}
+
 /// Judges `input` against the three layers' effective policy.
 ///
 /// # Errors
@@ -46,10 +58,19 @@ pub struct StationEvalInput<'a> {
 pub fn evaluate_candidate(
     input: &StationEvalInput<'_>,
 ) -> Result<(EffectivePolicy, Findings), String> {
+    evaluate_with_notices(input).map(|evaluation| (evaluation.effective, evaluation.findings))
+}
+
+/// [`evaluate_candidate`], with what it set aside.
+///
+/// # Errors
+///
+/// As [`evaluate_candidate`].
+pub fn evaluate_with_notices(input: &StationEvalInput<'_>) -> Result<Evaluation, String> {
     let install = Install::shipped()
         .map_err(|error| error.to_string())?
         .clone();
-    let layers = PolicyLayers::new(
+    let (layers, dropped) = PolicyLayers::new_setting_aside_held(
         install,
         input.system_limits.cloned(),
         input.snapshot.settings.policies.clone(),
@@ -83,7 +104,11 @@ pub fn evaluate_candidate(
     .with_sealing(input.sealing.clone())
     .with_inline_pool_credentials(input.inline_pool_credentials.clone());
     found.extend(effective.judge_facts(&facts)?.found);
-    Ok((effective, Findings { found }))
+    Ok(Evaluation {
+        effective,
+        findings: Findings { found },
+        dropped,
+    })
 }
 
 /// What judging a configuration before a program uses it found: the policy, the layers it was made

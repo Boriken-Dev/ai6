@@ -4,14 +4,16 @@ use std::collections::BTreeSet;
 
 use super::DaemonState;
 use crate::directorates::m::policies::Findings;
-pub(super) use crate::directorates::m::policies::check::{StationEvalInput, evaluate_candidate};
+pub(super) use crate::directorates::m::policies::check::{
+    Evaluation, StationEvalInput, evaluate_with_notices,
+};
 use crate::station::settings_status::{SettingsNotice, log};
 
 #[cfg(test)]
 pub(super) fn evaluate_for_test(
     input: StationEvalInput<'_>,
 ) -> Result<(crate::directorates::m::policies::EffectivePolicy, Findings), String> {
-    evaluate_candidate(&input)
+    evaluate_with_notices(&input).map(|evaluation| (evaluation.effective, evaluation.findings))
 }
 
 pub(super) fn runtime_notices(state: &DaemonState) -> Vec<String> {
@@ -22,6 +24,7 @@ pub(super) fn runtime_notices(state: &DaemonState) -> Vec<String> {
     for line in &state.station.key_file_notices {
         notices.push(line.clone());
     }
+    notices.extend(state.config.policy_dropped());
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         let now = super::unix_now();
         if let Err(why) = vault.own_certificate(now)
@@ -64,7 +67,6 @@ pub(super) fn log_changes(previous: &BTreeSet<SettingsNotice>, current: &BTreeSe
 #[cfg(test)]
 mod tests {
     use super::super::tests::test_state;
-    use super::*;
     use crate::directorates::m::policies::EffectivePolicy;
     use crate::directorates::m::policies::facts::StationFacts;
 
