@@ -10,7 +10,7 @@ class WireStationBoard {
     this.stations = const [],
     this.headquartersStation,
     this.gatewayDegraded = const [],
-    this.gatewaySettingsStatus = const [],
+    this.gatewaySettings,
     this.operations = const [],
   });
 
@@ -23,8 +23,8 @@ class WireStationBoard {
   /// What keeps the gateway itself from being whole while it serves: a stored record it left out, a part of its settings file it refused. Empty when it is whole, and for a person who reads no Station.
   final List<WireStationBoardGatewayDegraded> gatewayDegraded;
 
-  /// The gateway's effective settings and credential reach reported to Station readers.
-  final List<WireStationBoardGatewaySettingsStatus> gatewaySettingsStatus;
+  /// What the gateway's own settings are against the policy in force, reported to Station readers: the policy, the findings and the notices; absent for a person who reads no Station.
+  final WireStationBoardGatewaySettings? gatewaySettings;
 
   /// The Operations the person may read, from the Stations and the tree of Operations they publish, each with its nearest readable ancestor.
   final List<WireStationBoardOperations> operations;
@@ -33,7 +33,7 @@ class WireStationBoard {
     stations: json['stations'] == null ? const [] : [for (final item0 in json['stations'] as List<dynamic>) WireStationBoardStations.fromJson(item0 as Map<String, dynamic>)],
     headquartersStation: json['headquarters_station'] == null ? null : json['headquarters_station'] as String,
     gatewayDegraded: json['gateway_degraded'] == null ? const [] : [for (final item0 in json['gateway_degraded'] as List<dynamic>) WireStationBoardGatewayDegraded.fromJson(item0 as Map<String, dynamic>)],
-    gatewaySettingsStatus: json['gateway_settings_status'] == null ? const [] : [for (final item0 in json['gateway_settings_status'] as List<dynamic>) WireStationBoardGatewaySettingsStatus.fromJson(item0 as Map<String, dynamic>)],
+    gatewaySettings: json['gateway_settings'] == null ? null : WireStationBoardGatewaySettings.fromJson(json['gateway_settings'] as Map<String, dynamic>),
     operations: json['operations'] == null ? const [] : [for (final item0 in json['operations'] as List<dynamic>) WireStationBoardOperations.fromJson(item0 as Map<String, dynamic>)],
   );
 }
@@ -54,16 +54,7 @@ class WireStationBoardStations {
     this.resources,
     this.config,
     this.headOfStation,
-    this.issuesWeakened = const [],
-    this.peersWeakened = const [],
-    this.settingsStatus = const [],
-    this.bootstrapWeakened = const [],
-    this.tlsWeakened = const [],
-    this.agentsWeakened = const [],
-    this.pluginsWeakened = const [],
-    this.assistantWeakened = const [],
-    this.cablesWeakened = const [],
-    this.secretsWeakened = const [],
+    this.settings,
     this.degraded = const [],
     this.queue = const [],
   });
@@ -107,35 +98,8 @@ class WireStationBoardStations {
   /// The latest report its Head of Station filed: a summary and typed findings; absent until one is filed.
   final WireStationBoardStationsHeadOfStation? headOfStation;
 
-  /// Each Operation's issue settings looser than the default, one line each.
-  final List<String> issuesWeakened;
-
-  /// Peer-pairing settings looser than the strict defaults, one line each; empty when whole or when the caller may not read the Station.
-  final List<String> peersWeakened;
-
-  /// Classified settings reported by a Station that supports them.
-  final List<WireStationBoardStationsSettingsStatus> settingsStatus;
-
-  /// Original named check-in lists, for clients that read the unclassified reports.
-  final List<String> bootstrapWeakened;
-
-  /// Original Station TLS policy report.
-  final List<String> tlsWeakened;
-
-  /// Original handler settings report.
-  final List<String> agentsWeakened;
-
-  /// Original plugin scan report.
-  final List<String> pluginsWeakened;
-
-  /// Original Moneypenny settings report.
-  final List<String> assistantWeakened;
-
-  /// Original Cable relay settings report.
-  final List<String> cablesWeakened;
-
-  /// Original sealing trust report.
-  final List<String> secretsWeakened;
+  /// What the Station's configuration is against the policy in force: the policy's name, the findings (one per setting outside it, with the rule's layer and whether it reports or refuses) and the runtime notices. The findings of an Operation are those of the Operations the person may read; absent when the Station reports none or the caller may not read the Station.
+  final WireStationBoardStationsSettings? settings;
 
   /// What keeps the Station from being whole while it runs: a refused library, a Source it cannot poll or write to, Runs making no progress. Empty when it is whole; only a person who reads the Station sees it.
   final List<WireStationBoardStationsDegraded> degraded;
@@ -157,16 +121,7 @@ class WireStationBoardStations {
     resources: json['resources'] == null ? null : WireStationBoardStationsResources.fromJson(json['resources'] as Map<String, dynamic>),
     config: json['config'] == null ? null : WireStationBoardStationsConfig.fromJson(json['config'] as Map<String, dynamic>),
     headOfStation: json['head_of_station'] == null ? null : WireStationBoardStationsHeadOfStation.fromJson(json['head_of_station'] as Map<String, dynamic>),
-    issuesWeakened: json['issues_weakened'] == null ? const [] : [for (final item0 in json['issues_weakened'] as List<dynamic>) item0 as String],
-    peersWeakened: json['peers_weakened'] == null ? const [] : [for (final item0 in json['peers_weakened'] as List<dynamic>) item0 as String],
-    settingsStatus: json['settings_status'] == null ? const [] : [for (final item0 in json['settings_status'] as List<dynamic>) WireStationBoardStationsSettingsStatus.fromJson(item0 as Map<String, dynamic>)],
-    bootstrapWeakened: json['bootstrap_weakened'] == null ? const [] : [for (final item0 in json['bootstrap_weakened'] as List<dynamic>) item0 as String],
-    tlsWeakened: json['tls_weakened'] == null ? const [] : [for (final item0 in json['tls_weakened'] as List<dynamic>) item0 as String],
-    agentsWeakened: json['agents_weakened'] == null ? const [] : [for (final item0 in json['agents_weakened'] as List<dynamic>) item0 as String],
-    pluginsWeakened: json['plugins_weakened'] == null ? const [] : [for (final item0 in json['plugins_weakened'] as List<dynamic>) item0 as String],
-    assistantWeakened: json['assistant_weakened'] == null ? const [] : [for (final item0 in json['assistant_weakened'] as List<dynamic>) item0 as String],
-    cablesWeakened: json['cables_weakened'] == null ? const [] : [for (final item0 in json['cables_weakened'] as List<dynamic>) item0 as String],
-    secretsWeakened: json['secrets_weakened'] == null ? const [] : [for (final item0 in json['secrets_weakened'] as List<dynamic>) item0 as String],
+    settings: json['settings'] == null ? null : WireStationBoardStationsSettings.fromJson(json['settings'] as Map<String, dynamic>),
     degraded: json['degraded'] == null ? const [] : [for (final item0 in json['degraded'] as List<dynamic>) WireStationBoardStationsDegraded.fromJson(item0 as Map<String, dynamic>)],
     queue: json['queue'] == null ? const [] : [for (final item0 in json['queue'] as List<dynamic>) WireStationBoardStationsQueue.fromJson(item0 as Map<String, dynamic>)],
   );
@@ -186,8 +141,8 @@ class WireStationBoardStationsTheaters {
     this.harnesses = const [],
     this.workdir,
     this.unavailable,
-    this.weakened = const [],
-    this.settingsStatus = const [],
+    this.findings = const [],
+    this.notices = const [],
     this.requires,
     this.report,
     this.madeFor,
@@ -228,11 +183,11 @@ class WireStationBoardStationsTheaters {
   /// Why the Station cannot reach the Theater now, when it cannot.
   final String? unavailable;
 
-  /// Settings looser than their defaults, and credentials found on the Theater outside AI6's leases.
-  final List<String> weakened;
+  /// What the Theater's record is outside the policy in force: the Station's findings of section `theater:<id>`.
+  final List<WireStationBoardStationsTheatersFindings> findings;
 
-  /// Classified reports for the Theater, including ambient credentials detected by its probe.
-  final List<WireStationBoardStationsTheatersSettingsStatus> settingsStatus;
+  /// Credentials found on the Theater outside AI6's leases, which no policy rule covers.
+  final List<String> notices;
 
   /// What the Theater must have before Runs run there.
   final WireStationBoardStationsTheatersRequires? requires;
@@ -261,8 +216,8 @@ class WireStationBoardStationsTheaters {
     harnesses: json['harnesses'] == null ? const [] : [for (final item0 in json['harnesses'] as List<dynamic>) item0 as String],
     workdir: json['workdir'] == null ? null : json['workdir'] as String,
     unavailable: json['unavailable'] == null ? null : json['unavailable'] as String,
-    weakened: json['weakened'] == null ? const [] : [for (final item0 in json['weakened'] as List<dynamic>) item0 as String],
-    settingsStatus: json['settings_status'] == null ? const [] : [for (final item0 in json['settings_status'] as List<dynamic>) WireStationBoardStationsTheatersSettingsStatus.fromJson(item0 as Map<String, dynamic>)],
+    findings: json['findings'] == null ? const [] : [for (final item0 in json['findings'] as List<dynamic>) WireStationBoardStationsTheatersFindings.fromJson(item0 as Map<String, dynamic>)],
+    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) item0 as String],
     requires: json['requires'] == null ? null : WireStationBoardStationsTheatersRequires.fromJson(json['requires'] as Map<String, dynamic>),
     report: json['report'] == null ? null : WireStationBoardStationsTheatersReport.fromJson(json['report'] as Map<String, dynamic>),
     madeFor: json['made_for'] == null ? null : json['made_for'] as String,
@@ -315,27 +270,81 @@ class WireStationBoardStationsTheatersCapabilities {
   );
 }
 
-/// The `WireStationBoardStationsTheatersSettingsStatus` shape.
-class WireStationBoardStationsTheatersSettingsStatus {
-  const WireStationBoardStationsTheatersSettingsStatus({
-    required this.classValue,
-    required this.text,
-    this.operation,
+/// The `WireStationBoardStationsTheatersFindings` shape.
+class WireStationBoardStationsTheatersFindings {
+  const WireStationBoardStationsTheatersFindings({
+    required this.policy,
+    required this.layer,
+    required this.section,
+    required this.key,
+    required this.value,
+    required this.rule,
+    this.note,
+    required this.reason,
+    required this.response,
   });
 
-  /// The reason this notice is shown.
-  final String classValue;
+  /// Effective policy name (`default`, `open`, or a named policy).
+  final String policy;
 
-  /// The effective value and default, or a description of the exposure or fallback.
-  final String text;
+  /// Policy layer that supplied the rule (`install`, `system`, or `record`).
+  final String layer;
 
-  /// Operation whose settings this notice describes, when it is scoped to one.
-  final String? operation;
+  /// Section name (`station`, `operation:G`, `facts`, `provider:agent/claude`, ...).
+  final String section;
 
-  factory WireStationBoardStationsTheatersSettingsStatus.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersSettingsStatus(
-    classValue: json['class'] as String,
-    text: json['text'] as String,
-    operation: json['operation'] == null ? null : json['operation'] as String,
+  /// Key path inside the section.
+  final String key;
+
+  /// Display string of the judged value, masking secrets as `Type(***)`.
+  final String value;
+
+  /// Rule that was unmet.
+  final WireStationBoardStationsTheatersFindingsRule rule;
+
+  /// Optional rule note.
+  final String? note;
+
+  /// Machine reason in snake_case (`differs`, `below_rank`, ...).
+  final String reason;
+
+  /// Configured action (`report` or `refuse`).
+  final String response;
+
+  factory WireStationBoardStationsTheatersFindings.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersFindings(
+    policy: json['policy'] as String,
+    layer: json['layer'] as String,
+    section: json['section'] as String,
+    key: json['key'] as String,
+    value: json['value'] as String,
+    rule: WireStationBoardStationsTheatersFindingsRule.fromJson(json['rule'] as Map<String, dynamic>),
+    note: json['note'] == null ? null : json['note'] as String,
+    reason: json['reason'] as String,
+    response: json['response'] as String,
+  );
+}
+
+/// Rule that was unmet.
+class WireStationBoardStationsTheatersFindingsRule {
+  const WireStationBoardStationsTheatersFindingsRule({
+    required this.expect,
+    this.value,
+    this.values = const [],
+  });
+
+  /// Expectation kind (`equal`, `at_least`, `at_most`, `within`, `one_of`, `subset_of`, `items_equal`, `required`, `absent`, `arms`, `any`).
+  final String expect;
+
+  /// Comparison value text for scalar or range rules.
+  final String? value;
+
+  /// Allowed or expected items for list rules.
+  final List<String> values;
+
+  factory WireStationBoardStationsTheatersFindingsRule.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersFindingsRule(
+    expect: json['expect'] as String,
+    value: json['value'] == null ? null : json['value'] as String,
+    values: json['values'] == null ? const [] : [for (final item0 in json['values'] as List<dynamic>) item0 as String],
   );
 }
 
@@ -571,7 +580,31 @@ class WireStationBoardStationsHeadOfStationFindings {
   );
 }
 
-typedef WireStationBoardStationsSettingsStatus = WireStationBoardStationsTheatersSettingsStatus;
+/// What the Station's configuration is against the policy in force: the policy's name, the findings (one per setting outside it, with the rule's layer and whether it reports or refuses) and the runtime notices. The findings of an Operation are those of the Operations the person may read; absent when the Station reports none or the caller may not read the Station.
+class WireStationBoardStationsSettings {
+  const WireStationBoardStationsSettings({
+    required this.policy,
+    this.findings = const [],
+    this.notices = const [],
+  });
+
+  /// Effective policy name (`default`, `open`, or a named policy).
+  final String policy;
+
+  /// Every finding outside the effective policy.
+  final List<WireStationBoardStationsSettingsFindings> findings;
+
+  /// Runtime notices (unreadable files, non-default runtime states, permission warnings).
+  final List<String> notices;
+
+  factory WireStationBoardStationsSettings.fromJson(Map<String, dynamic> json) => WireStationBoardStationsSettings(
+    policy: json['policy'] as String,
+    findings: json['findings'] == null ? const [] : [for (final item0 in json['findings'] as List<dynamic>) WireStationBoardStationsSettingsFindings.fromJson(item0 as Map<String, dynamic>)],
+    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) item0 as String],
+  );
+}
+
+typedef WireStationBoardStationsSettingsFindings = WireStationBoardStationsTheatersFindings;
 
 /// The `WireStationBoardStationsDegraded` shape.
 class WireStationBoardStationsDegraded {
@@ -606,6 +639,6 @@ typedef WireStationBoardStationsQueue = WireBoardQueueEntry;
 
 typedef WireStationBoardGatewayDegraded = WireStationBoardStationsDegraded;
 
-typedef WireStationBoardGatewaySettingsStatus = WireStationBoardStationsSettingsStatus;
+typedef WireStationBoardGatewaySettings = WireStationBoardStationsSettings;
 
 typedef WireStationBoardOperations = WireBoardOperation;
