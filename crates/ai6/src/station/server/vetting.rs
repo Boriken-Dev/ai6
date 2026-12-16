@@ -2237,10 +2237,48 @@ mod tests {
 
     #[tokio::test]
     async fn a_clear_review_lets_the_brief_be_placed_and_its_directory_goes() {
+        const REVIEW_WAIT: Duration = Duration::from_secs(60);
         let dir = tempfile::tempdir().unwrap();
         let state = review_station(dir.path(), "clear", "");
         let (key, directory) = reviewed(&state).await;
-        until(|| queued(&state, &key).is_some_and(|brief| reviewed_now(&state, &brief))).await;
+        let review = review_of(&state, &key);
+        let directory = Path::new(&directory);
+        let describe = || {
+            let live = state.runs.lock().unwrap().contains_key(&review);
+            let mission = state
+                .missions
+                .lock()
+                .unwrap()
+                .get(&review)
+                .map(|mission| mission.state);
+            let entries = fs::read_dir(directory).map(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<Vec<_>>()
+            });
+            format!(
+                "review {review} state {mission:?}, Run held by Station: {live}; \
+                 mock verdict harness holds no filesystem handles; {directory:?}: {entries:?}"
+            )
+        };
+        // This fixture runs only the reviewer. Its event pump handles the verdict and closes
+        // the harness before we ask the scheduler to settle the review and remove its directory.
+        let pumps = std::mem::take(&mut *state.event_pumps.lock().unwrap());
+        assert_eq!(pumps.len(), 1, "{}", describe());
+        tokio::time::timeout(REVIEW_WAIT, async {
+            for pump in pumps {
+                pump.await.expect("the review event pump finished");
+            }
+        })
+        .await
+        .unwrap_or_else(|error| {
+            panic!("waiting for the review Run to end: {error}; {}", describe())
+        });
+        assert!(
+            queued(&state, &key).is_some_and(|brief| reviewed_now(&state, &brief)),
+            "the brief was cleared: {}",
+            describe()
+        );
         assert!(schedule_intake_once(&state));
         let lease = state
             .intake
@@ -2249,11 +2287,12 @@ mod tests {
             .expect("placed after review");
         assert_eq!(lease.meta().agent.as_deref(), Some("007"));
         assert!(intake_actions(&state).contains(&"cleared".to_owned()));
-        until(|| {
-            schedule_intake_once(&state);
-            !Path::new(&directory).exists()
-        })
-        .await;
+        // Directory cleanup happens synchronously when the scheduler settles the ended review.
+        assert!(
+            matches!(directory.try_exists(), Ok(false)),
+            "the scheduler removed the review directory: {}",
+            describe()
+        );
         stop(&state);
     }
 

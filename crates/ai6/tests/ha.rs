@@ -435,11 +435,21 @@ impl Drop for Station {
 
 /// Waits for `ready`, failing with the Stations' logs after [`PATIENCE`].
 fn until<T>(root: &Path, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + PATIENCE;
+    until_with(root, what, PATIENCE, || ready().ok_or_else(String::new))
+}
+
+fn until_with<T>(
+    root: &Path,
+    what: &str,
+    patience: Duration,
+    mut ready: impl FnMut() -> Result<T, String>,
+) -> T {
+    let deadline = Instant::now() + patience;
     loop {
-        if let Some(value) = ready() {
-            return value;
-        }
+        let last = match ready() {
+            Ok(value) => return value,
+            Err(last) => last,
+        };
         if Instant::now() > deadline {
             let logs = ["station-a", "station-b"]
                 .map(|name| {
@@ -447,7 +457,7 @@ fn until<T>(root: &Path, what: &str, mut ready: impl FnMut() -> Option<T>) -> T 
                     format!("--- {name}\n{}", log.unwrap_or_default())
                 })
                 .join("\n");
-            panic!("timed out waiting for {what}\n{logs}");
+            panic!("wait error: timed out waiting for {what} after {patience:?} {last}\n{logs}");
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -641,22 +651,47 @@ fn published_priority(check_in: &ai6::wire::CheckIn) -> Option<i64> {
         .map(|agent| agent.priority)
 }
 
-/// Whether both Stations' latest check-ins pass `check`.
-fn both(registry: &SqlRegistry, check: impl Fn(&ai6::wire::CheckIn) -> bool) -> bool {
+/// Both Stations must publish the expected state. Keep the latest observation for a timeout.
+fn both(registry: &SqlRegistry, check: impl Fn(&ai6::wire::CheckIn) -> bool) -> Result<(), String> {
     let records = registry
         .stations(registry.limits().stations.gone_dark_after.0)
         .unwrap();
-    ["station-a", "station-b"].iter().all(|name| {
+    let latest = ["station-a", "station-b"].map(|name| {
         records
             .iter()
-            .any(|record| record.station() == *name && check(record.check_in()))
-    })
+            .find(|record| record.station() == name)
+            .map(|record| record.check_in())
+    });
+    if latest.iter().all(|entry| entry.is_some_and(&check)) {
+        return Ok(());
+    }
+    let describe = |entry: Option<&ai6::wire::CheckIn>| {
+        entry.map_or_else(
+            || "no check-in".to_owned(),
+            |entry| {
+                format!(
+                    "priority {:?}, config {:?}",
+                    published_priority(entry),
+                    entry.config
+                )
+            },
+        )
+    };
+    Err(format!(
+        "(station-a: {}; station-b: {})",
+        describe(latest[0]),
+        describe(latest[1])
+    ))
 }
 
 /// An Agent edited in the shared roster reaches both running Stations; an unacceptable
 /// revision written past the source's checks is refused and audited by both, which keep
 /// running the last good roster.
 fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &dyn Fn()) {
+    const CONFIG_POLL_SECS: u64 = 1;
+    // Give startup and each change 120 polls' worth of time on a loaded CI runner.
+    const RELOAD_DEADLINE: Duration = Duration::from_secs(CONFIG_POLL_SECS * 120);
+
     let root = tempfile::tempdir().unwrap();
     let roster = SqlProvider::open(location).unwrap();
     roster
@@ -672,31 +707,39 @@ fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &d
         .put(ConfigRecord::Agent, &ConfigScope::Global, "007", &agent(1))
         .unwrap();
 
+    let poll = CONFIG_POLL_SECS.to_string();
     let mut stations = [
-        Station::start("station-a", location, root.path(), Some("1")),
-        Station::start("station-b", location, root.path(), Some("1")),
+        Station::start("station-a", location, root.path(), Some(&poll)),
+        Station::start("station-b", location, root.path(), Some(&poll)),
     ];
     let registry = SqlRegistry::open(location).unwrap();
-    until(root.path(), "both Stations to check in", || {
-        both(&registry, |info| published_priority(info) == Some(1)).then_some(())
-    });
+    until_with(
+        root.path(),
+        "both Stations to check in",
+        RELOAD_DEADLINE,
+        || both(&registry, |info| published_priority(info) == Some(1)),
+    );
 
     let edited = roster
         .put(ConfigRecord::Agent, &ConfigScope::Global, "007", &agent(9))
         .unwrap()
         .get()
         .to_string();
-    until(root.path(), "the edit to reach both Stations", || {
-        both(&registry, |check_in| {
-            published_priority(check_in) == Some(9)
-                && check_in
-                    .config
-                    .as_ref()
-                    .and_then(|config| config.revision.as_deref())
-                    == Some(edited.as_str())
-        })
-        .then_some(())
-    });
+    until_with(
+        root.path(),
+        "the edit to reach both Stations",
+        RELOAD_DEADLINE,
+        || {
+            both(&registry, |check_in| {
+                published_priority(check_in) == Some(9)
+                    && check_in
+                        .config
+                        .as_ref()
+                        .and_then(|config| config.revision.as_deref())
+                        == Some(edited.as_str())
+            })
+        },
+    );
 
     let refused = roster
         .put(
@@ -709,9 +752,10 @@ fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &d
     assert_eq!(refused.kind(), RosterErrorKind::Invalid, "{refused}");
 
     write_past_the_checks();
-    until(
+    until_with(
         root.path(),
         "both Stations to refuse the bad revision",
+        RELOAD_DEADLINE,
         || {
             both(&registry, |check_in| {
                 check_in
@@ -719,21 +763,36 @@ fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &d
                     .as_ref()
                     .is_some_and(|config| !config.refused.is_empty())
             })
-            .then_some(())
         },
     );
-    let mut audited = registry
-        .list_audit(100)
-        .unwrap()
-        .into_iter()
-        .filter(|record| record.action == "config.refused")
-        .map(|record| record.actor)
-        .collect::<Vec<_>>();
-    audited.sort_unstable();
-    audited.dedup();
+    // A check-in can publish the refusal while its audit write is still in flight.
+    let audited = until_with(
+        root.path(),
+        "both configuration refusal audit records",
+        RELOAD_DEADLINE,
+        || {
+            let mut actors = registry
+                .list_audit(100)
+                .unwrap()
+                .into_iter()
+                .filter(|record| record.action == "config.refused")
+                .map(|record| record.actor)
+                .collect::<Vec<_>>();
+            actors.sort_unstable();
+            actors.dedup();
+            if ["station:station-a", "station:station-b"]
+                .iter()
+                .all(|station| actors.iter().any(|actor| actor.as_str() == *station))
+            {
+                Ok(actors)
+            } else {
+                Err(format!("(refusal recorded by {actors:?})"))
+            }
+        },
+    );
     assert_eq!(audited, ["station:station-a", "station:station-b"]);
     assert!(
-        both(&registry, |info| published_priority(info) == Some(9)),
+        both(&registry, |info| published_priority(info) == Some(9)).is_ok(),
         "the last good roster keeps running"
     );
     for station in &mut stations {

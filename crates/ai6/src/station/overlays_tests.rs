@@ -919,7 +919,9 @@ fn commands_are_refused_without_the_setting_and_a_wrong_pin_refuses_with_it() {
     );
 
     let pyz = source.path().join("dotagents.pyz");
-    fs::write(&pyz, "print('stand-in')\n").unwrap();
+    let stand_in = "print('stand-in')\n";
+    let pinned = Digest::of(stand_in.as_bytes());
+    fs::write(&pyz, stand_in).unwrap();
     case.limits.dotagents_pyz = Some(pyz.to_string_lossy().into_owned());
     let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
     let refusal = case
@@ -942,11 +944,12 @@ fn commands_are_refused_without_the_setting_and_a_wrong_pin_refuses_with_it() {
         "{refusal}"
     );
 
-    case.limits.dotagents_pin = Some(Digest::of(b"print('stand-in')\n").to_string());
+    case.limits.dotagents_pin = Some(pinned.to_string());
     let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let started = std::time::SystemTime::now();
     let delivered = case
         .deliver(&prepared, &environment, true, "codex")
-        .unwrap();
+        .unwrap_or_else(|error| panic!("pinned stand-in delivery started at {started:?}: {error}"));
     assert!(delivered.environment["AGENTS_CMDS_PATH"].contains("cmds"));
     let home = &delivered.environment["AGENTS_HOME"];
     assert_eq!(
@@ -965,6 +968,28 @@ fn commands_are_refused_without_the_setting_and_a_wrong_pin_refuses_with_it() {
     let site = Site::Here {
         dir: case.state.path().join("overlays"),
     };
+    // Delivery copies the pinned stand-in. Start that copy and check its own result.
+    let started = std::time::SystemTime::now();
+    let output = site
+        .run(&site::Step {
+            argv: vec![
+                delivered.environment["AGENTS_PYTHON"].clone(),
+                site.path(&format!("tools/{}/dotagents.pyz", hex_of(&pinned))),
+            ],
+            cwd: None,
+            env: &delivered.environment,
+            limit: Some(Duration::from_secs(60)),
+            max_output: 4096,
+        })
+        .unwrap_or_else(|error| panic!("stand-in started at {started:?}: {error}"));
+    assert!(
+        !output.timed_out && output.code == Some(0),
+        "stand-in error, started at {started:?}, timed out {}, exit {:?}, stderr: {}",
+        output.timed_out,
+        output.code,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "stand-in");
     forget_run(&site, "mission-1").unwrap();
     assert!(!Path::new(home).exists(), "removed with its Mission");
 }
