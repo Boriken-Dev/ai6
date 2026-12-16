@@ -50,6 +50,16 @@ struct State {
     judged: Option<Judged>,
     /// Why the newest revision or system file was not applied; cleared by one that is.
     problem: Option<String>,
+    /// The newest revision the policy refused, with what it said: asked again, it is refused again
+    /// and never applied, until a newer revision or a changed system file is judged.
+    refused: Option<Refused>,
+}
+
+#[derive(Debug)]
+struct Refused {
+    revision: ai6::ConfigRevision,
+    generation: u64,
+    lines: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -291,6 +301,12 @@ impl GatewayPolicy {
         {
             let mut state = self.lock();
             Self::refresh(&mut state);
+            if let Some(refused) = &state.refused
+                && refused.revision == snapshot.revision
+                && refused.generation == state.generation
+            {
+                return refused.lines.clone();
+            }
             if let Some(judged) = &state.judged
                 && judged.revision == snapshot.revision
                 && judged.generation == state.generation
@@ -308,6 +324,7 @@ impl GatewayPolicy {
                 if refused.is_empty() {
                     let previous = state.judged.as_ref().map(|judged| judged.findings.clone());
                     log_changes(previous.as_ref(), &findings);
+                    state.refused = None;
                     state.judged = Some(Judged {
                         revision: snapshot.revision,
                         generation: state.generation,
@@ -324,15 +341,23 @@ impl GatewayPolicy {
                         refused.join("; ")
                     ));
                     let generation = state.generation;
-                    if let Some(judged) = state.judged.as_mut() {
-                        judged.revision = snapshot.revision;
-                        judged.generation = generation;
-                    }
+                    state.refused = Some(Refused {
+                        revision: snapshot.revision,
+                        generation,
+                        lines: refused.clone(),
+                    });
                 }
                 refused
             }
             Err(error) => {
-                self.lock().problem = Some(error.clone());
+                let mut state = self.lock();
+                state.problem = Some(error.clone());
+                let generation = state.generation;
+                state.refused = Some(Refused {
+                    revision: snapshot.revision,
+                    generation,
+                    lines: vec![error.clone()],
+                });
                 vec![error]
             }
         }
@@ -419,4 +444,63 @@ pub(crate) async fn effective_view(
             .map_err(|_| crate::ApiError::unavailable())?
     };
     Ok(axum::Json(policy.view()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ai6::FileProvider;
+
+    use super::*;
+
+    const REFUSE_RUNS: &str = "[limits.unex.\"gateway.runs\"]\nexpect = \"at_least\"\nvalue = \"8\"\non_unmet = \"refuse\"\n";
+
+    fn unex(dir: &std::path::Path, runs: u32) {
+        fs::write(dir.join("unex.toml"), format!("[gateway]\nruns = {runs}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_refused_revision_stays_refused_until_a_newer_one_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        fs::create_dir(&config).unwrap();
+        let system_path = dir.path().join("policies.cfg");
+        fs::write(&system_path, REFUSE_RUNS).unwrap();
+        let policy = GatewayPolicy::new(Some(SystemFile::read(&system_path).unwrap()));
+        let provider = FileProvider::new(&config);
+        let source: Option<&dyn ConfigProvider> = Some(&provider);
+
+        unex(&config, 4);
+        let first = provider.load_degraded("").unwrap();
+        assert!(policy.follow(source, &first).is_empty());
+
+        unex(&config, 64);
+        let bad = provider.load_degraded("").unwrap();
+        assert_ne!(bad.revision, first.revision);
+        let refused = policy.follow(source, &bad);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].contains("gateway.runs"), "{refused:?}");
+        // The caller keeps the revision it follows from while one is refused, so the provider
+        // hands the same one again at each poll: it is refused again, never applied.
+        for poll in 0..3 {
+            assert_eq!(policy.follow(source, &bad), refused, "poll {poll}");
+        }
+        assert!(
+            policy
+                .status(Vec::new())
+                .notices
+                .iter()
+                .any(|notice| notice.contains("was not applied")),
+            "{:?}",
+            policy.status(Vec::new())
+        );
+
+        // A newer revision that stands is applied, and the refusal is gone with it.
+        unex(&config, 5);
+        let good = provider.load_degraded("").unwrap();
+        assert!(policy.follow(source, &good).is_empty());
+        assert!(policy.follow(source, &good).is_empty());
+        assert!(policy.status(Vec::new()).notices.is_empty());
+    }
 }
