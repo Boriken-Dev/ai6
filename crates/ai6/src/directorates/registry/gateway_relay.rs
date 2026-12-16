@@ -231,10 +231,13 @@ pub trait GatewayRelayStore {
         keep_bytes: u64,
     ) -> io::Result<usize>;
 
-    /// Appends one batch while its factor document still authorizes the write. The callback
-    /// receives the document, the next sequence for this stream, and the store's current Unix time
-    /// under the same write lock. Returning `None` refuses the append. A returned batch is accepted
-    /// whole or refused when it exceeds the retention bounds.
+    /// Appends one batch while its factor document still authorizes the write. `admit` is given
+    /// the document and the store's current Unix time and says whether the document lets a batch
+    /// be written; a SQL store asks it on a read first and opens a write transaction only when it
+    /// said yes, so a refused append costs a read (it is asked again under the write, on what is
+    /// then held, and `admit` must answer the same for the same document and time). `build` is
+    /// given the document, the next sequence for this stream and the same time, under the same
+    /// write lock, and returning `None` refuses the append.
     ///
     /// # Errors
     ///
@@ -245,6 +248,7 @@ pub trait GatewayRelayStore {
         factor: (&str, &str),
         keep_rows: u64,
         keep_bytes: u64,
+        admit: &mut FrameAdmit<'_>,
         build: &mut FrameBatch<'_>,
     ) -> io::Result<bool>;
 
@@ -277,6 +281,9 @@ pub trait GatewayRelayStore {
     /// The store's own errors.
     fn frames_sweep(&self, older_than: f64, spare: &str) -> io::Result<usize>;
 }
+
+/// Says whether a factor document, at the store's current Unix seconds, lets a batch be written.
+pub type FrameAdmit<'a> = dyn FnMut(&str, f64) -> io::Result<bool> + 'a;
 
 /// Builds a batch from a factor document, the next sequence number of the stream, and the store's
 /// current Unix seconds.
@@ -704,6 +711,7 @@ impl GatewayRelayStore for FileRegistry {
         (family, key): (&str, &str),
         keep_rows: u64,
         keep_bytes: u64,
+        admit: &mut FrameAdmit<'_>,
         build: &mut FrameBatch<'_>,
     ) -> io::Result<bool> {
         validate_stream(stream)?;
@@ -711,6 +719,9 @@ impl GatewayRelayStore for FileRegistry {
         let Some(document) = self.factor_get(family, key)? else {
             return Ok(false);
         };
+        if !admit(&document, now())? {
+            return Ok(false);
+        }
         let first = self
             .frame_files(stream)?
             .last()
@@ -1337,6 +1348,7 @@ mod tests {
                     ("watch", "attach:c1"),
                     10,
                     1024,
+                    &mut |_, _| Ok(true),
                     &mut |_, seq, _| {
                         first = seq;
                         Ok(Some(vec![(seq, text.to_vec())]))
@@ -1425,12 +1437,19 @@ mod tests {
             std::thread::spawn(move || {
                 let mut released = None;
                 let appended = writer
-                    .frames_append_if("attach:c1", ("watch", "c1"), 10, 1024, &mut |_, seq, _| {
-                        entered_tx.send(()).unwrap();
-                        std::thread::sleep(std::time::Duration::from_millis(120));
-                        released = Some(std::time::Instant::now());
-                        Ok(Some(vec![(seq, b"frame".to_vec())]))
-                    })
+                    .frames_append_if(
+                        "attach:c1",
+                        ("watch", "c1"),
+                        10,
+                        1024,
+                        &mut |_, _| Ok(true),
+                        &mut |_, seq, _| {
+                            entered_tx.send(()).unwrap();
+                            std::thread::sleep(std::time::Duration::from_millis(120));
+                            released = Some(std::time::Instant::now());
+                            Ok(Some(vec![(seq, b"frame".to_vec())]))
+                        },
+                    )
                     .unwrap();
                 (appended, released.unwrap())
             })
@@ -1457,9 +1476,14 @@ mod tests {
 
         assert!(
             !writer
-                .frames_append_if("attach:c1", ("watch", "c1"), 10, 1024, &mut |_, seq, _| {
-                    Ok(Some(vec![(seq, b"late".to_vec())]))
-                })
+                .frames_append_if(
+                    "attach:c1",
+                    ("watch", "c1"),
+                    10,
+                    1024,
+                    &mut |_, _| Ok(true),
+                    &mut |_, seq, _| { Ok(Some(vec![(seq, b"late".to_vec())])) }
+                )
                 .unwrap(),
             "after Remove, a later append sees no watch and writes nothing"
         );

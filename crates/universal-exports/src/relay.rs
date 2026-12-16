@@ -1935,24 +1935,28 @@ impl Relay {
         for (index, chunk) in chunks.into_iter().enumerate() {
             self.stats.write();
             let mut expired = false;
+            let route_of = |sealed: &str| {
+                self.open_doc(ATTACH_WATCHES, stream, sealed)
+                    .and_then(|text| serde_json::from_str::<Route>(&text).ok())
+                    .filter(|route| route.gateway != self.instance && route.station == station)
+            };
             let appended = self.registry.frames_append_if(
                 stream,
                 (ATTACH_WATCHES, stream),
                 limits.frames_rows,
                 limits.frames_bytes,
-                &mut |sealed, first, now| {
+                &mut |sealed, now| {
                     expired = false;
-                    let Some(route) = self
-                        .open_doc(ATTACH_WATCHES, stream, sealed)
-                        .and_then(|text| serde_json::from_str::<Route>(&text).ok())
-                        .filter(|route| route.gateway != self.instance && route.station == station)
-                    else {
+                    let Some(route) = route_of(sealed) else {
+                        return Ok(false);
+                    };
+                    expired = route.expires <= now;
+                    Ok(!expired)
+                },
+                &mut |sealed, first, _| {
+                    let Some(route) = route_of(sealed) else {
                         return Ok(None);
                     };
-                    if route.expires <= now {
-                        expired = true;
-                        return Ok(None);
-                    }
                     let rows = chunk
                         .iter()
                         .filter(|(targeted, _)| *targeted || route.target == *target)

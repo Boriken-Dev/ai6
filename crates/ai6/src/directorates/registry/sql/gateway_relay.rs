@@ -6,9 +6,9 @@ use std::io;
 use super::SqlRegistry;
 use crate::directorates::registry::factors::{FactorStore, validate_factor_key};
 use crate::directorates::registry::gateway_relay::{
-    BRIEF_FAMILY, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY,
-    RelayHeads, check_batch, check_mail, check_seq, check_stream, exists_error, quota_error,
-    revision_of, trim_below, whole_revisions,
+    BRIEF_FAMILY, FrameAdmit, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead,
+    RUN_FAMILY, RelayHeads, check_batch, check_mail, check_seq, check_stream, exists_error,
+    quota_error, revision_of, trim_below, whole_revisions,
 };
 
 fn mail_from(row: &super::db::Row) -> io::Result<GatewayMail> {
@@ -276,10 +276,24 @@ impl GatewayRelayStore for SqlRegistry {
         (family, key): (&str, &str),
         keep_rows: u64,
         keep_bytes: u64,
+        admit: &mut FrameAdmit<'_>,
         build: &mut FrameBatch<'_>,
     ) -> io::Result<bool> {
         check_stream(stream)?;
-        if self.factor_get(family, key)?.is_none() {
+        // Decided on a read, before a write transaction opens: a watch that is missing, lapsed or
+        // not the one that may be written to costs one statement, so a Station that retries
+        // costs little. It is decided again under the write, on what is then held.
+        let looked = self.read_one(
+            &format!(
+                "SELECT text, {} FROM ai6_factors WHERE family = $1 AND doc_key = $2",
+                self.db.dialect().now_expr()
+            ),
+            &[family.into(), key.into()],
+        )?;
+        let Some(row) = looked.first() else {
+            return Ok(false);
+        };
+        if !admit(&row.text(0)?, row.real(1)?)? {
             return Ok(false);
         }
         self.write(|tx, revision| {
@@ -290,13 +304,22 @@ impl GatewayRelayStore for SqlRegistry {
             else {
                 return Ok(false);
             };
-            let last = tx.query_opt(
-                "SELECT seq FROM ai6_gateway_frames WHERE stream = $1 ORDER BY seq DESC LIMIT 1",
-                &[stream.into()],
-            )?.map(|row| row.int(0)).transpose()?.unwrap_or(0);
-            let first = u64::try_from(last).unwrap_or(0) + 1;
             let now = tx.now()?;
-            let Some(rows) = build(&document.text(0)?, first, now)? else {
+            let document = document.text(0)?;
+            if !admit(&document, now)? {
+                return Ok(false);
+            }
+            let last = tx
+                .query_opt(
+                    "SELECT seq FROM ai6_gateway_frames WHERE stream = $1 \
+                     ORDER BY seq DESC LIMIT 1",
+                    &[stream.into()],
+                )?
+                .map(|row| row.int(0))
+                .transpose()?
+                .unwrap_or(0);
+            let first = u64::try_from(last).unwrap_or(0) + 1;
+            let Some(rows) = build(&document, first, now)? else {
                 return Ok(false);
             };
             check_batch(&rows, keep_rows, keep_bytes)?;
