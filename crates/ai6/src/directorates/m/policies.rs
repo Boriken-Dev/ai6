@@ -1839,10 +1839,11 @@ impl EffectivePolicy {
                         .found,
                     );
                     // The accounts that send a credential over plain `http` beyond this machine.
-                    let mut facts = facts::StationFacts::default();
-                    facts.pools =
-                        crate::directorates::q::pool_account_facts(key, definition.value())
-                            .map_err(named)?;
+                    let facts = facts::StationFacts {
+                        pools: crate::directorates::q::pool_account_facts(key, definition.value())
+                            .map_err(named)?,
+                        ..facts::StationFacts::default()
+                    };
                     out.found.extend(
                         self.judge_facts(&facts)?
                             .found
@@ -1924,9 +1925,11 @@ impl EffectivePolicy {
         secrets: &[(String, crate::directorates::m::config::StoredRecord)],
         providers: &[(String, crate::directorates::m::config::StoredRecord)],
     ) -> Result<Findings, String> {
-        let mut facts = facts::StationFacts::default();
-        facts.secrets = crate::directorates::q::secret_record_facts(secrets, providers)
-            .map_err(|reason| format!("secret: {reason}"))?;
+        let facts = facts::StationFacts {
+            secrets: crate::directorates::q::secret_record_facts(secrets, providers)
+                .map_err(|reason| format!("secret: {reason}"))?,
+            ..facts::StationFacts::default()
+        };
         Ok(Findings {
             found: self
                 .judge_facts(&facts)?

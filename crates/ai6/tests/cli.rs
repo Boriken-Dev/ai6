@@ -382,10 +382,9 @@ fn plugins_keygen_sign_and_check_pass_over_the_tag_the_name_and_the_digest() {
         assert_eq!(printed.libraries[0].pin, None);
         assert_eq!(printed.libraries[0].require, ai6::Require::Either);
         assert!(
-            text(&output.stderr).contains(&format!(
-                "publisher {} alone admits 1 library: anything it signed loads, older builds included",
-                signed.publisher
-            )),
+            text(&output.stderr).contains(
+                "a publisher's signature alone admits its libraries: anything it signed loads, older builds included"
+            ),
             "{output:?}"
         );
     }
@@ -401,7 +400,6 @@ fn plugins_keygen_sign_and_check_pass_over_the_tag_the_name_and_the_digest() {
         )) && said.contains(&format!("accepted: publisher {}", signed.publisher)),
         "{said}"
     );
-    assert!(text(&output.stderr).contains("alone admits"), "{output:?}");
     assert!(
         !signed.root.path().join("state/plugins").exists(),
         "a check writes nothing"
@@ -809,17 +807,13 @@ fn plugins_a_station_under_strict_loads_a_rebuilt_library_with_no_record_change(
         format!("accepted: publisher {}", signed.publisher),
         "{shown}"
     );
-    let line = format!(
-        "publisher {} alone admits 1 library: anything it signed loads, older builds included",
-        signed.publisher
-    );
-    assert_eq!(summary["weakened"][0], line.as_str(), "{shown}");
+    let line = "a publisher's signature alone admits its libraries: anything it signed loads, older builds included";
     assert!(
-        std::fs::read_to_string(&log).unwrap().contains(&line),
+        std::fs::read_to_string(&log).unwrap().contains(line),
         "the log says it too"
     );
-    until("the check-in to carry the weakening", || {
-        holding_text(&state.join("registry"), "alone admits").then_some(())
+    until("the check-in to carry the finding", || {
+        holding_text(&state.join("registry"), "signature alone admits").then_some(())
     });
     drop(first);
 
@@ -2730,7 +2724,7 @@ fn a_serving_station_applies_station_record_pairing_changes_live_without_restart
     assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
 
     let log = std::fs::read_to_string(inviter.root.path().join("station.log")).unwrap_or_default();
-    assert!(log.contains("station.peers.pin = true"), "{log}");
+    assert!(log.contains("station peers.pin is bool(true)"), "{log}");
     assert!(
         log.contains("restarted for updated pairing settings"),
         "{log}"

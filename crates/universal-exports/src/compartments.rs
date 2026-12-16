@@ -277,6 +277,7 @@ fn sees(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn view_of(
     compartment: &Compartment,
     definition: &StoredRecord,
@@ -493,7 +494,7 @@ async fn change(
             stored.as_ref(),
             &definition,
         )?;
-        Ok::<_, RosterError>(Ok(Judged::Saved(next, findings)))
+        Ok::<_, RosterError>(Ok(Judged::Saved(Box::new(next), findings)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -540,7 +541,7 @@ async fn change(
 
 /// What a compartment write came to once the policy in force had judged it.
 enum Judged {
-    Saved(Compartment, ai6::directorates::m::policies::Findings),
+    Saved(Box<Compartment>, ai6::directorates::m::policies::Findings),
     Refused(ai6::directorates::m::policies::Findings),
 }
 

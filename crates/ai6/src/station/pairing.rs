@@ -247,6 +247,7 @@ fn mode_word(mode: Mode) -> &'static str {
 /// # Errors
 ///
 /// Why it was refused or could not be reached.
+#[allow(clippy::too_many_arguments)]
 pub async fn join(
     identity: &Identity,
     store: &TrustStore,
@@ -387,6 +388,7 @@ pub struct Visit {
 /// # Errors
 ///
 /// Why it could not be reached, refused the handshake, or is not the Station named.
+#[allow(clippy::too_many_arguments)]
 pub async fn visit(
     identity: &Identity,
     store: &TrustStore,

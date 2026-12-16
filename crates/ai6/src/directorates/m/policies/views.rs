@@ -983,6 +983,7 @@ pub struct PluginScanKeys {
 impl PluginScanKeys {
     /// Takes what `other` found: a flag is set when either set it. The bundle limits stay as they
     /// are, since both come from the one policy.
+    #[cfg_attr(not(feature = "host-providers"), allow(dead_code))]
     pub(crate) fn absorb(&mut self, other: &Self) {
         self.profile_off |= other.profile_off;
         self.unpinned_with_pin_set |= other.unpinned_with_pin_set;

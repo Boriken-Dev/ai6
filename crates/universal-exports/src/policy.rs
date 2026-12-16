@@ -119,7 +119,7 @@ impl GatewayPolicy {
         match &self.install {
             Some(install) => Ok(install.clone()),
             None => Install::shipped()
-                .map(Clone::clone)
+                .cloned()
                 .map_err(|error| error.to_string()),
         }
     }

@@ -374,7 +374,7 @@ mod tests {
                         let _ = sender.send(code.to_owned());
                     }
                 },
-                &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+                crate::directorates::m::policies::EffectivePolicy::shipped_default(),
             )
             .await
         });
@@ -421,7 +421,7 @@ mod tests {
                         let _ = sender.send(c.to_owned());
                     }
                 },
-                &crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+                crate::directorates::m::policies::EffectivePolicy::shipped_default(),
             )
             .await;
         });
