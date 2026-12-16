@@ -1584,10 +1584,16 @@ async fn a_station_cannot_write_another_stations_run() {
 
 #[cfg(feature = "cli")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_station_cannot_mint_tokens_for_another_stations_run() {
+async fn a_certified_station_cannot_mint_or_revoke_a_persons_bearer() {
     let root = certified::root();
     let trust = pinned(&root);
-    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let rig = rig_with(ROLES, move |gateway| {
+        gateway.secret_trust(trust).station_auth(
+            crate::SharedStationToken::Allowed,
+            crate::DEFAULT_REPLAY_ENTRIES,
+        )
+    })
+    .await;
     let owner = certified::credential(&root, "worker", 1);
     let other = certified::credential(&root, "hq", 2);
     let base = &rig.served.base;
@@ -1600,29 +1606,43 @@ async fn a_station_cannot_mint_tokens_for_another_stations_run() {
     let access = "/v1/station/access-tokens";
     let grant =
         json!({"operation_id": "G", "mission_id": "mission-g", "run_id": run, "mode": "read"});
-    let token = json!({"person_id": "test-person", "ttl_seconds": 60, "run_id": run});
-    let mut statuses = Vec::new();
-    for (route, body) in [(attach, &grant), (access, &token)] {
-        let response = certified::request(base, &other, reqwest::Method::POST, route)
-            .json(body)
+    let response = certified::request(base, &other, reqwest::Method::POST, attach)
+        .json(&grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let text = response.text().await.unwrap();
+    assert!(
+        text.contains(attach) && text.contains("Run belongs to another Station"),
+        "{text}"
+    );
+    assert!(!text.contains("worker"), "{text}");
+    // A certified Station mints no bearer for any person, with its own Run named or not.
+    let route = "POST /v1/station/access-tokens";
+    for (station, token) in [
+        (
+            &owner,
+            json!({"person_id": "test-person", "ttl_seconds": 60, "run_id": run}),
+        ),
+        (
+            &owner,
+            json!({"person_id": "someone-else", "ttl_seconds": 60}),
+        ),
+        (
+            &other,
+            json!({"person_id": "test-person", "ttl_seconds": 60, "run_id": run}),
+        ),
+    ] {
+        let response = certified::request(base, station, reqwest::Method::POST, access)
+            .json(&token)
             .send()
             .await
             .unwrap();
-        statuses.push(response.status());
-        if response.status() == StatusCode::FORBIDDEN {
-            let text = response.text().await.unwrap();
-            assert!(
-                text.contains(route) && text.contains("Run belongs to another Station"),
-                "{text}"
-            );
-            assert!(!text.contains("worker"), "{text}");
-        }
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{token}");
+        let text = response.text().await.unwrap();
+        assert!(text.contains(route), "{text}");
     }
-    assert_eq!(
-        statuses,
-        [StatusCode::FORBIDDEN; 2],
-        "attach grant, access token"
-    );
     assert_eq!(
         certified::request(base, &owner, reqwest::Method::POST, attach)
             .json(&grant)
@@ -1632,20 +1652,32 @@ async fn a_station_cannot_mint_tokens_for_another_stations_run() {
             .status(),
         StatusCode::OK
     );
-    let issued = certified::request(base, &owner, reqwest::Method::POST, access)
-        .json(&token)
+    // The shared token still mints and revokes, as it always has.
+    let issued = reqwest::Client::new()
+        .post(format!("{base}{access}"))
+        .bearer_auth(STATION_TOKEN)
+        .json(&json!({"person_id": "test-person", "ttl_seconds": 60}))
         .send()
         .await
         .unwrap();
     assert_eq!(issued.status(), StatusCode::CREATED);
     let issued: serde_json::Value = issued.json().await.unwrap();
     let revoke = format!("{access}/{}", issued["token_id"].as_str().unwrap());
-    let denied = certified::request(base, &other, reqwest::Method::DELETE, &revoke)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    let revoked = certified::request(base, &owner, reqwest::Method::DELETE, &revoke)
+    for station in [&owner, &other] {
+        let denied = certified::request(base, station, reqwest::Method::DELETE, &revoke)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let text = denied.text().await.unwrap();
+        assert!(
+            text.contains("DELETE /v1/station/access-tokens/{token_id}"),
+            "{text}"
+        );
+    }
+    let revoked = reqwest::Client::new()
+        .delete(format!("{base}{revoke}"))
+        .bearer_auth(STATION_TOKEN)
         .send()
         .await
         .unwrap();

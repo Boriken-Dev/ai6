@@ -98,6 +98,18 @@ impl StationCaller {
         Ok(())
     }
 
+    /// Refuses a certified Station a route that acts for a person: a Station may not mint or
+    /// revoke a person's bearer. The shared token keeps it.
+    pub(crate) fn refuse_certified(&self, route: &str) -> Result<(), ApiError> {
+        match self {
+            Self::Station { .. } => Err(ApiError::refused(
+                StatusCode::FORBIDDEN,
+                format!("{route}: a Station may not act for a person"),
+            )),
+            Self::Shared => Ok(()),
+        }
+    }
+
     pub(crate) fn run_refusal(route: &str) -> ApiError {
         ApiError::refused(
             StatusCode::FORBIDDEN,

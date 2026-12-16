@@ -4912,7 +4912,6 @@ async fn health() -> StatusCode {
 struct IssueAccessTokenRequest {
     person_id: String,
     ttl_seconds: u64,
-    run_id: Option<String>,
 }
 
 /// What `POST /v1/auth/renew` answers: the token's times, and no secret.
@@ -5061,23 +5060,11 @@ async fn issue_access_token(
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(ApiError::from)?;
-    const ROUTE: &str = "POST /v1/station/access-tokens";
-    let station_run = match caller {
-        StationCaller::Shared => None,
-        StationCaller::Station { .. } => {
-            let run = request
-                .run_id
-                .ok_or_else(|| StationCaller::run_refusal(ROUTE))?;
-            let run = RunId::new(run).map_err(|_| ApiError::bad_request())?;
-            caller.admits_run(&gateway, &run, ROUTE).await?;
-            Some(ai6::RunId::try_new(run.to_string()).map_err(|_| ApiError::bad_request())?)
-        }
-    };
+    caller.refuse_certified("POST /v1/station/access-tokens")?;
     let ttl = access_token_ttl(&gateway, Some(request.ttl_seconds))?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let session_max = gateway.config.unex().gateway.session_max;
-    let issued =
-        issue_station_bearer(registry, request.person_id, ttl, session_max, station_run).await?;
+    let issued = issue_station_bearer(registry, request.person_id, ttl, session_max).await?;
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
@@ -5695,7 +5682,7 @@ async fn issue_access_token_record(
     ttl: Duration,
     session_max: TimeLimit,
 ) -> Result<IssuedAccessToken, ApiError> {
-    issue_station_bearer(registry, person_id, ttl, session_max, None).await
+    issue_station_bearer(registry, person_id, ttl, session_max).await
 }
 
 async fn issue_station_bearer(
@@ -5703,7 +5690,6 @@ async fn issue_station_bearer(
     person_id: String,
     ttl: Duration,
     session_max: TimeLimit,
-    station_run: Option<ai6::RunId>,
 ) -> Result<IssuedAccessToken, ApiError> {
     let issued_at = unix_timestamp()?;
     // The record says a Station issued it: no sign-in made it, and none is decided again.
@@ -5721,7 +5707,7 @@ async fn issue_station_bearer(
         session_max,
         None,
         vec![issuer],
-        station_run,
+        None,
     )
     .await
 }
@@ -7053,21 +7039,8 @@ async fn revoke_access_token(
     gateway
         .authenticate_station(bearer(&headers)?)
         .map_err(ApiError::from)?;
+    caller.refuse_certified("DELETE /v1/station/access-tokens/{token_id}")?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
-    if let StationCaller::Station { .. } = &caller {
-        const ROUTE: &str = "DELETE /v1/station/access-tokens/{token_id}";
-        let (lookup, id) = (registry.clone(), token_id.clone());
-        let record = tokio::task::spawn_blocking(move || lookup.login_by_id(&id))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::internal())?;
-        let run = record
-            .as_ref()
-            .and_then(AccessTokenRecord::station_run)
-            .ok_or_else(|| StationCaller::run_refusal(ROUTE))?;
-        let run = RunId::new(run.as_str()).map_err(|_| ApiError::internal())?;
-        caller.admits_run(&gateway, &run, ROUTE).await?;
-    }
     let revoked = tokio::task::spawn_blocking(move || registry.revoke_access_token(&token_id))
         .await
         .map_err(|_| ApiError::internal())?
