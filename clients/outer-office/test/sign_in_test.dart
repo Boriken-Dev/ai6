@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
@@ -472,4 +473,43 @@ void signInFirstFrames() {
       expect(find.byType(SignInPage), findsOneWidget);
     });
   }
+
+  testWidgets('a view focus event after the tree is built and before its first '
+      'layout raises no framework error', (tester) async {
+    tester.view.physicalSize = desktop;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final board = MissionBoard(
+      apiOrigin: Uri.parse('https://ai6.example'),
+      pollInterval: null,
+      client: MockClient(Api().handle),
+    );
+    addTearDown(board.dispose);
+    // The browser reports the page's focus once the engine has started, which can be between
+    // `runApp` building the tree and the first frame laying it out.
+    final binding = tester.binding;
+    binding.attachRootWidget(
+      binding.wrapWithDefaultView(
+        OuterOfficeApp(board: board, desktopWindows: false),
+      ),
+    );
+    // The router resolves its route in microtasks; the tree then builds, but no frame has laid
+    // it out.
+    await tester.idle();
+    binding.buildOwner!.buildScope(binding.rootElement!);
+    await tester.idle();
+    binding.buildOwner!.buildScope(binding.rootElement!);
+    expect(find.byType(SignInPage), findsOneWidget);
+    binding.handleViewFocusChanged(
+      ViewFocusEvent(
+        viewId: tester.view.viewId,
+        state: ViewFocusState.focused,
+        direction: ViewFocusDirection.forward,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SignInPage), findsOneWidget);
+  });
 }

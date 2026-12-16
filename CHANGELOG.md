@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - An approval that lapses unused is no longer reported as work that did not happen when its Mission ended done: the Report is informational, names the Run that resolved the Mission, and the approval is marked `superseded_by` (never used). A Mission that did not end done is reported as before.
 - An `issue-close`, `issue-assign` or `issue-comment` request is refused, naming the Mission's links, unless it names an issue the Mission is actively linked to, both when it is filed and at the gate. An Operation's `green_ink.check_issue_links = false` lifts the check and is reported as a weakening. Push, delete and release targets are not compared with the Mission's branch or remote, since the Mission records no remote.
 
+### Fixed
+
+- Outer Office's web sign-in page no longer logs `RenderBox was not laid out`. The browser reports the page's focus as soon as the engine starts, which can be after the first build and before the first layout; the selection area's focus node was then read for its size. It is now skipped by focus traversal, and a tap in the area still focuses it.
+
 ### Added
 
 - Antigravity Mission loadouts can start stdio MCP servers and block individual tools. The handler reports loadout write paths and network limits as unsupported.

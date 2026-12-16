@@ -322,6 +322,34 @@ class OoMaterialApp extends StatelessWidget {
   /// sits above the Navigator, so it brings its own overlay for its handles and menu.
   static Widget _selectable(BuildContext context, Widget? child) =>
       Overlay.wrap(
-        child: SelectionArea(child: child ?? const SizedBox.shrink()),
+        child: _OoSelectionArea(child: child ?? const SizedBox.shrink()),
       );
+}
+
+/// A [SelectionArea] whose focus node is skipped by focus traversal. The browser reports the
+/// page's focus as soon as the engine starts, which can be after the first build and before
+/// the first layout; the view then picks its first focus by reading every traversable node's
+/// size, and the area's node, on a stack that has not been laid out, fails that read with
+/// `RenderBox was not laid out`. A tap in the area still focuses it, so copying works.
+class _OoSelectionArea extends StatefulWidget {
+  const _OoSelectionArea({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_OoSelectionArea> createState() => _OoSelectionAreaState();
+}
+
+class _OoSelectionAreaState extends State<_OoSelectionArea> {
+  final _focus = FocusNode(debugLabel: 'Selection area', skipTraversal: true);
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionArea(focusNode: _focus, child: widget.child);
 }
