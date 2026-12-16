@@ -19,83 +19,103 @@ const MIB: u64 = 1024 * 1024;
 /// `[assistant.limits]`: the bounds of what passes between Universal Exports and a Station
 /// for Moneypenny.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantLimits {
     /// Operations one job grants Cable actions in.
     #[schema(title = "Operations with Cables in one job")]
     #[map(default = AssistantLimits::default().cable_grants)]
+    #[builder(rank = "descending")]
     pub cable_grants: Limit,
     /// Bytes of one job's message; Universal Exports refuses a person's longer message.
     #[schema(title = "Longest message", format = "bytes")]
     #[map(default = AssistantLimits::default().message_bytes)]
+    #[builder(rank = "descending")]
     pub message_bytes: Limit,
     /// Bytes of a job's standing context and recap together; a recap stays under half.
     #[schema(title = "Standing context and recap", format = "bytes")]
     #[map(default = AssistantLimits::default().context_bytes)]
+    #[builder(rank = "descending")]
     pub context_bytes: Limit,
     /// Bytes of one reported event's text; longer text is cut.
     #[schema(title = "Longest reported event", format = "bytes")]
     #[map(default = AssistantLimits::default().event_bytes)]
+    #[builder(rank = "descending")]
     pub event_bytes: Limit,
     /// Events in one report.
     #[schema(title = "Events in one report")]
     #[map(default = AssistantLimits::default().events)]
+    #[builder(rank = "descending")]
     pub events: Limit,
     /// Bytes of file content in one commit.
     #[schema(title = "File content in one commit", format = "bytes")]
     #[map(default = AssistantLimits::default().change_bytes)]
+    #[builder(rank = "descending")]
     pub change_bytes: Limit,
     /// Files in one commit.
     #[schema(title = "Files in one commit")]
     #[map(default = AssistantLimits::default().change_files)]
+    #[builder(rank = "descending")]
     pub change_files: Limit,
     /// Bytes of one commit's message.
     #[schema(title = "Longest commit message", format = "bytes")]
     #[map(default = AssistantLimits::default().commit_message_bytes)]
+    #[builder(rank = "descending")]
     pub commit_message_bytes: Limit,
     /// Shared-change bases one event carries, and Universal Exports keeps for one conversation
     /// until their calls arrive.
     #[schema(title = "Shared change bases")]
     #[map(default = AssistantLimits::default().shared_bases)]
+    #[builder(rank = "descending")]
     pub shared_bases: Limit,
     /// Skills one job gives her.
     #[schema(title = "Skills in one job")]
     #[map(default = AssistantLimits::default().skills)]
+    #[builder(rank = "descending")]
     pub skills: Limit,
     /// Files of her personal folder looked at to name what a turn changed.
     #[schema(title = "Files looked at per turn")]
     #[map(default = AssistantLimits::default().personal_walk)]
+    #[builder(rank = "descending")]
     pub personal_walk: Limit,
     /// Bytes of one file the Station reads to publish a page.
     #[schema(title = "Largest file read for a page", format = "bytes")]
     #[map(default = AssistantLimits::default().page_file_bytes)]
+    #[builder(rank = "descending")]
     pub page_file_bytes: Limit,
     /// Files the Station reads to publish one page.
     #[schema(title = "Files read for a page")]
     #[map(default = AssistantLimits::default().page_files)]
+    #[builder(rank = "descending")]
     pub page_files: Limit,
     /// Bytes over all the files of one page the Station reads.
     #[schema(title = "All the files read for a page", format = "bytes")]
     #[map(default = AssistantLimits::default().page_bytes)]
+    #[builder(rank = "descending")]
     pub page_bytes: Limit,
     /// Images one message carries.
     #[schema(title = "Images in one message")]
     #[map(default = AssistantLimits::default().images)]
+    #[builder(rank = "descending")]
     pub images: Limit,
     /// Bytes of one image a message carries.
     #[schema(title = "Largest image in a message", format = "bytes")]
     #[map(default = AssistantLimits::default().image_bytes)]
+    #[builder(rank = "descending")]
     pub image_bytes: Limit,
     /// Millionths of a dollar one turn of hers may spend, retries included; past it the turn is
     /// stopped and she says so. Default: no bound.
     #[schema(title = "Spend in one turn (millionths of a dollar)")]
     #[map(default = AssistantLimits::default().turn_cost_micro_usd)]
+    #[builder(rank = "descending")]
     pub turn_cost_micro_usd: Limit,
     /// Millionths of a dollar one conversation may spend in all; past it a message is refused
     /// with the reason. Default: no bound.
     #[schema(title = "Spend in one conversation (millionths of a dollar)")]
     #[map(default = AssistantLimits::default().conversation_cost_micro_usd)]
+    #[builder(rank = "descending")]
     pub conversation_cost_micro_usd: Limit,
 }
 
@@ -130,18 +150,22 @@ impl Default for AssistantLimits {
 /// start and job; `known` and `report_queue` at each use, and
 /// `unlocked_stale` when the desk starts.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantDeskLimits {
     /// Seconds a harness waits for the next message, or writes nothing while answering, before it is
     /// closed; `"none"` keeps it.
     #[schema(title = "Close an idle harness after")]
     #[map(default = AssistantDeskLimits::default().idle)]
+    #[builder(rank = "descending")]
     pub idle: TimeLimit,
     /// Harnesses a Station runs or starts at once; past it a message is refused and another Station
     /// is asked.
     #[schema(title = "Harnesses on one Station")]
     #[map(default = AssistantDeskLimits::default().live)]
+    #[builder(rank = "descending")]
     pub live: Limit,
     /// Seconds before its tool token expires that a running harness is restarted with the job's; a
     /// job with another token restarts it whatever is left.
@@ -155,6 +179,7 @@ pub struct AssistantDeskLimits {
     /// Bytes of one job as Universal Exports sends it.
     #[schema(title = "Largest job", format = "bytes")]
     #[map(default = AssistantDeskLimits::default().job_bytes)]
+    #[builder(rank = "descending")]
     pub job_bytes: Limit,
     /// Seconds a request to Universal Exports may take past what it waits for.
     #[schema(title = "Extra time for a request")]
@@ -169,6 +194,7 @@ pub struct AssistantDeskLimits {
     /// dropped.
     #[schema(title = "Reports waiting to be sent")]
     #[map(default = AssistantDeskLimits::default().report_queue)]
+    #[builder(rank = "descending")]
     pub report_queue: Limit,
     /// Times a report is sent before it counts as lost.
     #[schema(title = "Tries to send a report")]
@@ -181,6 +207,7 @@ pub struct AssistantDeskLimits {
     /// Conversations whose Run the desk remembers for a resume.
     #[schema(title = "Conversations remembered for a resume")]
     #[map(default = AssistantDeskLimits::default().known)]
+    #[builder(rank = "descending")]
     pub known: Limit,
     /// Seconds a message waits for the conversation's closing harness.
     #[schema(title = "Wait for a closing harness")]
@@ -202,24 +229,29 @@ pub struct AssistantDeskLimits {
     /// Seconds a clone of one of her repositories may take.
     #[schema(title = "Longest clone")]
     #[map(default = AssistantDeskLimits::default().clone_timeout)]
+    #[builder(rank = "descending")]
     pub clone_timeout: Seconds,
     /// Bytes a clone of one of her repositories may hold on disk, then it is given up and removed.
     #[schema(title = "Largest clone", format = "bytes")]
     #[map(default = AssistantDeskLimits::default().clone_bytes)]
+    #[builder(rank = "descending")]
     pub clone_bytes: Limit,
     /// Bytes one save of her work in her personal folder may commit; past it nothing is saved and she
     /// is told.
     #[schema(title = "Largest save of her work", format = "bytes")]
     #[map(default = AssistantDeskLimits::default().save_bytes)]
+    #[builder(rank = "descending")]
     pub save_bytes: Limit,
     /// Cables one conversation holds for the person's confirmation; past it a send is refused,
     /// and nothing the person has not seen to is dropped to make room.
     #[schema(title = "Cables held per conversation")]
     #[map(default = AssistantDeskLimits::default().held_cables)]
+    #[builder(rank = "descending")]
     pub held_cables: Limit,
     /// Seconds a Cable held for the person's confirmation waits before it is dropped.
     #[schema(title = "A held Cable waits")]
     #[map(default = AssistantDeskLimits::default().held_cable_ttl)]
+    #[builder(rank = "descending")]
     pub held_cable_ttl: TimeLimit,
     /// Seconds sending one file of a page to Universal Exports may take.
     #[schema(title = "Longest page file upload")]
@@ -260,46 +292,57 @@ impl Default for AssistantDeskLimits {
 /// `[assistant.gateway]`: how Universal Exports keeps Moneypenny's conversations. Universal
 /// Exports reads it when it starts.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantGatewayLimits {
     /// Conversations kept for one person; the oldest goes first.
     #[schema(title = "Conversations per person")]
     #[map(default = AssistantGatewayLimits::default().conversations_per_person)]
+    #[builder(rank = "descending")]
     pub conversations_per_person: Limit,
     /// Conversations kept in all.
     #[schema(title = "Conversations in all")]
     #[map(default = AssistantGatewayLimits::default().conversations)]
+    #[builder(rank = "descending")]
     pub conversations: Limit,
     /// Seconds a conversation is kept untouched.
     #[schema(title = "Keep an untouched conversation for")]
     #[map(default = AssistantGatewayLimits::default().conversation_age)]
+    #[builder(rank = "descending")]
     pub conversation_age: TimeLimit,
     /// Entries kept per conversation.
     #[schema(title = "Entries per conversation")]
     #[map(default = AssistantGatewayLimits::default().conversation_entries)]
+    #[builder(rank = "descending")]
     pub conversation_entries: Limit,
     /// Bytes of entries kept per conversation; the oldest go first.
     #[schema(title = "Entries kept per conversation, in size", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().conversation_bytes)]
+    #[builder(rank = "descending")]
     pub conversation_bytes: Limit,
     /// Bytes of entries kept per person; a person's views go first.
     #[schema(title = "Entries kept per person, in size", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().person_bytes)]
+    #[builder(rank = "descending")]
     pub person_bytes: Limit,
     /// One person's conversations with a harness running or an answer pending; the least recently
     /// used idle harness is closed to make room.
     #[schema(title = "Live conversations per person")]
     #[map(default = AssistantGatewayLimits::default().live_per_person)]
+    #[builder(rank = "descending")]
     pub live_per_person: Limit,
     /// Tool calls one conversation makes in a minute.
     #[schema(title = "Tool calls a minute")]
     #[map(default = AssistantGatewayLimits::default().tool_calls_per_minute)]
+    #[builder(rank = "descending")]
     pub tool_calls_per_minute: Limit,
     /// Seconds a tool token given to a harness is accepted; past it, while that harness's answer runs
     /// and its Station was heard from within `answer_deadline`, until the person stops it.
     #[schema(title = "A tool token lasts")]
     #[map(default = AssistantGatewayLimits::default().token_ttl)]
+    #[builder(rank = "descending")]
     pub token_ttl: Seconds,
     /// Seconds a token must still have to be given to the next message; kept above `[assistant.desk]
     /// token_margin`.
@@ -309,59 +352,73 @@ pub struct AssistantGatewayLimits {
     /// Seconds a Station has to take up a message before another is asked.
     #[schema(title = "A Station takes up a message within")]
     #[map(default = AssistantGatewayLimits::default().answer_timeout)]
+    #[builder(rank = "descending")]
     pub answer_timeout: Seconds,
     /// Seconds an accepted message may go without word from its Station before it is given up.
     #[schema(title = "Give up on a silent answer after")]
     #[map(default = AssistantGatewayLimits::default().answer_deadline)]
+    #[builder(rank = "descending")]
     pub answer_deadline: Seconds,
     /// Seconds a proposal waits for the person's confirmation.
     #[schema(title = "A proposal waits")]
     #[map(default = AssistantGatewayLimits::default().proposal_ttl)]
+    #[builder(rank = "descending")]
     pub proposal_ttl: Seconds,
     /// Proposals waiting for the person in one conversation.
     #[schema(title = "Proposals waiting per conversation")]
     #[map(default = AssistantGatewayLimits::default().proposals)]
+    #[builder(rank = "descending")]
     pub proposals: Limit,
     /// Records one proposal to apply several roster records at once may hold.
     #[schema(title = "Records in one proposed apply")]
     #[map(default = AssistantGatewayLimits::default().apply_records)]
+    #[builder(rank = "descending")]
     pub apply_records: Limit,
     /// Bytes of one message the person writes.
     #[schema(title = "Longest message a person writes", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().message_bytes)]
+    #[builder(rank = "descending")]
     pub message_bytes: Limit,
     /// Bytes of her memory's summaries in a new harness's context; the job's context bound
     /// applies as well, and she can search for what does not fit.
     #[schema(title = "Memory summaries in her context", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().memory_context_bytes)]
+    #[builder(rank = "descending")]
     pub memory_context_bytes: Limit,
     /// Characters of the one-line message of a shared change she proposes.
     #[schema(title = "Longest shared change message")]
     #[map(default = AssistantGatewayLimits::default().change_message_chars)]
+    #[builder(rank = "descending")]
     pub change_message_chars: Limit,
     /// Bytes of the recap a conversation's new harness starts with.
     #[schema(title = "Longest recap", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().recap_bytes)]
+    #[builder(rank = "descending")]
     pub recap_bytes: Limit,
     /// Entries the app is sent when it opens a conversation.
     #[schema(title = "Entries sent when a conversation opens")]
     #[map(default = AssistantGatewayLimits::default().ready_entries)]
+    #[builder(rank = "descending")]
     pub ready_entries: Limit,
     /// Bytes of entries the app is sent when it opens a conversation.
     #[schema(title = "Size of the entries sent then", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().ready_bytes)]
+    #[builder(rank = "descending")]
     pub ready_bytes: Limit,
     /// Bytes of one message on the app's socket.
     #[schema(title = "Longest message on the app's socket", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().socket_message_bytes)]
+    #[builder(rank = "descending")]
     pub socket_message_bytes: Limit,
     /// Seconds the app's socket has to say hello.
     #[schema(title = "The app's socket says hello within")]
     #[map(default = AssistantGatewayLimits::default().hello_timeout)]
+    #[builder(rank = "descending")]
     pub hello_timeout: Seconds,
     /// Seconds a Station's job poll may be held open, also while `assistant = false`.
     #[schema(title = "Longest job poll")]
     #[map(default = AssistantGatewayLimits::default().max_wait)]
+    #[builder(rank = "descending")]
     pub max_wait: Seconds,
     /// Seconds between an open conversation's looks for jobs no Station took up.
     #[schema(title = "Look for jobs nobody took every")]
@@ -375,35 +432,43 @@ pub struct AssistantGatewayLimits {
     /// closed.
     #[schema(title = "Events queued for open sockets")]
     #[map(default = AssistantGatewayLimits::default().event_buffer)]
+    #[builder(rank = "descending")]
     pub event_buffer: u64,
     /// Bytes of an AI6 route's answer to one of her tools.
     #[schema(title = "Largest route answer to her tools", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().route_bytes)]
+    #[builder(rank = "descending")]
     pub route_bytes: Limit,
     /// Characters of one tool's answer she is given; longer is cut.
     #[schema(title = "Longest tool answer she is given")]
     #[map(default = AssistantGatewayLimits::default().result_chars)]
+    #[builder(rank = "descending")]
     pub result_chars: Limit,
     /// Characters of a person's name and email on her commits.
     #[schema(title = "Longest name and email on her commits")]
     #[map(default = AssistantGatewayLimits::default().author_chars)]
+    #[builder(rank = "descending")]
     pub author_chars: Limit,
     /// Bytes of an audit record's target.
     #[schema(title = "Longest audit record target", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().audit_target_bytes)]
+    #[builder(rank = "descending")]
     pub audit_target_bytes: Limit,
     /// Read tool calls of one turn a proposal lists as what she had read.
     #[schema(title = "Reads a proposal lists")]
     #[map(default = AssistantGatewayLimits::default().proposal_reads)]
+    #[builder(rank = "descending")]
     pub proposal_reads: Limit,
     /// Seconds an entry of her conversation log is kept; `none` keeps every entry.
     #[schema(title = "Keep her conversation log for")]
     #[map(default = AssistantGatewayLimits::default().log_age)]
+    #[builder(rank = "descending")]
     pub log_age: TimeLimit,
     /// Bytes of her conversation log kept, every conversation's together; the oldest entries go
     /// first, and `none` keeps every entry.
     #[schema(title = "Her conversation log, in size", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().log_bytes)]
+    #[builder(rank = "descending")]
     pub log_bytes: Limit,
     /// Seconds between two passes that drop what her conversation log keeps no longer.
     #[schema(title = "Trim her conversation log every")]
@@ -417,22 +482,27 @@ pub struct AssistantGatewayLimits {
     /// Comments of a tracker item `source_item` reads, the latest.
     #[schema(title = "Comments read of a tracker item")]
     #[map(default = AssistantGatewayLimits::default().source_comments)]
+    #[builder(rank = "descending")]
     pub source_comments: Limit,
     /// Items `source_items` lists.
     #[schema(title = "Tracker items listed")]
     #[map(default = AssistantGatewayLimits::default().source_items)]
+    #[builder(rank = "descending")]
     pub source_items: Limit,
     /// Seconds a live tracker read waits for the Headquarters Station to answer.
     #[schema(title = "Wait for a live tracker read")]
     #[map(default = AssistantGatewayLimits::default().source_wait)]
+    #[builder(rank = "descending")]
     pub source_wait: Seconds,
     /// Live tracker reads waiting for the Headquarters Station at once.
     #[schema(title = "Live tracker reads waiting")]
     #[map(default = AssistantGatewayLimits::default().source_reads)]
+    #[builder(rank = "descending")]
     pub source_reads: Limit,
     /// Bytes of the Headquarters Station's answer to one live tracker read.
     #[schema(title = "Longest live tracker read answer", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().source_answer_bytes)]
+    #[builder(rank = "descending")]
     pub source_answer_bytes: Limit,
 }
 
@@ -486,7 +556,9 @@ impl Default for AssistantGatewayLimits {
 
 /// What a page may reach from the browser, `[assistant.pages] network`.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 pub enum PageNetwork {
     /// Anything: the page loads and fetches from any host, so its script may send what its
     /// feeds read to any host. A weakening of the default.
@@ -539,7 +611,9 @@ impl PageNetwork {
 /// administrator may restrict any of it, and raise or lower any quota, which is a plain change.
 /// Only `network` looser than the default is a weakening, which is reported.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantPageLimits {
     /// Bytes of one file of a page.
@@ -740,30 +814,37 @@ impl AssistantPageLimits {
 /// `[assistant.own_agent]`: how a person's own agent links to Universal Exports. Every default is
 /// strict; an operator may raise each, and a raised bound is reported as a weakening.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantOwnAgentLimits {
     /// Seconds a code a person asks for stays good. It is single use as well.
     #[schema(title = "A link code lasts")]
     #[map(default = AssistantOwnAgentLimits::default().code_ttl)]
+    #[builder(rank = "descending")]
     pub code_ttl: Seconds,
     /// Links to their own agents one person may hold at once; a revoked link frees its place.
     #[schema(title = "Links per person")]
     #[map(default = AssistantOwnAgentLimits::default().links_per_person)]
+    #[builder(rank = "descending")]
     pub links_per_person: Limit,
     /// Bytes of one message on a link.
     #[schema(title = "Longest message on a link", format = "bytes")]
     #[map(default = AssistantOwnAgentLimits::default().frame_bytes)]
+    #[builder(rank = "descending")]
     pub frame_bytes: Limit,
     /// Seconds a connection has to finish its proof and, when its key is not known, to present
     /// its code.
     #[schema(title = "A link says hello within")]
     #[map(default = AssistantOwnAgentLimits::default().hello_timeout)]
+    #[builder(rank = "descending")]
     pub hello_timeout: Seconds,
     /// Seconds the person has to answer a permission request their agent forwards before it is
     /// refused.
     #[schema(title = "A permission request waits")]
     #[map(default = AssistantOwnAgentLimits::default().permission_timeout)]
+    #[builder(rank = "descending")]
     pub permission_timeout: Seconds,
     /// Seconds between two checks that a quiet link is still there; a link that stays silent for
     /// three of them is closed.
@@ -774,35 +855,42 @@ pub struct AssistantOwnAgentLimits {
     /// another conversation can use it; the next message opens the session again.
     #[schema(title = "A quiet conversation keeps the link for")]
     #[map(default = AssistantOwnAgentLimits::default().idle_release)]
+    #[builder(rank = "descending")]
     pub idle_release: Seconds,
     /// Connections held at once, from all addresses, that are not yet a person's link: proving, or
     /// presenting a code. It is well above the per-address bound, so one address cannot fill it.
     #[schema(title = "Connections not yet linked")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked)]
+    #[builder(rank = "descending")]
     pub unlinked: Limit,
     /// Permission requests of one conversation's agent that wait for the person at once; the
     /// next is refused.
     #[schema(title = "Permission requests waiting")]
     #[map(default = AssistantOwnAgentLimits::default().pending_permissions)]
+    #[builder(rank = "descending")]
     pub pending_permissions: Limit,
     /// Log rows one own-agent conversation writes in a minute; what comes after is shown and
     /// not logged until the minute is over.
     #[schema(title = "Log rows a minute")]
     #[map(default = AssistantOwnAgentLimits::default().log_rows_per_minute)]
+    #[builder(rank = "descending")]
     pub log_rows_per_minute: Limit,
     /// Seconds the tool token an own agent holds is accepted; each of the person's messages
     /// renews it, and a link that drops loses it.
     #[schema(title = "An agent's tool token lasts")]
     #[map(default = AssistantOwnAgentLimits::default().token_ttl)]
+    #[builder(rank = "descending")]
     pub token_ttl: Seconds,
     /// Seconds a tool token a page hands an agent it speaks to itself (one a browser provider
     /// offers) is accepted. It is not renewed: the page asks for another.
     #[schema(title = "A page token lasts")]
     #[map(default = AssistantOwnAgentLimits::default().page_token_ttl)]
+    #[builder(rank = "descending")]
     pub page_token_ttl: Seconds,
     /// Page tokens one conversation holds at once; the oldest is withdrawn to make room.
     #[schema(title = "Page tokens per conversation")]
     #[map(default = AssistantOwnAgentLimits::default().page_tokens)]
+    #[builder(rank = "descending")]
     pub page_tokens: Limit,
     /// Bytes of a tool's title and of its input a permission request shows the person; longer
     /// text is cut.
@@ -811,37 +899,44 @@ pub struct AssistantOwnAgentLimits {
         format = "bytes"
     )]
     #[map(default = AssistantOwnAgentLimits::default().card_input_bytes)]
+    #[builder(rank = "descending")]
     pub card_input_bytes: Limit,
     /// Connections from one address that are not yet a person's link and whose key is unknown:
     /// presenting a code. A linked key does not use one.
     #[schema(title = "Connections not yet linked, per address")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked_per_address)]
+    #[builder(rank = "descending")]
     pub unlinked_per_address: Limit,
     /// Sockets from one address that have not finished proving a key; waiting for the first
     /// message costs no thread.
     #[schema(title = "Sockets proving a key, per address")]
     #[map(default = AssistantOwnAgentLimits::default().sockets_per_address)]
+    #[builder(rank = "descending")]
     pub sockets_per_address: Limit,
     /// Sockets from all addresses together that have not finished proving a key; one more is
     /// turned away with 429. Each holds a thread once it has sent its first message.
     #[schema(title = "Sockets proving a key, in all")]
     #[map(default = AssistantOwnAgentLimits::default().sockets)]
+    #[builder(rank = "descending")]
     pub sockets: Limit,
     /// Seconds a socket has to finish proving its key; kept under `hello_timeout`, which also
     /// covers the code.
     #[schema(title = "A key is proved within")]
     #[map(default = AssistantOwnAgentLimits::default().proof_timeout)]
+    #[builder(rank = "descending")]
     pub proof_timeout: Seconds,
     /// Seconds a key with no link has, after its proof, to present its code; the connection then
     /// ends and counts as a refusal from its address. Kept under `hello_timeout`, which bounds
     /// the whole connection.
     #[schema(title = "A key without a link presents its code within")]
     #[map(default = AssistantOwnAgentLimits::default().code_timeout)]
+    #[builder(rank = "descending")]
     pub code_timeout: Seconds,
     /// Live connections one person's links may hold in all; a link holds one, and a new one
     /// replaces its old.
     #[schema(title = "Live links per person")]
     #[map(default = AssistantOwnAgentLimits::default().connections_per_person)]
+    #[builder(rank = "descending")]
     pub connections_per_person: Limit,
     /// Seconds over which refused codes from one address are written to the audit log as one
     /// record with a count.
@@ -932,31 +1027,38 @@ const OWN_AGENT_PACE: &[&str] = &["idle_ping", "refusal_window"];
 /// (`/v1/mcp`). Every default is strict; an operator may raise each, and a raised bound is
 /// reported as a weakening.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct AssistantExternalLimits {
     /// Seconds a session token, which a signed-in person makes for an assistant they run
     /// interactively, is accepted. It is not renewed: the person makes another.
     #[schema(title = "A session token lasts")]
     #[map(default = AssistantExternalLimits::default().session_token_ttl)]
+    #[builder(rank = "descending")]
     pub session_token_ttl: Seconds,
     /// Session tokens one person holds at once; the oldest is withdrawn to make room.
     #[schema(title = "Session tokens per person")]
     #[map(default = AssistantExternalLimits::default().session_tokens)]
+    #[builder(rank = "descending")]
     pub session_tokens: Limit,
     /// Requests one person may make at `/v1/mcp` in a minute when the gateway record omits
     /// `[gateway] mcp_requests_per_minute`.
     #[schema(title = "Outside assistant requests a minute per person")]
     #[map(default = AssistantExternalLimits::default().tool_calls_per_minute)]
+    #[builder(rank = "descending")]
     pub tool_calls_per_minute: Limit,
     /// Proposals from assistants outside AI6 that wait for one person's confirmation at once;
     /// past it a proposal tool answers the limit.
     #[schema(title = "Proposals waiting per person")]
     #[map(default = AssistantExternalLimits::default().proposals)]
+    #[builder(rank = "descending")]
     pub proposals: Limit,
     /// Seconds a proposal from an assistant outside AI6 waits for the person's confirmation.
     #[schema(title = "An outside proposal waits")]
     #[map(default = AssistantExternalLimits::default().proposal_ttl)]
+    #[builder(rank = "descending")]
     pub proposal_ttl: Seconds,
 }
 

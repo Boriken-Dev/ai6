@@ -446,21 +446,33 @@ impl ConfigRevision {
 /// `provider` table of the `registry` record. Each default is the value the provider applies
 /// when the record says nothing; `null` (or `"none"` in TOML) takes the bound away.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
+)]
 #[map(deny_unknown_fields)]
 pub struct ConfigLimits {
     /// Bytes of the compact JSON loadout document (`loadout`, `sandbox`, `mcp`, `overlay`,
     /// `secret`, `secret_provider` and `pool` records together).
     #[schema(title = "Loadout document", format = "bytes")]
     #[map(default = ConfigLimits::default().loadout_bytes)]
+    #[builder(rank = "descending")]
     pub loadout_bytes: Limit,
     /// Characters of one text value in a loadout document.
     #[schema(title = "One loadout value, in characters")]
     #[map(default = ConfigLimits::default().loadout_value_chars)]
+    #[builder(rank = "descending")]
     pub loadout_value_chars: Limit,
     /// Bytes of the compact JSON access policy (the `access` record).
     #[schema(title = "Access policy", format = "bytes")]
     #[map(default = ConfigLimits::default().access_policy_bytes)]
+    #[builder(rank = "descending")]
     pub access_policy_bytes: Limit,
     /// Seconds a directory provider's replacement of a family file waits for a reader that has
     /// the file open.
@@ -508,6 +520,7 @@ impl ConfigLimits {
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
     guatiao_intake::Form,
 )]
 #[map(deny_unknown_fields)]
@@ -985,6 +998,7 @@ pub type ProviderConfig = ChosenSettings;
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
     guatiao_intake::Form,
 )]
 #[map(deny_unknown_fields)]
@@ -1028,6 +1042,7 @@ impl SignInProvider {
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
     guatiao_intake::Form,
 )]
 #[map(deny_unknown_fields)]
@@ -1087,6 +1102,7 @@ impl SignInPolicyProvider {
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
     guatiao_intake::Form,
 )]
 #[map(deny_unknown_fields)]
@@ -1171,6 +1187,7 @@ pub struct UnexRecord {
     /// Seconds a personal API key lives when its maker names no expiry; 0 makes such keys last
     /// until revoked. Default: 7776000 (90 days).
     #[schema(title = "Personal API key lifetime", format = "seconds")]
+    #[builder(rank = "descending")]
     pub key_ttl: Option<f64>,
     /// Whether Moneypenny is served.
     #[schema(title = "Serve Moneypenny")]
@@ -1187,6 +1204,7 @@ pub struct UnexRecord {
     /// How deeply nested a provider configuration may be.
     #[schema(title = "Deepest provider configuration")]
     #[map(default = UnexRecord::default_provider_config_depth())]
+    #[builder(rank = "descending")]
     pub provider_config_depth: crate::bounds::Limit,
     /// `[gateway]`: live Runs, connections and frames.
     #[schema(title = "The gateway")]

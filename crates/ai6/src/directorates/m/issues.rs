@@ -13,7 +13,9 @@ use crate::directorates::m::cover::Disclosure;
 use crate::directorates::registry::sources::SourceFacts;
 
 /// A starting point for the keys left out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum IssuePreset {
     /// Closing, reopening and assignee changes need green ink at every clearance.
@@ -25,7 +27,9 @@ pub enum IssuePreset {
 }
 
 /// How much AI6 writes on a Mission's source issue by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum IssueUpdates {
     /// Only the report when the Mission ends.
@@ -41,7 +45,9 @@ pub enum IssueUpdates {
 }
 
 /// What happens when nobody answers a question on the issue in time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum OnTimeout {
     /// The Agent is resumed and told nobody answered.
@@ -56,7 +62,9 @@ pub enum OnTimeout {
 }
 
 /// What happens to a post that holds a secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum OnSecret {
     /// The post is refused.
@@ -68,7 +76,9 @@ pub enum OnSecret {
 }
 
 /// When an Agent may write to the tracker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum IssueWrites {
     /// Once per Mission: its closing note. A second comment is refused.
@@ -83,7 +93,9 @@ pub enum IssueWrites {
 }
 
 /// Where links and images in an Agent's text may point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum LinkHosts {
     /// Only the tracker's host and the Operation's git remote host.
@@ -95,7 +107,9 @@ pub enum LinkHosts {
 }
 
 /// Whether an Agent creates issues itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(rename_all = "snake_case")]
 pub enum IssueCreate {
     /// A person approves each creation, or a class authorisation approves one from an
@@ -111,7 +125,19 @@ pub enum IssueCreate {
 }
 
 /// Instructions for an Agent reviewing the Operation's issue comments.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ToValue,
+    FromValue,
+    Schema,
+    coqui_builder::Describe,
+    Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct IssuePublisher {
     /// The Agent role that reviews drafts.
@@ -129,7 +155,9 @@ pub struct IssuePublisher {
 }
 
 /// An Operation's issue policy, `[operation.ID.issues]`. A key left out takes its default.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct IssuePolicy {
     /// `strict`, or `licensed`, which lets `00` Agents close and reopen without green ink.
@@ -154,34 +182,42 @@ pub struct IssuePolicy {
     /// Bytes of one posted comment.
     #[schema(title = "Size of a post", format = "bytes")]
     #[map(default = IssuePolicy::default().max_body_bytes)]
+    #[builder(rank = "descending")]
     pub max_body_bytes: Limit,
     /// Agent and person posts per hour per Mission (the bucket's refill).
     #[schema(title = "Posts an hour, per Mission")]
     #[map(default = IssuePolicy::default().posts_per_hour)]
+    #[builder(rank = "descending")]
     pub posts_per_hour: Limit,
     /// Posts a Mission may make in a burst.
     #[schema(title = "Burst of posts")]
     #[map(default = IssuePolicy::default().post_burst)]
+    #[builder(rank = "descending")]
     pub post_burst: Limit,
     /// Posts one Mission may make in all.
     #[schema(title = "Posts per Mission")]
     #[map(default = IssuePolicy::default().posts_per_mission)]
+    #[builder(rank = "descending")]
     pub posts_per_mission: Limit,
     /// Agent and person posts per hour for the whole Operation.
     #[schema(title = "Posts an hour, per Operation")]
     #[map(default = IssuePolicy::default().operation_posts_per_hour)]
+    #[builder(rank = "descending")]
     pub operation_posts_per_hour: Limit,
     /// Writes per hour to one tracker instance, every kind counted.
     #[schema(title = "Writes an hour, per tracker")]
     #[map(default = IssuePolicy::default().tracker_posts_per_hour)]
+    #[builder(rank = "descending")]
     pub tracker_posts_per_hour: Limit,
     /// Seconds at least between two status writes to one issue.
     #[schema(title = "Between status writes", format = "seconds")]
     #[map(default = IssuePolicy::default().status_interval_secs)]
+    #[builder(rank = "ascending")]
     pub status_interval_secs: u64,
     /// Seconds a question waits for an answer.
     #[schema(title = "A question waits", format = "seconds")]
     #[map(default = IssuePolicy::default().reply_ttl_secs)]
+    #[builder(rank = "descending")]
     pub reply_ttl_secs: u64,
     /// `resume` tells the Agent nobody answered; `fail` fails the Mission; `wait` keeps waiting.
     #[schema(title = "When nobody answers")]
@@ -205,27 +241,33 @@ pub struct IssuePolicy {
     /// Issues one Mission may create, those waiting for a person included.
     #[schema(title = "Issues per Mission")]
     #[map(default = IssuePolicy::default().max_created)]
+    #[builder(rank = "descending")]
     pub max_created: Limit,
     /// Issues an Operation's Agents may create per day.
     #[schema(title = "Issues a day, per Operation")]
     #[map(default = IssuePolicy::default().max_created_per_day)]
+    #[builder(rank = "descending")]
     pub max_created_per_day: Limit,
     /// How deep a split may go (a child of a child is depth 2).
     #[schema(title = "Depth of a split")]
     #[map(default = IssuePolicy::default().max_split_depth)]
+    #[builder(rank = "descending")]
     pub max_split_depth: Limit,
     /// Children one split may ask for.
     #[schema(title = "Children of a split")]
     #[map(default = IssuePolicy::default().max_split_children)]
+    #[builder(rank = "descending")]
     pub max_split_children: Limit,
     /// Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an
     /// identical one on the same issue. Shorter is looser; 0 allows repeats.
     #[schema(title = "A title stays a duplicate for", format = "seconds")]
     #[map(default = IssuePolicy::default().duplicate_window_secs)]
+    #[builder(rank = "ascending")]
     pub duplicate_window_secs: u64,
     /// Seconds the approval a class authorisation gives an issue creation lasts. Longer is looser.
     #[schema(title = "A creation's approval lasts", format = "seconds")]
     #[map(default = IssuePolicy::default().creation_approval_secs)]
+    #[builder(rank = "descending")]
     pub creation_approval_secs: u64,
 }
 

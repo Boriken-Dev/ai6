@@ -46,7 +46,9 @@ impl LiveLimits {
 
 /// `[registry.limits]`: every bound the Registry applies, one table per record family.
 #[non_exhaustive]
-#[derive(Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 #[map(deny_unknown_fields)]
 pub struct RegistryLimits {
     /// `[registry.limits.accounts]`: pool accounts.
@@ -203,28 +205,33 @@ impl RegistryLimits {
 
 /// `[registry.limits.accounts]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AccountLimits {
     /// Bytes of one account's record.
     #[schema(title = "Largest account record", format = "bytes")]
     #[map(default = AccountLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Live claims on one account; past it the oldest is dropped.
     #[schema(title = "Live claims per account")]
     #[map(default = AccountLimits::default().claims)]
+    #[builder(rank = "descending")]
     pub claims: Limit,
     /// Quota windows kept per account.
     #[schema(title = "Quota windows per account")]
     #[map(default = AccountLimits::default().windows)]
+    #[builder(rank = "descending")]
     pub windows: Limit,
     /// Days of token counts kept per account.
     #[schema(title = "Days of token counts per account")]
     #[map(default = AccountLimits::default().kept_days)]
+    #[builder(rank = "descending")]
     pub kept_days: u32,
     /// Bytes of one sealed value's record, every Station's copy together.
     #[schema(title = "Largest sealed value", format = "bytes")]
     #[map(default = AccountLimits::default().sealed_bytes)]
+    #[builder(rank = "descending")]
     pub sealed_bytes: Limit,
 }
 
@@ -242,32 +249,38 @@ impl Default for AccountLimits {
 
 /// `[registry.limits.agents]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AgentLimits {
     /// Bytes of one Agent record.
     #[schema(title = "Largest Agent record", format = "bytes")]
     #[map(default = AgentLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Operations one Agent record tallies.
     #[schema(title = "Operations per Agent record")]
     #[map(default = AgentLimits::default().operations)]
+    #[builder(rank = "descending")]
     pub operations: Limit,
     /// Clearances one Operation of an Agent record tallies.
     #[schema(title = "Clearances per Operation of an Agent record")]
     #[map(default = AgentLimits::default().clearances)]
+    #[builder(rank = "descending")]
     pub clearances: Limit,
     /// Mission outcomes remembered per Agent, so a repeated report is counted once.
     #[schema(title = "Mission outcomes remembered per Agent")]
     #[map(default = AgentLimits::default().counted)]
+    #[builder(rank = "descending")]
     pub counted: Limit,
     /// Model changes kept per Agent.
     #[schema(title = "Model changes kept per Agent")]
     #[map(default = AgentLimits::default().model_history)]
+    #[builder(rank = "descending")]
     pub model_history: Limit,
     /// Bytes of an outcome report's key.
     #[schema(title = "Longest outcome report key", format = "bytes")]
     #[map(default = AgentLimits::default().key_bytes)]
+    #[builder(rank = "descending")]
     pub key_bytes: Limit,
     /// Bytes of an outcome report's Agent, Operation and model.
     #[schema(
@@ -275,6 +288,7 @@ pub struct AgentLimits {
         format = "bytes"
     )]
     #[map(default = AgentLimits::default().agent_bytes)]
+    #[builder(rank = "descending")]
     pub agent_bytes: Limit,
 }
 
@@ -294,16 +308,18 @@ impl Default for AgentLimits {
 
 /// `[registry.limits.agent_roles]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AgentRoleLimits {
     /// Bytes of one Agent role record.
     #[schema(title = "Largest Agent role record", format = "bytes")]
     #[map(default = AgentRoleLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Agent roles per Operation.
     #[schema(title = "Agent roles per Operation")]
     #[map(default = AgentRoleLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
 }
 
@@ -318,80 +334,98 @@ impl Default for AgentRoleLimits {
 
 /// `[registry.limits.approvals]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ApprovalLimits {
     /// Bytes of one approval record.
     #[schema(title = "Largest approval record", format = "bytes")]
     #[map(default = ApprovalLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Pending approval requests.
     #[schema(title = "Pending approval requests")]
     #[map(default = ApprovalLimits::default().pending)]
+    #[builder(rank = "descending")]
     pub pending: Limit,
     /// Class authorizations.
     #[schema(title = "Class authorizations")]
     #[map(default = ApprovalLimits::default().class_authorizations)]
+    #[builder(rank = "descending")]
     pub class_authorizations: Limit,
     /// Requests one Mission may have.
     #[schema(title = "Requests per Mission")]
     #[map(default = ApprovalLimits::default().mission_requests)]
+    #[builder(rank = "descending")]
     pub mission_requests: Limit,
     /// Bytes of a request's reason.
     #[schema(title = "Longest request reason", format = "bytes")]
     #[map(default = ApprovalLimits::default().reason_bytes)]
+    #[builder(rank = "descending")]
     pub reason_bytes: Limit,
     /// Bytes of a decision's note.
     #[schema(title = "Longest decision note", format = "bytes")]
     #[map(default = ApprovalLimits::default().note_bytes)]
+    #[builder(rank = "descending")]
     pub note_bytes: Limit,
     /// Bytes of a signer's name.
     #[schema(title = "Longest signer name", format = "bytes")]
     #[map(default = ApprovalLimits::default().signer_bytes)]
+    #[builder(rank = "descending")]
     pub signer_bytes: Limit,
     /// Bytes of a request's idempotency key.
     #[schema(title = "Longest idempotency key", format = "bytes")]
     #[map(default = ApprovalLimits::default().idempotency_key_bytes)]
+    #[builder(rank = "descending")]
     pub idempotency_key_bytes: Limit,
     /// Step kinds, Agents, roles and proposed roles each class authorization may name.
     #[schema(title = "Entries per class authorization")]
     #[map(default = ApprovalLimits::default().class_entries)]
+    #[builder(rank = "descending")]
     pub class_entries: Limit,
     /// Bytes of a class authorization's target pattern.
     #[schema(title = "Longest target pattern", format = "bytes")]
     #[map(default = ApprovalLimits::default().pattern_bytes)]
+    #[builder(rank = "descending")]
     pub pattern_bytes: Limit,
     /// Bytes of each Agent or role a class authorization names.
     #[schema(title = "Longest name in a class authorization", format = "bytes")]
     #[map(default = ApprovalLimits::default().name_bytes)]
+    #[builder(rank = "descending")]
     pub name_bytes: Limit,
     /// Expired requests one list shows, the newest first.
     #[schema(title = "Expired requests listed")]
     #[map(default = ApprovalLimits::default().expired_listed)]
+    #[builder(rank = "descending")]
     pub expired_listed: Limit,
     /// Links one request may carry.
     #[schema(title = "Links per request")]
     #[map(default = ApprovalLimits::default().links)]
+    #[builder(rank = "descending")]
     pub links: Limit,
     /// Bytes of a link's label.
     #[schema(title = "Longest link label", format = "bytes")]
     #[map(default = ApprovalLimits::default().link_label_bytes)]
+    #[builder(rank = "descending")]
     pub link_label_bytes: Limit,
     /// Bytes of a link's address.
     #[schema(title = "Longest link address", format = "bytes")]
     #[map(default = ApprovalLimits::default().link_url_bytes)]
+    #[builder(rank = "descending")]
     pub link_url_bytes: Limit,
     /// Bytes of what a person and the Agent say on one request, all its messages together.
     #[schema(title = "Longest thread on a request", format = "bytes")]
     #[map(default = ApprovalLimits::default().thread_bytes)]
+    #[builder(rank = "descending")]
     pub thread_bytes: Limit,
     /// Options one request may offer.
     #[schema(title = "Options per request")]
     #[map(default = ApprovalLimits::default().options)]
+    #[builder(rank = "descending")]
     pub options: Limit,
     /// Fields one request's form may ask.
     #[schema(title = "Form fields per request")]
     #[map(default = ApprovalLimits::default().form_fields)]
+    #[builder(rank = "descending")]
     pub form_fields: Limit,
 }
 
@@ -422,13 +456,14 @@ impl Default for ApprovalLimits {
 
 /// `[registry.limits.assistant_log]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AssistantLogLimits {
     /// Bytes of one entry of the log; a longer one is kept without its data and with its text
     /// cut, and says how large it was.
     #[schema(title = "Largest log entry", format = "bytes")]
     #[map(default = AssistantLogLimits::default().entry_bytes)]
+    #[builder(rank = "descending")]
     pub entry_bytes: Limit,
 }
 
@@ -442,17 +477,19 @@ impl Default for AssistantLogLimits {
 
 /// `[registry.limits.contexts]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ContextLimits {
     /// Bytes of one Run's context kept; a longer one keeps its newest part and says how
     /// large it was.
     #[schema(title = "Largest Run context", format = "bytes")]
     #[map(default = ContextLimits::default().context_bytes)]
+    #[builder(rank = "descending")]
     pub context_bytes: Limit,
     /// Run contexts kept; the oldest filed go first.
     #[schema(title = "Run contexts kept")]
     #[map(default = ContextLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
 }
 
@@ -467,21 +504,24 @@ impl Default for ContextLimits {
 
 /// `[registry.limits.ledgers]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct LedgerLimits {
     /// Bytes of one Mission's ledger kept; past it the oldest turns go, from a turn's start, so
     /// what stays is still a history a reader accepts.
     #[schema(title = "Largest Run ledger", format = "bytes")]
     #[map(default = LedgerLimits::default().ledger_bytes)]
+    #[builder(rank = "descending")]
     pub ledger_bytes: Limit,
     /// Ledgers kept; the one written to longest ago goes first.
     #[schema(title = "Run ledgers kept")]
     #[map(default = LedgerLimits::default().ledgers)]
+    #[builder(rank = "descending")]
     pub ledgers: Limit,
     /// Bytes of one ledger line; a longer one is cut to a note saying how long it was.
     #[schema(title = "Largest ledger line", format = "bytes")]
     #[map(default = LedgerLimits::default().line_bytes)]
+    #[builder(rank = "descending")]
     pub line_bytes: Limit,
 }
 
@@ -497,20 +537,23 @@ impl Default for LedgerLimits {
 
 /// `[registry.limits.audit]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AuditLimits {
     /// Bytes of one audit record.
     #[schema(title = "Largest audit record", format = "bytes")]
     #[map(default = AuditLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Audit records kept.
     #[schema(title = "Audit records kept")]
     #[map(default = AuditLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Records one listing may ask for.
     #[schema(title = "Most records in one listing")]
     #[map(default = AuditLimits::default().results)]
+    #[builder(rank = "descending")]
     pub results: Limit,
     /// Seconds an audit record is kept: writing a record removes those older than this before
     /// it. Null keeps every record, and a log past `records` is then read as its newest ones.
@@ -532,31 +575,36 @@ impl Default for AuditLimits {
 
 /// `[registry.limits.briefs]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct BriefLimits {
     /// Bytes of one brief.
     #[schema(title = "Largest brief", format = "bytes")]
     #[map(default = BriefLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Queued briefs.
     #[schema(title = "Queued briefs")]
     #[map(default = BriefLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Bytes of a brief's provenance.
     #[schema(title = "Longest brief provenance", format = "bytes")]
     #[map(default = BriefLimits::default().provenance_bytes)]
+    #[builder(rank = "descending")]
     pub provenance_bytes: Limit,
     /// Bytes of a Mission's handle: a longer one AI6 gives keeps its start and adds a short hash,
     /// and a rename to a longer one is refused. It names a Git branch, so it stays under 240
     /// bytes whatever this says.
     #[schema(title = "Longest Mission handle", format = "bytes")]
     #[map(default = BriefLimits::default().handle_bytes)]
+    #[builder(rank = "descending")]
     pub handle_bytes: Limit,
     /// Seconds after a cancel was asked for before the Headquarters Station settles a claimed
     /// brief its Station has not finished: filed as failed, its lease released.
     #[schema(title = "Settle an unconfirmed cancel after")]
     #[map(default = BriefLimits::default().cancel_settle_after)]
+    #[builder(rank = "descending")]
     pub cancel_settle_after: Seconds,
 }
 
@@ -574,28 +622,33 @@ impl Default for BriefLimits {
 
 /// `[registry.limits.cables]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct CableLimits {
     /// Bytes of one Cable record.
     #[schema(title = "Largest Cable record", format = "bytes")]
     #[map(default = CableLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Cable records the Registry holds.
     #[schema(title = "Cable records kept")]
     #[map(default = CableLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// UTF-8 bytes of a Cable's body the Registry stores.
     #[schema(title = "Longest Cable body", format = "bytes")]
     #[map(default = CableLimits::default().body_bytes)]
+    #[builder(rank = "descending")]
     pub body_bytes: Limit,
     /// Seconds a Cable the Registry stores may live.
     #[schema(title = "Longest a Cable lives")]
     #[map(default = CableLimits::default().max_ttl)]
+    #[builder(rank = "descending")]
     pub max_ttl: TimeLimit,
     /// Cables one read of an inbox or of the held Cables takes.
     #[schema(title = "Cables in one read")]
     #[map(default = CableLimits::default().page)]
+    #[builder(rank = "descending")]
     pub page: Limit,
 }
 
@@ -613,20 +666,23 @@ impl Default for CableLimits {
 
 /// `[registry.limits.clearance]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ClearanceLimits {
     /// Bytes of one clearance grant.
     #[schema(title = "Largest clearance grant", format = "bytes")]
     #[map(default = ClearanceLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Clearance grants.
     #[schema(title = "Clearance grants")]
     #[map(default = ClearanceLimits::default().grants)]
+    #[builder(rank = "descending")]
     pub grants: Limit,
     /// Bytes of a grant's signer, approval, model and reason.
     #[schema(title = "Longest signer, approval, model or reason", format = "bytes")]
     #[map(default = ClearanceLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
 }
 
@@ -642,29 +698,34 @@ impl Default for ClearanceLimits {
 
 /// `[registry.limits.agent_links]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct AgentLinkLimits {
     /// Bytes of one link's record.
     #[schema(title = "Largest link record", format = "bytes")]
     #[map(default = AgentLinkLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Links to a person's own agents that stand; a revoked one is no longer counted.
     #[schema(title = "Links kept")]
     #[map(default = AgentLinkLimits::default().links)]
+    #[builder(rank = "descending")]
     pub links: Limit,
     /// Seconds a revoked link is kept for the person to see; past it the next bind removes it.
     #[schema(title = "Keep a revoked link for")]
     #[map(default = AgentLinkLimits::default().revoked_keep)]
+    #[builder(rank = "descending")]
     pub revoked_keep: TimeLimit,
     /// Seconds a link may wait for its person to confirm it; past it the link no longer counts and
     /// the next bind removes it.
     #[schema(title = "A link waits to be confirmed for")]
     #[map(default = AgentLinkLimits::default().pending_ttl)]
+    #[builder(rank = "descending")]
     pub pending_ttl: TimeLimit,
     /// Bytes of a link's label, person and peer ID.
     #[schema(title = "Longest link label", format = "bytes")]
     #[map(default = AgentLinkLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
 }
 
@@ -682,24 +743,28 @@ impl Default for AgentLinkLimits {
 
 /// `[registry.limits.api_keys]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ApiKeyLimits {
     /// Bytes of one key's record.
     #[schema(title = "Largest key record", format = "bytes")]
     #[map(default = ApiKeyLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Personal API keys kept.
     #[schema(title = "Keys kept")]
     #[map(default = ApiKeyLimits::default().keys)]
+    #[builder(rank = "descending")]
     pub keys: Limit,
     /// Scopes on one key.
     #[schema(title = "Scopes on a key")]
     #[map(default = ApiKeyLimits::default().scopes)]
+    #[builder(rank = "descending")]
     pub scopes: Limit,
     /// Bytes of a key's name, owner and each scope.
     #[schema(title = "Longest key name or scope", format = "bytes")]
     #[map(default = ApiKeyLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
 }
 
@@ -716,29 +781,34 @@ impl Default for ApiKeyLimits {
 
 /// `[registry.limits.principals]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct PrincipalLimits {
     /// Bytes of one person's record.
     #[schema(title = "Largest person record", format = "bytes")]
     #[map(default = PrincipalLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// People kept.
     #[schema(title = "People kept")]
     #[map(default = PrincipalLimits::default().principals)]
+    #[builder(rank = "descending")]
     pub principals: Limit,
     /// Groups kept on one person.
     #[schema(title = "Groups on a person")]
     #[map(default = PrincipalLimits::default().groups)]
+    #[builder(rank = "descending")]
     pub groups: Limit,
     /// Bytes of a person's ID, names and each group.
     #[schema(title = "Longest ID, name or group", format = "bytes")]
     #[map(default = PrincipalLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
     /// How old a person's last sighting may be before another sign-in writes it again; a
     /// changed name or group is written at once.
     #[schema(title = "Sighting refresh")]
     #[map(default = PrincipalLimits::default().refresh)]
+    #[builder(rank = "descending")]
     pub refresh: TimeLimit,
 }
 
@@ -756,20 +826,23 @@ impl Default for PrincipalLimits {
 
 /// `[registry.limits.holds]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct HoldLimits {
     /// Bytes of one hold.
     #[schema(title = "Largest hold", format = "bytes")]
     #[map(default = HoldLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Holds.
     #[schema(title = "Holds")]
     #[map(default = HoldLimits::default().holds)]
+    #[builder(rank = "descending")]
     pub holds: Limit,
     /// Bytes of a hold's reason, holder and route names.
     #[schema(title = "Longest reason, holder or route name", format = "bytes")]
     #[map(default = HoldLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
 }
 
@@ -786,90 +859,110 @@ impl Default for HoldLimits {
 /// `[registry.limits.reports]`: sizes, counts and rates. What a Report may be marked with, and
 /// who is cleared for what, are the `roster` record and the Registry's clearances.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ReportLimits {
     /// Bytes of one Report record.
     #[schema(title = "Largest Report", format = "bytes")]
     #[map(default = ReportLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Reports kept.
     #[schema(title = "Reports kept")]
     #[map(default = ReportLimits::default().reports)]
+    #[builder(rank = "descending")]
     pub reports: Limit,
     /// Bytes of a Report's text.
     #[schema(title = "Longest Report text", format = "bytes")]
     #[map(default = ReportLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
     /// Bytes of the text of a memory, tradecraft, a rule or a contact.
     #[schema(title = "Longest knowledge text", format = "bytes")]
     #[map(default = ReportLimits::default().knowledge_text_bytes)]
+    #[builder(rank = "descending")]
     pub knowledge_text_bytes: Limit,
     /// Bytes of a Report's kind and title, and of each name on it: filer, links, compartments.
     #[schema(title = "Longest title or name", format = "bytes")]
     #[map(default = ReportLimits::default().name_bytes)]
+    #[builder(rank = "descending")]
     pub name_bytes: Limit,
     /// Links on one Report.
     #[schema(title = "Links on a Report")]
     #[map(default = ReportLimits::default().links)]
+    #[builder(rank = "descending")]
     pub links: Limit,
     /// Reports one list returns.
     #[schema(title = "Reports in one list")]
     #[map(default = ReportLimits::default().page)]
+    #[builder(rank = "descending")]
     pub page: Limit,
     /// Reports one Agent Run may file in the window.
     #[schema(title = "Reports per Run in the window")]
     #[map(default = ReportLimits::default().per_run)]
+    #[builder(rank = "descending")]
     pub per_run: Limit,
     /// Reports Agents together may file against one scope in the window.
     #[schema(title = "Agent Reports per scope in the window")]
     #[map(default = ReportLimits::default().per_operation)]
+    #[builder(rank = "descending")]
     pub per_operation: Limit,
     /// Seconds the two counts above look back over.
     #[schema(title = "Rate window")]
     #[map(default = ReportLimits::default().window)]
+    #[builder(rank = "descending")]
     pub window: Seconds,
     /// Seconds a closed Report is kept; `null` keeps it for good.
     #[schema(title = "Keep a closed Report for")]
     #[map(default = ReportLimits::default().keep_closed)]
+    #[builder(rank = "descending")]
     pub keep_closed: TimeLimit,
     /// Prior revisions kept of one Report; forgetting a memory removes them. `0` keeps none.
     #[schema(title = "Prior revisions of a Report")]
     #[map(default = ReportLimits::default().versions)]
+    #[builder(rank = "descending")]
     pub versions: Limit,
     /// Bytes of a Report's one-line summary.
     #[schema(title = "Longest Report summary", format = "bytes")]
     #[map(default = ReportLimits::default().summary_bytes)]
+    #[builder(rank = "descending")]
     pub summary_bytes: Limit,
     /// Topics on one Report, each at most `name_bytes`.
     #[schema(title = "Topics on a Report")]
     #[map(default = ReportLimits::default().topics)]
+    #[builder(rank = "descending")]
     pub topics: Limit,
     /// Standing Reports of the known kinds (memory, tradecraft, rule, contact) in one scope.
     #[schema(title = "Standing Reports in a scope")]
     #[map(default = ReportLimits::default().scope_entries)]
+    #[builder(rank = "descending")]
     pub scope_entries: Limit,
     /// Bytes of every standing known-kind Report's title, summary and text in one scope.
     #[schema(title = "All the standing Reports of a scope", format = "bytes")]
     #[map(default = ReportLimits::default().scope_bytes)]
+    #[builder(rank = "descending")]
     pub scope_bytes: Limit,
     /// Proposals (open Reports of a known kind) waiting in one scope.
     #[schema(title = "Proposals waiting in a scope")]
     #[map(default = ReportLimits::default().proposals)]
+    #[builder(rank = "descending")]
     pub proposals: Limit,
     /// Bytes of a Report's distinct words a database's text index holds. A word past it is
     /// found only by a search that matched another word of the Report, and PostgreSQL refuses
     /// an index of 1 MiB or more for one Report.
     #[schema(title = "Words of a Report in the text index", format = "bytes")]
     #[map(default = ReportLimits::default().index_bytes)]
+    #[builder(rank = "descending")]
     pub index_bytes: Limit,
     /// Reports one search answers.
     #[schema(title = "Reports a search answers")]
     #[map(default = ReportLimits::default().search_results)]
+    #[builder(rank = "descending")]
     pub search_results: Limit,
     /// Bytes of what one search asks for.
     #[schema(title = "Longest search", format = "bytes")]
     #[map(default = ReportLimits::default().query_bytes)]
+    #[builder(rank = "descending")]
     pub query_bytes: Limit,
 }
 
@@ -902,16 +995,18 @@ impl Default for ReportLimits {
 
 /// `[registry.limits.files]`: how long the file Registry waits. The SQL Registry ignores it.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct FileLimits {
     /// Seconds a record write retries replacing a file another process holds open.
     #[schema(title = "Retry replacing a held file for")]
     #[map(default = FileLimits::default().rename_retry)]
+    #[builder(rank = "descending")]
     pub rename_retry: TimeLimit,
     /// Seconds a write waits for the Registry's directory lock.
     #[schema(title = "Wait for the directory lock")]
     #[map(default = FileLimits::default().lock_wait)]
+    #[builder(rank = "descending")]
     pub lock_wait: TimeLimit,
 }
 
@@ -927,32 +1022,38 @@ impl Default for FileLimits {
 /// `[registry.limits.held]`. A held record may be 64 KiB, room for its verdict, larger than a
 /// brief's `[registry.limits.briefs] record_bytes`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct HeldLimits {
     /// Briefs one Operation may hold.
     #[schema(title = "Held briefs per Operation")]
     #[map(default = HeldLimits::default().per_operation)]
+    #[builder(rank = "descending")]
     pub per_operation: Limit,
     /// Briefs held across the Registry.
     #[schema(title = "Held briefs in all")]
     #[map(default = HeldLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Held briefs one listing may ask for.
     #[schema(title = "Most held briefs in one listing")]
     #[map(default = HeldLimits::default().results)]
+    #[builder(rank = "descending")]
     pub results: Limit,
     /// Bytes of a stored clearance, the finding kinds a brief was released from.
     #[schema(title = "Largest stored clearance", format = "bytes")]
     #[map(default = HeldLimits::default().clearance_bytes)]
+    #[builder(rank = "descending")]
     pub clearance_bytes: Limit,
     /// Bytes of the reason a held brief is refused for.
     #[schema(title = "Longest refusal reason", format = "bytes")]
     #[map(default = HeldLimits::default().reason_bytes)]
+    #[builder(rank = "descending")]
     pub reason_bytes: Limit,
     /// Bytes of who released or refused a held brief.
     #[schema(title = "Longest name of who decided", format = "bytes")]
     #[map(default = HeldLimits::default().actor_bytes)]
+    #[builder(rank = "descending")]
     pub actor_bytes: Limit,
 }
 
@@ -984,24 +1085,28 @@ impl RegistryLimits {
 
 /// `[registry.limits.logbook]`. A whole logbook's size is bounded by these four.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct LogbookLimits {
     /// Reports kept per logbook, and handed to the next round.
     #[schema(title = "Reports per logbook")]
     #[map(default = LogbookLimits::default().entries)]
+    #[builder(rank = "descending")]
     pub entries: Limit,
     /// Bytes of a report's summary.
     #[schema(title = "Longest report summary", format = "bytes")]
     #[map(default = LogbookLimits::default().summary_bytes)]
+    #[builder(rank = "descending")]
     pub summary_bytes: Limit,
     /// Findings per report.
     #[schema(title = "Findings per report")]
     #[map(default = LogbookLimits::default().findings)]
+    #[builder(rank = "descending")]
     pub findings: Limit,
     /// Bytes of one finding.
     #[schema(title = "Longest finding", format = "bytes")]
     #[map(default = LogbookLimits::default().finding_bytes)]
+    #[builder(rank = "descending")]
     pub finding_bytes: Limit,
 }
 
@@ -1043,24 +1148,28 @@ impl LogbookLimits {
 
 /// `[registry.limits.proposals]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ProposalLimits {
     /// Bytes of one Mission proposal.
     #[schema(title = "Largest Mission proposal", format = "bytes")]
     #[map(default = ProposalLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Pending Mission proposals per Operation.
     #[schema(title = "Pending proposals per Operation")]
     #[map(default = ProposalLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Proposals one listing may ask for.
     #[schema(title = "Most proposals in one listing")]
     #[map(default = ProposalLimits::default().results)]
+    #[builder(rank = "descending")]
     pub results: Limit,
     /// Bytes of a proposal's idempotency key.
     #[schema(title = "Longest idempotency key", format = "bytes")]
     #[map(default = ProposalLimits::default().idempotency_key_bytes)]
+    #[builder(rank = "descending")]
     pub idempotency_key_bytes: Limit,
 }
 
@@ -1077,24 +1186,28 @@ impl Default for ProposalLimits {
 
 /// `[registry.limits.quarantine]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct QuarantineLimits {
     /// Bytes of one quarantine record.
     #[schema(title = "Largest quarantine record", format = "bytes")]
     #[map(default = QuarantineLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Quarantine records.
     #[schema(title = "Quarantine records")]
     #[map(default = QuarantineLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Incidents kept per Agent.
     #[schema(title = "Incidents per Agent")]
     #[map(default = QuarantineLimits::default().incidents)]
+    #[builder(rank = "descending")]
     pub incidents: Limit,
     /// Seconds an incident is kept.
     #[schema(title = "Keep an incident for")]
     #[map(default = QuarantineLimits::default().keep_incidents)]
+    #[builder(rank = "descending")]
     pub keep_incidents: TimeLimit,
 }
 
@@ -1124,78 +1237,95 @@ impl QuarantineLimits {
 
 /// `[registry.limits.runs]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct RunLimits {
     /// Bytes of one Run record.
     #[schema(title = "Largest Run record", format = "bytes")]
     #[map(default = RunLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Run records.
     #[schema(title = "Run records")]
     #[map(default = RunLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Bytes of a Run ID.
     #[schema(title = "Longest Run ID", format = "bytes")]
     #[map(default = RunLimits::default().id_bytes)]
+    #[builder(rank = "descending")]
     pub id_bytes: Limit,
     /// Exposures recorded per Run.
     #[schema(title = "Exposures per Run")]
     #[map(default = RunLimits::default().exposures)]
+    #[builder(rank = "descending")]
     pub exposures: Limit,
     /// Bytes of an exposure's source.
     #[schema(title = "Longest exposure source", format = "bytes")]
     #[map(default = RunLimits::default().exposure_source_bytes)]
+    #[builder(rank = "descending")]
     pub exposure_source_bytes: Limit,
     /// Recent event lines kept per Run.
     #[schema(title = "Recent event lines per Run")]
     #[map(default = RunLimits::default().recent_events)]
+    #[builder(rank = "descending")]
     pub recent_events: Limit,
     /// Characters kept of each recent event line and of a lost Run's reason.
     #[schema(title = "Longest recent event line")]
     #[map(default = RunLimits::default().recent_event_chars)]
+    #[builder(rank = "descending")]
     pub recent_event_chars: Limit,
     /// Sources of exposure one Run's brief records; the rest are not kept.
     #[schema(title = "Sources of exposure per brief")]
     #[map(default = RunLimits::default().exposure_sources)]
+    #[builder(rank = "descending")]
     pub exposure_sources: Limit,
     /// Bytes kept of an Agent's final message for its Mission's outcome; a longer one is cut and
     /// says so.
     #[schema(title = "Longest final report", format = "bytes")]
     #[map(default = RunLimits::default().final_report_bytes)]
+    #[builder(rank = "descending")]
     pub final_report_bytes: Limit,
     /// Bytes of the note a person gives with a verdict on a Mission's outcome.
     #[schema(title = "Longest verdict note", format = "bytes")]
     #[map(default = RunLimits::default().verdict_note_bytes)]
+    #[builder(rank = "descending")]
     pub verdict_note_bytes: Limit,
     /// Bytes of what a redispatch adds to the next run's task.
     #[schema(title = "Longest redispatch amendment", format = "bytes")]
     #[map(default = RunLimits::default().amendment_bytes)]
+    #[builder(rank = "descending")]
     pub amendment_bytes: Limit,
     /// Deliverables kept on one run.
     #[schema(title = "Deliverables per attempt")]
     #[map(default = RunLimits::default().deliverables)]
+    #[builder(rank = "descending")]
     pub deliverables: Limit,
     /// Probe findings kept on one run; the oldest go first.
     #[schema(title = "Probe findings per attempt")]
     #[map(default = RunLimits::default().evidence_entries)]
+    #[builder(rank = "descending")]
     pub evidence_entries: Limit,
     /// Characters kept of a probe finding's detail.
     #[schema(title = "Longest probe finding")]
     #[map(default = RunLimits::default().evidence_detail_chars)]
+    #[builder(rank = "descending")]
     pub evidence_detail_chars: Limit,
     /// Starts kept on one Run; the oldest go first.
     #[schema(title = "Starts per Run")]
     #[map(default = RunLimits::default().start_entries)]
+    #[builder(rank = "descending")]
     pub start_entries: Limit,
     /// Characters kept of the prompt a start gave; its whole length and digest are kept too.
     #[schema(title = "Longest prompt excerpt")]
     #[map(default = RunLimits::default().prompt_excerpt_chars)]
+    #[builder(rank = "descending")]
     pub prompt_excerpt_chars: Limit,
     /// Seconds between the audit records of one Run's refused compartment calls; the calls
     /// refused in between are counted into the next record. `0` writes every one.
     #[schema(title = "Audit a Run's refused compartment calls every")]
     #[map(default = RunLimits::default().refused_audit_window)]
+    #[builder(rank = "descending")]
     pub refused_audit_window: Seconds,
 }
 
@@ -1225,26 +1355,30 @@ impl Default for RunLimits {
 
 /// `[registry.limits.sleepers]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SleeperLimits {
     /// Seconds a missed window may be late and still fire, once; an older one is skipped and
     /// recorded. `none` keeps no limit. Default: the window's own period, the time since the window
     /// before it.
     #[schema(title = "A missed window still fires within")]
+    #[builder(rank = "ascending")]
     pub catch_up: Option<TimeLimit>,
     /// Bytes of a Sleeper's prompt.
     #[schema(title = "Longest Sleeper prompt", format = "bytes")]
     #[map(default = SleeperLimits::default().prompt_bytes)]
+    #[builder(rank = "descending")]
     pub prompt_bytes: Limit,
     /// Days a schedule is searched back for its latest window.
     #[schema(title = "Days searched back for a window")]
     #[map(default = SleeperLimits::default().lookback_days)]
+    #[builder(rank = "descending")]
     pub lookback_days: u32,
     /// Skipped windows the timeline names one by one when a later window comes; any older ones
     /// are one event.
     #[schema(title = "Skipped windows named one by one")]
     #[map(default = SleeperLimits::default().skipped_events)]
+    #[builder(rank = "descending")]
     pub skipped_events: Limit,
 }
 
@@ -1261,28 +1395,33 @@ impl Default for SleeperLimits {
 
 /// `[registry.limits.issues]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct IssueLimits {
     /// Linked issues one Mission holds at once; unlinked ones do not count.
     #[schema(title = "Linked issues per Mission")]
     #[map(default = IssueLimits::default().links_per_mission)]
+    #[builder(rank = "descending")]
     pub links_per_mission: Limit,
     /// Outbox entries kept; settled ones are dropped oldest first.
     #[schema(title = "Outbox entries kept")]
     #[map(default = IssueLimits::default().outbox_records)]
+    #[builder(rank = "descending")]
     pub outbox_records: Limit,
     /// Bytes of one outbox entry's text and payload.
     #[schema(title = "Largest outbox entry", format = "bytes")]
     #[map(default = IssueLimits::default().entry_bytes)]
+    #[builder(rank = "descending")]
     pub entry_bytes: Limit,
     /// Replies from a linked issue one Mission stores; delivered ones make room first.
     #[schema(title = "Stored replies per Mission")]
     #[map(default = IssueLimits::default().replies_per_mission)]
+    #[builder(rank = "descending")]
     pub replies_per_mission: Limit,
     /// Bytes of one stored reply, cut past it.
     #[schema(title = "Longest stored reply", format = "bytes")]
     #[map(default = IssueLimits::default().reply_bytes)]
+    #[builder(rank = "descending")]
     pub reply_bytes: Limit,
 }
 
@@ -1300,20 +1439,23 @@ impl Default for IssueLimits {
 
 /// `[registry.limits.sources]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct SourceLimits {
     /// Bytes of a Source item's text.
     #[schema(title = "Longest Source item text", format = "bytes")]
     #[map(default = SourceLimits::default().item_text_bytes)]
+    #[builder(rank = "descending")]
     pub item_text_bytes: Limit,
     /// Times reporting a finished brief to its Source is tried before it is dropped.
     #[schema(title = "Tries to report a finished brief")]
     #[map(default = SourceLimits::default().report_attempts)]
+    #[builder(rank = "descending")]
     pub report_attempts: Limit,
     /// Bytes of the name a brief shows beside its Mission ID.
     #[schema(title = "Longest name beside a Mission ID", format = "bytes")]
     #[map(default = SourceLimits::default().name_bytes)]
+    #[builder(rank = "descending")]
     pub name_bytes: Limit,
 }
 
@@ -1329,28 +1471,33 @@ impl Default for SourceLimits {
 
 /// `[registry.limits.stations]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct StationLimits {
     /// Bytes of one Station record.
     #[schema(title = "Largest Station record", format = "bytes")]
     #[map(default = StationLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Station records.
     #[schema(title = "Station records")]
     #[map(default = StationLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Bytes of a Station's settings record.
     #[schema(title = "Largest Station settings record", format = "bytes")]
     #[map(default = StationLimits::default().settings_bytes)]
+    #[builder(rank = "descending")]
     pub settings_bytes: Limit,
     /// Missions a Station's settings may let it run at once.
     #[schema(title = "Most Missions a Station may run at once")]
     #[map(default = StationLimits::default().mission_capacity)]
+    #[builder(rank = "descending")]
     pub mission_capacity: Limit,
     /// Seconds after its last check-in that a Station counts as dark.
     #[schema(title = "A Station goes dark after")]
     #[map(default = StationLimits::default().gone_dark_after)]
+    #[builder(rank = "descending")]
     pub gone_dark_after: Seconds,
     /// Seconds after its last check-in that a Station which holds a verifying Mission counts as
     /// gone for it: the Headquarters Station then files a Report for a person. The Mission is
@@ -1376,32 +1523,38 @@ impl Default for StationLimits {
 
 /// `[registry.limits.timeline]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TimelineLimits {
     /// Events kept; the oldest are dropped past it.
     #[schema(title = "Events kept")]
     #[map(default = TimelineLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Bytes of one event.
     #[schema(title = "Largest event", format = "bytes")]
     #[map(default = TimelineLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Bytes of an event's ID.
     #[schema(title = "Longest event ID", format = "bytes")]
     #[map(default = TimelineLimits::default().id_bytes)]
+    #[builder(rank = "descending")]
     pub id_bytes: Limit,
     /// Bytes of an event's kind, action and detail keys.
     #[schema(title = "Longest kind, action or detail key", format = "bytes")]
     #[map(default = TimelineLimits::default().name_bytes)]
+    #[builder(rank = "descending")]
     pub name_bytes: Limit,
     /// Bytes of an event's Operation, Station, Mission, Run, actor and detail values.
     #[schema(title = "Longest event text", format = "bytes")]
     #[map(default = TimelineLimits::default().text_bytes)]
+    #[builder(rank = "descending")]
     pub text_bytes: Limit,
     /// Detail entries per event.
     #[schema(title = "Details per event")]
     #[map(default = TimelineLimits::default().detail_entries)]
+    #[builder(rank = "descending")]
     pub detail_entries: Limit,
 }
 
@@ -1420,7 +1573,7 @@ impl Default for TimelineLimits {
 
 /// `[registry.limits.mail]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct MailLimits {
     /// Bytes of one piece of mail as the Registry holds it (sealed, so about a third more than
@@ -1429,6 +1582,7 @@ pub struct MailLimits {
     /// answers past it.
     #[schema(title = "Largest piece of mail", format = "bytes")]
     #[map(default = MailLimits::default().body_bytes)]
+    #[builder(rank = "descending")]
     pub body_bytes: Limit,
 }
 
@@ -1442,12 +1596,13 @@ impl Default for MailLimits {
 
 /// `[registry.limits.tokens]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TokenLimits {
     /// Bytes of one access token record.
     #[schema(title = "Largest access token record", format = "bytes")]
     #[map(default = TokenLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
 }
 
@@ -1461,16 +1616,18 @@ impl Default for TokenLimits {
 
 /// `[registry.limits.usage]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UsageLimits {
     /// Bytes of one Mission's usage ledger.
     #[schema(title = "Largest usage ledger", format = "bytes")]
     #[map(default = UsageLimits::default().ledger_bytes)]
+    #[builder(rank = "descending")]
     pub ledger_bytes: Limit,
     /// Days of usage kept.
     #[schema(title = "Days of usage kept")]
     #[map(default = UsageLimits::default().kept_days)]
+    #[builder(rank = "descending")]
     pub kept_days: u32,
 }
 

@@ -266,20 +266,25 @@ impl ReadIn {
 /// How much one compartment may carry. Every bound can be lifted with `none`; a value looser
 /// than its default is reported by [`Compartment::weakenings`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct CompartmentLimits {
     /// The most recipients one Cable to the compartment may reach.
     #[schema(title = "Recipients of one Cable")]
     #[map(default = CompartmentLimits::default().max_fanout)]
+    #[builder(rank = "descending")]
     pub max_fanout: Limit,
     /// Cables a second to the compartment, from everyone, across Stations.
     #[schema(title = "Cables a second")]
     #[map(default = CompartmentLimits::default().rate)]
+    #[builder(rank = "descending")]
     pub rate: Rate,
     /// Cables to the compartment in a burst.
     #[schema(title = "Burst of Cables")]
     #[map(default = CompartmentLimits::default().burst)]
+    #[builder(rank = "descending")]
     pub burst: Limit,
     /// Cables a second from one sender; `none` keeps no per-sender count.
     #[schema(title = "Cables a second, per sender")]
@@ -292,6 +297,7 @@ pub struct CompartmentLimits {
     /// Bytes of one text an Agent reads from a product; the rest is cut with a marker.
     #[schema(title = "Size of a product text", format = "bytes")]
     #[map(default = CompartmentLimits::default().max_product_bytes)]
+    #[builder(rank = "descending")]
     pub max_product_bytes: Limit,
 }
 

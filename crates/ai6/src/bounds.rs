@@ -606,7 +606,35 @@ mod described {
     use coqui_builder::Leaf;
     use coqui_builder::describe::LeafError;
 
-    use super::{Limit, NONE_TEXT, Seconds, TimeLimit};
+    use super::{Limit, NONE_TEXT, Rate, Seconds, TimeLimit};
+
+    impl Leaf for Rate {
+        const TYPE: &'static str = "Rate";
+        const ORDERED: bool = true;
+
+        fn to_text(&self) -> String {
+            self.to_string()
+        }
+
+        fn from_text(text: &str) -> Result<Self, LeafError> {
+            if text == NONE_TEXT {
+                return Ok(Self::UNBOUNDED);
+            }
+            match f64::from_text(text)? {
+                rate if rate >= 0.0 => Ok(Self::at(rate)),
+                _ => Err(LeafError::Invalid { type_name: "Rate" }),
+            }
+        }
+
+        fn order(a: &Self, b: &Self) -> Option<Ordering> {
+            match (a.get(), b.get()) {
+                (Some(a), Some(b)) => a.partial_cmp(&b),
+                (None, None) => Some(Ordering::Equal),
+                (None, Some(_)) => Some(Ordering::Greater),
+                (Some(_), None) => Some(Ordering::Less),
+            }
+        }
+    }
 
     impl Leaf for Limit {
         const TYPE: &'static str = "Limit";

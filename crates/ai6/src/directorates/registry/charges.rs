@@ -34,32 +34,38 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 
 /// `[registry.limits.charges]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ChargeLimits {
     /// Charge records the Registry keeps.
     #[schema(title = "Charge records")]
     #[map(default = ChargeLimits::default().records)]
+    #[builder(rank = "descending")]
     pub records: Limit,
     /// Bytes of one charge's record.
     #[schema(title = "Largest charge record", format = "bytes")]
     #[map(default = ChargeLimits::default().record_bytes)]
+    #[builder(rank = "descending")]
     pub record_bytes: Limit,
     /// Logbook entries kept per charge, and handed to a fresh Run; past it the oldest go.
     #[schema(title = "Logbook entries per charge")]
     #[map(default = ChargeLimits::default().logbook)]
+    #[builder(rank = "descending")]
     pub logbook: Limit,
     /// Bytes of one logbook entry's text, or of a control's note; a longer entry is cut.
     #[schema(title = "Longest logbook entry", format = "bytes")]
     #[map(default = ChargeLimits::default().entry_bytes)]
+    #[builder(rank = "descending")]
     pub entry_bytes: Limit,
     /// Events a charge remembers being told of, so it is not told twice; past it the oldest go.
     #[schema(title = "Events remembered per charge")]
     #[map(default = ChargeLimits::default().seen)]
+    #[builder(rank = "descending")]
     pub seen: Limit,
     /// Controls waiting for a charge's Station; past it a control is refused.
     #[schema(title = "Controls waiting per charge")]
     #[map(default = ChargeLimits::default().controls)]
+    #[builder(rank = "descending")]
     pub controls: Limit,
 }
 

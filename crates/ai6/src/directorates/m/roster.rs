@@ -1009,17 +1009,21 @@ pub const DEFAULT_MAX_COMPARTMENT_RULES: usize = 10_000;
 /// Settings that apply to the whole roster: the `roster` record (a `[roster]` table in the
 /// global `operations` file).
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct RosterSettings {
     /// How many levels the tree of Operations may have, a root being the first. A missing
     /// parent or a cycle is refused whatever this says.
     #[schema(title = "Deepest Operation tree")]
     #[map(default = RosterSettings::default().max_operation_depth)]
+    #[builder(rank = "descending")]
     pub max_operation_depth: Limit,
     /// How many read-in and cover pairs one compartment may have.
     #[schema(title = "Largest compartment")]
     #[map(default = RosterSettings::default().max_compartment_rules)]
+    #[builder(rank = "descending")]
     pub max_compartment_rules: Limit,
     /// `[roster.reports]`: the lists Reports are marked and prioritised from.
     #[schema(title = "Reports")]
@@ -1039,7 +1043,9 @@ pub struct RosterSettings {
 /// A Station asks only when a route is weighed for work, and an answer stands for `every`
 /// seconds.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct ModelCheckSettings {
     /// Seconds an answer to a route's model check stands, whether the model was there or not.
@@ -1047,6 +1053,7 @@ pub struct ModelCheckSettings {
     /// weakening, since a model that left is trusted for that long.
     #[schema(title = "Keep a model check's answer for")]
     #[map(default = ModelCheckSettings::default().every)]
+    #[builder(rank = "descending")]
     pub every: Seconds,
 }
 
@@ -1065,7 +1072,9 @@ impl Default for ModelCheckSettings {
 /// A Station reads an account only when something asks (a person, an Agent, or an event such as a
 /// route about to choose an account), and never on a timer.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct UsageSettings {
     /// Seconds a reading of an account's usage stands: a request for the same account within it
@@ -1073,6 +1082,7 @@ pub struct UsageSettings {
     /// every ask.
     #[schema(title = "Keep a reading of an account's usage for")]
     #[map(default = UsageSettings::default().keep)]
+    #[builder(rank = "descending")]
     pub keep: Seconds,
 }
 

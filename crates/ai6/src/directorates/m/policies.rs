@@ -29,7 +29,8 @@ use guatiao::{FromValue, Schema, ToValue, Value};
 use guatiao_builder::ValueView;
 
 use crate::bootstrap::format::{self, Format};
-use crate::directorates::m::config::{ConfigRecord, StationRuntime};
+use crate::directorates::m::config::{ConfigRecord, RegistryRecord, StationRuntime, UnexRecord};
+use crate::directorates::m::roster::RosterSettings;
 
 /// The shipped policy a record uses until it says otherwise.
 pub const DEFAULT_POLICY: &str = "default";
@@ -563,22 +564,81 @@ fn names_a_section(section: &str) -> bool {
     ConfigRecord::from_name(family).is_some_and(|record| record != ConfigRecord::Policies)
 }
 
+/// The sections AI6 describes: a family's stored record is read whole, as it would run, and
+/// judged through the description of its type. A section not listed here is accepted by name in a
+/// policy and judged by nothing yet.
+macro_rules! described_sections {
+    ($($(#[$meta:meta])* $name:literal => $ty:ty),* $(,)?) => {
+        /// The description of the type the stored record of `family` is read as, where there is one.
+        fn description_of(family: &str) -> Option<coqui_builder::Description> {
+            match family {
+                $($(#[$meta])* $name => Some(<$ty as Describe>::description()),)*
+                _ => None,
+            }
+        }
+
+        /// `profile` bound to the type of `family`; `None` when AI6 describes no such type.
+        fn bind_family(family: &str, profile: &Profile) -> Option<Result<(), String>> {
+            match family {
+                $($(#[$meta])* $name => Some(
+                    profile.bind::<$ty>().map_err(|error| error.to_string()),
+                ),)*
+                _ => None,
+            }
+        }
+
+        /// The record `value` of `family` read with its defaults, as it would run, and written
+        /// back as a value that holds every key; `None` when AI6 describes no such type.
+        fn read_whole(
+            family: &str,
+            value: &Value,
+        ) -> Option<Result<(coqui_builder::Description, Value), String>> {
+            match family {
+                $($(#[$meta])* $name => Some(whole::<$ty>(value)),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+described_sections! {
+    "station" => StationRuntime,
+    "unex" => UnexRecord,
+    "registry" => RegistryRecord,
+    "roster" => RosterSettings,
+    "cables" => views::CableKeys,
+    "assistant" => views::AssistantKeys,
+    "compartment" => views::CompartmentKeys,
+    "review" => views::ReviewKeys,
+    "operation" => views::OperationKeys,
+    "facts" => facts::StationFacts,
+    #[cfg(feature = "station-tls")]
+    "tls" => coqui_peer_tls::Policy,
+}
+
+/// `value` read as a `T` with its defaults filled in and written back with every key it
+/// describes: a key the value lacks is missing to a [`ValueView`].
+fn whole<T>(value: &Value) -> Result<(coqui_builder::Description, Value), String>
+where
+    T: Describe + coqui_builder::Inspect,
+{
+    let built: T = guatiao_builder::from_value(value).map_err(|error| error.to_string())?;
+    let written = guatiao_builder::to_value(&built).map_err(|error| error.to_string())?;
+    Ok((T::description(), written))
+}
+
 /// `profile` bound to the type of `section`, where there is one.
 fn bind(section: &str, profile: &Profile) -> Result<(), String> {
-    match section.split([':', '@']).next() {
-        Some("station") => {
-            let description = StationRuntime::description();
-            for (path, _) in profile.entries() {
-                if !description.knows(path.segments()) {
-                    return Err(format!("{path} is no key of the section"));
-                }
-            }
-            profile
-                .bind::<StationRuntime>()
-                .map_err(|error| error.to_string())
+    let family = section.split([':', '@']).next().unwrap_or_default();
+    let Some(description) = description_of(family) else {
+        return Ok(());
+    };
+    for (path, _) in profile.entries() {
+        if !description.knows(path.segments()) {
+            return Err(format!("{path} is no key of the section"));
         }
-        _ => Ok(()),
     }
+    bind_family(family, profile).unwrap_or(Ok(()))
 }
 
 /// A rule and where it came from.
@@ -1022,16 +1082,34 @@ impl EffectivePolicy {
         } else {
             format!("{}:{key}", family.name())
         };
-        match family {
-            ConfigRecord::Station => {
-                // The record read with its defaults, as the Station would run it, and written
-                // back as a value that holds every key.
-                let built = StationRuntime::from_value(value).map_err(|error| error.to_string())?;
-                let whole = guatiao_builder::to_value(&built).map_err(|error| error.to_string())?;
-                Ok(self.judge_with(&label, &section, &StationRuntime::description(), &whole))
+        // The record read with its defaults, as it would run, and written back as a value that
+        // holds every key.
+        match read_whole(family.name(), value) {
+            Some(read) => {
+                let (description, whole) = read?;
+                Ok(self.judge_with(&label, &section, &description, &whole))
             }
-            _ => Ok(Findings::default()),
+            None => Ok(Findings::default()),
         }
+    }
+
+    /// The standing facts of a Station judged against the `facts` section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the facts do not write as a value.
+    pub fn judge_facts(&self, facts: &facts::StationFacts) -> Result<Findings, String> {
+        let section = self.section("facts", None, None);
+        if section.profile.is_empty() {
+            return Ok(Findings::default());
+        }
+        let value = guatiao_builder::to_value(facts).map_err(|error| error.to_string())?;
+        Ok(self.judge_with(
+            "facts",
+            &section,
+            &<facts::StationFacts as Describe>::description(),
+            &value,
+        ))
     }
 
     fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
@@ -1198,3 +1276,7 @@ impl Findings {
 
 #[cfg(test)]
 mod tests;
+
+mod views;
+
+pub mod facts;

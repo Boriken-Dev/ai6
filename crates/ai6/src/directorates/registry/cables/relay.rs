@@ -126,7 +126,19 @@ pub enum CableAction {
 }
 
 /// What it takes for a Cable to reach an Agent of another Operation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Deserialize,
+    ToValue,
+    FromValue,
+    Schema,
+    coqui_builder::Describe,
+)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
 #[map(rename_all = "snake_case")]

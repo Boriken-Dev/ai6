@@ -34,7 +34,9 @@ use crate::directorates::registry::reports::{
 /// The lists Reports are marked and prioritised from: the `reports` table of the `roster`
 /// record, a deployment policy kept by the configuration provider.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
+)]
 #[map(deny_unknown_fields)]
 pub struct ReportSettings {
     /// A Report carries one of these or none, which is the lowest; reading it needs a clearance

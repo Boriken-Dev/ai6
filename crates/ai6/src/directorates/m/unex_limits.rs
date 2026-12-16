@@ -44,34 +44,40 @@ pub struct UnexLimits {
 
 /// `[gateway]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexGatewayLimits {
     /// Live Runs.
     #[schema(title = "Live Runs")]
     #[map(default = UnexGatewayLimits::default().runs)]
+    #[builder(rank = "descending")]
     pub runs: Limit,
     /// Runs the Mission board lists from the Registry's records, the most recently updated
     /// ones; a Run still live is always listed.
     #[schema(title = "Runs on the Mission board")]
     #[map(default = UnexGatewayLimits::default().board_runs)]
+    #[builder(rank = "descending")]
     pub board_runs: Limit,
     /// Simultaneous browser connections to one Run.
     #[schema(title = "Browser connections per Run")]
     #[map(default = UnexGatewayLimits::default().clients_per_run)]
+    #[builder(rank = "descending")]
     pub clients_per_run: Limit,
     /// Value frames kept per Run for a client that joins late.
     #[schema(title = "Frames kept for a late client")]
     #[map(default = UnexGatewayLimits::default().scrollback_events)]
+    #[builder(rank = "descending")]
     pub scrollback_events: Limit,
     /// Bytes of one WebSocket or ingress frame. A Station is told at registration how much terminal
     /// output that leaves room for, and splits longer output to fit.
     #[schema(title = "Largest frame", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().frame_bytes)]
+    #[builder(rank = "descending")]
     pub frame_bytes: Limit,
     /// Browser input frames accepted per connection per second.
     #[schema(title = "Browser input frames a second")]
     #[map(default = UnexGatewayLimits::default().input_frames_per_second)]
+    #[builder(rank = "descending")]
     pub input_frames_per_second: Limit,
     /// Input waiting at once for each Station (and for the Runs no Station holds), at least 1; `[unex.relay] mail_per_addressee` bounds it as well.
     #[schema(title = "Queue to the Stations")]
@@ -85,11 +91,13 @@ pub struct UnexGatewayLimits {
     /// is refused when its limits could exceed it.
     #[schema(title = "All the gateway's buffers", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().buffer_budget_bytes)]
+    #[builder(rank = "descending")]
     pub buffer_budget_bytes: Limit,
     /// Browser connections the gateway keeps slots for; the configuration is refused when its
     /// Runs times connections per Run could exceed it.
     #[schema(title = "Browser connection slots")]
     #[map(default = UnexGatewayLimits::default().client_slots)]
+    #[builder(rank = "descending")]
     pub client_slots: Limit,
     /// Seconds an attach token lives, more than 0.
     #[schema(title = "An attach token lasts")]
@@ -102,31 +110,37 @@ pub struct UnexGatewayLimits {
     /// Characters the Station token holds at least; a smaller value is looser.
     #[schema(title = "Shortest Station token", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().station_token_min_bytes)]
+    #[builder(rank = "ascending")]
     pub station_token_min_bytes: u64,
     /// Bytes of the public origin.
     #[schema(title = "Longest public origin", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().origin_bytes)]
+    #[builder(rank = "descending")]
     pub origin_bytes: Limit,
     /// Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0
     /// and within `access_token_max_ttl`; longer is looser.
     #[schema(title = "A sign-in lasts")]
     #[map(default = UnexGatewayLimits::default().access_token_ttl)]
+    #[builder(rank = "descending")]
     pub access_token_ttl: Seconds,
     /// The longest lifetime a request for a token may name, in seconds.
     #[schema(title = "Longest token a request may ask for")]
     #[map(default = UnexGatewayLimits::default().access_token_max_ttl)]
+    #[builder(rank = "descending")]
     pub access_token_max_ttl: TimeLimit,
     /// Seconds a sign-in may go without a renewal before it ends; each renewal, which an open app
     /// makes while its person works, moves the deadline on. A token lasts the shorter of this and
     /// `access_token_ttl`. `"none"` turns the idle limit off.
     #[schema(title = "Idle sign-in ends after")]
     #[map(default = UnexGatewayLimits::default().session_idle)]
+    #[builder(rank = "descending")]
     pub session_idle: TimeLimit,
     /// How long renewing keeps a sign-in going, in seconds from when it was made; the password is not
     /// asked again until then. `0` turns renewal off, `"none"` (the default) lets it run on while the
     /// person keeps working.
     #[schema(title = "Longest renewed sign-in")]
     #[map(default = UnexGatewayLimits::default().session_max)]
+    #[builder(rank = "descending")]
     pub session_max: TimeLimit,
     /// Whether a browser's sign-in also gets an HttpOnly cookie, so a reload signs it back in up
     /// to `session_max` after signing in; with `false`, or `session_max` at `0`, a sign-in lives
@@ -138,6 +152,7 @@ pub struct UnexGatewayLimits {
     /// compartment; the app polls, so `0` writes one for every read.
     #[schema(title = "Between audit records of a compartment read")]
     #[map(default = UnexGatewayLimits::default().compartment_audit)]
+    #[builder(rank = "descending")]
     pub compartment_audit: Seconds,
     /// Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes`
     /// (it holds twice that when that is more).
@@ -147,60 +162,72 @@ pub struct UnexGatewayLimits {
     /// Browser Noise keys one sign-in may pair.
     #[schema(title = "Browser keys per sign-in")]
     #[map(default = UnexGatewayLimits::default().browser_keys_per_sign_in)]
+    #[builder(rank = "descending")]
     pub browser_keys_per_sign_in: Limit,
     /// Browser links served at once that have proven a paired key.
     #[schema(title = "Proven browser links at once")]
     #[map(default = UnexGatewayLimits::default().browser_links)]
+    #[builder(rank = "descending")]
     pub browser_links: Limit,
     /// Browser links held at once that have not yet proven a paired key. They never take a
     /// place from a proven link, so strangers cannot starve a signed-in browser.
     #[schema(title = "Unproven browser links at once")]
     #[map(default = UnexGatewayLimits::default().browser_unproven_links)]
+    #[builder(rank = "descending")]
     pub browser_unproven_links: Limit,
     /// Unproven browser links one client address may hold at once. Behind a front proxy the
     /// address is the one `client_address_header` names.
     #[schema(title = "Unproven browser links per address")]
     #[map(default = UnexGatewayLimits::default().browser_unproven_per_address)]
+    #[builder(rank = "descending")]
     pub browser_unproven_per_address: Limit,
     /// Proven browser links one sign-in may hold at once.
     #[schema(title = "Browser links per sign-in")]
     #[map(default = UnexGatewayLimits::default().browser_links_per_sign_in)]
+    #[builder(rank = "descending")]
     pub browser_links_per_sign_in: Limit,
     /// Seconds a browser link has, from its first byte, to prove its key and name its sign-in
     /// before it is dropped; one deadline for the whole of it. Longer is looser.
     #[schema(title = "A browser link must prove itself within")]
     #[map(default = UnexGatewayLimits::default().browser_proof_wait)]
+    #[builder(rank = "descending")]
     pub browser_proof_wait: Seconds,
     /// Streams one browser link can open at once.
     #[schema(title = "Streams per browser link")]
     #[map(default = UnexGatewayLimits::default().browser_streams)]
+    #[builder(rank = "descending")]
     pub browser_streams: Limit,
     /// Station links served at once that have proved the key their Station enrolled. A Station
     /// holds one: a new link of the same Station takes the place of its old one.
     #[schema(title = "Proven Station links at once")]
     #[map(default = UnexGatewayLimits::default().station_links)]
+    #[builder(rank = "descending")]
     pub station_links: Limit,
     /// Station links held at once that have not yet proved a key. They never take a place from a
     /// proven link.
     #[schema(title = "Unproven Station links at once")]
     #[map(default = UnexGatewayLimits::default().station_unproven_links)]
+    #[builder(rank = "descending")]
     pub station_unproven_links: Limit,
     /// Seconds a Station link has, from its first byte, to prove its key and name its Station
     /// before it is dropped; one deadline for the whole of it.
     #[schema(title = "A Station link must prove itself within")]
     #[map(default = UnexGatewayLimits::default().station_proof_wait)]
+    #[builder(rank = "descending")]
     pub station_proof_wait: Seconds,
     /// Seconds between the gateway's checks that a Station's link may still be served: that its
     /// key is still the one enrolled and that no newer link of the Station has taken its place.
     /// A link that fails the check ends within this time.
     #[schema(title = "Check a Station link every")]
     #[map(default = UnexGatewayLimits::default().station_recheck)]
+    #[builder(rank = "descending")]
     pub station_recheck: Seconds,
     /// Seconds the gateway's copy of the Station enrolments may go without a successful read of
     /// the Registry before every Station link it serves ends: a link is served only on what the
     /// Registry said lately. At least `station_recheck`; longer is looser.
     #[schema(title = "A Station link needs a Registry read within")]
     #[map(default = UnexGatewayLimits::default().station_link_staleness)]
+    #[builder(rank = "descending")]
     pub station_link_staleness: Seconds,
     /// Seconds between the gateway's heartbeats on a Station link; a link that answers none
     /// within `station_link_heartbeat_misses` of them is taken as lost and ends.
@@ -269,21 +296,24 @@ impl Default for UnexGatewayLimits {
 
 /// `[controls]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct ControlLimits {
     /// Controls held for status reads and replays; past it the oldest closed one goes, or the control
     /// is refused.
     #[schema(title = "Controls held")]
     #[map(default = ControlLimits::default().controls)]
+    #[builder(rank = "descending")]
     pub controls: Limit,
     /// Controls one Station may have open.
     #[schema(title = "Open controls per Station")]
     #[map(default = ControlLimits::default().pending_per_station)]
+    #[builder(rank = "descending")]
     pub pending_per_station: Limit,
     /// Seconds an open control waits for its Station before it expires.
     #[schema(title = "An open control waits")]
     #[map(default = ControlLimits::default().ttl)]
+    #[builder(rank = "descending")]
     pub ttl: Seconds,
     /// Seconds a Station's poll waits for a control when it names no wait.
     #[schema(title = "A Station's poll waits")]
@@ -292,14 +322,17 @@ pub struct ControlLimits {
     /// The longest wait a Station's poll may ask for, in seconds.
     #[schema(title = "Longest poll a Station may ask for")]
     #[map(default = ControlLimits::default().max_poll_wait)]
+    #[builder(rank = "descending")]
     pub max_poll_wait: TimeLimit,
     /// Bytes of an idempotency key.
     #[schema(title = "Longest idempotency key", format = "bytes")]
     #[map(default = ControlLimits::default().idempotency_key_bytes)]
+    #[builder(rank = "descending")]
     pub idempotency_key_bytes: Limit,
     /// Characters of an operator's reason; longer text is cut.
     #[schema(title = "Longest operator reason")]
     #[map(default = ControlLimits::default().reason_chars)]
+    #[builder(rank = "descending")]
     pub reason_chars: Limit,
 }
 
@@ -319,27 +352,31 @@ impl Default for ControlLimits {
 
 /// `[attach]`: people attached to a Run through the gateway.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexAttachLimits {
     /// People attached to one Run at once, per gateway.
     #[schema(title = "People attached to a Run")]
     #[map(default = UnexAttachLimits::default().clients)]
+    #[builder(rank = "descending")]
     pub clients: Limit,
     /// Requests of attached people waiting for their Station to take them, for each Station.
     /// With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail,
     /// and commands expire unread after `[unex.relay] mail_ttl`.
     #[schema(title = "Requests waiting for a Station")]
     #[map(default = UnexAttachLimits::default().queue)]
+    #[builder(rank = "descending")]
     pub queue: Limit,
     /// Frames queued for one attached person's socket; one who falls further behind is let go and may
     /// attach again.
     #[schema(title = "Frames queued for one person")]
     #[map(default = UnexAttachLimits::default().backlog)]
+    #[builder(rank = "descending")]
     pub backlog: Limit,
     /// Bytes of one prompt.
     #[schema(title = "Longest prompt", format = "bytes")]
     #[map(default = UnexAttachLimits::default().prompt_bytes)]
+    #[builder(rank = "descending")]
     pub prompt_bytes: Limit,
     /// Bytes a frame may hold beyond the largest prompt written out in JSON (six bytes for each byte
     /// of the prompt, at worst): what a hello, an answer or any other frame needs.
@@ -350,6 +387,7 @@ pub struct UnexAttachLimits {
     /// `prompt_bytes` takes, and within this, is answered with an error and the socket stays open.
     #[schema(title = "Largest frame the socket takes", format = "bytes")]
     #[map(default = UnexAttachLimits::default().socket_bytes)]
+    #[builder(rank = "descending")]
     pub socket_bytes: Limit,
     /// Seconds a socket may take to say who it is.
     #[schema(title = "Longest wait for a hello")]
@@ -373,6 +411,7 @@ pub struct UnexAttachLimits {
     /// told as an error. `none` waits until the Station answers.
     #[schema(title = "Detach waits for the Station")]
     #[map(default = UnexAttachLimits::default().detach_wait)]
+    #[builder(rank = "descending")]
     pub detach_wait: TimeLimit,
 }
 
@@ -396,7 +435,7 @@ impl Default for UnexAttachLimits {
 
 /// `[timeline]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexTimelineLimits {
     /// Items in a page when the request names no limit, at least 1.
@@ -406,10 +445,12 @@ pub struct UnexTimelineLimits {
     /// The most items a page may ask for.
     #[schema(title = "Most items a page may ask for")]
     #[map(default = UnexTimelineLimits::default().max_page)]
+    #[builder(rank = "descending")]
     pub max_page: Limit,
     /// Characters of one item's text; longer text is cut.
     #[schema(title = "Longest item text")]
     #[map(default = UnexTimelineLimits::default().text_chars)]
+    #[builder(rank = "descending")]
     pub text_chars: Limit,
     /// Records in a page of the audit log when the request names no limit, at least 1.
     #[schema(title = "Audit records in a page")]
@@ -418,6 +459,7 @@ pub struct UnexTimelineLimits {
     /// The most records a page of the audit log may ask for.
     #[schema(title = "Most audit records a page may ask for")]
     #[map(default = UnexTimelineLimits::default().max_audit_page)]
+    #[builder(rank = "descending")]
     pub max_audit_page: Limit,
     /// Audit records one request reads to fill a page: past it the answer stops and gives the
     /// cursor to go on from.
@@ -459,7 +501,7 @@ impl Default for UnexTimelineLimits {
 
 /// `[search]`: how many Missions a search returns and how much of the Registry it reads.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexSearchLimits {
     /// Missions in a page when the request names no limit, at least 1.
@@ -469,14 +511,17 @@ pub struct UnexSearchLimits {
     /// The most Missions a page may ask for.
     #[schema(title = "Most Missions a page may ask for")]
     #[map(default = UnexSearchLimits::default().max_page)]
+    #[builder(rank = "descending")]
     pub max_page: Limit,
     /// The most briefs one search reads from the Registry; a Mission beyond them is not found.
     #[schema(title = "Briefs one search reads")]
     #[map(default = UnexSearchLimits::default().scan)]
+    #[builder(rank = "descending")]
     pub scan: Limit,
     /// The most bytes any one search filter may carry.
     #[schema(title = "Longest search filter", format = "bytes")]
     #[map(default = UnexSearchLimits::default().filter_bytes)]
+    #[builder(rank = "descending")]
     pub filter_bytes: Limit,
 }
 
@@ -494,12 +539,13 @@ impl Default for UnexSearchLimits {
 /// `[login]`. The tries allowed are the flat `login_tries_per_address` and
 /// `login_tries_per_name`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct LoginTable {
     /// Bytes of an account name the tries are counted under; longer names are cut.
     #[schema(title = "Longest account name counted", format = "bytes")]
     #[map(default = LoginTable::default().name_bytes)]
+    #[builder(rank = "descending")]
     pub name_bytes: Limit,
     /// Tries between sweeps that forget old counters, at least 1.
     #[schema(title = "Tries between sweeps of old counters")]
@@ -516,20 +562,24 @@ pub struct LoginTable {
     /// Seconds a sign-in that has passed its first step waits for the next one.
     #[schema(title = "A sign-in waits for its next step")]
     #[map(default = LoginTable::default().pending_seconds)]
+    #[builder(rank = "descending")]
     pub pending_seconds: Seconds,
     /// Tries at the next step one waiting sign-in allows before it ends; every try is also
     /// counted against the account.
     #[schema(title = "Tries at a waiting sign-in's next step")]
     #[map(default = LoginTable::default().pending_tries)]
+    #[builder(rank = "descending")]
     pub pending_tries: u64,
     /// Seconds a sign-in stays fresh enough to replace its person's second factor without a
     /// code from the one they have.
     #[schema(title = "A sign-in may replace a second factor for")]
     #[map(default = LoginTable::default().enrol_fresh_seconds)]
+    #[builder(rank = "descending")]
     pub enrol_fresh_seconds: Seconds,
     /// The most certificate pins, and the most certificate-field entries, one account may hold.
     #[schema(title = "Pins one account may hold")]
     #[map(default = LoginTable::default().max_pins)]
+    #[builder(rank = "descending")]
     pub max_pins: u64,
 }
 
@@ -550,32 +600,38 @@ impl Default for LoginTable {
 
 /// `[text]`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct TextLimits {
     /// Characters of the reason that lowers an Agent's clearance.
     #[schema(title = "Longest reason for lowering a clearance")]
     #[map(default = TextLimits::default().agent_reason_chars)]
+    #[builder(rank = "descending")]
     pub agent_reason_chars: Limit,
     /// The longest a green ink grant or a clearance may last, in seconds.
     #[schema(title = "Longest green ink grant or clearance")]
     #[map(default = TextLimits::default().green_ink_max_grant)]
+    #[builder(rank = "descending")]
     pub green_ink_max_grant: TimeLimit,
     /// Bytes of a green ink note, counted as the Registry counts it.
     #[schema(title = "Longest green ink note")]
     #[map(default = TextLimits::default().green_ink_note_bytes)]
+    #[builder(rank = "descending")]
     pub green_ink_note_bytes: Limit,
     /// How far back the list of expired green ink requests reaches when it is not told.
     #[schema(title = "Expired green ink listed by default")]
     #[map(default = TextLimits::default().green_ink_expired_window)]
+    #[builder(rank = "descending")]
     pub green_ink_expired_window: TimeLimit,
     /// Characters of the reason for a held brief's decision.
     #[schema(title = "Longest reason for a held brief's decision")]
     #[map(default = TextLimits::default().held_reason_chars)]
+    #[builder(rank = "descending")]
     pub held_reason_chars: Limit,
     /// Bytes of a roster record's target line; longer text is cut.
     #[schema(title = "Longest roster target line", format = "bytes")]
     #[map(default = TextLimits::default().roster_target_bytes)]
+    #[builder(rank = "descending")]
     pub roster_target_bytes: Limit,
     /// Bytes of the cause the attention summary names for a source it could not read; longer text
     /// is cut.
@@ -584,31 +640,38 @@ pub struct TextLimits {
         format = "bytes"
     )]
     #[map(default = TextLimits::default().attention_cause_bytes)]
+    #[builder(rank = "descending")]
     pub attention_cause_bytes: Limit,
     /// Bytes of a roster record's key.
     #[schema(title = "Longest roster key", format = "bytes")]
     #[map(default = TextLimits::default().roster_key_bytes)]
+    #[builder(rank = "descending")]
     pub roster_key_bytes: Limit,
     /// Bytes of a role name, an Operation ID or an account name in the access and account routes.
     #[schema(title = "Longest role, Operation or account name", format = "bytes")]
     #[map(default = TextLimits::default().access_name_bytes)]
+    #[builder(rank = "descending")]
     pub access_name_bytes: Limit,
     /// Characters of the title of a Mission a person starts.
     #[schema(title = "Longest Mission title")]
     #[map(default = TextLimits::default().mission_title_chars)]
+    #[builder(rank = "descending")]
     pub mission_title_chars: Limit,
     /// Bytes of the instructions of a Mission a person starts.
     #[schema(title = "Longest Mission instructions", format = "bytes")]
     #[map(default = TextLimits::default().mission_prompt_bytes)]
+    #[builder(rank = "descending")]
     pub mission_prompt_bytes: Limit,
     /// Bytes of one document's Markdown (a brief, a green ink request, a held brief, a review, a
     /// charge's report or a Report); the author's body is cut to fit after the frontmatter.
     #[schema(title = "Longest document", format = "bytes")]
     #[map(default = TextLimits::default().document_bytes)]
+    #[builder(rank = "descending")]
     pub document_bytes: Limit,
     /// References resolved in one document; those past it stay plain text.
     #[schema(title = "References resolved in a document")]
     #[map(default = TextLimits::default().document_references)]
+    #[builder(rank = "descending")]
     pub document_references: Limit,
     /// Seconds a document waits for the Headquarters Station to name the boards of the Sources a
     /// Mission or Operation reference leads to; past it the reference carries none.
@@ -640,20 +703,23 @@ impl Default for TextLimits {
 
 /// `[pairing]`: operator pairing requests relayed through the gateway.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexPairingLimits {
     /// Operator pairing requests waiting for one Station at once.
     #[schema(title = "Pairing requests per Station")]
     #[map(default = UnexPairingLimits::default().pending_per_station)]
+    #[builder(rank = "descending")]
     pub pending_per_station: Limit,
     /// Operator pairing requests one person may have waiting at once.
     #[schema(title = "Pairing requests per person")]
     #[map(default = UnexPairingLimits::default().pending_per_person)]
+    #[builder(rank = "descending")]
     pub pending_per_person: Limit,
     /// Seconds an operator pairing request waits for its Station to answer.
     #[schema(title = "A pairing request waits")]
     #[map(default = UnexPairingLimits::default().wait)]
+    #[builder(rank = "descending")]
     pub wait: Seconds,
 }
 
@@ -669,28 +735,32 @@ impl Default for UnexPairingLimits {
 
 /// `[secret_prompts]`: the device keys of the people who answer an Agent's request for a secret.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexSecretPromptLimits {
     /// Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a
     /// stolen device and its certificate answer prompts until it ends or a root revokes it.
     #[schema(title = "A device certificate lasts")]
     #[map(default = UnexSecretPromptLimits::default().device_certificate_lifetime)]
+    #[builder(rank = "descending")]
     pub device_certificate_lifetime: Seconds,
     /// Seconds a device has to prove it holds its key after the gateway gave it a nonce, more
     /// than 0. Longer is looser.
     #[schema(title = "A device proof waits")]
     #[map(default = UnexSecretPromptLimits::default().nonce_wait)]
+    #[builder(rank = "descending")]
     pub nonce_wait: Seconds,
     /// Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.
     #[schema(title = "Device nonces per person")]
     #[map(default = UnexSecretPromptLimits::default().nonces_per_person)]
+    #[builder(rank = "descending")]
     pub nonces_per_person: Limit,
     /// Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the
     /// words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or
     /// `none` is looser.
     #[schema(title = "Largest prompt answer", format = "bytes")]
     #[map(default = UnexSecretPromptLimits::default().message_bytes)]
+    #[builder(rank = "descending")]
     pub message_bytes: Limit,
     /// Seconds between the writes that record a claimant's reads of a Run's prompts (their
     /// `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It
@@ -721,7 +791,7 @@ impl Default for UnexSecretPromptLimits {
 /// new mail per `poll`, one write of its presence per `presence_every`, and a full read of each
 /// family it mirrors per `resync`.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexRelayLimits {
     /// Seconds between a gateway's reads of what other gateways left for it in the Registry, more
@@ -746,6 +816,7 @@ pub struct UnexRelayLimits {
     /// looser: mail, sealed under the relay key, sits in the database that long.
     #[schema(title = "Mail waits")]
     #[map(default = UnexRelayLimits::default().mail_ttl)]
+    #[builder(rank = "descending")]
     pub mail_ttl: Seconds,
     /// Pieces of new mail one read asks for, at least 1; more are read at once the next time.
     #[schema(title = "Mail read at once")]
@@ -814,7 +885,7 @@ impl Default for UnexRelayLimits {
 /// `[moved_credentials]`: the sweep that finishes the removal of the Registry secrets the gateway made from credentials
 /// written in pool records.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexMovedCredentialLimits {
     /// Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the
@@ -826,6 +897,7 @@ pub struct UnexMovedCredentialLimits {
     /// is looser: a value that cannot be removed is asked about for longer; `none` never stops.
     #[schema(title = "Removals asked before giving up")]
     #[map(default = UnexMovedCredentialLimits::default().remove_attempts)]
+    #[builder(rank = "descending")]
     pub remove_attempts: Limit,
 }
 

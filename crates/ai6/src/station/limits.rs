@@ -1282,23 +1282,28 @@ pub struct OverlayLimits {
     /// Bytes of an overlay's `overlay.cfg`, or of one of its `aos` env files.
     #[schema(title = "Largest overlay manifest", format = "bytes")]
     #[map(default = OverlayLimits::default().manifest_bytes)]
+    #[builder(rank = "descending")]
     pub manifest_bytes: Limit,
     /// Nesting of a manifest's arrays and tables, its top table being the first level.
     #[schema(title = "Deepest overlay manifest")]
     #[map(default = OverlayLimits::default().manifest_depth)]
+    #[builder(rank = "descending")]
     pub manifest_depth: Limit,
     /// Files and directories in one overlay, the excluded names (`.git`, `node_modules`, ...) not
     /// counted.
     #[schema(title = "Files in an overlay")]
     #[map(default = OverlayLimits::default().files)]
+    #[builder(rank = "descending")]
     pub files: Limit,
     /// Bytes of one overlay's files together.
     #[schema(title = "Largest overlay", format = "bytes")]
     #[map(default = OverlayLimits::default().bytes)]
+    #[builder(rank = "descending")]
     pub bytes: Limit,
     /// Bytes of one file of an overlay.
     #[schema(title = "Largest overlay file", format = "bytes")]
     #[map(default = OverlayLimits::default().file_bytes)]
+    #[builder(rank = "descending")]
     pub file_bytes: Limit,
     /// Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each
     /// time; without this such an overlay is refused. A weakening.
@@ -1309,6 +1314,7 @@ pub struct OverlayLimits {
     /// together. Past it the Run is refused, naming this setting, rather than its text cut.
     #[schema(title = "Largest overlay context", format = "bytes")]
     #[map(default = OverlayLimits::default().context_bytes)]
+    #[builder(rank = "descending")]
     pub context_bytes: Limit,
     /// Seconds a fetch of one overlay's Git source may take.
     #[schema(title = "Longest overlay fetch")]
@@ -1321,6 +1327,7 @@ pub struct OverlayLimits {
     /// Bytes of each output stream kept from an overlay's setup, env script or package manager.
     #[schema(title = "Largest output of an overlay's step", format = "bytes")]
     #[map(default = OverlayLimits::default().output_bytes)]
+    #[builder(rank = "descending")]
     pub output_bytes: Limit,
     /// Bytes of one knowledge file an overlay serves to a Run; a larger one is skipped.
     #[schema(title = "Largest knowledge file", format = "bytes")]
