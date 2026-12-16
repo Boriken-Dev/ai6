@@ -1,28 +1,20 @@
 pub mod ai6_diptel
 pub mod ai6_diptel::station
 pub struct ai6_diptel::station::CheckIn
-pub ai6_diptel::station::CheckIn::agents_weakened: alloc::vec::Vec<alloc::string::String>
-pub ai6_diptel::station::CheckIn::assistant_weakened: alloc::vec::Vec<alloc::string::String>
-pub ai6_diptel::station::CheckIn::bootstrap_weakened: alloc::vec::Vec<alloc::string::String>
-pub ai6_diptel::station::CheckIn::cables_weakened: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::capacity: usize
 pub ai6_diptel::station::CheckIn::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6_diptel::station::CheckIn::host: core::option::Option<alloc::string::String>
-pub ai6_diptel::station::CheckIn::issues_weakened: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6_diptel::station::CheckIn::operation_lineage: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<alloc::string::String>>>
 pub ai6_diptel::station::CheckIn::operation_names: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6_diptel::station::CheckIn::operations: alloc::vec::Vec<alloc::string::String>
-pub ai6_diptel::station::CheckIn::peers_weakened: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::platform: core::option::Option<alloc::string::String>
-pub ai6_diptel::station::CheckIn::plugins_weakened: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::process_id: core::option::Option<u32>
 pub ai6_diptel::station::CheckIn::roles: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::runnable_operations: alloc::vec::Vec<alloc::string::String>
 pub ai6_diptel::station::CheckIn::running: usize
-pub ai6_diptel::station::CheckIn::secrets_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::settings: core::option::Option<ai6_diptel::station::SettingsStatus>
 pub ai6_diptel::station::CheckIn::source_facts: core::option::Option<ai6_diptel::station::PublishedSources>
-pub ai6_diptel::station::CheckIn::tls_weakened: alloc::vec::Vec<alloc::string::String>
 impl ai6_diptel::station::CheckIn
 pub const ai6_diptel::station::CheckIn::KEYS: &'static [&'static str]
 #[non_exhaustive] pub struct ai6_diptel::station::ControlReport
@@ -49,11 +41,32 @@ pub fn ai6_diptel::station::PublishedSource::intake_labels(self, alloc::vec::Vec
 pub fn ai6_diptel::station::PublishedSource::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6_diptel::station::PublishedSource::project(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6_diptel::station::PublishedSource::web(self, core::option::Option<alloc::string::String>) -> Self
+pub struct ai6_diptel::station::RuleView
+pub ai6_diptel::station::RuleView::expect: alloc::string::String
+pub ai6_diptel::station::RuleView::value: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::RuleView::values: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6_diptel::station::RunRegistered
 pub ai6_diptel::station::RunRegistered::next_sequence: u64
 pub ai6_diptel::station::RunRegistered::terminal_bytes: core::option::Option<u64>
 impl ai6_diptel::station::RunRegistered
 pub fn ai6_diptel::station::RunRegistered::new(u64, core::option::Option<u64>) -> Self
+pub struct ai6_diptel::station::SettingFinding
+pub ai6_diptel::station::SettingFinding::key: alloc::string::String
+pub ai6_diptel::station::SettingFinding::layer: alloc::string::String
+pub ai6_diptel::station::SettingFinding::note: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::SettingFinding::policy: alloc::string::String
+pub ai6_diptel::station::SettingFinding::reason: alloc::string::String
+pub ai6_diptel::station::SettingFinding::response: alloc::string::String
+pub ai6_diptel::station::SettingFinding::rule: ai6_diptel::station::RuleView
+pub ai6_diptel::station::SettingFinding::section: alloc::string::String
+pub ai6_diptel::station::SettingFinding::value: alloc::string::String
+impl ai6_diptel::station::SettingFinding
+pub fn ai6_diptel::station::SettingFinding::line(&self) -> alloc::string::String
+pub fn ai6_diptel::station::SettingFinding::refusal_line(&self) -> alloc::string::String
+pub struct ai6_diptel::station::SettingsStatus
+pub ai6_diptel::station::SettingsStatus::findings: alloc::vec::Vec<ai6_diptel::station::SettingFinding>
+pub ai6_diptel::station::SettingsStatus::notices: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::SettingsStatus::policy: alloc::string::String
 pub const ai6_diptel::station::SOURCE_FACTS_KEY: &str
 pub type ai6_diptel::station::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6_diptel::station::PublishedSource>>
 #[non_exhaustive] pub enum ai6_diptel::ControlAction

@@ -415,6 +415,8 @@ pub async fn universal_exports::Gateway::next_sequence(&self, &str, &ai6_diptel:
 pub fn universal_exports::Gateway::own_providers(self, alloc::vec::Vec<ai6::providers::ProviderEntry>) -> Self
 pub fn universal_exports::Gateway::pages(self, universal_exports::PagesConfig) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::Gateway::pages_router(&self) -> core::option::Option<axum::routing::Router>
+pub fn universal_exports::Gateway::policies(&self) -> &alloc::sync::Arc<universal_exports::GatewayPolicy>
+pub fn universal_exports::Gateway::policy(self, alloc::sync::Arc<universal_exports::GatewayPolicy>) -> Self
 pub fn universal_exports::Gateway::public_origin(&self) -> &str
 pub async fn universal_exports::Gateway::publish_lifecycle(&self, &str, ai6_diptel::LifecycleEvent) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::publish_terminal_output(&self, &str, ai6_diptel::RunId, u64, alloc::vec::Vec<u8>) -> core::result::Result<(), universal_exports::GatewayError>
@@ -449,7 +451,6 @@ impl universal_exports::Gateway
 pub fn universal_exports::Gateway::set_shared_station_token(&self, universal_exports::SharedStationToken)
 pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
 pub fn universal_exports::Gateway::station_auth(self, universal_exports::SharedStationToken, usize) -> Self
-pub fn universal_exports::Gateway::station_auth_weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl universal_exports::Gateway
 pub async fn universal_exports::Gateway::sweep_moved_credentials(&self) -> core::result::Result<universal_exports::SweepReport, alloc::string::String>
 impl core::fmt::Debug for universal_exports::Gateway
@@ -486,6 +487,26 @@ impl core::convert::From<&ai6::directorates::m::unex_limits::UnexGatewayLimits> 
 pub fn universal_exports::GatewayLimits::from(&ai6::directorates::m::unex_limits::UnexGatewayLimits) -> Self
 impl core::default::Default for universal_exports::GatewayLimits
 pub fn universal_exports::GatewayLimits::default() -> Self
+pub struct universal_exports::GatewayPolicy
+impl universal_exports::GatewayPolicy
+pub fn universal_exports::GatewayPolicy::check(&self, core::option::Option<&dyn ai6::directorates::m::config::ConfigProvider>, &ai6::directorates::m::config::ConfigSnapshot) -> ai6::directorates::m::policies::check::PolicyCheck
+pub fn universal_exports::GatewayPolicy::check_record(&self, &ai6::directorates::m::policies::PoliciesRecord) -> core::result::Result<(), ai6::directorates::m::policies::PolicyError>
+pub fn universal_exports::GatewayPolicy::effective(&self, core::option::Option<&dyn ai6::directorates::m::config::ConfigProvider>) -> core::result::Result<alloc::sync::Arc<ai6::directorates::m::policies::EffectivePolicy>, alloc::string::String>
+pub fn universal_exports::GatewayPolicy::effective_with(&self, &ai6::directorates::m::policies::PoliciesRecord) -> core::result::Result<alloc::sync::Arc<ai6::directorates::m::policies::EffectivePolicy>, alloc::string::String>
+pub fn universal_exports::GatewayPolicy::follow(&self, core::option::Option<&dyn ai6::directorates::m::config::ConfigProvider>, &ai6::directorates::m::config::ConfigSnapshot) -> alloc::vec::Vec<alloc::string::String>
+pub fn universal_exports::GatewayPolicy::handle(&self) -> ai6::directorates::m::policies::PolicyHandle
+pub fn universal_exports::GatewayPolicy::judge(&self, core::option::Option<&dyn ai6::directorates::m::config::ConfigProvider>, &ai6::directorates::m::config::ConfigSnapshot) -> core::result::Result<(alloc::sync::Arc<ai6::directorates::m::policies::EffectivePolicy>, ai6::directorates::m::policies::Findings), alloc::string::String>
+pub fn universal_exports::GatewayPolicy::limits(&self) -> core::option::Option<ai6::directorates::m::policies::LimitsFile>
+pub fn universal_exports::GatewayPolicy::new(core::option::Option<ai6::directorates::m::policies::SystemFile>) -> Self
+pub fn universal_exports::GatewayPolicy::recheck(&self, &dyn ai6::directorates::m::config::ConfigProvider) -> alloc::vec::Vec<alloc::string::String>
+pub fn universal_exports::GatewayPolicy::status(&self, alloc::vec::Vec<alloc::string::String>) -> ai6_diptel::station::SettingsStatus
+pub fn universal_exports::GatewayPolicy::stored_under(&self, &ai6::directorates::m::policies::PoliciesRecord, &dyn ai6::directorates::m::config::ConfigProvider) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
+pub fn universal_exports::GatewayPolicy::subject(&self, universal_exports::GatewaySubject)
+pub fn universal_exports::GatewayPolicy::with_install(ai6::directorates::m::policies::Install, core::option::Option<ai6::directorates::m::policies::SystemFile>) -> Self
+pub struct universal_exports::GatewaySubject
+pub universal_exports::GatewaySubject::bootstrap: ai6::directorates::m::policies::views::UnexBootstrapKeys
+pub universal_exports::GatewaySubject::gateway: ai6::directorates::m::policies::facts::GatewayFacts
+pub universal_exports::GatewaySubject::sealing: ai6::directorates::m::policies::facts::SealingFacts
 #[non_exhaustive] pub struct universal_exports::HeldBriefDecision
 pub universal_exports::HeldBriefDecision::key: alloc::string::String
 pub universal_exports::HeldBriefDecision::operation_id: alloc::string::String
@@ -606,9 +627,10 @@ pub universal_exports::RetirementNotice::on_retire: alloc::string::String
 pub universal_exports::RetirementNotice::retire_on: alloc::string::String
 pub universal_exports::RetirementNotice::status: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::RosterChange
+pub universal_exports::RosterChange::changes: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::RosterChange::findings: alloc::vec::Vec<ai6_diptel::station::SettingFinding>
 pub universal_exports::RosterChange::revision: alloc::string::String
 pub universal_exports::RosterChange::sealed: alloc::vec::Vec<universal_exports::SealedCredential>
-pub universal_exports::RosterChange::weakened: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::RosterRecord
 pub universal_exports::RosterRecord::definition: ai6::directorates::m::config::stored::StoredRecord
 pub universal_exports::RosterRecord::key: alloc::string::String
