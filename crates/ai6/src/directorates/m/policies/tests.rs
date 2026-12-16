@@ -232,6 +232,42 @@ fn shipped_policies_bind_to_every_section() {
     assert!(station.profile().len() >= 25, "{}", station.profile().len());
     assert_eq!(station.layer("peers.pin"), Some(LayerName::Install));
     assert!(station.note("peers.pin").unwrap().contains("short secret"));
+    // Every rule of every section names a key its section's type describes, and carries a note.
+    let mut sections = 0;
+    for name in effective.section_names() {
+        let family = name.split([':', '@']).next().unwrap();
+        let described = description_of(family)
+            .unwrap_or_else(|| panic!("the section {name} has no description"));
+        let section = effective.section(family, None, None);
+        assert!(!section.profile().is_empty(), "{name} holds rules");
+        for (path, _) in section.profile().entries() {
+            let key = path.to_string();
+            assert!(
+                described.knows(path.segments()),
+                "{name}: {key} is no described key"
+            );
+            assert!(section.note(&key).is_some(), "{name}: {key} has its note");
+        }
+        sections += 1;
+    }
+    for family in [
+        "station",
+        "unex",
+        "registry",
+        "roster",
+        "cables",
+        "tls",
+        "assistant",
+        "compartment",
+        "review",
+        "facts",
+    ] {
+        assert!(
+            effective.section_names().any(|name| name == family),
+            "{family} has rules"
+        );
+    }
+    assert!(sections >= 10, "{sections}");
 }
 
 #[test]
@@ -282,6 +318,18 @@ fn default_reports_what_the_producers_listed() {
         "defaults give none: {:?}",
         defaults.found
     );
+    // The other families: every ranked key moved past its default, one at a time, and the
+    // flags, words and bounds that are only lifted.
+    let open = layers(using("open")).effective().unwrap();
+    let judges = producers::Judges {
+        default: &policy,
+        open: &open,
+    };
+    producers::sweep_all(&judges);
+    producers::explicit_cases(&judges);
+    producers::operation_cases(&judges);
+    #[cfg(feature = "station-tls")]
+    producers::tls_cases(&judges);
 }
 
 #[test]
@@ -319,6 +367,14 @@ fn open_reports_nothing() {
         change(&mut station);
         assert!(judge(&effective, &station).is_empty(), "{what}");
     }
+    // Every family, past its defaults: `both` holds `open` to nothing while it holds `default`
+    // to the producers' lines.
+    let default = PolicyLayers::fresh().unwrap().effective().unwrap();
+    let judges = producers::Judges {
+        default: &default,
+        open: &effective,
+    };
+    producers::sweep_all(&judges);
 }
 
 #[test]

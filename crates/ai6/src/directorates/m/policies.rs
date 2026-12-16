@@ -1277,6 +1277,12 @@ impl Findings {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod producers;
+
 mod views;
 
 pub mod facts;
+
+#[cfg(test)]
+mod facts_tests;
