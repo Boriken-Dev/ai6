@@ -856,6 +856,48 @@ impl BriefStore for SqlRegistry {
         })
     }
 
+    fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry> {
+        validate_registry_key(key)?;
+        self.write(|tx, revision| {
+            let Some(row) = tx.query_opt(
+                "SELECT brief, coalesce(provenance, finished_provenance), state, claims, \
+                 outcome FROM ai6_briefs WHERE key = $1",
+                &[key.into()],
+            )?
+            else {
+                return Ok(Reentry::Unknown);
+            };
+            let filed = filed_row(&row)?;
+            if filed.state != "failed" {
+                return Ok(Reentry::Unchanged(Box::new(filed)));
+            }
+            let mut entered = queued(&filed.brief);
+            entered.mission_id = filed.brief.mission_id.clone();
+            entered.handle = filed.brief.handle.clone();
+            entered.validate()?;
+            if entered.key() != key {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a requeued brief keeps its Mission's key",
+                ));
+            }
+            tx.execute(
+                "UPDATE ai6_briefs SET state = 'new', brief = $2, provenance = $3, outcome = NULL, \
+                 transcript = NULL, claims = 0, report_attempts = 0, reported = $4, \
+                 finished_provenance = NULL, cancel_requested_at = NULL, revision = $5 \
+                 WHERE key = $1",
+                &[
+                    key.into(),
+                    brief_json(&entered, &self.current_limits().briefs)?.into(),
+                    provenance_json(&entered)?.into(),
+                    false.into(),
+                    revision.into(),
+                ],
+            )?;
+            Ok(Reentry::Queued(Box::new(entered)))
+        })
+    }
+
     fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {
         brief.validate()?;
         let Some(name) = entry.book_name() else {

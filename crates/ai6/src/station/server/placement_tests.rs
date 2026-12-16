@@ -1049,6 +1049,94 @@ async fn a_retry_no_agent_can_take_is_refused_with_the_reason() {
     );
 }
 
+/// A brief of `G` for Agent 007 that the Registry filed `failed`, in no Station's book.
+#[cfg(feature = "publisher")]
+fn failed_before_booking(state: &DaemonState, id: &str) -> String {
+    let brief = named_brief(id, "007");
+    let key = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    state.intake.claim_new(Some(&key)).unwrap().unwrap();
+    let outcome = crate::MissionOutcome::failed("Agent 007 has no PATH in its environment");
+    assert!(
+        state
+            .intake
+            .finish(&brief, &outcome, false, None, None)
+            .unwrap()
+    );
+    assert!(state.missions.lock().unwrap().get(&key).is_none());
+    key
+}
+
+#[cfg(feature = "publisher")]
+fn retry_of(key: &str) -> ai6_diptel::MissionControl {
+    ai6_diptel::MissionControl::new(
+        ai6_diptel::ControlId::new(format!("control-retry-{key}")).unwrap(),
+        ai6_diptel::OperationId::new("G").unwrap(),
+        ai6_diptel::MissionId::new(key).unwrap(),
+        ai6_diptel::ControlAction::Retry,
+    )
+}
+
+#[cfg(feature = "publisher")]
+#[tokio::test]
+async fn a_mission_failed_before_start_is_retried_from_the_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_state(root.path(), "", ROLE_AGENTS);
+    let key = failed_before_booking(&state, "failed-early");
+
+    let outcome = controls::apply(&state, &retry_of(&key)).await;
+    assert_eq!(outcome.outcome, "applied", "{:?}", outcome.reason);
+    let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+    assert_eq!(filed.state, "new", "the brief is queued again");
+    assert_eq!(filed.runs, 0);
+    assert!(filed.outcome.is_none());
+    assert_eq!(filed.brief.agent.as_deref(), Some("007"));
+
+    // The same rights as any retry: another Operation's control, a Mission that did not fail and an
+    // Agent the roster does not have are refused.
+    let other = ai6_diptel::MissionControl::new(
+        ai6_diptel::ControlId::new("control-other").unwrap(),
+        ai6_diptel::OperationId::new("Q").unwrap(),
+        ai6_diptel::MissionId::new(key.as_str()).unwrap(),
+        ai6_diptel::ControlAction::Retry,
+    );
+    assert_eq!(controls::apply(&state, &other).await.outcome, "rejected");
+    assert_eq!(
+        controls::apply(&state, &retry_of(&key)).await.outcome,
+        "rejected",
+        "a queued brief is not retried"
+    );
+    let second = failed_before_booking(&state, "failed-again");
+    let unknown = retry_of(&second)
+        .into_builder()
+        .agent("999")
+        .unwrap()
+        .build();
+    let refused = controls::apply(&state, &unknown).await;
+    assert_eq!(refused.outcome, "rejected");
+    assert_eq!(
+        state.intake.filed_brief(&second).unwrap().unwrap().state,
+        "failed"
+    );
+    let named = retry_of(&second)
+        .into_builder()
+        .agent("008")
+        .unwrap()
+        .build();
+    assert_eq!(controls::apply(&state, &named).await.outcome, "applied");
+    assert_eq!(
+        state
+            .intake
+            .filed_brief(&second)
+            .unwrap()
+            .unwrap()
+            .brief
+            .agent
+            .as_deref(),
+        Some("008")
+    );
+}
+
 /// The brief's lease lapses and the Registry queues it again, as when another Station may take it.
 fn lapse_the_lease(state: &DaemonState, key: &str) {
     assert!(

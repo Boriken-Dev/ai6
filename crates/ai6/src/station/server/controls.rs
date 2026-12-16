@@ -26,6 +26,7 @@ use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::runs::{RunError, RunStatus, RunUpdate};
+use crate::directorates::registry::store::Reentry;
 use crate::station::publisher::{ControlDelivery, ControlOutcome};
 
 /// How often the consumer looks up from an empty queue to see whether the Station is stopping.
@@ -114,9 +115,11 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
     let Some(mission) = mission
         .filter(|mission| mission.operation_id.as_deref() == Some(control.operation_id().as_str()))
     else {
-        return match ended_brief(state, control) {
-            Some(ended) => ControlOutcome::applied(ended),
-            None => ControlOutcome::rejected(None, "this Station has no such Mission"),
+        return match ended_brief(state, control).map(ControlOutcome::applied) {
+            Some(outcome) => outcome,
+            None => retry_filed(state, control).unwrap_or_else(|| {
+                ControlOutcome::rejected(None, "this Station has no such Mission")
+            }),
         };
     };
     let current = Some(mission.state.as_str());
@@ -187,6 +190,53 @@ fn ended_brief(state: &DaemonState, control: &MissionControl) -> Option<&'static
         "done" => Some("done"),
         "failed" => Some("failed"),
         _ => None,
+    }
+}
+
+/// A retry of a Mission no book here holds, whose brief the Registry filed `failed` (it failed
+/// before any Station booked it, or its Station lost the book): the brief is queued again as the
+/// Mission's next run, for the named Agent when the control names one. `None` for any other
+/// control, Mission or Operation, so the caller answers as for an unknown Mission.
+fn retry_filed(state: &DaemonState, control: &MissionControl) -> Option<ControlOutcome> {
+    if control.action() != ControlAction::Retry {
+        return None;
+    }
+    let key = control.mission_id().as_str();
+    let filed = state.intake.filed_brief(key).ok()??;
+    if filed.state != "failed"
+        || filed.brief.operation.as_deref() != Some(control.operation_id().as_str())
+    {
+        return None;
+    }
+    let agent = match control.agent() {
+        Some(named) => match qualified_agent_for(
+            state,
+            filed.brief.operation.as_deref(),
+            filed.brief.role.as_deref(),
+            named,
+        ) {
+            Ok(agent) => Some(agent),
+            Err(why) => return Some(ControlOutcome::rejected(Some("failed"), why)),
+        },
+        None => None,
+    };
+    let asked = state.clock.now();
+    let queued = state.intake.requeue_failed(key, &|brief| {
+        let mut again = brief.clone();
+        if let Some(agent) = &agent {
+            again.agent = Some(agent.clone());
+        }
+        // Distinguishes the retry from the brief just ended.
+        again.data.asked_at = Some(asked);
+        again
+    });
+    match queued {
+        Ok(Reentry::Queued(_)) => Some(ControlOutcome::applied("queued")),
+        Ok(_) => None,
+        Err(error) => Some(ControlOutcome::rejected(
+            Some("failed"),
+            format!("the Mission could not be queued again: {error}"),
+        )),
     }
 }
 
@@ -429,12 +479,26 @@ async fn queue_next_run(
 /// The codename of an Agent that may take the Mission: configured for its Operation,
 /// qualified for its role and not quarantined.
 fn qualified_agent(state: &DaemonState, mission: &Mission, key: &str) -> Result<String, String> {
-    let operation = mission.operation_id.as_deref();
+    qualified_agent_for(
+        state,
+        mission.operation_id.as_deref(),
+        mission.role_id.as_deref(),
+        key,
+    )
+}
+
+/// [`qualified_agent`] for a Mission described by its Operation and role.
+fn qualified_agent_for(
+    state: &DaemonState,
+    operation: Option<&str>,
+    role: Option<&str>,
+    key: &str,
+) -> Result<String, String> {
     let agent = state
         .roster
         .agent(operation, key)
         .map_err(|_| format!("Agent {key:?} is not configured for this Operation"))?;
-    if let Some(role) = &mission.role_id
+    if let Some(role) = role
         && !agent.has_role(role)
     {
         return Err(format!(

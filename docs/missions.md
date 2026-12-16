@@ -404,6 +404,10 @@ the best posted Agent qualified for the Mission's role and its brief's tags, not
 or retired, whose handler the Station can run. The Agent the Mission had keeps it while it still
 qualifies and ranks as high; a retry no Agent can take is rejected with the reason.
 
+A Mission no Station's book holds, whose brief the Registry filed `failed` (it failed before any
+Station booked it), is retried from that brief: the same Operation check as for any retry, and the
+brief is queued again as the Mission's next run, for `agent` when one is named, answering `queued`.
+
 ### Withdraw a queued Mission
 
 A Mission no Station has taken, its brief queued or held, has nothing to cancel on a Station. An

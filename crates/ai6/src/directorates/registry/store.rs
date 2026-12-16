@@ -1513,6 +1513,18 @@ pub trait BriefStore {
         again: &dyn Fn(&Brief) -> bool,
     ) -> io::Result<Reentry>;
 
+    /// Queues the brief filed `failed` under `key` as its Mission's next run, whatever entered it.
+    /// `queued` is given the brief as filed and returns the brief to queue (the same Mission UID
+    /// and handle are kept whatever it returns). The count of claims starts again and what the
+    /// last run filed is dropped, as for [`reenter_brief`](Self::reenter_brief). A brief in any
+    /// other state is left as it is ([`Reentry::Unchanged`]); no such brief is
+    /// [`Reentry::Unknown`].
+    ///
+    /// # Errors
+    ///
+    /// An invalid key or brief, or Registry I/O failures.
+    fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>;
+
     /// Replaces the queued, unclaimed brief of the Mission `entry` names with `brief` when `brief`
     /// asks for another Agent, role, Station list or priority. The Mission keeps its UID and its
     /// handle. Returns whether the brief was replaced: `false` for a brief in any other state (a
@@ -2323,6 +2335,43 @@ impl BriefStore for FileRegistry {
             Err(error) => return Err(error),
         }
         let finished = self.root.join(&filed.state);
+        for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
+            match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Reentry::Queued(Box::new(entered)))
+    }
+
+    fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry> {
+        validate_registry_key(key)?;
+        let _registry_lock = self.lock()?;
+        let Some(filed) = self.filed_brief(key)? else {
+            return Ok(Reentry::Unknown);
+        };
+        if filed.state != "failed" {
+            return Ok(Reentry::Unchanged(Box::new(filed)));
+        }
+        let mut entered = queued(&filed.brief);
+        entered.mission_id = filed.brief.mission_id.clone();
+        entered.handle = filed.brief.handle.clone();
+        entered.validate()?;
+        if entered.key() != key {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a requeued brief keeps its Mission's key",
+            ));
+        }
+        // Queued first, as in `reenter_brief`: a crash leaves it finished and queued, never neither.
+        self.write_brief(&self.root.join("new").join(format!("{key}.json")), &entered)?;
+        match fs::remove_file(self.root.join("claims").join(format!("{key}.json"))) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let finished = self.root.join("failed");
         for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
             match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {
                 Ok(()) => {}
