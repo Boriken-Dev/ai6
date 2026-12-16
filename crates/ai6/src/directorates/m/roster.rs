@@ -2771,6 +2771,58 @@ impl OperationDefinition {
     }
 }
 
+/// One way a stored Agent record reaches its model, as a policy judges its handler: the handler,
+/// its settings (the route's, else the Agent's) and the environment a Run on it gets.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredRoute {
+    /// The handler this route runs.
+    pub handler: String,
+    /// The route's `handler_settings`, or the Agent's when it gives none.
+    pub settings: ChosenSettings,
+    /// The Agent's `env` with the route's over it.
+    pub env: BTreeMap<String, String>,
+}
+
+/// The routes of a stored Agent `definition`, as [`Agent::route_list`] would make them, without
+/// resolving the Agent it extends: the handler a route names and the settings it carries.
+///
+/// # Errors
+///
+/// A sentence when the record does not read as an Agent.
+pub fn stored_agent_routes(definition: &StoredRecord) -> Result<Vec<StoredRoute>, String> {
+    let agent: AgentDefinition = definition.read().map_err(|reason| reason.to_string())?;
+    if agent.route.is_empty() {
+        return Ok(agent
+            .handler
+            .iter()
+            .map(|handler| StoredRoute {
+                handler: handler.clone(),
+                settings: agent.handler_settings.clone(),
+                env: agent.env.clone(),
+            })
+            .collect());
+    }
+    Ok(agent
+        .route
+        .iter()
+        .map(|route| StoredRoute {
+            handler: route.handler.clone(),
+            settings: if route.handler_settings.is_empty() {
+                agent.handler_settings.clone()
+            } else {
+                route.handler_settings.clone()
+            },
+            env: agent
+                .env
+                .iter()
+                .chain(route.env.values())
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        })
+        .collect())
+}
+
 /// The keys of a stored `operation` record that a policy judges (`issues`, `green_ink`, `harness`, `vetting`).
 pub(crate) fn operation_policy_keys(
     value: &guatiao::Value,

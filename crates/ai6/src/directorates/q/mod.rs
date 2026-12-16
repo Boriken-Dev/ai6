@@ -953,6 +953,46 @@ pub(crate) fn pool_policy_keys(
     Ok(crate::directorates::m::policies::views::PoolKeys::of(&pool))
 }
 
+/// The facts about the accounts of a stored `pool` record that a policy judges: which of them
+/// send their credential over plain `http` to an address that is not this machine's.
+pub(crate) fn pool_account_facts(
+    id: &str,
+    value: &guatiao::Value,
+) -> Result<crate::directorates::m::policies::facts::PoolFacts, String> {
+    let raw = RawPool::from_value(value).map_err(|error| error.to_string())?;
+    let pool = raw.into_pool(id.to_owned())?;
+    Ok(crate::directorates::m::policies::facts::PoolFacts::of_pools([&pool]))
+}
+
+/// The facts about the secrets of stored `secret` records, read against the stored
+/// `secret_provider` records that name where they come from.
+pub(crate) fn secret_record_facts(
+    secrets: &[(String, crate::directorates::m::config::StoredRecord)],
+    providers: &[(String, crate::directorates::m::config::StoredRecord)],
+) -> Result<crate::directorates::m::policies::facts::SecretFacts, String> {
+    use guatiao::Map;
+    let table = |records: &[(String, crate::directorates::m::config::StoredRecord)]| {
+        let mut table = Map::new();
+        for (key, definition) in records {
+            table.set(key, definition.value().clone());
+        }
+        table
+    };
+    let mut tables = Map::new();
+    if !secrets.is_empty() {
+        tables.set("secret", table(secrets));
+    }
+    if !providers.is_empty() {
+        tables.set("secret_provider", table(providers));
+    }
+    let stored = crate::directorates::m::config::StoredRecord::from_value(&tables.into())?;
+    let catalog = LoadoutCatalog::from_records(&stored, &ConfigLimits::default())
+        .map_err(|error| error.to_string())?;
+    Ok(crate::directorates::m::policies::facts::SecretFacts::of(
+        &catalog, None,
+    ))
+}
+
 /// Refuses a pool record one of whose accounts is of a kind that provides no standard the pool's handler accepts, as
 /// the hosts report the kind (`provides`): the message names the account, the standards the handler accepts and the
 /// ones the kind provides. A kind whose standards its settings pick, one no host reports and a record that is no

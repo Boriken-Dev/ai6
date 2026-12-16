@@ -285,12 +285,13 @@ fn view_of(
     person: &Person,
     tree: &OperationTree,
     registry: Option<&Arc<dyn RegistryBackend>>,
-) -> CompartmentView {
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+) -> Result<CompartmentView, ApiError> {
     let sees_operation = |operation: &str| sees(access, person, operation, tree);
     let sees_mission = |mission: &str| {
         operation_of(registry, mission).is_some_and(|operation| sees_operation(&operation))
     };
-    CompartmentView {
+    Ok(CompartmentView {
         id: compartment.id.clone(),
         description: compartment.description.clone(),
         actions: compartment
@@ -303,7 +304,7 @@ fn view_of(
             .get("limits")
             .and_then(|limits| StoredRecord::from_value(limits).ok())
             .and_then(|limits| StoredLimits::of(&limits)),
-        weakenings: compartment_findings(compartment),
+        weakenings: compartment_findings(policy, compartment)?,
         covers: compartment
             .covers
             .iter()
@@ -332,7 +333,7 @@ fn view_of(
             .collect(),
         revision: token(Some(definition)),
         writable,
-    }
+    })
 }
 
 /// `GET /v1/user/compartments`: the compartments the person may read.
@@ -345,7 +346,11 @@ pub(crate) async fn list(
     let access = gateway.probing_authorizer()?;
     let tree = operation_tree(&gateway).await?;
     let registry = gateway.registry.clone();
+    let judging = gateway.clone();
     let views = tokio::task::spawn_blocking(move || {
+        let policy = judging
+            .effective_policy()
+            .map_err(|_| ApiError::unavailable())?;
         let held = source
             .definitions(ConfigRecord::Compartment, &ConfigScope::Global)
             .map_err(|_| ApiError::unavailable())?;
@@ -371,7 +376,8 @@ pub(crate) async fn list(
                     &person,
                     &tree,
                     registry.as_ref(),
-                ));
+                    &policy,
+                )?);
             }
         }
         Ok::<_, ApiError>(views)
@@ -393,7 +399,11 @@ pub(crate) async fn show(
     let access = gateway.probing_authorizer()?;
     let tree = operation_tree(&gateway).await?;
     let registry = gateway.registry.clone();
+    let judging = gateway.clone();
     let view = tokio::task::spawn_blocking(move || {
+        let policy = judging
+            .effective_policy()
+            .map_err(|_| ApiError::unavailable())?;
         let held = source
             .definitions(ConfigRecord::Compartment, &ConfigScope::Global)
             .map_err(|_| ApiError::unavailable())?;
@@ -404,7 +414,7 @@ pub(crate) async fn show(
             .ok_or_else(ApiError::not_found)?;
         let compartment =
             Compartment::from_definition(id, &definition).map_err(|_| ApiError::internal())?;
-        Ok::<_, ApiError>(view_of(
+        view_of(
             &compartment,
             &definition,
             held.writable,
@@ -412,7 +422,8 @@ pub(crate) async fn show(
             &person,
             &tree,
             registry.as_ref(),
-        ))
+            &policy,
+        )
     })
     .await
     .map_err(|_| ApiError::internal())??;
@@ -447,6 +458,7 @@ async fn change(
 ) -> Result<Response, ApiError> {
     let source = source(gateway)?;
     let identity = id.clone();
+    let judging = gateway.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let global = ConfigScope::Global;
         let stored = source
@@ -464,6 +476,15 @@ async fn change(
             Err(reason) => return Ok(Err(reason)),
         };
         next.validate()?;
+        // Judged against the policy in force, before anything is stored: a rule that refuses
+        // stores nothing, and a policy that cannot be built stores nothing either.
+        let findings = judging
+            .effective_policy()
+            .and_then(|policy| policy.judge_compartment_record(&next))
+            .map_err(RosterError::unavailable)?;
+        if findings.refused().next().is_some() {
+            return Ok(Ok(Judged::Refused(findings)));
+        }
         let definition = next.to_definition();
         source.put_if(
             ConfigRecord::Compartment,
@@ -472,22 +493,55 @@ async fn change(
             stored.as_ref(),
             &definition,
         )?;
-        Ok::<_, RosterError>(Ok(next))
+        Ok::<_, RosterError>(Ok(Judged::Saved(next, findings)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
     match outcome {
-        Ok(Ok(next)) => {
+        Ok(Ok(Judged::Saved(next, findings))) => {
             write_audit(gateway, person, &id, audit_action, &audit_target).await?;
             Ok(Json(CompartmentSaved {
-                weakenings: compartment_findings(&next),
+                weakenings: findings.iter().map(|finding| finding.line()).collect(),
                 id: next.id,
             })
             .into_response())
         }
+        Ok(Ok(Judged::Refused(findings))) => {
+            let leaves = crate::roster::Leaves {
+                refused: findings.refused().cloned().collect(),
+                ..crate::roster::Leaves::default()
+            };
+            let reason = leaves.refusal().unwrap_or_default();
+            write_audit(
+                gateway,
+                person,
+                &id,
+                "compartment.refused",
+                &format!("{audit_target}: {reason}"),
+            )
+            .await?;
+            Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(crate::roster::RefusedByPolicy {
+                    refused: reason,
+                    findings: leaves
+                        .refused
+                        .iter()
+                        .map(|finding| finding.to_wire())
+                        .collect(),
+                }),
+            )
+                .into_response())
+        }
         Ok(Err(reason)) => Ok(bad_request(&reason)),
         Err(error) => Ok(refused(&error)),
     }
+}
+
+/// What a compartment write came to once the policy in force had judged it.
+enum Judged {
+    Saved(Compartment, ai6::directorates::m::policies::Findings),
+    Refused(ai6::directorates::m::policies::Findings),
 }
 
 async fn write_audit(
@@ -812,13 +866,15 @@ pub(crate) fn in_compartment(
     })
 }
 
-fn compartment_findings(compartment: &Compartment) -> Vec<String> {
-    ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+/// What `compartment` is outside the policy in force, one sentence each.
+fn compartment_findings(
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+    compartment: &Compartment,
+) -> Result<Vec<String>, ApiError> {
+    policy
         .judge_compartment_record(compartment)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|finding| finding.line())
-        .collect()
+        .map(|findings| findings.iter().map(|finding| finding.line()).collect())
+        .map_err(|_| ApiError::unavailable())
 }
 
 #[cfg(all(test, feature = "cli"))]

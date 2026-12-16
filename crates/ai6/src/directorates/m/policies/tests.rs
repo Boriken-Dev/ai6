@@ -958,3 +958,119 @@ fn the_policies_record_reads_from_a_config_directory() {
         "{refused}"
     );
 }
+
+fn stored(json: serde_json::Value) -> crate::directorates::m::config::StoredRecord {
+    crate::directorates::m::config::StoredRecord::from_serde(&json).unwrap()
+}
+
+#[test]
+fn a_stored_pool_account_that_sends_its_credential_over_plain_http_is_a_finding() {
+    let pool = stored(serde_json::json!({
+        "handler": "claude",
+        "account": {"token": {
+            "kind": "anthropic-auth-token",
+            "settings": {
+                "base_url": "http://10.0.0.5:8080",
+                "auth_token": {"secret": "gateway-token"},
+            },
+        }},
+    }));
+    let found = EffectivePolicy::shipped_default()
+        .judge_stored_records(ConfigRecord::Pool, None, &[("gw".to_owned(), pool)])
+        .unwrap();
+    assert!(
+        found.iter().any(|finding| finding.section == "facts"
+            && finding.key == "pools.plain_http_beyond_loopback"
+            && finding.value.contains("gw.token")),
+        "{found:?}"
+    );
+    let secure = stored(serde_json::json!({
+        "handler": "claude",
+        "account": {"token": {
+            "kind": "anthropic-auth-token",
+            "settings": {
+                "base_url": "https://gateway.example",
+                "auth_token": {"secret": "gateway-token"},
+            },
+        }},
+    }));
+    let found = EffectivePolicy::shipped_default()
+        .judge_stored_records(ConfigRecord::Pool, None, &[("gw".to_owned(), secure)])
+        .unwrap();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_stored_agent_s_handler_settings_are_judged_per_route() {
+    let agent = stored(serde_json::json!({
+        "route": [
+            {"handler": "claude"},
+            {"handler": "claude", "handler_settings": {"allowed_tools": ["Bash(git:*)"]}},
+        ],
+    }));
+    let found = EffectivePolicy::shipped_default()
+        .judge_stored_records(ConfigRecord::Agent, None, &[("007".to_owned(), agent)])
+        .unwrap();
+    assert_eq!(
+        found.places(),
+        [("provider:agent/claude", "allowed_tools")],
+        "{found:?}"
+    );
+    // A record that is no Agent is not judged, and says so.
+    let error = EffectivePolicy::shipped_default()
+        .judge_stored_records(
+            ConfigRecord::Agent,
+            None,
+            &[("007".to_owned(), stored(serde_json::json!({"nothing": 1})))],
+        )
+        .unwrap_err();
+    assert!(error.starts_with("agent: "), "{error}");
+}
+
+#[test]
+fn a_stored_library_added_beside_another_is_a_finding_of_its_own() {
+    let sha1 = |text: &str| stored(serde_json::json!({"pin": format!("sha1:{}", text.repeat(40))}));
+    let first = vec![("a.so".to_owned(), sha1("a"))];
+    let both = vec![
+        ("a.so".to_owned(), sha1("a")),
+        ("b.so".to_owned(), sha1("b")),
+    ];
+    let judge = |records: &[(String, crate::directorates::m::config::StoredRecord)]| {
+        EffectivePolicy::shipped_default()
+            .judge_stored_records(ConfigRecord::Plugin, None, records)
+            .unwrap()
+    };
+    let before = judge(&first);
+    let after = judge(&both);
+    assert_eq!(
+        before.places(),
+        [("plugin_scan:a.so", "sha1_pin")],
+        "{before:?}"
+    );
+    assert_eq!(
+        after.places(),
+        [
+            ("plugin_scan:a.so", "sha1_pin"),
+            ("plugin_scan:b.so", "sha1_pin")
+        ],
+        "{after:?}"
+    );
+}
+
+#[test]
+fn a_stored_secret_read_from_the_environment_is_a_finding() {
+    let secrets = vec![(
+        "token".to_owned(),
+        stored(serde_json::json!({"env": "TOKEN"})),
+    )];
+    let found = EffectivePolicy::shipped_default()
+        .judge_secret_records(&secrets, &[])
+        .unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.key == "secrets.served_to_every_operation"
+                && finding.value.contains("token")),
+        "{found:?}"
+    );
+}

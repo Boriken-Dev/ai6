@@ -1616,82 +1616,189 @@ impl EffectivePolicy {
         self.judge_section("facts", facts)
     }
 
-    /// Judges stored records of `record` against this effective policy.
-    #[must_use]
+    /// Judges stored records of `record` (the family as it would be stored, at `station`'s own
+    /// scope when it names one) against this effective policy.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the family when a record does not read as one: a record judged is read
+    /// the way the Station that follows it would read it.
     pub fn judge_stored_records(
         &self,
         record: crate::directorates::m::config::ConfigRecord,
+        station: Option<&str>,
         records: &[(String, crate::directorates::m::config::StoredRecord)],
-    ) -> Findings {
+    ) -> Result<Findings, String> {
         use crate::directorates::m::config::{
             ConfigRecord, StationRuntime, UnexRecord, cable_config,
         };
         let mut out = Findings::default();
         let first = records.first().map(|(_, definition)| definition);
+        let named = |reason: String| format!("{}: {reason}", record.name());
         match record {
             ConfigRecord::Cables => {
-                if let Some(cables) = first.and_then(|definition| cable_config(definition).ok())
-                    && let Ok(findings) =
-                        self.judge_section("cables", &views::CableKeys::of(&cables))
-                {
-                    out.found.extend(findings.found);
+                if let Some(definition) = first {
+                    let cables = cable_config(definition).map_err(named)?;
+                    out.found.extend(
+                        self.judge_keyed(
+                            "cables",
+                            None,
+                            station,
+                            "cables",
+                            &views::CableKeys::of(&cables),
+                        )?
+                        .found,
+                    );
                 }
             }
             ConfigRecord::Plugin => {
+                // Each library is judged by itself and labelled with its file, so a library added
+                // beside one already stored is a finding of its own that a person confirms.
                 #[cfg(feature = "daemon")]
-                if let Ok(pins) = crate::directorates::m::config::pin_set(records.iter().cloned()) {
+                for (key, definition) in records {
+                    let pins = crate::directorates::m::config::pin_set(std::iter::once((
+                        key.clone(),
+                        definition.clone(),
+                    )))
+                    .map_err(named)?;
                     let scan = crate::station::plugins::PluginPolicy::new(Some(pins)).scan_keys();
-                    if let Ok(findings) = self.judge_plugin_scan(&scan) {
-                        out.found.extend(findings.found);
-                    }
+                    out.found.extend(
+                        self.judge_keyed(
+                            "plugin_scan",
+                            None,
+                            station,
+                            &format!("plugin_scan:{key}"),
+                            &scan,
+                        )?
+                        .found,
+                    );
                 }
             }
             ConfigRecord::Unex => {
-                if let Some(unex) =
-                    first.and_then(|definition| definition.read::<UnexRecord>().ok())
-                {
-                    if let Ok(findings) = self.judge_section("unex", &unex) {
-                        out.found.extend(findings.found);
-                    }
+                if let Some(definition) = first {
+                    let unex = definition.read::<UnexRecord>().map_err(named)?;
+                    out.found.extend(
+                        self.judge_keyed("unex", None, station, "unex", &unex)?
+                            .found,
+                    );
                     let facts = facts::StationFacts::default().with_unex(&unex);
-                    if let Ok(findings) = self.judge_facts(&facts) {
-                        out.found.extend(findings.found);
-                    }
+                    out.found.extend(self.judge_facts(&facts)?.found);
                 }
             }
             ConfigRecord::Station => {
-                if let Some(station) =
-                    first.and_then(|definition| definition.read::<StationRuntime>().ok())
-                    && let Ok(findings) = self.judge_section("station", &station)
-                {
-                    out.found.extend(findings.found);
+                if let Some(definition) = first {
+                    let runtime = definition.read::<StationRuntime>().map_err(named)?;
+                    out.found.extend(
+                        self.judge_keyed("station", None, station, "station", &runtime)?
+                            .found,
+                    );
                 }
             }
             #[cfg(feature = "station-tls")]
             ConfigRecord::Tls => {
                 use crate::directorates::m::config::TlsPolicy;
-                if let Some(policy) = first
-                    .and_then(|definition| definition.read::<TlsPolicy>().ok())
-                    .map(TlsPolicy::into_inner)
-                    && let Ok(findings) = self.judge_section("tls", &policy)
-                {
-                    out.found.extend(findings.found);
+                if let Some(definition) = first {
+                    let policy = definition.read::<TlsPolicy>().map_err(named)?.into_inner();
+                    out.found.extend(
+                        self.judge_keyed("tls", None, station, "tls", &policy)?
+                            .found,
+                    );
                 }
             }
             ConfigRecord::Pool => {
                 for (key, definition) in records {
-                    if let Ok(keys) =
-                        crate::directorates::q::pool_policy_keys(key, definition.value())
-                        && let Ok(findings) =
-                            self.judge_keyed("pool", Some(key), None, &format!("pool:{key}"), &keys)
+                    let keys = crate::directorates::q::pool_policy_keys(key, definition.value())
+                        .map_err(named)?;
+                    out.found.extend(
+                        self.judge_keyed(
+                            "pool",
+                            Some(key),
+                            station,
+                            &format!("pool:{key}"),
+                            &keys,
+                        )?
+                        .found,
+                    );
+                    // The accounts that send a credential over plain `http` beyond this machine.
+                    let mut facts = facts::StationFacts::default();
+                    facts.pools =
+                        crate::directorates::q::pool_account_facts(key, definition.value())
+                            .map_err(named)?;
+                    out.found.extend(
+                        self.judge_facts(&facts)?
+                            .found
+                            .into_iter()
+                            .filter(|finding| finding.key.starts_with("pools.")),
+                    );
+                }
+            }
+            ConfigRecord::Agent => {
+                for (_, definition) in records {
+                    for route in crate::directorates::m::roster::stored_agent_routes(definition)
+                        .map_err(named)?
                     {
-                        out.found.extend(findings.found);
+                        if route.settings.is_empty() {
+                            continue;
+                        }
+                        out.found.extend(
+                            self.judge_handler_settings(&route.handler, route.settings.value())?
+                                .found,
+                        );
                     }
+                }
+            }
+            ConfigRecord::Review => {
+                for (key, definition) in records {
+                    out.found.extend(
+                        self.judge_record(ConfigRecord::Review, key, station, definition.value())?
+                            .found,
+                    );
+                }
+            }
+            ConfigRecord::Compartment => {
+                for (key, definition) in records {
+                    let compartment =
+                        crate::directorates::m::compartments::Compartment::from_definition(
+                            key.clone(),
+                            definition,
+                        )
+                        .map_err(|error| named(error.to_string()))?;
+                    out.found
+                        .extend(self.judge_compartment_record(&compartment)?.found);
                 }
             }
             _ => {}
         }
-        out
+        Ok(out)
+    }
+
+    /// The facts about the secrets the stored `secret` records give, with the stored
+    /// `secret_provider` records that say where they come from, judged against this policy. Which
+    /// providers read files outside the Station's own secrets directory is for the Station to say
+    /// and is left out here.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the records do not read as a catalog.
+    pub fn judge_secret_records(
+        &self,
+        secrets: &[(String, crate::directorates::m::config::StoredRecord)],
+        providers: &[(String, crate::directorates::m::config::StoredRecord)],
+    ) -> Result<Findings, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.secrets = crate::directorates::q::secret_record_facts(secrets, providers)
+            .map_err(|reason| format!("secret: {reason}"))?;
+        Ok(Findings {
+            found: self
+                .judge_facts(&facts)?
+                .found
+                .into_iter()
+                .filter(|finding| {
+                    finding.key.starts_with("secrets.")
+                        && finding.key != "secrets.providers_outside_secrets_dir"
+                })
+                .collect(),
+        })
     }
 
     /// Judges an [`AssistantSettings`] record against the `assistant` policy section and its

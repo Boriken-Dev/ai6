@@ -210,6 +210,8 @@ pub(crate) struct Leaves {
     /// As `holds`, for the apply of many records: the `assistant` record's new findings wait for
     /// `confirm` there too.
     pub(crate) holds_apply: bool,
+    /// Why a record could not be judged: it does not read the way a Station would read it.
+    pub(crate) unreadable: Option<String>,
 }
 
 impl Leaves {
@@ -220,26 +222,31 @@ impl Leaves {
 
     /// The reason the write is refused, naming each rule's layer; `None` when nothing refuses.
     pub(crate) fn refusal(&self) -> Option<String> {
-        (!self.refused.is_empty()).then(|| {
-            self.refused
-                .iter()
-                .map(ai6::directorates::m::policies::SettingFinding::refusal_line)
-                .collect::<Vec<_>>()
-                .join("; ")
-        })
+        let mut reasons: Vec<String> = self
+            .refused
+            .iter()
+            .map(ai6::directorates::m::policies::SettingFinding::refusal_line)
+            .collect();
+        reasons.extend(self.unreadable.clone());
+        (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 }
 
 /// The findings of the record `key` as `definition`, and of the family's records `family` when
 /// it is judged whole.
+///
+/// # Errors
+///
+/// A sentence when the record does not read the way a Station following it would read it.
 fn findings_of(
     policy: &ai6::directorates::m::policies::EffectivePolicy,
+    source: &dyn ai6::ConfigProvider,
     record: ConfigRecord,
     scope: &ai6::ConfigScope,
     key: &str,
     definition: &StoredRecord,
     family: Option<&[(String, StoredRecord)]>,
-) -> Vec<ai6::directorates::m::policies::SettingFinding> {
+) -> Result<Vec<ai6::directorates::m::policies::SettingFinding>, String> {
     let station = match scope {
         ai6::ConfigScope::Station(id) => Some(id.as_str()),
         _ => None,
@@ -247,20 +254,41 @@ fn findings_of(
     let mut found: Vec<ai6::directorates::m::policies::SettingFinding> = Vec::new();
     match record {
         ConfigRecord::Assistant => {
-            if let Ok(settings) = definition.read::<AssistantSettings>()
-                && let Ok(findings) = policy.judge_assistant(&settings)
-            {
-                found.extend(findings.found);
+            if let Ok(settings) = definition.read::<AssistantSettings>() {
+                found.extend(policy.judge_assistant(&settings)?.found);
             }
         }
         ConfigRecord::Operation
         | ConfigRecord::Theater
-        | ConfigRecord::Pool
         | ConfigRecord::Registry
         | ConfigRecord::Roster => {
-            if let Ok(findings) = policy.judge_record(record, key, station, definition.value()) {
-                found.extend(findings.found);
+            found.extend(
+                policy
+                    .judge_record(record, key, station, definition.value())?
+                    .found,
+            );
+        }
+        ConfigRecord::Secret | ConfigRecord::SecretProvider => {
+            // The facts of the secrets are read of the two families together, with this record
+            // laid over what is stored.
+            let stored = |record| {
+                source
+                    .definitions(record, scope)
+                    .map(|held| held.records)
+                    .map_err(|error| error.to_string())
+            };
+            let mut secrets = stored(ConfigRecord::Secret)?;
+            let mut providers = stored(ConfigRecord::SecretProvider)?;
+            let held = if record == ConfigRecord::Secret {
+                &mut secrets
+            } else {
+                &mut providers
+            };
+            match held.iter_mut().find(|(found, _)| found == key) {
+                Some(entry) => entry.1 = definition.clone(),
+                None => held.push((key.to_owned(), definition.clone())),
             }
+            found.extend(policy.judge_secret_records(&secrets, &providers)?.found);
         }
         _ => {}
     }
@@ -272,18 +300,24 @@ fn findings_of(
             | ConfigRecord::Unex
             | ConfigRecord::Station
             | ConfigRecord::Tls
+            | ConfigRecord::Agent
+            | ConfigRecord::Review
+            | ConfigRecord::Compartment
     ) {
         let judged_with: Vec<(String, StoredRecord)> = match family {
             Some(family) => family.to_vec(),
             None => vec![(key.to_owned(), definition.clone())],
         };
-        for finding in policy.judge_stored_records(record, &judged_with).found {
+        for finding in policy
+            .judge_stored_records(record, station, &judged_with)?
+            .found
+        {
             if !found.iter().any(|held| held.line() == finding.line()) {
                 found.push(finding);
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Judges what storing `records` would leave against `policy`: the findings the written
@@ -320,23 +354,39 @@ pub(crate) fn judge_write(
             }
             after
         });
+        // What is stored and cannot be judged is no baseline: nothing of it is known.
         let before = match current
             .as_ref()
             .and_then(|held| held.iter().find(|(found, _)| found == key))
         {
-            Some((_, held)) => {
-                findings_of(policy, *record, scope, key, held, family_before.as_deref())
-            }
+            Some((_, held)) => findings_of(
+                policy,
+                source,
+                *record,
+                scope,
+                key,
+                held,
+                family_before.as_deref(),
+            )
+            .unwrap_or_default(),
             None => Vec::new(),
         };
-        let after = findings_of(
+        let after = match findings_of(
             policy,
+            source,
             *record,
             scope,
             key,
             definition,
             family_after.as_deref(),
-        );
+        ) {
+            Ok(after) => after,
+            Err(reason) => {
+                // The record does not read as a Station would read it: it is refused, with why.
+                leaves.unreadable.get_or_insert(reason);
+                continue;
+            }
+        };
         for finding in after {
             if finding.response == ai6::directorates::m::policies::OnUnmet::Refuse
                 && !leaves
