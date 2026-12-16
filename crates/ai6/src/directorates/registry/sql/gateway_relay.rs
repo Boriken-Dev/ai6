@@ -226,6 +226,20 @@ impl GatewayRelayStore for SqlRegistry {
         })
     }
 
+    fn store_now(&self) -> io::Result<f64> {
+        let sql = format!("SELECT {}", self.db.dialect().now_expr());
+        let now = self
+            .read_one(&sql, &[])?
+            .first()
+            .ok_or_else(|| io::Error::other("the database returned no time"))?
+            .real(0)?;
+        if now.is_finite() {
+            Ok(now)
+        } else {
+            Err(io::Error::other("the database returned an invalid time"))
+        }
+    }
+
     fn mail_sweep(&self, now: f64) -> io::Result<usize> {
         let expired = self.read_one(
             "SELECT 1 FROM ai6_gateway_mail WHERE expires < $1 LIMIT 1",

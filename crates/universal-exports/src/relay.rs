@@ -1009,6 +1009,9 @@ pub struct Relay {
     refused_at: Mutex<Option<Instant>>,
     #[cfg(test)]
     pub(crate) pause_lease_take: Mutex<Option<PauseLeaseTake>>,
+    /// Seconds this gateway's wall clock is made to run ahead (negative: behind), for a test.
+    #[cfg(test)]
+    pub(crate) clock_skew: Mutex<f64>,
 }
 
 #[cfg(test)]
@@ -1077,6 +1080,8 @@ impl Relay {
             refused_at: Mutex::new(None),
             #[cfg(test)]
             pause_lease_take: Mutex::new(None),
+            #[cfg(test)]
+            clock_skew: Mutex::new(0.0),
         });
         locked(&relay.drivers).push(relay.presence.inner.clone());
         let weak = Arc::downgrade(&relay);
@@ -1977,6 +1982,27 @@ impl Relay {
         Ok(RemoteDelivery::Taken)
     }
 
+    /// This gateway's wall clock in Unix seconds. Compare it only with moments other gateways
+    /// stamped by their own clocks; a moment the Registry compares is stamped by
+    /// [`store_now`](Self::store_now).
+    pub(crate) fn wall_now(&self) -> f64 {
+        #[cfg(test)]
+        {
+            unix_now() + *locked(&self.clock_skew)
+        }
+        #[cfg(not(test))]
+        {
+            unix_now()
+        }
+    }
+
+    /// The Registry's own clock in Unix seconds, the one a frame append compares a watch's expiry
+    /// with.
+    pub(crate) fn store_now(&self) -> io::Result<f64> {
+        self.stats.read();
+        self.registry.store_now()
+    }
+
     /// How long remains before `stream`'s last successful renewal passes `ttl`, or `None` when
     /// the watch is absent or unrecorded.
     pub(crate) fn watch_remaining(&self, stream: &str, ttl: Duration) -> Option<Duration> {
@@ -2489,11 +2515,13 @@ impl Relay {
             };
             (watched.attach.clone(), watched.subscribers.is_empty())
         };
-        let expires = unix_now() + limits.watch_ttl.0.as_secs_f64();
+        let ttl = limits.watch_ttl.0.as_secs_f64();
         let mut is_attach = false;
         if let Some(mut route) = attach {
             is_attach = true;
-            route.expires = expires;
+            // The append compares this with the Registry's clock, so it is stamped with it: a
+            // gateway whose own clock runs behind does not see its watches judged lapsed.
+            route.expires = if ended { 0.0 } else { self.store_now()? + ttl };
             self.doc_update(ATTACH_WATCHES, stream, &mut |_| {
                 if ended {
                     Ok(FactorChange::Remove)
@@ -2506,7 +2534,7 @@ impl Relay {
             let doc = WatchDoc {
                 instance: self.instance.clone(),
                 stream: stream.to_owned(),
-                expires: if ended { 0.0 } else { expires },
+                expires: if ended { 0.0 } else { self.wall_now() + ttl },
             };
             let text = serde_json::to_string(&doc)?;
             let key = format!("{}~{}", self.instance, stream_digest(stream));

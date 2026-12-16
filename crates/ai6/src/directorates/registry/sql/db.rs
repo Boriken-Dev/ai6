@@ -255,6 +255,18 @@ pub(crate) enum Dialect {
     Postgres,
 }
 
+impl Dialect {
+    /// The expression for the database's clock, in Unix seconds, as `Tx::now` reads it.
+    pub(crate) fn now_expr(self) -> &'static str {
+        match self {
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite => "unixepoch('subsec')",
+            #[cfg(feature = "postgres")]
+            Self::Postgres => "extract(epoch FROM clock_timestamp())::float8",
+        }
+    }
+}
+
 /// Where a database is: the path of a SQLite file or a PostgreSQL connection string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Location<'a> {

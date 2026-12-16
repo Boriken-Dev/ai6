@@ -218,9 +218,11 @@ impl Shared {
         let mut recipients = HashMap::new();
         if broadcasts {
             self.routes.sync(&self.relay)?;
+            // A watch's expiry is the Registry's time, so it is judged by that clock.
+            let now = self.relay.store_now()?;
             for (stream, route) in self.routes.entries() {
                 if route.gateway != self.relay.instance()
-                    && route.expires > unix_now()
+                    && route.expires > now
                     && route.station == delivery.station
                     && route.target == delivery.target
                     && let Some(id) = stream.strip_prefix("attach:")

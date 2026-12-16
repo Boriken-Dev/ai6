@@ -205,6 +205,15 @@ pub trait GatewayRelayStore {
     /// The store's own errors.
     fn relay_heads(&self) -> io::Result<RelayHeads>;
 
+    /// The store's own clock in Unix seconds: the time [`frames_append_if`](Self::frames_append_if)
+    /// hands its callback. A moment that other gateways compare with that clock (when a watch
+    /// lapses) is stamped with this one, so a gateway whose clock is off is not judged by it.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn store_now(&self) -> io::Result<f64>;
+
     /// Appends `frames` (sequence number and bytes) to `stream` in one write, then drops the
     /// oldest rows of the stream past `keep_rows` rows or `keep_bytes` bytes, and returns how many
     /// it dropped. A frame written under a sequence number the stream holds replaces the one there, with the
@@ -656,6 +665,10 @@ impl GatewayRelayStore for FileRegistry {
             runs: newest(RUN_FAMILY)?,
             briefs: newest(BRIEF_FAMILY)?,
         })
+    }
+
+    fn store_now(&self) -> io::Result<f64> {
+        Ok(now())
     }
 
     fn mail_sweep(&self, now: f64) -> io::Result<usize> {

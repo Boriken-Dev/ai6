@@ -5068,8 +5068,11 @@ async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal
     use ai6::directorates::section_00::hub::RunTarget;
     use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-    // 1. An expired-but-present watch answers 503 (not 404).
-    for pair in pairs(test_limits()).await {
+    // 1. An expired-but-present watch answers 503 (not 404). The watch_ttl is long, so the poller
+    // renews nothing while the case runs and the expiry set below stays what it was set to.
+    let mut renewing_never = test_limits();
+    renewing_never.relay.watch_ttl = ai6::Seconds(Duration::from_secs(3600));
+    for pair in pairs(renewing_never).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
         claim_worker_charge(&pair);
@@ -5089,11 +5092,12 @@ async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal
         assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
 
         // Overwrite the watch document so it is still present, valid, and matches Station,
-        // but its expiry is in the past against the store's clock.
+        // but its expiry is in the past against the store's clock (and not so far past that the
+        // sweep of dead gateways' watches takes it).
         a.relay()
             .doc_update("gateway-attach-client", &stream, &mut |plain| {
                 let mut route: Value = serde_json::from_str(plain.expect("watch exists")).unwrap();
-                route["expires"] = json!(1.0);
+                route["expires"] = json!(crate::relay::unix_now() - 10.0);
                 Ok(FactorChange::Put(route.to_string()))
             })
             .unwrap();
@@ -5725,5 +5729,53 @@ async fn ha_attach_an_idle_stream_swept_keeps_its_numbers_and_a_restarted_one_cl
             }
             other => panic!("{name}: expected close 1013 for a restarted sequence, got {other:?}"),
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_a_gateway_whose_clock_runs_a_whole_watch_ttl_behind_is_not_answered_503() {
+    use ai6::directorates::section_00::hub::RunTarget;
+
+    let limits = test_limits();
+    let target = RunTarget::Charge {
+        scope: "operation:G".to_owned(),
+    };
+    for pair in pairs(limits.clone()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        // A's clock is a whole watch_ttl behind before its person attaches, and stays so.
+        *crate::relay::locked(&a.relay().clock_skew) = -limits.relay.watch_ttl.0.as_secs_f64();
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client = attach_receive(&mut socket).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+        // The watch was recorded by A under its own clock: B judges it by the Registry's.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![
+                    attach_frame("event", json!({"kind": "text", "text": "late clock"}))
+                        .to(&client)
+                ],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}: a watch of a gateway with a slow clock was judged lapsed"
+        );
+        assert_eq!(
+            attach_receive(&mut socket).await["frame"]["data"]["text"],
+            "late clock",
+            "{name}"
+        );
     }
 }
