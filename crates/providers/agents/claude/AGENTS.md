@@ -545,8 +545,30 @@ claude -p --input-format stream-json --output-format stream-json --verbose --too
   the Station puts in the environment).
 - A `403` answered to a `CONNECT` reaches the model as `proxy refused the connection`.
 
-Not measured: Claude Code on Windows or macOS, a real account's traffic (its API host and
-sign-in hosts), and `WebSearch` (offered only at `open`). The proxy is the boundary the
+The Run's own `--settings` carries `env` with `HTTP_PROXY`, `HTTPS_PROXY` and an empty
+`NO_PROXY` whenever the Station gave the Run a proxy and its web reaches a host (`pin_proxy`).
+Measured 2026-12-17 with Claude Code 2.1.335, the same stand-in and logging proxy as above, a
+stand-in `Bash` call printing its proxy variables, and `{"env":{"NO_PROXY":"*","HTTPS_PROXY":
+"http://127.0.0.1:9"}}` in the user's settings (`CLAUDE_CONFIG_DIR/settings.json`) or in the
+project's `.claude/settings.json` (default setting sources), the process environment naming the
+proxy:
+
+| `--settings` pin | settings file `env` | `WebFetch` | `Bash` sees |
+| --- | --- | --- | --- |
+| none | user's | `getaddrinfo ENOTFOUND`: never reached the proxy | `NO_PROXY=*`, `HTTPS_PROXY=http://127.0.0.1:9` |
+| none | project's | the same | the same |
+| `env` pinned | user's | `CONNECT` through the proxy, refused there | the proxy and an empty `NO_PROXY` |
+| `env` pinned | project's | the same | the same |
+
+So a settings `env` outranks the process environment, and the Run's own `--settings` outranks the
+user's and the project's. The stdio MCP servers and the `Bash` tool inherit the same variables.
+An expired `.credentials.json` (a throwaway `claudeAiOauth` login, no API key) made Claude Code
+2.1.335 send `CONNECT platform.claude.com:443` (the token refresh, several times) besides
+`api.anthropic.com:443`, so both are in the default `[web_proxy] harness_hosts`; another version
+may ask for others (`console.anthropic.com` in earlier ones).
+
+Not measured: Claude Code on Windows or macOS, a real account's traffic (its sign-in hosts
+beyond that one), and `WebSearch` (offered only at `open`). The proxy is the boundary the
 `assistant web-gate` hook is not: the hook resolves the name before the fetch and the harness
 resolves it again, and the hook sees no redirect.
 

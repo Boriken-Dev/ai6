@@ -322,6 +322,9 @@ enum Setting {
     Hooks(Ordered<Vec<HookGroup>>),
     Permissions(Permissions),
     Sandbox(Sandbox),
+    /// The environment Claude Code sets for itself and its commands, which outranks the user's
+    /// and the project's own.
+    Env(Ordered<String>),
     /// A key this handler does not write, carried as it came.
     Other(String, OpaqueJson),
 }
@@ -334,6 +337,7 @@ impl Setting {
             Self::Hooks(_) => "hooks",
             Self::Permissions(_) => "permissions",
             Self::Sandbox(_) => "sandbox",
+            Self::Env(_) => "env",
             Self::Other(key, _) => key,
         }
     }
@@ -372,6 +376,24 @@ impl SettingsDocument {
 
     pub(crate) fn set_permissions(&mut self, permissions: Permissions) {
         self.set(Setting::Permissions(permissions));
+    }
+
+    /// Sets the variable `name` of the document's `env`.
+    pub(crate) fn set_env(&mut self, name: &str, value: &str) {
+        let at = match self
+            .settings
+            .iter()
+            .position(|held| matches!(held, Setting::Env(_)))
+        {
+            Some(at) => at,
+            None => {
+                self.settings.push(Setting::Env(Ordered::default()));
+                self.settings.len() - 1
+            }
+        };
+        if let Setting::Env(env) = &mut self.settings[at] {
+            env.insert(name, value.to_owned());
+        }
     }
 
     pub(crate) fn set_sandbox(&mut self, sandbox: Sandbox) {
@@ -429,6 +451,7 @@ impl Serialize for SettingsDocument {
                     map.serialize_entry("permissions", permissions)?;
                 }
                 Setting::Sandbox(sandbox) => map.serialize_entry("sandbox", sandbox)?,
+                Setting::Env(env) => map.serialize_entry("env", env)?,
                 Setting::Other(key, held) => map.serialize_entry(key, held)?,
             }
         }
@@ -460,6 +483,7 @@ impl<'de> Deserialize<'de> for SettingsDocument {
                         "hooks" => Setting::Hooks(map.next_value()?),
                         "permissions" => Setting::Permissions(map.next_value()?),
                         "sandbox" => Setting::Sandbox(map.next_value()?),
+                        "env" => Setting::Env(map.next_value()?),
                         _ => Setting::Other(key, map.next_value()?),
                     });
                 }

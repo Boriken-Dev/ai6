@@ -1226,9 +1226,38 @@ fn add_mission_settings(
     if loads_overlay_skills(overlays) {
         settings.disable_skill_shell_execution();
     }
+    pin_proxy(&mut settings, environment, web);
     if !settings.is_empty() {
         argv.extend(["--settings".to_owned(), settings.to_text()]);
     }
+}
+
+/// The variables that send a harness's requests through the Station's proxy for the Run.
+const PROXY_VARIABLES: [&str; 2] = ["HTTP_PROXY", "HTTPS_PROXY"];
+
+/// Puts the Station's proxy for the Run in the `env` of `settings`, with an empty `NO_PROXY`: a
+/// settings file's own `env` (the user's, or the project's) would otherwise name no proxy, or
+/// except every host from it, and `--settings` outranks them. Nothing when the Run's web reaches
+/// no host or the Station gave it no proxy.
+fn pin_proxy(
+    settings: &mut SettingsDocument,
+    environment: &BTreeMap<String, String>,
+    web: &RunNetwork,
+) {
+    if web.reaches_nothing() {
+        return;
+    }
+    let proxies: Vec<(&str, &String)> = PROXY_VARIABLES
+        .iter()
+        .filter_map(|name| environment.get(*name).map(|value| (*name, value)))
+        .collect();
+    if proxies.len() != PROXY_VARIABLES.len() {
+        return;
+    }
+    for (name, value) in proxies {
+        settings.set_env(name, value);
+    }
+    settings.set_env("NO_PROXY", "");
 }
 
 /// Adds the hooks of the Run's overlays that are on to `settings`: one entry per Claude Code event,
@@ -6033,6 +6062,44 @@ mod tests {
             .iter()
             .map(|arg| arg.as_str().unwrap().to_owned())
             .collect()
+    }
+
+    /// A user's or a project's settings `env` cannot name another proxy or except a host from the
+    /// Run's: the Station's proxy is in the `env` of the `--settings` the Run is given, which
+    /// outranks them, and a Run with no web or no proxy gets none.
+    #[test]
+    fn the_stations_proxy_is_pinned_in_the_env_of_the_runs_settings() {
+        let proxy = "http://run:token@127.0.0.1:4455";
+        let launch = |web: &RunNetwork, with_proxy: bool| {
+            let mut environment = BTreeMap::new();
+            environment.insert(GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned());
+            if with_proxy {
+                for name in ["HTTP_PROXY", "HTTPS_PROXY"] {
+                    environment.insert(name.to_owned(), proxy.to_owned());
+                }
+                environment.insert("NO_PROXY".to_owned(), String::new());
+            }
+            let mut argv = vec!["claude".to_owned()];
+            add_field_tools(
+                &mut argv,
+                &environment,
+                &ClaudeSettings::default(),
+                true,
+                web,
+            );
+            add_mission_settings(&mut argv, &environment, &RunOverlays::default(), web);
+            settings_of(&argv)
+        };
+        let limited = launch(&web_net("limited", &["docs.example.com"]), true).unwrap();
+        assert_eq!(limited["env"]["HTTPS_PROXY"], proxy);
+        assert_eq!(limited["env"]["HTTP_PROXY"], proxy);
+        assert_eq!(limited["env"]["NO_PROXY"], "");
+        let open = launch(&web_net("open", &[]), true).unwrap();
+        assert_eq!(open["env"]["HTTPS_PROXY"], proxy);
+        // No proxy was given, or the web reaches nothing: no `env`.
+        let unproxied = launch(&web_net("open", &[]), false).unwrap();
+        assert!(unproxied.get("env").is_none(), "{unproxied}");
+        assert!(launch(&web_net("denied", &[]), true).is_none_or(|s| s.get("env").is_none()));
     }
 
     /// A brief's host is data: a host that is no host name never becomes a rule or a gate entry,
