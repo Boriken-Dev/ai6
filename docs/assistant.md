@@ -1832,8 +1832,10 @@ her own endpoint, `/v1/moneypenny/mcp`.
   names `"kind": "session"` and no `conversation` answers `{id, token, expires_at, url}` (a request naming neither, both, or a null
   `conversation` is `422`). It needs a person's own sign-in, never a key of any kind, a service account's included (`403`), holding
   `assistant.external`, lasts `[assistant.external] session_token_ttl` (900 seconds), is not renewed, ends with the sign-in it was made
-  with, and is withdrawn with `DELETE /v1/user/assistant/mcp-tokens/{id}`. A person holds at most `session_tokens` (4); the oldest is
-  withdrawn to make room.
+  with, and is withdrawn with `DELETE /v1/user/assistant/mcp-tokens/{id}`. A person holds at most `session_tokens` (4); the one that stops
+  soonest is withdrawn to make room. Session tokens are kept in the Registry (a digest, the person, the digest of the sign-in and when
+  the token stops, never the token), so a token made at one gateway works at every gateway on that Registry, a revoke at any of them
+  ends it at all of them at once, and the count of `session_tokens` is across gateways.
 
 Both are judged again at every call: a key that is revoked or expired, a person who lost `assistant.external` or a sign-in that ended is
 refused at the next call (`401` for a credential that no longer exists, `403` for one that lacks the action). A key without the action, a
@@ -1846,18 +1848,36 @@ The memory read tools can read the person's own memory and global memory, and ch
 Operation memory. Changes wait for the person's confirmation in Outer Office
 ([Proposals from an assistant outside AI6](#proposals-from-an-assistant-outside-ai6)).
 
-The Registry counts every admitted request in a one-minute window starting with the person's first request.
-Keys and session tokens draw from the same allowance on every gateway that shares that Registry. Initialization,
-tool listings, malformed requests and refused calls all count. The gateway returns HTTP `429` once the allowance
-is spent, until the window ends. Set `mcp_requests_per_minute` in the `unex` record's `[gateway]` table to set the
-ceiling. When omitted, it uses `[assistant.external] tool_calls_per_minute`, which defaults to 120.
+The Registry counts every admitted request in a one-minute window starting with the person's first request, by the
+Registry's own clock. Keys and session tokens draw from the same allowance on every gateway that shares that Registry.
+Initialization, tool listings, malformed requests and refused calls all count, and so does a request refused at the door once
+the person is known: a key without `assistant.external`, a sign-in token sent here, a session token whose sign-in ended. (A
+key that is revoked or unknown names no person, so it is refused without being counted.) The gateway returns HTTP `429` once the
+allowance is spent, until the window ends. Whether a request is over the ceiling is decided in the same Registry step that counts
+it, and the first request over it ends the counting for that window: the rest of the window is refused and changes nothing in the
+Registry. Set `mcp_requests_per_minute` in the `unex` record's `[gateway]` table to set the ceiling (at least 1). When omitted,
+it uses `[assistant.external] tool_calls_per_minute`, which defaults to 120. When it is set and differs from that value, the
+settings report says so (`unex.gateway.mcp_requests_per_minute is set to N (default 120: ...)`).
+
+**The ceiling is per endpoint.** It covers `/v1/mcp` and only that. `/v1/moneypenny/mcp` does not draw from it: that endpoint takes
+no key, and its calls are limited per conversation by `[assistant.gateway] tool_calls_per_minute`. The same key reaches the REST
+routes (`/v1/user/brief`, `/v1/user/tasks`, `/v1/missions`, `/v1/reports`) with the scopes it carries, and those have no
+per-person ceiling of their own; a key that should not be used at that rate is revoked or given narrower scopes.
 
 Before running a tool, the gateway writes `assistant.external.mcp` on `config:assistant` with the tool's name,
 the identifiers it names and `key=ID` or `session=ID`. An admitted request rejected before dispatch, including
-an unknown tool or a request over the ceiling, writes `assistant.external.mcp_refused` with the credential ID
-and the gateway's reason. The actor for a key is `PERSON via key KEYID`. Audit records contain metadata only.
-A tool whose audit cannot be written is refused. To find an earlier action, pass its name or prefix as `action`
-to the `audit` tool, for example `mission.create`. AI6 applies it before selecting the newest records.
+an unknown tool, writes `assistant.external.mcp_refused` with the credential ID and the gateway's reason. The request that
+crosses the ceiling writes one such record for its window and the later requests of that window write none; a request refused
+at the door writes one for its window, however many follow. The actor for a key is `PERSON via key KEYID`. Audit records
+contain metadata only. A tool whose audit cannot be written is refused.
+
+The audit log keeps records for `[registry.limits.audit] retention` (90 days; `none` keeps every record); a record older than
+that is removed as the next one is written. A log past `[registry.limits.audit] records` still lists: a read returns the newest
+records within that bound and says it was cut (`x-audit-cut: true` on `GET /v1/user/audit`). The Operation, the Station and the
+action filters of `GET /v1/user/audit` and of the `audit` tool are asked of the Registry, and a page goes on reading until `limit`
+records the person may read are found, the records run out or `[unex.timeline] audit_scan` (10,000) records were read;
+`x-audit-next` then holds the `AT~ID` of the last record read, which `before` (a parameter of the route and of the tool) takes to
+read on. To find an earlier action, pass its name or prefix as `action` to the `audit` tool, for example `mission.create`.
 
 | Setting | Default |
 | --- | --- |
