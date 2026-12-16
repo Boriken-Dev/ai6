@@ -165,6 +165,8 @@ fn present_id<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, PartialEq)]
 pub struct HubFrame {
     /// The frame's place in its Run's history; only grows. A frame for one client alone has none.
+    /// Clients deduplicate and order history frames by `seq` (positive values), because a Station
+    /// retry across gateways after a timeout can deliver a batch again.
     pub seq: u64,
     /// When it happened, as Unix seconds.
     pub at: f64,

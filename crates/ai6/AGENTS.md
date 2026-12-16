@@ -241,7 +241,8 @@ it (`GET /v1/socket/attach`, see its header); `ai6ctl charge|mission attach` is 
 pub enum RunTarget { Charge { scope: String }, Mission { operation: String, mission: String } }   // key() "charge:SCOPE" | "mission:ID"
 pub struct HubFrame { pub seq: u64, pub at: f64, pub client: Option<String>, pub event: HubEvent }
 impl HubFrame { pub fn new(at: f64, event: HubEvent) -> Self; pub fn kind(&self) -> &str; }
-                              // Wire fields stay seq, at, kind, client and data.
+                              // Wire fields stay seq, at, kind, client and data; clients deduplicate
+                              // and order history frames (seq > 0) by seq across gateway retries.
                               // HubEvent covers event, prompt, turn, permission, answered, attached,
                               // detached, interrupted, ready, closed, error, accepted and extensions.
 pub enum HubOp { Attach { after: Option<u64> }, Detach, Prompt { text }, Answer { request: u64, option }, Interrupt }
