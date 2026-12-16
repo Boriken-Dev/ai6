@@ -102,6 +102,9 @@ struct Live {
     system_policies: Option<SystemFile>,
     /// Latest policy findings for this Station's active configuration.
     policy_findings: Findings,
+    /// The system file the newest judgement refused, so that a file already refused is neither
+    /// judged nor audited again until it changes once more.
+    refused_system: Option<(std::time::SystemTime, u64)>,
     /// Latest accepted snapshot, kept for re-judgement when only `system_policies` changes.
     current_snapshot: Option<ConfigSnapshot>,
 }
@@ -391,7 +394,11 @@ impl LiveConfigBuilder {
     }
 
     /// Stores the initial evaluated policy and findings from startup.
-    pub(super) fn evaluated_policy(self, effective: EffectivePolicy, findings: Findings) -> Self {
+    pub(super) fn evaluated_policy(
+        self,
+        effective: EffectivePolicy,
+        findings: Findings,
+    ) -> Self {
         {
             let mut live = self.0.lock();
             live.effective_policy = Some(Arc::new(effective));
@@ -559,20 +566,36 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             return (false, false);
         }
     };
-    let mut candidate_system = state.config.lock().system_policies.clone();
+    let (mut candidate_system, refused_system) = {
+        let live = state.config.lock();
+        (live.system_policies.clone(), live.refused_system)
+    };
     let system_changed = match candidate_system.as_mut().map(SystemFile::reload_if_changed) {
-        Some(Ok(changed)) => changed,
+        // A file already refused is judged again only when it changes once more.
+        Some(Ok(changed)) => {
+            changed
+                && candidate_system
+                    .as_ref()
+                    .and_then(SystemFile::stamp)
+                    .is_none_or(|stamp| refused_system != Some(stamp))
+        }
         Some(Err(error)) => {
             unavailable(state, &error.to_string());
             false
         }
         None => false,
     };
+    // What a refusal below remembers of the system file it judged: its stamp, when it is new.
+    let judged_system = if system_changed {
+        candidate_system.as_ref().and_then(SystemFile::stamp)
+    } else {
+        None
+    };
     {
         let mut live = state.config.lock();
         live.unavailable = None;
         if live.revision == Some(revision) && !system_changed {
-            if live.refused.take().is_some() {
+            if live.refused_system.is_none() && live.refused.take().is_some() {
                 tracing::info!(
                     "the configuration source is back at the revision this Station runs"
                 );
@@ -605,19 +628,28 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             match evaluated {
                 Ok((effective, findings)) => {
                     if let Some(refused) = findings.refused().next() {
-                        let _ = refused_revision(state, revision, &refused.refusal_line());
+                        let _ = refused_revision(
+                            state,
+                            revision,
+                            &refused.refusal_line(),
+                            judged_system,
+                        );
                         return (false, false);
                     }
                     let mut live = state.config.lock();
-                    super::settings_report::log_finding_changes(&live.policy_findings, &findings);
+                    super::settings_report::log_finding_changes(
+                        &live.policy_findings,
+                        &findings,
+                    );
                     live.system_policies = candidate_system;
+                    live.refused_system = None;
                     live.effective_policy = Some(Arc::new(effective));
                     live.policy_findings = findings;
                     live.refused = None;
                     return (true, false);
                 }
                 Err(reason) => {
-                    let _ = refused_revision(state, revision, &reason);
+                    let _ = refused_revision(state, revision, &reason, judged_system);
                     return (false, false);
                 }
             }
@@ -627,11 +659,11 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
         Ok(snapshot) => {
             let applied = match applied_station(state, &snapshot) {
                 Ok(applied) => applied,
-                Err(reason) => return refused_revision(state, revision, &reason),
+                Err(reason) => return refused_revision(state, revision, &reason, judged_system),
             };
             let theaters = match merged_theaters(state, &snapshot) {
                 Ok(theaters) => theaters,
-                Err(reason) => return refused_revision(state, revision, &reason),
+                Err(reason) => return refused_revision(state, revision, &reason, judged_system),
             };
             let loadouts = (snapshot.settings.loadouts != LoadoutCatalog::default())
                 .then(|| Arc::new(snapshot.settings.loadouts.clone()));
@@ -646,15 +678,19 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 candidate_system.as_ref(),
             ) {
                 Ok(evaluated) => evaluated,
-                Err(reason) => return refused_revision(state, revision, &reason),
+                Err(reason) => return refused_revision(state, revision, &reason, judged_system),
             };
             if let Some(refused) = policy_findings.refused().next() {
-                return refused_revision(state, revision, &refused.refusal_line());
+                return refused_revision(state, revision, &refused.refusal_line(), judged_system);
             }
             restart_families(state, &snapshot);
             let mut live = state.config.lock();
-            super::settings_report::log_finding_changes(&live.policy_findings, &policy_findings);
+            super::settings_report::log_finding_changes(
+                &live.policy_findings,
+                &policy_findings,
+            );
             live.system_policies = candidate_system;
+            live.refused_system = None;
             live.effective_policy = Some(Arc::new(effective_policy));
             live.policy_findings = policy_findings;
             live.current_snapshot = Some(snapshot.clone());
@@ -722,7 +758,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             unavailable(state, &error.to_string());
             (false, false)
         }
-        Err(error) => refused_revision(state, revision, &error.to_string()),
+        Err(error) => refused_revision(state, revision, &error.to_string(), judged_system),
     }
 }
 
@@ -761,10 +797,20 @@ fn evaluate_revision(
 }
 
 /// Records that `revision` was refused for `reason`, logs and audits it, and reports that nothing
-/// changed.
-fn refused_revision(state: &DaemonState, revision: ConfigRevision, reason: &str) -> (bool, bool) {
+/// changed. `system` is the stamp of a changed system file the refusal judged: it is not judged or
+/// audited again until the file changes once more.
+fn refused_revision(
+    state: &DaemonState,
+    revision: ConfigRevision,
+    reason: &str,
+    system: Option<(std::time::SystemTime, u64)>,
+) -> (bool, bool) {
     let reason = format!("configuration revision {}: {reason}", revision.get());
-    state.config.lock().refused = Some((revision, reason.clone()));
+    {
+        let mut live = state.config.lock();
+        live.refused = Some((revision, reason.clone()));
+        live.refused_system = system;
+    }
     refuse(state, &reason);
     (false, false)
 }
@@ -1093,6 +1139,49 @@ mod tests {
         assert!(poll(&state));
         assert_eq!(priority(&state.current()), 8);
         assert!(state.config.status().refused.is_empty());
+    }
+
+    const PIN_LIMIT: &str =
+        "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\n";
+
+    #[test]
+    fn a_refused_system_file_change_is_audited_once_however_many_polls_see_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", AGENTS);
+        fs::write(root.path().join("station.toml"), "[peers]\npin = true\n").unwrap();
+        let system_dir = tempfile::tempdir().unwrap();
+        let system_path = system_dir.path().join("policies.cfg");
+        // A report limit: a Station that pairs by PIN is told so and runs.
+        fs::write(&system_path, PIN_LIMIT).unwrap();
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(FileProvider::new(root.path())),
+            false,
+        );
+        state.config.lock().system_policies = Some(SystemFile::read(&system_path).unwrap());
+        assert!(!poll(&state), "nothing changed");
+
+        // The machine's administrator makes the limit refuse: the change is refused, and the
+        // Station keeps running what it has.
+        fs::write(&system_path, format!("{PIN_LIMIT}on_unmet = \"refuse\"\n")).unwrap();
+        for round in 0..4 {
+            assert!(!poll(&state), "poll {round}");
+        }
+        let refused = refusals(&state);
+        assert_eq!(refused.len(), 1, "one refusal, one audit row: {refused:?}");
+        assert!(refused[0].target.contains("peers.pin"), "{refused:?}");
+        assert_eq!(state.config.status().refused.len(), 1);
+
+        // A change of that file is judged again: one that stands is applied.
+        fs::write(
+            &system_path,
+            format!("{PIN_LIMIT}note = \"the administrator relented\"\n"),
+        )
+        .unwrap();
+        assert!(poll(&state));
+        assert!(state.config.status().refused.is_empty());
+        assert_eq!(refusals(&state).len(), 1);
     }
 
     #[test]

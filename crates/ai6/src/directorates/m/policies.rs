@@ -522,6 +522,12 @@ impl SystemFile {
         Some((meta.modified().ok()?, meta.len()))
     }
 
+    /// What the file was when it was read: its modification time and size. A later read that finds
+    /// another is a change to judge; one that finds the same is the file already judged.
+    pub fn stamp(&self) -> Option<(SystemTime, u64)> {
+        self.stamp
+    }
+
     /// Where the file is.
     pub fn path(&self) -> &Path {
         &self.path
