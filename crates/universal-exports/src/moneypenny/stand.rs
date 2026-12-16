@@ -166,9 +166,32 @@ struct RunStand {
     sequence: u64,
 }
 
+/// The time keys that move without the record changing: when it was last used, renewed, checked
+/// or sampled. Every other `*_at` is state (`expires_at`, `spent_at`, `used_at`, `revoked_at`),
+/// so a change in one makes the preview differ.
+const CLOCKS: &[&str] = &[
+    "updated_at",
+    "last_used_at",
+    "last_activity_at",
+    "last_attempt_at",
+    "last_mission_at",
+    "last_at",
+    "renewed_at",
+    "notified_at",
+    "warned_at",
+    "observed_at",
+    "sampled_at",
+    "checked_at",
+    "retry_at",
+    "resets_at",
+    "idle_ends_at",
+    "turn_at",
+    "triage_turn_at",
+];
+
 /// The keys of a record that move without the record changing: clocks and counters.
 fn volatile(key: &str) -> bool {
-    key.ends_with("_at")
+    CLOCKS.contains(&key)
         || key.ends_with("_seen")
         || key.ends_with("_ahead")
         || matches!(
@@ -304,6 +327,43 @@ mod tests {
         match reads_of(&draft(method, path, body)) {
             Reads::Covered(reads) => reads,
             Reads::Uncovered => panic!("{path} is uncovered"),
+        }
+    }
+
+    fn digest_of(record: JsonValue) -> String {
+        record_digest(&OpaqueJson::capture(record).unwrap(), None).unwrap()
+    }
+
+    #[test]
+    fn a_changed_expiry_or_spent_time_reads_as_changed_and_a_moved_clock_does_not() {
+        let held = json!({
+            "id": "k1", "expires_at": 100.0, "spent_at": null, "used_at": null,
+            "updated_at": 5.0, "last_used_at": 6.0, "renewed_at": 7.0, "notified_at": 8.0,
+            "last_seen": 9.0, "usage": 3
+        });
+        let base = digest_of(held.clone());
+        // The clocks and counters move without the record changing.
+        let mut moved = held.clone();
+        for (key, value) in [
+            ("updated_at", 50.0),
+            ("last_used_at", 60.0),
+            ("renewed_at", 70.0),
+            ("notified_at", 80.0),
+            ("last_seen", 90.0),
+        ] {
+            moved[key] = json!(value);
+        }
+        moved["usage"] = json!(300);
+        assert_eq!(digest_of(moved), base);
+        // The state that ends or spends a record is part of it.
+        for (key, value) in [
+            ("expires_at", json!(200.0)),
+            ("spent_at", json!(150.0)),
+            ("used_at", json!(150.0)),
+        ] {
+            let mut changed = held.clone();
+            changed[key] = value;
+            assert_ne!(digest_of(changed), base, "{key}");
         }
     }
 
