@@ -436,6 +436,8 @@ struct AuditArgs {
     operation_id: Option<String>,
     /// A Station, instead of an Operation.
     station_id: Option<String>,
+    /// Only records whose action starts with this text.
+    action: Option<String>,
     /// How many records, newest first; at most 500.
     limit: Option<ToolInteger>,
 }
@@ -712,13 +714,17 @@ static READ_TOOLS: &[ReadTool] = &[
         "audit",
         "The newest audit records (who did what, when) of an Operation or a \
                       Station (not both, as on the Audit page), or of everything the person \
-                      may audit. Call it when asked who changed something. Needs audit.read; \
+                      may audit. Filter by action prefix when looking for a particular action. \
+                      Call it when asked who changed something. Needs audit.read; \
                       a refusal means the person may not read the audit log.",
         AuditArgs,
         |input, limits| {
             let filter = audit_route(input, limits)?.query();
             let mut query: Vec<String> =
                 Some(filter).filter(|q| !q.is_empty()).into_iter().collect();
+            if let Some(action) = &input.action {
+                query.push(format!("action={}", encode(action)));
+            }
             if let Some(limit) = input.limit.map(|limit| limit.0) {
                 query.push(format!("limit={}", limit.clamp(1, 500)));
             }
@@ -1655,8 +1661,8 @@ mod tests {
         };
         assert_eq!(path(json!({})).unwrap(), "/v1/user/audit");
         assert_eq!(
-            path(json!({"station_id": "hq 1", "limit": 900})).unwrap(),
-            "/v1/user/audit?station_id=hq%201&limit=500"
+            path(json!({"station_id": "hq 1", "action": "run.context", "limit": 900})).unwrap(),
+            "/v1/user/audit?station_id=hq%201&action=run.context&limit=500"
         );
         assert_eq!(
             path(json!({"operation_id": "G", "station_id": "hq"})).unwrap_err(),

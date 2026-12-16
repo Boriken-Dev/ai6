@@ -735,7 +735,7 @@ pub(crate) async fn read(
                 Query(UserAuditQuery {
                     operation_id: None,
                     station_id: Some(station.station_id.clone()),
-                    action: None,
+                    action: Some(REFUSED_ACTION.to_owned()),
                     limit: Some(limits.max_audit_page.or_max()),
                 }),
             )

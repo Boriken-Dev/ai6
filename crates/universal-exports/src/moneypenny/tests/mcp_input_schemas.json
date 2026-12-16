@@ -103,6 +103,10 @@
         "type": "string",
         "description": "A Station, instead of an Operation."
       },
+      "action": {
+        "type": "string",
+        "description": "Only records whose action starts with this text."
+      },
       "limit": {
         "type": "integer",
         "description": "How many records, newest first; at most 500."

@@ -5,7 +5,7 @@
 use crate::TimelineDetailKey;
 use std::io;
 
-use super::db::Tx;
+use super::db::{Dialect, Row, Tx};
 use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::AgentRole;
@@ -23,10 +23,10 @@ use crate::directorates::registry::sleepers::{
 };
 use crate::directorates::registry::store::{
     AccessTokenStore, AgentRoleStore, AuditRecord, AuditStore, CableStore, cable_error,
-    cable_sent_event, check_quota_buckets, extended_token, invalid_data, quota_allows,
-    quota_balances, revoked_token, sign_in_stands, unix_time, validate_access_token_record,
-    validate_cable_id, validate_registry_key, validate_station_id, validate_token_digest,
-    validate_token_id,
+    cable_sent_event, check_quota_buckets, extended_token, invalid_data, newest_audit,
+    quota_allows, quota_balances, revoked_token, sign_in_stands, unix_time,
+    validate_access_token_record, validate_audit_limit, validate_cable_id, validate_registry_key,
+    validate_station_id, validate_token_digest, validate_token_id,
 };
 use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
 use crate::directorates::registry::usage::{UsageStore, add_usage, cost_on_day, parse_ledger};
@@ -332,22 +332,23 @@ impl AuditStore for SqlRegistry {
     }
 
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        let most = self.current_limits().audit.results;
-        if limit == 0 || !most.allows(limit) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("audit result limit must be between 1 and {most}"),
-            ));
-        }
-        let mut records = self.audit_records()?;
-        records.sort_by(|left, right| {
-            right
-                .at
-                .total_cmp(&left.at)
-                .then_with(|| right.id.cmp(&left.id))
-        });
-        records.truncate(limit);
-        Ok(records)
+        validate_audit_limit(self.current_limits().audit.results, limit)?;
+        Ok(newest_audit(self.audit_records()?, limit))
+    }
+
+    fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>> {
+        validate_audit_limit(self.current_limits().audit.results, limit)?;
+        let action = match self.db.dialect() {
+            #[cfg(feature = "sqlite")]
+            Dialect::Sqlite => "json_extract(record, '$.action')",
+            #[cfg(feature = "postgres")]
+            Dialect::Postgres => "record::json ->> 'action'",
+        };
+        let sql = format!(
+            "SELECT record FROM ai6_audit WHERE substr({action}, 1, length($1)) = $1 \
+             ORDER BY at DESC, id DESC LIMIT $2"
+        );
+        decode_audit(self.read_one(&sql, &[prefix.into(), limit.into()])?)
     }
 
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>> {
@@ -365,16 +366,20 @@ impl AuditStore for SqlRegistry {
                 self.current_limits().audit.records
             )));
         }
-        let mut records = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(entry) = serde_json::from_str::<AuditRecord>(&row.text(0)?)
-                && entry.validate().is_ok()
-            {
-                records.push(entry);
-            }
-        }
-        Ok(records)
+        decode_audit(rows)
     }
+}
+
+fn decode_audit(rows: Vec<Row>) -> io::Result<Vec<AuditRecord>> {
+    let mut records = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Ok(entry) = serde_json::from_str::<AuditRecord>(&row.text(0)?)
+            && entry.validate().is_ok()
+        {
+            records.push(entry);
+        }
+    }
+    Ok(records)
 }
 
 impl AgentRoleStore for SqlRegistry {

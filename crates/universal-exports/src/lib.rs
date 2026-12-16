@@ -6832,16 +6832,13 @@ async fn user_audit(
         }
     }
     let entries = tokio::task::spawn_blocking(move || {
-        let records = registry.list_audit(500).map_err(|_| ApiError::internal())?;
+        let records = match action_filter.as_deref() {
+            Some(prefix) => registry.list_audit_by_action(prefix, 500),
+            None => registry.list_audit(500),
+        }
+        .map_err(|_| ApiError::internal())?;
         let mut visible = Vec::new();
         for record in records {
-            // Matching is done before the page is cut, so a page holds what was asked for.
-            if action_filter
-                .as_deref()
-                .is_some_and(|prefix| !record.action.starts_with(prefix))
-            {
-                continue;
-            }
             // A crossing belongs to both sides: the reader's Operation and what it read.
             let crossed = record
                 .resource

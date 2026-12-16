@@ -3595,6 +3595,9 @@ pub trait AuditStore {
     /// Returns the newest audit events, bounded to 500 metadata-only entries.
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>>;
 
+    /// Returns the newest audit events whose action starts with `prefix`, up to `limit` matches.
+    fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>>;
+
     /// Returns every stored audit event, in no particular order; at most 10,000 exist.
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>>;
 }
@@ -3621,24 +3624,15 @@ impl AuditStore for FileRegistry {
     }
 
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        if limit == 0 || !self.current_limits().audit.results.allows(limit) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "audit result limit must be between 1 and {}",
-                    self.current_limits().audit.results
-                ),
-            ));
-        }
+        validate_audit_limit(self.current_limits().audit.results, limit)?;
+        Ok(newest_audit(self.audit_records()?, limit))
+    }
+
+    fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>> {
+        validate_audit_limit(self.current_limits().audit.results, limit)?;
         let mut records = self.audit_records()?;
-        records.sort_by(|left, right| {
-            right
-                .at
-                .total_cmp(&left.at)
-                .then_with(|| right.id.cmp(&left.id))
-        });
-        records.truncate(limit);
-        Ok(records)
+        records.retain(|record| record.action.starts_with(prefix));
+        Ok(newest_audit(records, limit))
     }
 
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>> {
@@ -3691,6 +3685,27 @@ impl AuditStore for FileRegistry {
         }
         Ok(records)
     }
+}
+
+pub(super) fn validate_audit_limit(most: crate::Limit, limit: usize) -> io::Result<()> {
+    if limit == 0 || !most.allows(limit) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("audit result limit must be between 1 and {most}"),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn newest_audit(mut records: Vec<AuditRecord>, limit: usize) -> Vec<AuditRecord> {
+    records.sort_by(|left, right| {
+        right
+            .at
+            .total_cmp(&left.at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    records.truncate(limit);
+    records
 }
 
 /// The Agent-role overlay an operator edits per Operation.
@@ -5103,7 +5118,26 @@ mod tests {
 
         registry.record_audit(&older).unwrap();
         registry.record_audit(&newer).unwrap();
-        assert_eq!(registry.list_audit(10).unwrap(), [newer, older.clone()]);
+        registry
+            .record_audit(&AuditRecord {
+                id: "event-3".to_owned(),
+                action: "assistant.external.mcp".to_owned(),
+                at: 102.0,
+                ..older.clone()
+            })
+            .unwrap();
+        assert_eq!(
+            registry.list_audit_by_action("mission.", 1).unwrap(),
+            std::slice::from_ref(&newer)
+        );
+        assert!(
+            registry
+                .list_audit_by_action("mission%", 1)
+                .unwrap()
+                .is_empty()
+        );
+        let all = registry.list_audit(10).unwrap();
+        assert_eq!(&all[1..], &[newer, older.clone()]);
         assert_eq!(
             registry.record_audit(&older).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists

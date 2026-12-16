@@ -692,6 +692,41 @@ async fn user_audit_filters_by_action_prefix() {
 }
 
 #[tokio::test]
+async fn audit_action_window_survives_newer_assistant_calls() {
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "80"}));
+    fixture.refusal("worker", 79, 60.0);
+    let now = now();
+    for index in 0..500 {
+        fixture
+            .served
+            .registry
+            .record_audit(&AuditRecord {
+                id: format!("mcp-call-{index}"),
+                actor: "operator-007".to_owned(),
+                action: "assistant.external.mcp".to_owned(),
+                operation: String::new(),
+                resource: Some("config:assistant".to_owned()),
+                target: "session=fixture board".to_owned(),
+                at: now,
+            })
+            .unwrap();
+    }
+    let (status, history) = fixture
+        .get(
+            &fixture.served.operator,
+            "/v1/user/audit?station_id=worker&action=config.refused&limit=1",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history[0]["id"], "config-refused-79-worker", "{history}");
+    let summary = fixture.summary(&fixture.served.operator).await;
+    let refusals = items(&summary, "config_refused");
+    assert_eq!(refusals.len(), 1, "{summary}");
+    assert_eq!(refusals[0]["condition"], "historical");
+}
+
+#[tokio::test]
 async fn a_lapsed_unspent_approval_report_is_an_attention_item_for_one_who_may_assess_it() {
     let fixture = fixture().await;
     fixture.report(json!({"revision": "79"}));
