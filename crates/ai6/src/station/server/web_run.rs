@@ -5,7 +5,7 @@
 //! Mission's timeline says when a brief asked for more and did not get it. `open` is reported at
 //! each launch, a weakening of the strict default (`denied`).
 
-use super::DaemonState;
+use super::{DaemonState, egress};
 use crate::TimelineDetailKey;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::web::narrowed;
@@ -76,4 +76,48 @@ pub(super) fn for_launch(
         }
     }
     network
+}
+
+/// Starts the proxy a Run's web tools go through, and points `environment` at it.
+///
+/// `None` (the harness keeps the `assistant web-gate` hook as its only check) when the Run's
+/// web reaches no host, when its harness runs on another host than the Station's (a loopback
+/// proxy is out of its reach), and for a handler whose web tool does not take the proxy
+/// variables (`[web_proxy] handlers`).
+///
+/// # Errors
+///
+/// The reason the proxy could not start, which refuses the Run: a Run whose web policy reaches
+/// hosts does not start with no proxy to keep it to that policy.
+pub(super) async fn start_proxy(
+    state: &DaemonState,
+    handler_provider: &str,
+    harness_on_station: bool,
+    network: &RunNetwork,
+    environment: &mut std::collections::BTreeMap<String, String>,
+) -> Result<Option<egress::RunProxy>, String> {
+    let limits = state.station.limits().web_proxy.clone();
+    if !harness_on_station
+        || network.reaches_nothing()
+        || !limits
+            .handlers
+            .iter()
+            .any(|handler| handler == handler_provider)
+    {
+        return Ok(None);
+    }
+    let mut own = egress::own_from_environment(environment);
+    own.extend(
+        limits
+            .harness_hosts
+            .iter()
+            .map(|host| egress::Own::host(host)),
+    );
+    let policy = egress::Policy::new(network, own)
+        .map_err(|reason| format!("the Run's web_denied is not readable: {reason}"))?;
+    let proxy = egress::RunProxy::start(policy, limits, egress::system_resolver())
+        .await
+        .map_err(|error| format!("the Run's web proxy could not start: {error}"))?;
+    proxy.apply(environment);
+    Ok(Some(proxy))
 }

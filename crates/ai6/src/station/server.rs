@@ -163,6 +163,7 @@ use crate::directorates::section_00::agent::READ_CLEARANCE;
 use crate::directorates::section_00::agent::{
     AgentResume, AgentStart, RunRecordQuery, provider_id,
 };
+use crate::station::egress;
 use crate::station::limits::StationLimits;
 use crate::station::plugins;
 #[cfg(feature = "publisher")]
@@ -5254,6 +5255,8 @@ struct AgentOperation {
     runner: Option<RunnerAttachment>,
     /// Whether a harness on another host can still be reached, and why it was lost if not.
     reach: ReachWatch,
+    /// The proxy this Run's web tools go through, for as long as the Run lives.
+    _web_proxy: Option<egress::RunProxy>,
     #[cfg(feature = "cables-mcp")]
     cables_mcp: Option<cables_mcp::Endpoint>,
     #[cfg(feature = "cables-mcp")]
@@ -6802,6 +6805,16 @@ async fn start_mission(
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
     };
+    // Its web tools go through a proxy of its own when its harness is on this host.
+    let web_proxy = web_run::start_proxy(
+        &state,
+        &handler_provider,
+        !remote_field,
+        &run_web,
+        &mut environment,
+    )
+    .await
+    .map_err(configuration_error)?;
     let (cache_lifetime, cache_ask) = medical::cache_for(
         &state,
         if review {
@@ -7305,6 +7318,7 @@ async fn start_mission(
             cache: Some(cache_ask),
             runner: attachment,
             reach,
+            _web_proxy: web_proxy,
             #[cfg(feature = "cables-mcp")]
             cables_mcp,
             #[cfg(feature = "cables-mcp")]
@@ -7844,6 +7858,16 @@ async fn resume_mission(
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
     };
+    // Its web tools go through a proxy of its own when its harness is on this host.
+    let web_proxy = web_run::start_proxy(
+        &state,
+        &handler_provider,
+        !(resume_mode == ExecutionMode::Field && !resume_own_host) && reattach.is_none(),
+        &resumed_web,
+        &mut environment,
+    )
+    .await
+    .map_err(configuration_error)?;
     #[cfg(feature = "cables-mcp")]
     let cables_reason = optional_cables_reason(&state, &resume_theater, resume_wrapped);
     #[cfg(feature = "cables-mcp")]
@@ -8314,6 +8338,7 @@ async fn resume_mission(
                     cache: Some(cache_ask),
                     runner: attachment,
                     reach,
+                    _web_proxy: web_proxy,
                     #[cfg(feature = "cables-mcp")]
                     cables_mcp,
                     #[cfg(feature = "cables-mcp")]
@@ -11335,6 +11360,7 @@ queue = 1
                     cache: None,
                     runner: None,
                     reach: ReachWatch::default(),
+                    _web_proxy: None,
                     #[cfg(feature = "cables-mcp")]
                     cables_mcp: None,
                     #[cfg(feature = "cables-mcp")]
@@ -15060,6 +15086,7 @@ handler = \"mock-agent\"
                 cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
+                _web_proxy: None,
                 #[cfg(feature = "cables-mcp")]
                 cables_mcp: None,
                 #[cfg(feature = "cables-mcp")]
@@ -15180,6 +15207,7 @@ handler = \"mock-agent\"
                 cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
+                _web_proxy: None,
                 #[cfg(feature = "cables-mcp")]
                 cables_mcp: None,
                 #[cfg(feature = "cables-mcp")]
@@ -15383,6 +15411,7 @@ handler = \"mock-agent\"
                 cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
+                _web_proxy: None,
                 #[cfg(feature = "cables-mcp")]
                 cables_mcp: None,
                 #[cfg(feature = "cables-mcp")]
@@ -16109,6 +16138,7 @@ handler = \"mock-agent\"
                 cache: None,
                 runner: None,
                 reach: ReachWatch::default(),
+                _web_proxy: None,
                 #[cfg(feature = "cables-mcp")]
                 cables_mcp: None,
                 #[cfg(feature = "cables-mcp")]

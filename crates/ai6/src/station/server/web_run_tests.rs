@@ -251,3 +251,97 @@ async fn a_brief_that_cannot_be_read_leaves_the_run_the_operations_value() {
     assert_eq!(web.policy, "limited");
     assert_eq!(web.allowed_hosts, ["docs.example.com"]);
 }
+
+/// `state` with the recording handler among those whose Runs go through the web proxy.
+fn proxied(mut state: DaemonState) -> DaemonState {
+    let limits = crate::station::limits::StationLimits {
+        web_proxy: crate::station::limits::WebProxyLimits {
+            handlers: vec!["mock-recorder".to_owned()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    state
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_web_reaches_hosts_is_started_with_a_proxy_of_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let mission = format!("web-proxy-{}", std::process::id());
+    let state = proxied(web_state(root.path(), LIMITED, &mission, None));
+    start(&state, &mission).await;
+    let environment = recorded(&mission).environment;
+    let url = url::Url::parse(&environment["HTTPS_PROXY"]).unwrap();
+    assert_eq!(url.host_str(), Some("127.0.0.1"), "{url}");
+    assert_eq!(url.username(), "run");
+    assert!(url.password().is_some_and(|token| token.len() >= 32));
+    assert_eq!(environment["HTTP_PROXY"], environment["HTTPS_PROXY"]);
+    assert_eq!(environment["NO_PROXY"], "", "nothing is excepted");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_web_reaches_nothing_or_whose_handler_is_not_listed_gets_no_proxy() {
+    for (name, operation, listed) in [
+        ("denied", "", true),
+        ("unlisted", LIMITED, false),
+        ("open-unlisted", "web = \"open\"\n", false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mission = format!("web-noproxy-{name}-{}", std::process::id());
+        let mut state = web_state(root.path(), operation, &mission, None);
+        if listed {
+            state = proxied(state);
+        }
+        start(&state, &mission).await;
+        let environment = recorded(&mission).environment;
+        for key in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"] {
+            assert!(!environment.contains_key(key), "{name}: {key}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_run_gets_a_proxy_of_its_own_too() {
+    let root = tempfile::tempdir().unwrap();
+    let mission = format!("web-proxy-resume-{}", std::process::id());
+    let state = proxied(web_state(root.path(), LIMITED, &mission, None));
+    let _ = start_mission(
+        State(state.clone()),
+        axum::extract::Path(mission.clone()),
+        Json(StartMission {
+            working_directory: None,
+            initial_context: Vec::new(),
+            environment: BTreeMap::new(),
+        }),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("start failed: {:?}", error.1.0.error));
+    super::tests::wait_for_state(&state, &mission, MissionState::Blocked).await;
+    let first = recorded(&mission).environment["HTTPS_PROXY"].clone();
+    let _ = resume_mission(
+        State(state.clone()),
+        axum::extract::Path(mission.clone()),
+        Json(ResumeMission {
+            message: Some("carry on".to_owned()),
+            environment: BTreeMap::new(),
+        }),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("resume failed: {:?}", error.1.0.error));
+    super::tests::wait_for_state(&state, &mission, MissionState::Blocked).await;
+    let resumed = super::tests::RECORDED_RESUMES
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|request| request.mission_id.as_str() == mission)
+        .cloned()
+        .expect("the handler was resumed");
+    let second = resumed.environment["HTTPS_PROXY"].clone();
+    assert!(second.contains("@127.0.0.1:"), "{second}");
+    assert_ne!(first, second, "a Run's proxy and token are its own");
+    assert_eq!(resumed.environment["NO_PROXY"], "");
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
