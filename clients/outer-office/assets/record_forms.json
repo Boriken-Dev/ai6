@@ -18450,6 +18450,28 @@
                   "title": "A Station goes dark after",
                   "description": "Seconds after its last check-in that a Station counts as dark.",
                   "default": 180.0
+                },
+                "verifying_gone_after": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "A verifying Mission's Station is gone after",
+                  "description": "Seconds after its last check-in that a Station which holds a verifying Mission counts as gone for it: the Headquarters Station then files a Report for a person. The Mission is never failed by it; `none` never reports one, and a Station counts only once it is dark as well.",
+                  "default": 21600.0
                 }
               },
               "additionalProperties": false,
@@ -18460,7 +18482,8 @@
                 "records": 1000,
                 "settings_bytes": 4096,
                 "mission_capacity": 1024,
-                "gone_dark_after": 180.0
+                "gone_dark_after": 180.0,
+                "verifying_gone_after": 21600.0
               }
             },
             "timeline": {
@@ -19017,7 +19040,8 @@
               "records": 1000,
               "settings_bytes": 4096,
               "mission_capacity": 1024,
-              "gone_dark_after": 180.0
+              "gone_dark_after": 180.0,
+              "verifying_gone_after": 21600.0
             },
             "timeline": {
               "records": 10000,

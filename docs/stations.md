@@ -165,6 +165,13 @@ Headquarters lease lasts 60 seconds between renewals; `ai6.cfg`'s `[registry]
 headquarters_lease` sets how long a standby control Station waits before taking over from one
 that went dark.
 
+The Headquarters Station also sweeps its book each round. A brief whose claim ran out while the
+Registry already holds that its latest Run ended the Mission is filed as that Run ended it, not
+queued for another. A Mission *verifying* on a Station that has been dark for longer than
+`[registry.limits.stations] verifying_gone_after` (6 hours by default; no floor; `none` never
+reports) gets a Report of kind `verifying_gone` naming the Station and since when. Nothing is
+failed: the Mission keeps its Operation's place until the Station returns or a person settles it.
+
 In a SQL Registry each kind of record has its own table. Each open compares the tables and
 indexes this build needs with what the database's catalog holds, under the same lock two Stations
 opening together wait on, and makes only what is missing, so a new table needs no script. Nothing

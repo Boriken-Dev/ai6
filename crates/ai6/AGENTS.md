@@ -2267,6 +2267,8 @@ impl LogbookLimits { pub fn record_bytes(&self) -> Limit; }       // a whole log
 impl QuarantineLimits { pub fn history_bytes(&self) -> Limit; }   // 16 × record_bytes
 // StationLimits::gone_dark_after is Seconds (180): pass `registry.limits().stations.gone_dark_after.0`
 // where a Station or Universal Exports judges a check-in dark.
+// StationLimits::verifying_gone_after is a TimeLimit (6 h; none never reports; no floor): the Headquarters Station
+// files a `verifying_gone` Report for a Mission verifying on a Station dark that long; it never fails it.
 ```
 
 ## Bounds (`ai6::bounds`, also at the crate root)
@@ -2872,7 +2874,8 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct RunResult { pub state: String /* the Mission state: working, blocked,
     stalled, done, failed, blown, abandoned, parked, quarantined, held, verifying */, pub reason: Option<String>
     /* a blocked Mission's reason (green-ink, issue, budget, interrupted, clearance-lowered), or
-       RunResult::HANDED_OFF */, pub denied_tools: u32 }
+       RunResult::HANDED_OFF */, pub denied_tools: u32, pub changes: Option<u32>,
+    pub since: Option<u64> /* Unix seconds the Registry first saw the Run report this state */ }
 impl RunResult { pub const HANDED_OFF: &'static str; pub fn new(state) -> Self;
     pub fn reason(self, Option<String>) -> Self; pub fn denied_tools(self, usize) -> Self }
 impl RunRecord { pub fn leased_at(&self, now: f64) -> bool;   // false once closed

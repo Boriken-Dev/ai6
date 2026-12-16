@@ -619,6 +619,7 @@ it.
 | `settings_bytes` | 4 KiB | **Largest Station settings record.** Bytes of a Station's settings record. |
 | `mission_capacity` | 1,024 | **Most Missions a Station may run at once.** Missions a Station's settings may let it run at once. |
 | `gone_dark_after` | 180 | **A Station goes dark after.** Seconds after its last check-in that a Station counts as dark. |
+| `verifying_gone_after` | 21,600 | **A verifying Mission's Station is gone after.** Seconds after its last check-in that a Station which holds a verifying Mission counts as gone for it: the Headquarters Station then files a Report for a person. The Mission is never failed by it; `none` never reports one, and a Station counts only once it is dark as well. |
 <!-- schema:record.registry.limits.stations:end -->
 
 `[registry.limits.timeline]`
