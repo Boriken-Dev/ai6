@@ -172,7 +172,7 @@ in the first two rows (`--tools`), so anything else is not there to call.
 
 | | By default |
 | --- | --- |
-| Allowed | Reading and searching: `Read`, `Glob`, `Grep`, anywhere the Station's user can read |
+| Allowed | Reading and searching: `Read`, `Glob`, `Grep`, anywhere the Station's user can read at `field` and `00` (a command does too). At `desk`, and for a Run held to reading until its plan passes, under the working directory only (`Read(/**)`) |
 | Allowed | Editing inside the working directory: `Edit`, `Write`, `NotebookEdit`, by the one rule `Edit(/**)`; `.git` and `.claude` stay refused to these tools. A checklist: `TodoWrite` and the `Task` tools that replace it. AI6's own MCP servers. At `field` and `00` clearance, commands: `Bash`, `PowerShell` |
 | Not allowed | `WebFetch` and `WebSearch` unless the Operation's `web` offers them ([Web tools](#web-tools-of-a-mission)), `Agent` sub-agents, skills, any other MCP server, every other built-in tool, and writing outside the working directory through the file tools. At `desk` clearance, or a clearance the handler does not know, `Bash` and `PowerShell` too |
 
@@ -408,9 +408,9 @@ instruction file loads, the user's own `CLAUDE.md` included. Codex gets its comm
 (`tools.experimental_request_user_input`), an empty skills catalog
 (`skills.max_context_tokens = 1`), every other feature it enables switched off, each of the
 user's MCP servers switched off by name, the working directory's project layer skipped and its
-`AGENTS.md` unread (`project_doc_max_bytes = 0`; the instructions file in Codex's own home still
-loads, since 0.166 has no setting that drops it),
-and its thread in the `read-only` sandbox with approval policy `never`; it starts only after
+`AGENTS.md` unread (`project_doc_max_bytes = 0`), the instructions file in Codex's own home out of its
+prompt (it runs with a `CODEX_HOME` of its own holding only the account's `auth.json`; a login kept in the OS keyring
+is not carried over, so the Station user needs `auth.json` or an API key), and its thread in the `read-only` sandbox with approval policy `never`; it starts only after
 the [tool check](#codex-tool-check) finds it offers no tool at all, which Codex 0.164 never
 does. A Claude Code too old for one of its flags refuses to start, which ends the review
 without an answer.
