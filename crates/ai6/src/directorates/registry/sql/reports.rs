@@ -195,7 +195,7 @@ impl ReportStore for SqlRegistry {
 
     fn report(&self, id: &str) -> io::Result<Option<Report>> {
         validate_registry_key(id)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
                 .map(|row| from_json(&row.text(0)?, "report"))
                 .transpose()
@@ -259,7 +259,7 @@ impl ReportStore for SqlRegistry {
             params.len() - 1,
             params.len()
         );
-        let rows = self.read(|tx| tx.query(&sql, &params))?;
+        let rows = self.read_lone(|tx| tx.query(&sql, &params))?;
         let mut reports = Vec::with_capacity(rows.len());
         for row in rows {
             if let Ok(report) = parse_report(row.text(0)?.as_bytes(), limits) {
@@ -330,7 +330,7 @@ impl ReportStore for SqlRegistry {
 
     fn report_source(&self, key: &str) -> io::Result<ReportSource> {
         ReportSource::new(key).validate(&self.current_limits().reports)?;
-        let found = self.read(|tx| {
+        let found = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_report_sources WHERE source_key = $1",
                 &[key.into()],
@@ -367,7 +367,7 @@ impl ReportStore for SqlRegistry {
 
     fn report_clearances(&self) -> io::Result<Vec<ReportClearance>> {
         let limits = &self.current_limits().reports;
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_report_clearances ORDER BY subject",
                 &[],
@@ -448,7 +448,7 @@ impl SqlRegistry {
         id: &str,
         _scope: &crate::directorates::registry::reports::ReportScope,
     ) -> Option<String> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
                 .map(|row| row.text(0))
                 .transpose()

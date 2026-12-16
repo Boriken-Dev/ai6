@@ -15,7 +15,7 @@ use crate::directorates::registry::usage::{parse_ledger, without_run};
 impl PurgeStore for SqlRegistry {
     fn mission_deleted(&self, mission_id: &str) -> io::Result<bool> {
         validate_registry_key(mission_id)?;
-        self.read(|tx| tombstoned(tx, mission_id))
+        self.read_lone(|tx| tombstoned(tx, mission_id))
     }
 
     fn delete_mission(

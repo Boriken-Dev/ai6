@@ -34,7 +34,7 @@ impl TrialStore for SqlRegistry {
     fn trial_suite(&self, operation: &str, id: &str) -> io::Result<Option<TrialSuite>> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_trial_suites WHERE operation = $1 AND id = $2",
                 &[operation.into(), id.into()],
@@ -46,7 +46,7 @@ impl TrialStore for SqlRegistry {
 
     fn trial_suites(&self, operation: &str) -> io::Result<Vec<TrialSuite>> {
         validate_registry_key(operation)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_trial_suites WHERE operation = $1 ORDER BY id",
                 &[operation.into()],

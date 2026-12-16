@@ -293,7 +293,7 @@ impl MissionIssueStore for SqlRegistry {
     }
 
     fn outbox_entry(&self, id: &str) -> io::Result<Option<OutboxEntry>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_issue_outbox WHERE id = $1",
                 &[id.into()],
@@ -346,7 +346,7 @@ impl MissionIssueStore for SqlRegistry {
     }
 
     fn issue_proposal(&self, id: &str) -> io::Result<Option<IssueProposal>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_issue_proposals WHERE id = $1",
                 &[id.into()],
@@ -467,7 +467,7 @@ impl MissionIssueStore for SqlRegistry {
     }
 
     fn issue_cursor(&self, operation: &str, tracker: &str) -> io::Result<Option<String>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT cursor FROM ai6_issue_cursors WHERE operation = $1 AND tracker = $2",
                 &[operation.into(), tracker.into()],

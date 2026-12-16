@@ -138,11 +138,11 @@ impl ChargeStore for SqlRegistry {
 
     fn charge(&self, scope: &str) -> io::Result<Option<ChargeRecord>> {
         validate_scope(scope)?;
-        self.read(|tx| charge_in(tx, scope, &self.current_limits()))
+        self.read_lone(|tx| charge_in(tx, scope, &self.current_limits()))
     }
 
     fn charges(&self) -> io::Result<Vec<ChargeRecord>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query("SELECT record FROM ai6_charges ORDER BY scope", &[])?
                 .into_iter()
                 .map(|row| parse_record(row.text(0)?.as_bytes(), &self.current_limits().charges))

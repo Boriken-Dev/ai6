@@ -54,7 +54,7 @@ impl AssistantLogStore for SqlRegistry {
     }
 
     fn assistant_log(&self, conversation: &str) -> io::Result<Vec<AssistantLogEntry>> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT entry FROM ai6_assistant_log WHERE conversation = $1 \
                  ORDER BY at_micros, id",
@@ -82,7 +82,7 @@ impl AssistantLogStore for SqlRegistry {
         if bytes.get().is_none() {
             return self.assistant_log(conversation);
         }
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT entry FROM (SELECT entry, at_micros, id, CAST(sum(bytes) OVER                  (ORDER BY at_micros DESC, id DESC) AS BIGINT) - bytes AS before                  FROM ai6_assistant_log WHERE conversation = $1) AS ranked                  WHERE before < $2 ORDER BY at_micros, id",
                 &[conversation.into(), row_limit(bytes).into()],
@@ -195,7 +195,7 @@ impl RunContextStore for SqlRegistry {
     }
 
     fn run_context(&self, run: &str) -> io::Result<Option<RunContext>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record, content FROM ai6_run_contexts WHERE run = $1",
                 &[run.into()],
@@ -206,7 +206,7 @@ impl RunContextStore for SqlRegistry {
     }
 
     fn conversation_contexts(&self, conversation: &str) -> io::Result<Vec<RunContext>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query(
                 "SELECT record, content FROM ai6_run_contexts WHERE conversation = $1 \
                  ORDER BY filed_micros, run",

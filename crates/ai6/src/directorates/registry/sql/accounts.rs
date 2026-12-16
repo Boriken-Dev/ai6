@@ -173,7 +173,7 @@ impl AccountStore for SqlRegistry {
     }
 
     fn accounts(&self) -> io::Result<Vec<AccountState>> {
-        self.read(|tx| all_accounts(tx, &self.current_limits().accounts))
+        self.read_lone(|tx| all_accounts(tx, &self.current_limits().accounts))
     }
 
     fn change_login(

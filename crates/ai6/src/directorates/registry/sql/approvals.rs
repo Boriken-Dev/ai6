@@ -235,7 +235,7 @@ fn put_class(
 impl SqlRegistry {
     /// Every decision stored for the Operation; a row that does not decode is named.
     fn decided_reading(&self, operation: &str) -> io::Result<Reading<Approval>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let rows = tx.query(
                 "SELECT id, record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
                 &[operation.into()],
@@ -337,7 +337,7 @@ impl ApprovalStore for SqlRegistry {
 
     fn step_requests(&self, operation: &str, kind: &str) -> io::Result<Vec<ApprovalStatus>> {
         validate_registry_key(operation)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let mut found = Vec::new();
             for row in tx.query(
                 "SELECT state, record FROM ai6_approvals WHERE operation = $1",
@@ -723,7 +723,7 @@ impl ApprovalStore for SqlRegistry {
 
     fn lapsed_approvals(&self, operation: &str, since: f64, now: f64) -> io::Result<Vec<Approval>> {
         validate_registry_key(operation)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let mut decided = Vec::new();
             for row in tx.query(
                 "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
@@ -808,7 +808,7 @@ impl ApprovalStore for SqlRegistry {
 
     fn class_authorizations(&self, operation: &str) -> io::Result<Vec<ClassAuthorization>> {
         validate_registry_key(operation)?;
-        self.read(|tx| classes_in(tx, operation))
+        self.read_lone(|tx| classes_in(tx, operation))
     }
 
     fn revoke_class_authorization(

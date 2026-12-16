@@ -68,7 +68,7 @@ impl KnowledgeStore for SqlRegistry {
         if validate_registry_key(id).is_err() {
             return Ok(Vec::new());
         }
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_report_versions WHERE id = $1 \
                  ORDER BY report_revision DESC",
@@ -117,7 +117,7 @@ impl KnowledgeStore for SqlRegistry {
     }
 
     fn report_scopes(&self) -> io::Result<Vec<ReportScope>> {
-        let rows = self.read(|tx| tx.query("SELECT DISTINCT scope FROM ai6_reports", &[]))?;
+        let rows = self.read_lone(|tx| tx.query("SELECT DISTINCT scope FROM ai6_reports", &[]))?;
         Ok(rows
             .iter()
             .filter_map(|row| row.text(0).ok()?.parse().ok())
@@ -175,7 +175,7 @@ impl KnowledgeStore for SqlRegistry {
                 }
             }
         }
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 &format!(
                     "SELECT record FROM ai6_reports WHERE scope IN ({}){narrowed}",

@@ -72,15 +72,16 @@ impl StationStore for SqlRegistry {
     }
 
     fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>> {
-        let (rows, now) = self.read(|tx| {
-            let rows = tx.query(
-                "SELECT record FROM ai6_stations ORDER BY station LIMIT $1",
-                &[row_limit(self.current_limits().stations.records)
-                    .saturating_add(1)
-                    .into()],
-            )?;
-            Ok::<_, io::Error>((rows, tx.now()?))
-        })?;
+        // The time comes with the rows: one statement, no transaction held while a second
+        // is asked.
+        let now = self.db.dialect().now_expr();
+        let rows = self.read_one(
+            &format!("SELECT record, {now} FROM ai6_stations ORDER BY station LIMIT $1"),
+            &[row_limit(self.current_limits().stations.records)
+                .saturating_add(1)
+                .into()],
+        )?;
+        let now = rows.first().map(|row| row.real(1)).transpose()?;
         if !self.current_limits().stations.records.allows(rows.len()) {
             return Err(invalid_data(format!(
                 "Registry has more than {} station records",
@@ -102,7 +103,7 @@ impl StationStore for SqlRegistry {
             let Ok(record) = serde_json::from_str::<StationRecord>(&text) else {
                 continue;
             };
-            if now - record.seen() <= window {
+            if now.is_some_and(|now| now - record.seen() <= window) {
                 stations.push(record);
             }
         }

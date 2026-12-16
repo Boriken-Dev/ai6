@@ -11,7 +11,7 @@ use crate::directorates::registry::store::validate_registry_key;
 
 impl SqlRegistry {
     fn controls_where(&self, filter: &str, params: &[&str]) -> io::Result<Vec<ControlRecord>> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             let values: Vec<_> = params.iter().map(|param| (*param).into()).collect();
             tx.query(
                 &format!("SELECT record FROM ai6_controls WHERE {filter}"),
@@ -123,7 +123,7 @@ impl ControlStore for SqlRegistry {
 
     fn control(&self, id: &str) -> io::Result<Option<ControlRecord>> {
         validate_registry_key(id)?;
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_controls WHERE control_id = $1",
                 &[id.into()],

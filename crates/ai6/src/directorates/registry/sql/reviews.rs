@@ -12,7 +12,7 @@ impl MissionReviewStore for SqlRegistry {
         mission_id: &str,
         gate: ReviewGate,
     ) -> io::Result<Option<MissionReview>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_mission_reviews WHERE mission_id = $1 AND gate = $2",
                 &[mission_id.into(), gate.as_str().into()],
@@ -23,7 +23,7 @@ impl MissionReviewStore for SqlRegistry {
     }
 
     fn mission_reviews(&self, mission_id: &str) -> io::Result<Vec<MissionReview>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_mission_reviews WHERE mission_id = $1 ORDER BY gate",
                 &[mission_id.into()],

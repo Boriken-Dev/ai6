@@ -28,7 +28,7 @@ impl SealedStore for SqlRegistry {
 
     fn sealing_key(&self, station: &str) -> io::Result<Option<StationSealingKey>> {
         validate_name(station)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_sealing_keys WHERE station = $1",
                 &[station.into()],
@@ -44,7 +44,7 @@ impl SealedStore for SqlRegistry {
     fn sealed_value(&self, name: &str) -> io::Result<Option<SealedRecord>> {
         validate_name(name)?;
         let limits = &self.current_limits().accounts;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_sealed_values WHERE name = $1",
                 &[name.into()],
@@ -56,7 +56,7 @@ impl SealedStore for SqlRegistry {
 
     fn sealed_revisions(&self) -> io::Result<BTreeMap<String, u64>> {
         let limits = &self.current_limits().accounts;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query("SELECT record FROM ai6_sealed_values", &[])?
                 .into_iter()
                 .map(|row| {
@@ -78,7 +78,7 @@ impl SealedStore for SqlRegistry {
             pattern.push(character);
         }
         pattern.push('%');
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let mut names = Vec::new();
             for row in tx.query(
                 "SELECT name FROM ai6_sealed_values WHERE name LIKE $1 ESCAPE '\\' ORDER BY name",

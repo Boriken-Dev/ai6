@@ -47,6 +47,8 @@ mod reports;
 mod reviews;
 mod runs;
 mod sealed;
+#[cfg(all(test, feature = "postgres"))]
+mod slow_link;
 mod stations;
 mod transcripts;
 mod trials;
@@ -496,6 +498,14 @@ impl SqlRegistry {
         work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         self.db.read(work)
+    }
+
+    /// A read of one statement, without a transaction around it.
+    fn read_lone<T, E: From<io::Error>>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.db.read_lone(work)
     }
 
     /// One query that writes nothing, without a transaction around it.

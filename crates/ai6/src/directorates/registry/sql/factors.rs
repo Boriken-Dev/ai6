@@ -50,7 +50,7 @@ impl FactorStore for SqlRegistry {
 
     fn factor_documents(&self, family: &str) -> io::Result<Vec<(String, String)>> {
         validate_registry_key(family)?;
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT doc_key, text FROM ai6_factors WHERE family = $1 ORDER BY doc_key",
                 &[family.into()],

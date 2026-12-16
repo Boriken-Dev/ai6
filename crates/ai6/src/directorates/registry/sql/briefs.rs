@@ -222,26 +222,29 @@ fn insert_brief(
 }
 
 fn lease_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Lease>> {
-    let Some(row) = tx.query_opt(
-        "SELECT station, expires, number, meta FROM ai6_brief_leases WHERE key = $1",
+    tx.query_opt(
+        "SELECT key, station, expires, number, meta FROM ai6_brief_leases WHERE key = $1",
         &[key.into()],
     )?
-    else {
-        return Ok(None);
-    };
-    let station = row.text(0)?;
-    let expires = row.real(1)?;
+    .map(|row| lease_row(&row))
+    .transpose()
+}
+
+/// A lease from the columns `key, station, expires, number, meta` of `ai6_brief_leases`.
+fn lease_row(row: &Row) -> io::Result<Lease> {
+    let station = row.text(1)?;
+    let expires = row.real(2)?;
     if station.trim().is_empty() || !expires.is_finite() {
         return Err(invalid_data("invalid Registry lease"));
     }
-    Ok(Some(Lease {
-        key: key.to_owned(),
+    Ok(Lease {
+        key: row.text(0)?,
         station,
         expires,
-        number: u32::try_from(row.int(2)?)
+        number: u32::try_from(row.int(3)?)
             .map_err(|_| invalid_data("invalid Registry attempt count"))?,
-        meta: from_json(&row.text(3)?, "Registry lease")?,
-    }))
+        meta: from_json(&row.text(4)?, "Registry lease")?,
+    })
 }
 
 fn put_lease(tx: &mut Tx<'_>, lease: &Lease, revision: i64) -> io::Result<()> {
@@ -262,20 +265,18 @@ fn put_lease(tx: &mut Tx<'_>, lease: &Lease, revision: i64) -> io::Result<()> {
     Ok(())
 }
 
+/// What selects the leases of claimed briefs, in key order, with the columns [`lease_row`]
+/// reads; a statement of its own, since a query for each lease is a round trip each, held
+/// inside the transaction.
+const CLAIMED_LEASES: &str = "SELECT l.key, l.station, l.expires, l.number, l.meta \
+     FROM ai6_brief_leases l JOIN ai6_briefs b ON b.key = l.key WHERE b.state = 'claimed'";
+
 /// The leases of claimed briefs, in key order.
 fn leases_in(tx: &mut Tx<'_>) -> io::Result<Vec<Lease>> {
-    let keys = tx.query(
-        "SELECT l.key FROM ai6_brief_leases l JOIN ai6_briefs b ON b.key = l.key \
-         WHERE b.state = 'claimed' ORDER BY l.key",
-        &[],
-    )?;
-    let mut leases = Vec::with_capacity(keys.len());
-    for row in keys {
-        if let Some(lease) = lease_in(tx, &row.text(0)?)? {
-            leases.push(lease);
-        }
-    }
-    Ok(leases)
+    tx.query(&format!("{CLAIMED_LEASES} ORDER BY l.key"), &[])?
+        .iter()
+        .map(lease_row)
+        .collect()
 }
 
 fn is_claimed(tx: &mut Tx<'_>, key: &str) -> io::Result<bool> {
@@ -441,7 +442,7 @@ impl SqlRegistry {
     }
 
     fn stored_text(&self, query: &str, key: &str) -> Option<String> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(query, &[key.into()])?
                 .map(|row| row.opt_text(0))
                 .transpose()
@@ -590,7 +591,7 @@ impl BriefStore for SqlRegistry {
                 format!("Mission proposal result limit must be between 1 and {most}"),
             ));
         }
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let rows = tx.query(
                 "SELECT proposal FROM ai6_mission_proposals \
                  WHERE operation = $1 AND state = 'pending' ORDER BY created_at, id LIMIT $2",
@@ -693,7 +694,7 @@ impl BriefStore for SqlRegistry {
     }
 
     fn list_new(&self) -> io::Result<Vec<Brief>> {
-        self.read(|tx| queued(tx, &self.current_limits().briefs))
+        self.read_lone(|tx| queued(tx, &self.current_limits().briefs))
     }
 
     fn submit_brief(&self, brief: &Brief) -> io::Result<()> {
@@ -959,12 +960,12 @@ impl BriefStore for SqlRegistry {
 
     fn lease(&self, key: &str) -> io::Result<Option<Lease>> {
         validate_registry_key(key)?;
-        self.read(|tx| lease_in(tx, key))
+        self.read_lone(|tx| lease_in(tx, key))
     }
 
     fn filed_brief(&self, key: &str) -> io::Result<Option<FiledBrief>> {
         validate_registry_key(key)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs WHERE key = $1",
                 &[key.into()],
@@ -1006,7 +1007,7 @@ impl BriefStore for SqlRegistry {
     fn filed_briefs(&self, operation: &str, limit: usize) -> io::Result<Vec<FiledBrief>> {
         // The Operation is inside the record, so every state's newest rows are read to find it.
         let scan = row_limit(self.current_limits().briefs.records).saturating_mul(5);
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
                  ORDER BY revision DESC LIMIT $1",
@@ -1048,7 +1049,7 @@ impl BriefStore for SqlRegistry {
 
     fn read_claimed(&self, key: &str) -> io::Result<Option<Brief>> {
         validate_registry_key(key)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let Some(row) = tx.query_opt(
                 "SELECT brief, provenance FROM ai6_briefs WHERE key = $1 AND state = 'claimed'",
                 &[key.into()],
@@ -1063,7 +1064,7 @@ impl BriefStore for SqlRegistry {
     }
 
     fn leases(&self) -> io::Result<Vec<Lease>> {
-        self.read(leases_in)
+        self.read_lone(leases_in)
     }
 
     fn renew(&self, key: &str, station: &str, duration: Duration) -> io::Result<bool> {
@@ -1083,13 +1084,14 @@ impl BriefStore for SqlRegistry {
     }
 
     fn expired(&self) -> io::Result<Vec<Lease>> {
-        self.read(|tx| {
-            let now = tx.now()?;
-            Ok(leases_in(tx)?
-                .into_iter()
-                .filter(|lease| lease.expires < now)
-                .collect())
-        })
+        let now = self.db.dialect().now_expr();
+        self.read_one(
+            &format!("{CLAIMED_LEASES} AND l.expires < {now} ORDER BY l.key"),
+            &[],
+        )?
+        .iter()
+        .map(lease_row)
+        .collect()
     }
 
     fn recover(&self, lease: &Lease, max_runs: u32, by: &str) -> io::Result<Option<LeaseRecovery>> {
@@ -1209,7 +1211,7 @@ impl BriefStore for SqlRegistry {
     }
 
     fn cancel_requests(&self) -> io::Result<BTreeMap<String, f64>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query(
                 "SELECT key, cancel_requested_at FROM ai6_briefs \
                  WHERE state = 'claimed' AND cancel_requested_at IS NOT NULL",
@@ -1224,7 +1226,7 @@ impl BriefStore for SqlRegistry {
 
 impl SourceStore for SqlRegistry {
     fn source_cursor(&self, operation: &str, provider: &str) -> io::Result<Option<String>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT cursor FROM ai6_source_cursors WHERE operation = $1 AND provider = $2",
                 &[operation.into(), provider.into()],
@@ -1235,7 +1237,7 @@ impl SourceStore for SqlRegistry {
     }
 
     fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT updated FROM ai6_source_cursors WHERE operation = $1 AND provider = $2",
                 &[operation.into(), provider.into()],
@@ -1322,7 +1324,7 @@ impl SourceStore for SqlRegistry {
     }
 
     fn unreported_source_briefs(&self) -> io::Result<Vec<FinishedSourceBrief>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let rows = tx.query(
                 "SELECT key, state, brief, outcome, finished_provenance FROM ai6_briefs \
                  WHERE state IN ('done', 'failed') AND reported = 0 AND report_attempts < $1 \
@@ -1487,7 +1489,7 @@ impl VettingStore for SqlRegistry {
     fn held_briefs(&self, operation: &str, limit: usize) -> io::Result<Vec<HeldBrief>> {
         validate_registry_key(operation)?;
         check_limit(limit, &self.current_limits().held)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             let rows = tx.query(
                 "SELECT held FROM ai6_briefs WHERE state = 'held' ORDER BY key LIMIT $1",
                 &[row_limit(self.current_limits().held.records)
@@ -1690,7 +1692,7 @@ impl VettingStore for SqlRegistry {
 
     fn clearance(&self, key: &str) -> io::Result<Option<Clearance>> {
         validate_registry_key(key)?;
-        self.read(|tx| clearance_in(tx, key))
+        self.read_lone(|tx| clearance_in(tx, key))
     }
 
     fn clear_brief(

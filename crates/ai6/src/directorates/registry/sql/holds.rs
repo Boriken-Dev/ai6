@@ -51,7 +51,7 @@ impl HoldStore for SqlRegistry {
 
     fn holds(&self, operation: &str) -> io::Result<Vec<RosterHold>> {
         validate_registry_key(operation)?;
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_roster_holds WHERE operation = $1",
                 &[operation.into()],

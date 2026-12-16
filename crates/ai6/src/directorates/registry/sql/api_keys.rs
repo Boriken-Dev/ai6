@@ -46,7 +46,7 @@ impl ApiKeyStore for SqlRegistry {
 
     fn api_key(&self, id: &str) -> io::Result<Option<ApiKeyRecord>> {
         validate_registry_key(id)?;
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_api_keys WHERE id = $1",
                 &[id.into()],

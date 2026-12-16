@@ -7,7 +7,7 @@ use crate::directorates::registry::oo_preferences::{OoPreferenceStore, OoPrefere
 
 impl OoPreferenceStore for SqlRegistry {
     fn oo_preferences(&self, person: &str) -> io::Result<Option<OoPreferences>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_oo_preferences WHERE person = $1",
                 &[person.into()],

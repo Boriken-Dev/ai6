@@ -167,7 +167,7 @@ impl AgentLinkStore for SqlRegistry {
 
     fn agent_link_code_person(&self, digest: &str, now: f64) -> io::Result<Option<String>> {
         validate_registry_key(digest)?;
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT person FROM ai6_agent_link_codes WHERE digest = $1 AND expires > $2",
                 &[digest.into(), now.into()],
@@ -199,7 +199,7 @@ impl AgentLinkStore for SqlRegistry {
         validate_registry_key(digest)?;
         // A code nobody holds is refused on a read: a wrong guess writes nothing and moves no
         // clock, so a flood of them is not a flood of write transactions.
-        let held = self.read(|tx| {
+        let held = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT digest FROM ai6_agent_link_codes WHERE digest = $1",
                 &[digest.into()],
@@ -237,7 +237,7 @@ impl AgentLinkStore for SqlRegistry {
 
     fn agent_link(&self, link_id: &str) -> io::Result<Option<AgentLinkRecord>> {
         validate_registry_key(link_id)?;
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_agent_links WHERE link_id = $1",
                 &[link_id.into()],
@@ -259,7 +259,7 @@ impl AgentLinkStore for SqlRegistry {
     }
 
     fn agent_link_for_peer(&self, peer_id: &str) -> io::Result<Option<AgentLinkRecord>> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_agent_links WHERE peer = $1",
                 &[peer_id.into()],

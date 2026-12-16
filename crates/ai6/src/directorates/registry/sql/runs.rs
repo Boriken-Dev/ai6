@@ -230,7 +230,7 @@ impl RunStore for SqlRegistry {
 
     fn run(&self, id: &str) -> io::Result<Option<RunRecord>> {
         validate_run_id(id, &self.current_limits().runs)?;
-        self.read(|tx| run_in(tx, id, &self.current_limits().runs))
+        self.read_lone(|tx| run_in(tx, id, &self.current_limits().runs))
     }
 
     fn mission_exposure(&self, mission_id: &str) -> io::Result<Vec<Exposure>> {
@@ -240,11 +240,11 @@ impl RunStore for SqlRegistry {
     }
 
     fn runs(&self) -> io::Result<Vec<RunRecord>> {
-        self.read(|tx| records(tx, None, &self.current_limits().runs))
+        self.read_lone(|tx| records(tx, None, &self.current_limits().runs))
     }
 
     fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>> {
-        self.read(|tx| records(tx, Some(mission_id), &self.current_limits().runs))
+        self.read_lone(|tx| records(tx, Some(mission_id), &self.current_limits().runs))
     }
 
     fn take_run(&self, id: &str, station: &str, ttl: Duration) -> Result<RunRecord, RunError> {
@@ -377,7 +377,7 @@ impl RunStore for SqlRegistry {
 
     fn final_report(&self, run_id: &str) -> io::Result<Option<FinalReport>> {
         validate_run_id(run_id, &self.current_limits().runs)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_final_reports WHERE run_id = $1",
                 &[run_id.into()],

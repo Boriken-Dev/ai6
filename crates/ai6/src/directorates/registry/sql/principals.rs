@@ -45,7 +45,7 @@ impl PrincipalStore for SqlRegistry {
     }
 
     fn principal(&self, id: &str) -> io::Result<Option<PrincipalRecord>> {
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_principals WHERE id = $1",
                 &[id.into()],
@@ -56,7 +56,7 @@ impl PrincipalStore for SqlRegistry {
     }
 
     fn principals(&self) -> io::Result<Vec<PrincipalRecord>> {
-        let rows = self.read(|tx| tx.query("SELECT record FROM ai6_principals", &[]))?;
+        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_principals", &[]))?;
         let mut people = Vec::with_capacity(rows.len());
         for row in rows {
             if let Ok(person) =

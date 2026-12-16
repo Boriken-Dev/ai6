@@ -209,12 +209,6 @@ impl Tally {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    #[cfg(feature = "sqlite")]
-    fn uncall(&self) {
-        self.calls
-            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-    }
-
     fn statement(&self) {
         self.statements
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -494,30 +488,22 @@ impl Database {
         self.transaction(Mode::Read, |tx, _| work(tx))
     }
 
-    /// Runs one query that writes nothing. On PostgreSQL it goes out on its own, one round trip
-    /// where a transaction around it would take three; a single statement sees one snapshot
-    /// either way.
+    /// Runs `work`, which asks the database one question, with no transaction around it where
+    /// the database has none to spare: on PostgreSQL the statement goes out on its own, one
+    /// round trip where a transaction around it takes three and holds the connection idle in
+    /// a transaction between them. A second statement is refused: a read of several needs one
+    /// snapshot, which is [`read`](Self::read).
+    pub(crate) fn read_lone<T, E: From<io::Error>>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.transaction(Mode::Lone, |tx, _| work(tx))
+    }
+
+    /// Runs one query that writes nothing, with no transaction around it (see
+    /// [`read_lone`](Self::read_lone)).
     pub(crate) fn read_one(&self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
-        match &self.kind {
-            #[cfg(feature = "sqlite")]
-            Kind::Sqlite(_) => {
-                let rows = self.read(|tx| tx.query(sql, params));
-                // Counted as PostgreSQL would: a lone read is no transaction.
-                self.tally.uncall();
-                rows
-            }
-            #[cfg(feature = "postgres")]
-            Kind::Postgres(connection) => {
-                self.tally.statement();
-                let mut slot = connection.lock();
-                let client = connection.connected(&mut slot)?;
-                block_on(client.query(sql, &postgres::params(params)))
-                    .map_err(postgres::error)?
-                    .iter()
-                    .map(postgres::row)
-                    .collect()
-            }
-        }
+        self.read_lone(|tx| tx.query(sql, params))
     }
 
     /// What this handle has asked of the database so far.
@@ -541,7 +527,10 @@ impl Database {
         mode: Mode,
         work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.tally.call();
+        // A lone statement is not a transaction, whatever the database does for it.
+        if !matches!(mode, Mode::Lone) {
+            self.tally.call();
+        }
         match &self.kind {
             #[cfg(feature = "sqlite")]
             Kind::Sqlite(connection) => {
@@ -549,7 +538,7 @@ impl Database {
                 // A write starts IMMEDIATE so it holds SQLite's write lock from its first
                 // read: a read-then-write never meets another writer half-way.
                 let behavior = match mode {
-                    Mode::Read => rusqlite::TransactionBehavior::Deferred,
+                    Mode::Read | Mode::Lone => rusqlite::TransactionBehavior::Deferred,
                     Mode::Write(_) | Mode::Migrate => rusqlite::TransactionBehavior::Immediate,
                 };
                 let transaction = connection
@@ -558,6 +547,7 @@ impl Database {
                 let mut tx = Tx {
                     inner: TxInner::Sqlite(transaction),
                     tally: &self.tally,
+                    lone: matches!(mode, Mode::Lone).then_some(0),
                 };
                 let result = run_in(&mut tx, mode, work);
                 finish(tx, result)
@@ -575,14 +565,29 @@ impl Database {
                     Mode::Write(_) | Mode::Migrate => client
                         .build_transaction()
                         .isolation_level(IsolationLevel::ReadCommitted),
+                    Mode::Lone => {
+                        let mut tx = Tx {
+                            inner: TxInner::Postgres(Pg::Lone(client)),
+                            tally: &self.tally,
+                            lone: Some(0),
+                        };
+                        return run_in(&mut tx, mode, work);
+                    }
                 };
                 let transaction = block_on(builder.start()).map_err(postgres::error)?;
                 let mut tx = Tx {
-                    inner: TxInner::Postgres(transaction),
+                    inner: TxInner::Postgres(Pg::Tx(transaction)),
                     tally: &self.tally,
+                    lone: None,
                 };
                 let result = run_in(&mut tx, mode, work);
-                finish(tx, result)
+                match mode {
+                    // Nothing was written, so there is nothing to wait for: dropping the
+                    // transaction sends its rollback without waiting for the answer, one
+                    // round trip less for a slow link to hold the connection.
+                    Mode::Read => result,
+                    _ => finish(tx, result),
+                }
             }
         }
     }
@@ -752,7 +757,10 @@ fn check_columns(tx: &mut Tx<'_>, statements: &[Statement], dialect: Dialect) ->
 
 #[derive(Debug, Clone, Copy)]
 enum Mode {
+    /// Several statements on one snapshot.
     Read,
+    /// One statement, no transaction where the database allows it.
+    Lone,
     Write(Clock),
     Migrate,
 }
@@ -763,7 +771,31 @@ fn run_in<T, E: From<io::Error>>(
     work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
 ) -> Result<T, E> {
     let revision = match mode {
-        Mode::Write(clock) => {
+        Mode::Write(clock) => bump_clock(tx, clock)?,
+        Mode::Read | Mode::Lone | Mode::Migrate => 0,
+    };
+    work(tx, revision)
+}
+
+/// Moves `clock` on and returns its revision, which the write stamps on its rows. Taking the
+/// row holds every other writer off until this transaction ends, so what else the transaction
+/// must know of the database comes in the same statement on PostgreSQL: each statement is a
+/// round trip held under that lock.
+fn bump_clock(tx: &mut Tx<'_>, clock: Clock) -> io::Result<i64> {
+    let (revision, version) = match &tx.inner {
+        #[cfg(feature = "postgres")]
+        TxInner::Postgres(_) => {
+            let row = tx
+                .query_opt(
+                    "UPDATE ai6_clock SET revision = revision + 1 WHERE name = $1 \
+                     RETURNING revision, (SELECT max(version) FROM ai6_schema)",
+                    &[clock.name().into()],
+                )?
+                .ok_or_else(|| invalid(format!("the {} clock row is missing", clock.name())))?;
+            (row.int(0)?, row.opt_int(1)?.unwrap_or(0))
+        }
+        #[cfg(feature = "sqlite")]
+        TxInner::Sqlite(_) => {
             let revision = tx
                 .query_opt(
                     "UPDATE ai6_clock SET revision = revision + 1 WHERE name = $1 RETURNING revision",
@@ -771,14 +803,13 @@ fn run_in<T, E: From<io::Error>>(
                 )?
                 .ok_or_else(|| invalid(format!("the {} clock row is missing", clock.name())))?
                 .int(0)?;
-            // A newer ai6 may have migrated the database since this handle opened it; this
-            // build must not write records in a shape it no longer knows.
-            check_schema(schema_version(tx)?)?;
-            revision
+            (revision, schema_version(tx)?)
         }
-        Mode::Read | Mode::Migrate => 0,
     };
-    work(tx, revision)
+    // A newer ai6 may have migrated the database since this handle opened it; this build
+    // must not write records in a shape it no longer knows.
+    check_schema(version)?;
+    Ok(revision)
 }
 
 /// The role and schema a `CREATE` would run as and in; on SQLite, the file's own.
@@ -855,16 +886,70 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Tx<'a> {
     inner: TxInner<'a>,
     tally: &'a Tally,
+    /// For a [`Database::read_lone`]: the statements it has run. It may run one.
+    lone: Option<u32>,
 }
 
 enum TxInner<'a> {
     #[cfg(feature = "sqlite")]
     Sqlite(rusqlite::Transaction<'a>),
     #[cfg(feature = "postgres")]
-    Postgres(tokio_postgres::Transaction<'a>),
+    Postgres(Pg<'a>),
+}
+
+/// What PostgreSQL statements run in: a transaction, or the connection itself for one
+/// statement.
+#[cfg(feature = "postgres")]
+enum Pg<'a> {
+    Tx(tokio_postgres::Transaction<'a>),
+    Lone(&'a tokio_postgres::Client),
+}
+
+#[cfg(feature = "postgres")]
+impl Pg<'_> {
+    fn execute(&self, sql: &str, params: &[Value]) -> io::Result<u64> {
+        match self {
+            Self::Tx(tx) => block_on(tx.execute(sql, &postgres::params(params))),
+            Self::Lone(client) => block_on(client.execute(sql, &postgres::params(params))),
+        }
+        .map_err(postgres::error)
+    }
+
+    fn query(&self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
+        match self {
+            Self::Tx(tx) => block_on(tx.query(sql, &postgres::params(params))),
+            Self::Lone(client) => block_on(client.query(sql, &postgres::params(params))),
+        }
+        .map_err(postgres::error)?
+        .iter()
+        .map(postgres::row)
+        .collect()
+    }
+
+    fn batch(&self, sql: &str) -> io::Result<()> {
+        match self {
+            Self::Tx(tx) => block_on(tx.batch_execute(sql)),
+            Self::Lone(client) => block_on(client.batch_execute(sql)),
+        }
+        .map_err(postgres::error)
+    }
 }
 
 impl Tx<'_> {
+    /// Counts a statement, and refuses the second of a lone read.
+    fn counted(&mut self) -> io::Result<()> {
+        self.tally.statement();
+        if let Some(ran) = &mut self.lone {
+            *ran += 1;
+            if *ran > 1 {
+                return Err(io::Error::other(
+                    "a read of one statement ran a second; reads of several take `read`",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The database's clock, in Unix seconds: one clock for every Station's leases, whatever
     /// their own clocks say.
     pub(crate) fn now(&mut self) -> io::Result<f64> {
@@ -886,7 +971,7 @@ impl Tx<'_> {
 
     /// Runs one statement and returns how many rows it changed.
     pub(crate) fn execute(&mut self, sql: &str, params: &[Value]) -> io::Result<u64> {
-        self.tally.statement();
+        self.counted()?;
         match &mut self.inner {
             #[cfg(feature = "sqlite")]
             TxInner::Sqlite(transaction) => {
@@ -899,16 +984,13 @@ impl Tx<'_> {
                     .map_err(sqlite_error)
             }
             #[cfg(feature = "postgres")]
-            TxInner::Postgres(transaction) => {
-                block_on(transaction.execute(sql, &postgres::params(params)))
-                    .map_err(postgres::error)
-            }
+            TxInner::Postgres(transaction) => transaction.execute(sql, params),
         }
     }
 
     /// Runs one query and returns every row.
     pub(crate) fn query(&mut self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
-        self.tally.statement();
+        self.counted()?;
         match &mut self.inner {
             #[cfg(feature = "sqlite")]
             TxInner::Sqlite(transaction) => {
@@ -930,13 +1012,7 @@ impl Tx<'_> {
                 Ok(result)
             }
             #[cfg(feature = "postgres")]
-            TxInner::Postgres(transaction) => {
-                block_on(transaction.query(sql, &postgres::params(params)))
-                    .map_err(postgres::error)?
-                    .iter()
-                    .map(postgres::row)
-                    .collect()
-            }
+            TxInner::Postgres(transaction) => transaction.query(sql, params),
         }
     }
 
@@ -947,14 +1023,12 @@ impl Tx<'_> {
 
     /// Runs statements that take no parameters, such as a schema.
     fn batch(&mut self, sql: &str) -> io::Result<()> {
-        self.tally.statement();
+        self.counted()?;
         match &mut self.inner {
             #[cfg(feature = "sqlite")]
             TxInner::Sqlite(transaction) => transaction.execute_batch(sql).map_err(sqlite_error),
             #[cfg(feature = "postgres")]
-            TxInner::Postgres(transaction) => {
-                block_on(transaction.batch_execute(sql)).map_err(postgres::error)
-            }
+            TxInner::Postgres(transaction) => transaction.batch(sql),
         }
     }
 
@@ -963,9 +1037,12 @@ impl Tx<'_> {
             #[cfg(feature = "sqlite")]
             TxInner::Sqlite(transaction) => transaction.commit().map_err(sqlite_error),
             #[cfg(feature = "postgres")]
-            TxInner::Postgres(transaction) => {
+            TxInner::Postgres(Pg::Tx(transaction)) => {
                 block_on(transaction.commit()).map_err(postgres::error)
             }
+            // A lone statement has no transaction to end.
+            #[cfg(feature = "postgres")]
+            TxInner::Postgres(Pg::Lone(_)) => Ok(()),
         }
     }
 }

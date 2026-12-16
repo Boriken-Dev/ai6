@@ -424,7 +424,7 @@ impl AuditStore for SqlRegistry {
     }
 
     fn audit_records(&self) -> io::Result<Vec<AuditRecord>> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_audit ORDER BY at DESC, id DESC LIMIT $1",
                 &[row_limit(self.current_limits().audit.records).into()],
@@ -504,7 +504,7 @@ impl AgentRoleStore for SqlRegistry {
 
     fn list_agent_roles(&self, operation: &str) -> io::Result<Vec<AgentRole>> {
         validate_registry_key(operation)?;
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT id, role FROM ai6_agent_roles WHERE operation = $1 ORDER BY id",
                 &[operation.into()],
@@ -629,7 +629,7 @@ impl CableStore for SqlRegistry {
     }
 
     fn find_cable(&self, sender_agent: &str, idempotency_key: &str) -> io::Result<Option<Cable>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT cable FROM ai6_cables WHERE sender_agent = $1 AND idempotency_key = $2",
                 &[sender_agent.into(), idempotency_key.into()],
@@ -641,7 +641,7 @@ impl CableStore for SqlRegistry {
 
     fn get_cable(&self, cable_id: &str) -> io::Result<Option<Cable>> {
         validate_cable_id(cable_id)?;
-        self.read(|tx| cable_in(tx, cable_id, &self.current_limits().cables))
+        self.read_lone(|tx| cable_in(tx, cable_id, &self.current_limits().cables))
     }
 
     fn cable_inbox(
@@ -854,7 +854,7 @@ impl TimelineStore for SqlRegistry {
     }
 
     fn timeline_events(&self, operation: &str) -> io::Result<Vec<TimelineEvent>> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT event FROM ai6_timeline WHERE operation = $1 ORDER BY at_micros, id",
                 &[operation.into()],
@@ -941,7 +941,7 @@ impl QuarantineStore for SqlRegistry {
     }
 
     fn quarantines(&self) -> io::Result<Vec<Quarantine>> {
-        let rows = self.read(|tx| tx.query("SELECT record FROM ai6_quarantines", &[]))?;
+        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_quarantines", &[]))?;
         let mut records = rows
             .into_iter()
             .map(|row| quarantine_from(&row.text(0)?, &self.current_limits().quarantine))
@@ -980,7 +980,7 @@ impl QuarantineStore for SqlRegistry {
     }
 
     fn incidents(&self, agent: &str) -> io::Result<Vec<Incident>> {
-        let row = self.read(|tx| {
+        let row = self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT history FROM ai6_incidents WHERE agent = $1",
                 &[agent.into()],
@@ -1050,7 +1050,7 @@ impl SleeperStore for SqlRegistry {
         operation: &str,
         name: &str,
     ) -> io::Result<Option<SleeperAuthorization>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_sleeper_authorizations WHERE operation = $1 AND name = $2",
                 &[operation.into(), name.into()],
@@ -1241,7 +1241,7 @@ impl LogbookStore for SqlRegistry {
 
     fn logbook(&self, station: &str) -> io::Result<Vec<StationReport>> {
         validate_station_id(station)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             match tx.query_opt(
                 "SELECT reports FROM ai6_logbooks WHERE station = $1",
                 &[station.into()],
@@ -1294,7 +1294,7 @@ impl UsageStore for SqlRegistry {
         operation: Option<&str>,
         mission: &str,
     ) -> io::Result<Option<MissionUsage>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT ledger FROM ai6_usage WHERE operation = $1 AND mission = $2",
                 &[operation.unwrap_or("").into(), mission.into()],
@@ -1305,7 +1305,7 @@ impl UsageStore for SqlRegistry {
     }
 
     fn operation_cost_on_day(&self, operation: Option<&str>, now: i64) -> io::Result<u64> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT ledger FROM ai6_usage WHERE operation = $1",
                 &[operation.unwrap_or("").into()],

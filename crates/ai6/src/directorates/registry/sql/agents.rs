@@ -141,7 +141,7 @@ impl ClearanceStore for SqlRegistry {
     fn clearance_grant(&self, operation: &str, agent: &str) -> io::Result<Option<ClearanceGrant>> {
         validate_registry_key(operation)?;
         validate_registry_key(agent)?;
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_clearance_grants WHERE operation = $1 AND agent = $2",
                 &[operation.into(), agent.into()],
@@ -153,7 +153,7 @@ impl ClearanceStore for SqlRegistry {
 
     fn clearance_grants(&self, operation: &str) -> io::Result<Vec<ClearanceGrant>> {
         validate_registry_key(operation)?;
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT record FROM ai6_clearance_grants WHERE operation = $1",
                 &[operation.into()],
@@ -172,7 +172,7 @@ impl ClearanceStore for SqlRegistry {
     }
 
     fn clearance_grant_reads(&self) -> io::Result<GrantReads> {
-        let rows = self.read(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
                 "SELECT operation, agent, record FROM ai6_clearance_grants",
                 &[],
@@ -275,7 +275,7 @@ impl AgentRecordStore for SqlRegistry {
     }
 
     fn agent_record(&self, agent: &str) -> io::Result<Option<AgentRecord>> {
-        self.read(|tx| {
+        self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_agent_records WHERE agent = $1",
                 &[agent.into()],
@@ -286,7 +286,7 @@ impl AgentRecordStore for SqlRegistry {
     }
 
     fn agent_records(&self) -> io::Result<Vec<AgentRecord>> {
-        let rows = self.read(|tx| tx.query("SELECT record FROM ai6_agent_records", &[]))?;
+        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_agent_records", &[]))?;
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
             if let Ok(record) = parse_record(row.text(0)?.as_bytes(), &self.current_limits().agents)
