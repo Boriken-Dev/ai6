@@ -585,3 +585,32 @@ fn secret_fields_are_the_plain_object_in_the_order_written_and_show_only_their_n
     assert_eq!(format!("{fields:?}"), r#"{"z", "a"}"#);
     assert!(serde_json::from_str::<SecretFields>("[1]").is_err());
 }
+
+#[test]
+fn a_failed_lease_names_the_secret_it_failed_on() {
+    let vault = Vault::default();
+    let text = "[loadout.x]\nsecrets = ['lost']\n[secret.lost]\nprovider = 'nowhere'\n";
+    let catalog = catalog(text);
+    let broker = broker(&vault, text);
+    let failure = broker
+        .lease_names_named(
+            catalog.for_agent("x").unwrap(),
+            &["lost".to_owned()],
+            request(),
+        )
+        .unwrap_err();
+    assert_eq!(failure.secret.as_deref(), Some("lost"));
+    assert_eq!(failure.error, SecretError::Backend);
+    assert!(
+        failure.to_string().starts_with("secret lost: "),
+        "{failure}"
+    );
+    let undeclared = broker
+        .lease_names_named(
+            catalog.for_agent("x").unwrap(),
+            &["other".to_owned()],
+            request(),
+        )
+        .unwrap_err();
+    assert_eq!(undeclared.secret.as_deref(), Some("other"));
+}

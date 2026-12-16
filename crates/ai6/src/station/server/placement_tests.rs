@@ -596,14 +596,17 @@ async fn a_retry_an_operator_asked_for_runs_though_its_brief_is_settled() {
     state.stopping.store(true, Ordering::Release);
 }
 
+/// A harness no PATH reaches is setup that is not complete: the Mission waits with the reason and
+/// is tried again, and its brief is not failed.
 #[tokio::test]
-async fn an_agent_with_no_path_fails_its_brief_after_one_run_and_says_why() {
+async fn an_agent_with_no_path_waits_with_the_reason_and_is_tried_again() {
     let root = tempfile::tempdir().unwrap();
     let key = "no-loadout";
     let state = empty_book(
         root.path(),
         &program_agent(&format!(
-            "program = \"ai6-test-harness-nowhere\"\nkey = \"{key}\""
+            "program = \"ai6-test-harness-nowhere\"
+key = \"{key}\""
         )),
     );
     let brief = named_brief("harness-missing", "007");
@@ -612,18 +615,17 @@ async fn an_agent_with_no_path_fails_its_brief_after_one_run_and_says_why() {
     schedule_intake_once(&state);
     schedule_queued_once(&state).await;
     let mission = super::tests::mission_state(&state, &brief.key());
-    assert_eq!(mission.state, MissionState::Failed);
-    let reason = mission.failure.clone().unwrap();
+    assert_eq!(mission.state, MissionState::Queued, "{:?}", mission.failure);
+    let reason = mission.waiting.clone().unwrap();
     assert_eq!(
         reason,
         "Agent \"007\" has no PATH in its environment (no `[loadout.007] env`), so its harness \
          \"ai6-test-harness-nowhere\" cannot be found"
     );
     assert!(
-        !state.retry_after.lock().unwrap().contains_key(&brief.key()),
-        "it is not tried again"
+        state.retry_after.lock().unwrap().contains_key(&brief.key()),
+        "it is tried again"
     );
-    schedule_queued_once(&state).await;
     assert_eq!(
         counts(key, |counts| counts.starts),
         0,
@@ -632,11 +634,57 @@ async fn an_agent_with_no_path_fails_its_brief_after_one_run_and_says_why() {
 
     schedule_intake_once(&state);
     let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
-    assert_eq!(filed.state, "failed");
-    assert_eq!(filed.runs, 1);
-    let outcome = filed.outcome.unwrap();
-    assert_eq!(outcome.state(), "failed");
-    assert_eq!(outcome.reason(), Some(reason.as_str()));
+    assert_eq!(filed.state, "claimed", "its brief is not failed");
+}
+
+/// An MCP server of the Agent's loadout whose command its PATH does not reach is found at
+/// placement: the brief waits, once, with the reason, and is placed when the command is there.
+#[tokio::test]
+async fn a_missing_mcp_command_is_a_waiting_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let mut state = empty_book(root.path(), "[agent.007]\nhandler = \"mock-agent\"\n");
+    let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
+        &format!(
+            "[loadout.007]\nenv = {{ PATH = {:?} }}\nmcp = [\"files\"]\n\
+             [mcp.files]\ncommand = [\"ai6-test-mcp-nowhere\", \"--stdio\"]\n",
+            bin.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    state.station = state
+        .station
+        .clone()
+        .into_builder()
+        .loadouts(catalog)
+        .build();
+    let brief = named_brief("mcp-missing", "007");
+    state.intake.submit_brief(&brief).unwrap();
+
+    schedule_intake_once(&state);
+    schedule_intake_once(&state);
+    let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
+    assert_eq!(filed.state, "new", "it is neither placed nor failed");
+    let reasons = waits_for(&state, &brief.key());
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0]
+            .contains("MCP server \"files\" command \"ai6-test-mcp-nowhere\" is not on its PATH"),
+        "{}",
+        reasons[0]
+    );
+
+    let file = if cfg!(windows) {
+        "ai6-test-mcp-nowhere.exe"
+    } else {
+        "ai6-test-mcp-nowhere"
+    };
+    fs::write(bin.join(file), "").unwrap();
+    schedule_intake_once(&state);
+    let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
+    assert_eq!(filed.state, "claimed", "placed once the command is there");
 }
 
 #[tokio::test]

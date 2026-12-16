@@ -44,7 +44,8 @@ pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_setti
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{SecretFields, SecretKeeper, SecretProvider, SecretSource};
 pub use secrets::{
-    SecretBroker, SecretError, SecretLease, SecretLeaseRequest, SecretProviderLookup, SecretValue,
+    NamedSecretError, SecretBroker, SecretError, SecretLease, SecretLeaseRequest,
+    SecretProviderLookup, SecretValue,
 };
 
 use std::collections::BTreeMap;

@@ -2504,7 +2504,8 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 continue;
             }
         };
-        let waits = accounts::intake_hold(state, &operation_id, &agent_id);
+        let waits = accounts::intake_hold(state, &operation_id, &agent_id)
+            .or_else(|| credentials::intake_gap(state, &operation_id, &agent_id));
         accounts::note_waiting(state, &brief.key(), &operation_id, waits.as_deref());
         if waits.is_some() {
             continue;
@@ -6444,12 +6445,9 @@ async fn start_mission(
     if let Some(refusal) = program.as_deref().and_then(|program| {
         crate::directorates::section_00::programs::missing_program(&agent.id, program, &environment)
     }) {
-        let ApiErrorResponse(_, Json(error)) =
-            start_failure(&state, &mission_id, refusal, area.safe_house.clone()).await;
-        return Err(ApiErrorResponse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(error),
-        ));
+        // Setup that is not complete yet: the Mission waits with the reason and is tried again.
+        agents::note_waiting(&state, &mission, Some(refusal.clone()));
+        return Err(start_failure(&state, &mission_id, refusal, area.safe_house.clone()).await);
     }
     let exposure = medical::open_gate(&state, &mission);
     let restrictions: Vec<Restriction> = exposure.policy().restrictions().collect();
@@ -6584,6 +6582,8 @@ async fn start_mission(
             // needs it is reported as failed, never as done.
             Ok(withheld) => initial_context.extend(credentials::withheld_notice(&withheld)),
             Err(error) => {
+                // The lease names what it could not get: the Mission waits with that reason.
+                agents::note_waiting(&state, &mission, Some(error.clone()));
                 return Err(
                     start_failure(&state, &mission_id, error, area.safe_house.clone()).await,
                 );

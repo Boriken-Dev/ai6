@@ -136,22 +136,33 @@ pub fn missing_program(
     program: &str,
     environment: &BTreeMap<String, String>,
 ) -> Option<String> {
+    missing_command(agent, "harness", program, environment)
+}
+
+/// [`missing_program`] for any program of the Agent's launch, named as `what` (`harness`, or an
+/// MCP server's command).
+pub fn missing_command(
+    agent: &str,
+    what: &str,
+    program: &str,
+    environment: &BTreeMap<String, String>,
+) -> Option<String> {
     let given = Path::new(program);
     if given.components().count() > 1 || given.is_absolute() {
         return (!given.is_file())
-            .then(|| format!("Agent {agent:?}'s harness {program:?} is not a file"));
+            .then(|| format!("Agent {agent:?}'s {what} {program:?} is not a file"));
     }
     match variable(environment, "PATH") {
         Some(_) => find_program(program, environment)
             .is_none()
-            .then(|| format!("Agent {agent:?}'s harness {program:?} is not on its PATH")),
+            .then(|| format!("Agent {agent:?}'s {what} {program:?} is not on its PATH")),
         None => {
             let mut searched = environment.clone();
             searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
             (cfg!(windows) || find_program(program, &searched).is_none()).then(|| {
                 format!(
                     "Agent {agent:?} has no PATH in its environment (no `[loadout.{agent}] env`), \
-                     so its harness {program:?} cannot be found"
+                     so its {what} {program:?} cannot be found"
                 )
             })
         }

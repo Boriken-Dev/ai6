@@ -129,6 +129,42 @@ impl fmt::Display for SecretError {
 
 impl std::error::Error for SecretError {}
 
+/// A failed secret lease and the secret it failed on, when one is to blame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSecretError {
+    /// The secret's name; `None` for a failure that is not any one secret's.
+    pub secret: Option<String>,
+    /// What went wrong.
+    pub error: SecretError,
+}
+
+impl NamedSecretError {
+    fn of(secret: &str, error: SecretError) -> Self {
+        Self {
+            secret: Some(secret.to_owned()),
+            error,
+        }
+    }
+
+    fn none(error: SecretError) -> Self {
+        Self {
+            secret: None,
+            error,
+        }
+    }
+}
+
+impl fmt::Display for NamedSecretError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.secret {
+            Some(name) => write!(f, "secret {name}: {}", self.error),
+            None => write!(f, "{}", self.error),
+        }
+    }
+}
+
+impl std::error::Error for NamedSecretError {}
+
 /// Finds the provider a secret names: an instance by its name, or a loaded provider with its
 /// default settings. Its error is the host's own text, which never holds a value.
 pub type SecretProviderLookup = dyn Fn(&str) -> Result<Arc<SecretKeeper>, String> + Send + Sync;
@@ -181,17 +217,28 @@ impl SecretBroker {
         names: &[String],
         request: SecretLeaseRequest,
     ) -> Result<SecretLease, SecretError> {
-        if names.iter().any(|name| !loadout.secrets.contains(name)) {
-            return Err(SecretError::AccessDenied);
+        self.lease_names_named(loadout, names, request)
+            .map_err(|failure| failure.error)
+    }
+
+    /// [`lease_names`](Self::lease_names), whose failure names the secret it failed on.
+    pub fn lease_names_named(
+        &self,
+        loadout: &Loadout,
+        names: &[String],
+        request: SecretLeaseRequest,
+    ) -> Result<SecretLease, NamedSecretError> {
+        if let Some(name) = names.iter().find(|name| !loadout.secrets.contains(name)) {
+            return Err(NamedSecretError::of(name, SecretError::AccessDenied));
         }
-        validate_ttl(request.ttl, self.max_ttl)?;
+        validate_ttl(request.ttl, self.max_ttl).map_err(NamedSecretError::none)?;
         if let Some((operation, lineage)) = &request.scope {
             let operation = (!operation.is_empty()).then_some(operation.as_str());
-            if names
+            if let Some(name) = names
                 .iter()
-                .any(|name| !self.catalog.secret(name).serves(operation, lineage))
+                .find(|name| !self.catalog.secret(name).serves(operation, lineage))
             {
-                return Err(SecretError::OutsideOperation);
+                return Err(NamedSecretError::of(name, SecretError::OutsideOperation));
             }
         }
         let names: BTreeSet<&String> = names.iter().collect();
@@ -206,7 +253,7 @@ impl SecretBroker {
                 Err(error) => {
                     drop(values);
                     revoke_all(&mut leased);
-                    return Err(error);
+                    return Err(NamedSecretError::of(name, error));
                 }
             }
         }

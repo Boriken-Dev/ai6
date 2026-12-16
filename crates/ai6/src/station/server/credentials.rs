@@ -697,6 +697,44 @@ pub(super) fn loadout_ready(state: &DaemonState, agent: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// Why `agent_id` in `operation_id` cannot start here yet for want of what its launch needs, or
+/// `None`: its loadout is not loaded, a secret it names is not defined, or an MCP server of its
+/// loadout runs a program its launch environment's `PATH` does not reach. A brief placed with it
+/// waits with the reason until an operator fixes the setup.
+pub(super) fn intake_gap(
+    state: &DaemonState,
+    operation_id: &str,
+    agent_id: &str,
+) -> Option<String> {
+    let agent = state.roster.agent(Some(operation_id), agent_id).ok()?;
+    if let Err(reason) = loadout_ready(state, &agent.id) {
+        return Some(reason);
+    }
+    let catalog = state.station.credentials.catalog()?;
+    let loadout = catalog.for_agent(&agent.id).ok()?;
+    if let Some(name) = loadout
+        .secret_names()
+        .iter()
+        .find(|name| !catalog.knows_secret(name))
+    {
+        return Some(format!(
+            "the loadout of Agent {:?} names secret {name}, which no `[secret.{name}]` defines",
+            agent.id
+        ));
+    }
+    let environment = run_environment(state, &agent.id, Some(operation_id), &agent.env);
+    let run = catalog.run_loadout(loadout).ok()?;
+    run.mcp_servers.iter().find_map(|server| {
+        let program = server.command.first()?;
+        crate::directorates::section_00::programs::missing_command(
+            &agent.id,
+            &format!("MCP server {:?} command", server.name),
+            program,
+            &environment,
+        )
+    })
+}
+
 fn issue_for(
     state: &DaemonState,
     holder: Holder<'_>,
@@ -1156,7 +1194,7 @@ fn issue_loadout(
         .map_err(|error| error.to_string())?
         .in_operation(operation, lineage.clone());
         let lease = broker
-            .lease_names(loadout, &names, request)
+            .lease_names_named(loadout, &names, request)
             .map_err(|error| {
                 format!("Agent {agent:?}'s credentials could not be leased: {error}")
             })?;

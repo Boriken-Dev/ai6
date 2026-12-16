@@ -159,11 +159,14 @@ brief and reason, in its log and on the Operation's timeline (`account`, `waitin
 about the Stations it names, and about each that never checked in. Reasons that differ only in their
 figures (seconds silent, Missions held) are one reason.
 
-A Mission whose harness its Agent's environment cannot find fails at its first start instead of
-being tried again: the Station looks the handler's program (`AgentHandler::program`) up on that
-environment's own `PATH`, never its own, and fails the Mission with "Agent X has no PATH in its
-environment (no `[loadout.X] env`)" or "... is not on its PATH"; the brief is filed failed with
-that reason.
+A Mission whose harness its Agent's environment cannot find waits instead of failing: the Station
+looks the handler's program (`AgentHandler::program`) up on that environment's own `PATH`, never
+its own, and the Mission stays queued with the reason "Agent X has no PATH in its environment (no
+`[loadout.X] env`)" or "... is not on its PATH", tried again until an operator fixes the setup. The
+same holds for a secret the loadout cannot lease (the reason names the secret) and, at placement,
+for an MCP server of the loadout whose command the Agent's `PATH` does not reach, a secret no
+`[secret.<name>]` defines and a loadout the Station has not loaded: the brief stays queued with the
+reason on the Operation's timeline.
 
 ## Deleting Missions and Runs
 
