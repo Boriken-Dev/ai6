@@ -580,22 +580,58 @@ async fn a_call_whose_audit_cannot_be_written_is_refused_and_runs_nothing() {
 }
 
 #[tokio::test]
-async fn a_key_is_rate_limited_alone() {
-    let served = served_with_keys(external_config(json!({"tool_calls_per_minute": 2}))).await;
+async fn mcp_two_keys_and_a_session_share_the_persons_ceiling() {
+    let mut limits = ai6::UnexLimits::default();
+    limits.gateway.mcp_requests_per_minute = Some(2);
+    let served = served_with_limits(limits).await;
     let (_, first) = operator_key(&served).await;
     let (_, second) = operator_key(&served).await;
-    for _ in 0..2 {
-        let result = external_tool(&served, &first, "board", json!({})).await;
-        assert_eq!(result["isError"], false, "{result}");
+    let session: McpToken = mint_session(&served, &served.operator)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status_of(&served, &first).await, StatusCode::OK);
+    assert_eq!(status_of(&served, &second).await, StatusCode::OK);
+    assert_eq!(
+        status_of(&served, &second).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        status_of(&served, &session.token).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn mcp_unknown_and_refused_tools_count_and_are_audited() {
+    let mut limits = ai6::UnexLimits::default();
+    limits.gateway.mcp_requests_per_minute = Some(2);
+    let served = served_with_limits(limits.clone()).await;
+    let (id, key) = operator_key(&served).await;
+    let unknown = external_tool(&served, &key, "unlisted", json!({})).await;
+    assert_eq!(unknown["isError"], true);
+    let invalid = external_tool(&served, &key, "missions", json!({"nope": 1})).await;
+    assert_eq!(invalid["isError"], true);
+    assert_eq!(
+        status_of(&served, &key).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // The over-limit request counts too, even after the setting is raised.
+    limits.gateway.mcp_requests_per_minute = Some(3);
+    served.gateway.config().set_unex_limits(limits);
+    assert_eq!(
+        status_of(&served, &key).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let records = audits(&served, "assistant.external.mcp_refused");
+    assert_eq!(records.len(), 4);
+    for record in records {
+        assert_eq!(record.actor, format!("operator-007 via key {id}"));
+        assert!(record.target.starts_with(&format!("key={id} ")));
+        assert!(!record.target.contains("unlisted"));
+        assert!(!record.target.contains("nope"));
     }
-    let limited = external_tool(&served, &first, "board", json!({})).await;
-    assert_eq!(limited["isError"], true);
-    assert!(text_of(&limited).starts_with("Too many tool calls"));
-    // The refused call was counted and not audited: two records, not three.
-    assert_eq!(audits(&served, "assistant.external.mcp").len(), 2);
-    // Another key has its own allowance.
-    let other = external_tool(&served, &second, "board", json!({})).await;
-    assert_eq!(other["isError"], false, "{other}");
 }
 
 #[tokio::test]

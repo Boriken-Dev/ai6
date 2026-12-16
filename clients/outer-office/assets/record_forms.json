@@ -5957,8 +5957,8 @@
                   }
                 }
               ],
-              "title": "Tool calls a minute, per key",
-              "description": "Tool calls one key or session token may make in a minute; the next is refused until the minute is over.",
+              "title": "Outside assistant requests a minute per person",
+              "description": "Requests one person may make at `/v1/mcp` in a minute when the gateway record omits `[gateway] mcp_requests_per_minute`.",
               "default": 120
             },
             "proposals": {
@@ -9091,6 +9091,16 @@
               "title": "Attach tries from one address",
               "description": "Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names.",
               "default": 60
+            },
+            "mcp_requests_per_minute": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Outside assistant requests a minute per person",
+              "description": "Requests to `/v1/mcp` per person in one minute across all credentials and gateways. If omitted, uses the `assistant.external.tool_calls_per_minute` setting (default 120)."
             }
           },
           "additionalProperties": false,

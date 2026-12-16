@@ -46,6 +46,14 @@ pub(crate) const ROLES: &str = r#"
     scope = "config:mcp"
     role = "mcp-reader"
 
+    [role.outside-assistant]
+    actions = ["assistant.external"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:assistant"
+    role = "outside-assistant"
+
     [role.enroller]
     actions = ["station.read", "station.enroll"]
 
@@ -187,6 +195,7 @@ async fn node(
         Arc::new(authorizer),
     ))
     .roster(roster)
+    .assistant_config(crate::AssistantConfig::default())
     .station_auth(
         crate::SharedStationToken::Allowed,
         crate::DEFAULT_REPLAY_ENTRIES,
@@ -3778,6 +3787,52 @@ async fn ha_run_attach_tries_changes_when_only_the_unex_limits_are_reloaded() {
             "{name}: unrelated settings preserve the count"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_gateways_share_the_persons_ceiling_on_file() {
+    mcp_gateways_share_the_persons_ceiling(Backing::File).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_mcp_gateways_share_the_persons_ceiling_on_sqlite() {
+    mcp_gateways_share_the_persons_ceiling(Backing::Sqlite).await;
+}
+
+async fn mcp_gateways_share_the_persons_ceiling(backing: Backing) {
+    async fn mint(client: &reqwest::Client, node: &Node, operator: &str) -> String {
+        let token: ai6::wire::mcp_tokens::McpToken = client
+            .post(format!("{}/v1/user/assistant/mcp-tokens", node.base))
+            .bearer_auth(operator)
+            .json(&json!({"kind": "session"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        token.token
+    }
+
+    let mut limits = test_limits();
+    limits.gateway.mcp_requests_per_minute = Some(1);
+    let client = reqwest::Client::new();
+    let pair = pair(backing, limits).await.unwrap();
+    let a = mint(&client, &pair.a, &pair.operator).await;
+    let b = mint(&client, &pair.b, &pair.operator).await;
+    let ping = |node: &Node, token: &str| {
+        client
+            .post(format!("{}/v1/mcp", node.base))
+            .bearer_auth(token)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+            .send()
+    };
+    let (a, b) = tokio::join!(ping(&pair.a, &a), ping(&pair.b, &b));
+    let mut statuses = [a.unwrap().status().as_u16(), b.unwrap().status().as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 429], "{}", pair.backing.name());
 }
 
 #[tokio::test(flavor = "multi_thread")]

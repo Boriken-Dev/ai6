@@ -944,9 +944,9 @@ pub struct AssistantExternalLimits {
     #[schema(title = "Session tokens per person")]
     #[map(default = AssistantExternalLimits::default().session_tokens)]
     pub session_tokens: Limit,
-    /// Tool calls one key or session token may make in a minute; the next is refused until the
-    /// minute is over.
-    #[schema(title = "Tool calls a minute, per key")]
+    /// Requests one person may make at `/v1/mcp` in a minute when the gateway record omits
+    /// `[gateway] mcp_requests_per_minute`.
+    #[schema(title = "Outside assistant requests a minute per person")]
     #[map(default = AssistantExternalLimits::default().tool_calls_per_minute)]
     pub tool_calls_per_minute: Limit,
     /// Proposals from assistants outside AI6 that wait for one person's confirmation at once;
@@ -974,7 +974,7 @@ impl Default for AssistantExternalLimits {
 
 impl AssistantExternalLimits {
     /// Checks what cannot work: a session token that lasts no time, a person who may hold
-    /// none, or a key that may make no call.
+    /// none, or an assistant request allowance of zero.
     ///
     /// # Errors
     ///
