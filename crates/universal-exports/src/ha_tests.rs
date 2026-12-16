@@ -4467,7 +4467,7 @@ async fn ha_run_the_sweep_removes_the_document_of_a_run_whose_record_closed() {
     }
 }
 
-// --- Run attach across gateways (Phase 5) ---
+// --- Run attach across gateways ---
 
 type AttachSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
