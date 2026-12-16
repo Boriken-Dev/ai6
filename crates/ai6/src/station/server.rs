@@ -7858,11 +7858,12 @@ async fn resume_mission(
     } else {
         web_run::for_launch(&state, mission_id.as_str(), mission.operation_id.as_deref())
     };
+    let resume_remote = resume_mode == ExecutionMode::Field && !resume_own_host;
     // Its web tools go through a proxy of its own when its harness is on this host.
     let web_proxy = web_run::start_proxy(
         &state,
         &handler_provider,
-        !(resume_mode == ExecutionMode::Field && !resume_own_host) && reattach.is_none(),
+        !resume_remote && reattach.is_none(),
         &resumed_web,
         &mut environment,
     )
