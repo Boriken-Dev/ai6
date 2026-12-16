@@ -213,7 +213,6 @@
     "G"
   ],
   "running": 1,
-  "seen": 4102444800.0,
   "sessions": {
     "running": 2,
     "progressing": 1
@@ -263,7 +262,6 @@
       "cursor_age_secs": 4.0
     }
   ],
-  "station": "hq",
   "theaters": [
     {
       "id": "local",
@@ -275,5 +273,7 @@
   ],
   "waiting_missions": [
     "waiting"
-  ]
+  ],
+  "station": "hq",
+  "seen": 4102444800.0
 }
