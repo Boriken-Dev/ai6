@@ -518,14 +518,16 @@ pub(crate) async fn admit(
     gateway: &Gateway,
     assistant: &Assistant,
     token: &str,
-) -> Result<External, Refused> {
+) -> Result<External, Box<Refused>> {
     let external = match assistant
         .held_session(gateway, token)
         .await
         .map_err(Refused::nobody)?
     {
         Found::Expired(session) => {
-            return Err(Refused::session(gateway, &session, "session expired").await);
+            return Err(Box::new(
+                Refused::session(gateway, &session, "session expired").await,
+            ));
         }
         Found::Live(session) => {
             // The sign-in the token was made with, and nothing else: a key is no sign-in.
@@ -535,7 +537,9 @@ pub(crate) async fn admit(
                 _ => {
                     // The sign-in ended, and the token with it.
                     assistant.end_session_by_id(gateway, session.id()).await;
-                    return Err(Refused::session(gateway, &session, "sign-in ended").await);
+                    return Err(Box::new(
+                        Refused::session(gateway, &session, "sign-in ended").await,
+                    ));
                 }
             };
             // The gateway reads as the person under a bearer of its own, which no other
@@ -557,12 +561,12 @@ pub(crate) async fn admit(
             // Only a personal key is let in: a service account's has no person to act for, and a
             // sign-in has its own routes.
             let Some(key) = ai6::key_id(&person) else {
-                return Err(Refused {
+                return Err(Box::new(Refused {
                     error: ApiError::forbidden(),
                     person: Some(person),
                     reference: "sign-in".to_owned(),
                     reason: "a sign-in token",
-                });
+                }));
             };
             External {
                 person,
@@ -582,12 +586,12 @@ pub(crate) async fn admit(
     )
     .await
     {
-        return Err(Refused {
+        return Err(Box::new(Refused {
             error,
             reference: external.reference(),
             person: Some(external.person),
             reason: "assistant.external not held",
-        });
+        }));
     }
     Ok(external)
 }
@@ -617,7 +621,7 @@ pub(crate) async fn endpoint(
     let assistant = gateway.assistant().ok_or_else(ApiError::not_found)?;
     let external = match admit(&gateway, &assistant, bearer(request.headers())?).await {
         Ok(external) => external,
-        Err(refused) => return Err(refused.settle(&gateway, &assistant).await),
+        Err(refused) => return Err((*refused).settle(&gateway, &assistant).await),
     };
     match count_request(
         &gateway,
