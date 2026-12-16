@@ -1714,8 +1714,8 @@ mod tests {
                     Ok(FactorChange::Put("v".to_owned()))
                 })
                 .unwrap();
-            let (after_put, _) = registry.tally();
             let revision_after_put = clock_revision(&registry);
+            let (after_put, _) = registry.tally();
             assert!(
                 !append("present", false),
                 "a watch that is lapsed or not the one"
