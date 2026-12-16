@@ -1970,6 +1970,8 @@ pub(crate) use views::{OperationKeys, ReviewKeys};
 
 pub(crate) mod views;
 
+pub mod check;
+
 pub mod facts;
 
 #[cfg(test)]

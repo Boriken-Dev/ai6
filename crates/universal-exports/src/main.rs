@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ai6::guatiao::Value;
 use ai6::{Authenticator, Authorizer, ConfigProvider, Directory, UnexRecord};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use coqui_access_kit::CacheOptions;
 use universal_exports::{
     AccessProviders, AssistantConfig, EitherAuthorizer, Gateway, GatewayConfig, GatewayLimits,
@@ -25,34 +25,55 @@ use universal_exports::{
 struct Cli {
     /// The bootstrap file, which must exist (default: AI6_CONFIG, else ai6.cfg in the user's,
     /// then the system's configuration directory).
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     config: Option<PathBuf>,
     /// Where the configuration provider is: a configuration directory (read-only),
     /// `sqlite:PATH` or a `postgres://` URL; its roster is served for administration under
     /// /v1/user/roster (default: `[provider] location`, else the directory holding the
     /// bootstrap file, else the user's configuration directory).
-    #[arg(long, value_name = "LOCATION")]
+    #[arg(long, value_name = "LOCATION", global = true)]
     provider: Option<String>,
     /// Where the shared Registry is (default: `[registry] location`, else the provider's
     /// database when it is SQL, else `registry` in the state directory).
-    #[arg(long, value_name = "LOCATION")]
+    #[arg(long, value_name = "LOCATION", global = true)]
     registry: Option<String>,
     /// The loopback address used behind the trusted HTTPS reverse proxy (default: `[unex]
     /// listen`, else 127.0.0.1:7082).
-    #[arg(long, value_name = "ADDRESS")]
+    #[arg(long, value_name = "ADDRESS", global = true)]
     listen: Option<std::net::SocketAddr>,
     /// The public HTTPS origin used to validate browser requests (default: `[unex]
     /// public_origin`; one of them is required).
-    #[arg(long)]
+    #[arg(long, global = true)]
     public_origin: Option<String>,
     /// A directory or library containing Guatiao providers, besides `[unex.plugins] paths`; may
     /// be repeated.
-    #[arg(long = "plugin-path", value_name = "PATH")]
+    #[arg(long = "plugin-path", value_name = "PATH", global = true)]
     plugin_paths: Vec<PathBuf>,
     /// How provider libraries are checked: strict, report or off (default: `[unex.plugins]
     /// profile`, else strict with `plugin` records and report without).
-    #[arg(long, value_name = "PROFILE")]
+    #[arg(long, value_name = "PROFILE", global = true)]
     plugin_profile: Option<ai6::PluginProfile>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Inspect the configuration without serving.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Read the stored configuration as the gateway starting on this build would, changing
+    /// nothing, and judge it against the policy in force (the install's, the system file's limits
+    /// and the `policies` record): one `refuse` or `report` line per finding with its layer, and
+    /// an `error` line for what would stop the start. Exits non-zero when anything is refused or
+    /// unreadable, so a deployment can run it before it restarts the gateway.
+    Check,
 }
 
 /// What the gateway reads from `ai6.cfg` with the command line over it.
@@ -145,6 +166,129 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
     Ok(provider)
 }
 
+/// The sealing trust `AI6_EXPORTS_SECRET_TRUST` names, with the revocations kept beside the file.
+fn secret_trust(path: &std::ffi::OsStr) -> Result<ai6::directorates::q::sealing::Trust, String> {
+    ai6::directorates::q::sealing::TrustFile::open(std::path::Path::new(path))
+        .and_then(|file| file.trust())
+        .and_then(|trust| {
+            trust
+                .into_builder()
+                .revocations_kept(
+                    &std::path::Path::new(path)
+                        .with_file_name(ai6::directorates::q::sealing::REVOKED_FILE),
+                )
+                .map(|trust| trust.build())
+        })
+        .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))
+}
+
+/// Whether the shared Station token is still accepted: `AI6_EXPORTS_SHARED_STATION_TOKEN`, else
+/// automatic. The choice is a local setting, never a Registry record, so a Station that writes the
+/// Registry cannot widen it.
+fn shared_station_token() -> Result<universal_exports::SharedStationToken, String> {
+    match std::env::var("AI6_EXPORTS_SHARED_STATION_TOKEN") {
+        Ok(text) => universal_exports::SharedStationToken::parse(&text)
+            .ok_or_else(|| "AI6_EXPORTS_SHARED_STATION_TOKEN is not auto, on or off".to_owned()),
+        Err(_) => Ok(universal_exports::SharedStationToken::default()),
+    }
+}
+
+/// What the gateway's settings are judged with besides its records: how this process was
+/// started. `shared_token_accepted` is whether the shared Station token is accepted now.
+fn gateway_subject(
+    settings: &Settings,
+    snapshot: &ai6::ConfigSnapshot,
+    own_tls: bool,
+    shared_token_accepted: bool,
+    sealing: ai6::directorates::m::policies::SealingFacts,
+) -> universal_exports::GatewaySubject {
+    let mut gateway = ai6::directorates::m::policies::facts::GatewayFacts::default();
+    gateway.shared_station_token_accepted = shared_token_accepted;
+    gateway.agent_link_sees_proxy_address =
+        !own_tls && snapshot.settings.unex.client_address_header.is_none();
+    gateway.public_pages_on_api_origin = snapshot.roster.assistant().pages().public
+        && settings.located.value.unex.pages.origin.is_none();
+    universal_exports::GatewaySubject {
+        bootstrap: ai6::directorates::m::policies::UnexBootstrapKeys::of(&settings.located),
+        gateway,
+        sealing,
+    }
+}
+
+/// `universal-exports config check`: loads the stored configuration as the gateway starting here
+/// does, prints each record left out, then judges it against the policy in force with the facts of
+/// how this process would start, and prints every finding. Fails when a record is left out, when
+/// the configuration cannot be read, or when the policy refuses anything.
+fn config_check(cli: &Cli) -> Result<ExitCode, String> {
+    let settings = settings(cli)?;
+    let mut errors: Vec<String> = Vec::new();
+    let system = settings
+        .located
+        .system_policies()
+        .map_err(|error| error.to_string())?;
+    let policy = universal_exports::GatewayPolicy::new(system);
+    let own_tls = own_tls(&settings)?.is_some();
+    let listen = settings.located.unex_listen();
+    if !own_tls && listen.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+        errors.push(format!(
+            "[unex] listen must be a 127.0.0.1 address behind the reverse proxy, not {listen}, \
+             unless [unex.tls] gives the gateway TLS of its own"
+        ));
+    }
+    if settings.located.value.unex.public_origin.is_none() {
+        errors.push("[unex] public_origin is required (ai6.cfg or --public-origin)".to_owned());
+    }
+    if settings.located.value.unex.station_token.is_none() {
+        errors.push("[unex] station_token is required in ai6.cfg".to_owned());
+    }
+    let provider = open_provider(&settings)?;
+    let snapshot = provider
+        .load_degraded("")
+        .map_err(|error| format!("the configuration provider: {error}"))?;
+    for record in &snapshot.refused {
+        println!("unreadable {record}");
+    }
+    let sealing = match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
+        Some(path) => match secret_trust(&path) {
+            Ok(trust) => (
+                ai6::directorates::m::policies::SealingFacts::of_trust(&trust),
+                trust.pins_roots(),
+            ),
+            Err(error) => {
+                errors.push(error);
+                (Default::default(), false)
+            }
+        },
+        None => (Default::default(), false),
+    };
+    let shared = match shared_station_token() {
+        Ok(shared) => shared,
+        Err(error) => {
+            errors.push(error);
+            universal_exports::SharedStationToken::default()
+        }
+    };
+    let accepted = match shared {
+        universal_exports::SharedStationToken::Allowed => true,
+        universal_exports::SharedStationToken::Refused => false,
+        _ => !sealing.1,
+    };
+    policy.subject(gateway_subject(
+        &settings, &snapshot, own_tls, accepted, sealing.0,
+    ));
+    let mut check = policy.check(Some(provider.as_ref()), &snapshot);
+    check.errors.extend(errors);
+    for line in check.lines() {
+        println!("{line}");
+    }
+    if snapshot.refused.is_empty() && !check.refused() {
+        println!("every record reads and the policy refuses nothing");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Ok(ExitCode::FAILURE)
+    }
+}
+
 /// Sends the libraries' `tracing` events to standard error: `RUST_LOG` sets the filter, and with
 /// none this crate's events at `info` and above print, as its log lines did before.
 fn install_logging() {
@@ -160,7 +304,20 @@ fn install_logging() {
 #[tokio::main]
 async fn main() -> ExitCode {
     install_logging();
-    match run(Cli::parse()).await {
+    let cli = Cli::parse();
+    if let Some(Command::Config {
+        command: ConfigCommand::Check,
+    }) = &cli.command
+    {
+        return match config_check(&cli) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("universal-exports: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("universal-exports: {error}");
@@ -302,19 +459,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     let mut sealing_facts = ai6::directorates::m::policies::SealingFacts::default();
     match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
         Some(path) => {
-            let trust = ai6::directorates::q::sealing::TrustFile::open(std::path::Path::new(&path))
-                .and_then(|file| file.trust())
-                // What it reads of revocations is kept beside the trust file.
-                .and_then(|trust| {
-                    trust
-                        .into_builder()
-                        .revocations_kept(
-                            &std::path::Path::new(&path)
-                                .with_file_name(ai6::directorates::q::sealing::REVOKED_FILE),
-                        )
-                        .map(|trust| trust.build())
-                })
-                .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
+            let trust = secret_trust(&path)?;
             sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
             gateway = gateway.secret_trust(trust);
             for warning in gateway.secret_prompt_warnings() {
@@ -334,11 +479,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     // Whether the shared Station token is still accepted, and how many proofs it remembers. The
     // choice is a local setting, never a Registry record, so a Station that writes the Registry
     // cannot widen it.
-    let shared = match std::env::var("AI6_EXPORTS_SHARED_STATION_TOKEN") {
-        Ok(text) => universal_exports::SharedStationToken::parse(&text)
-            .ok_or("AI6_EXPORTS_SHARED_STATION_TOKEN is not auto, on or off")?,
-        Err(_) => universal_exports::SharedStationToken::default(),
-    };
+    let shared = shared_station_token()?;
     let proof_nonces = match std::env::var("AI6_EXPORTS_STATION_PROOF_NONCES") {
         Ok(text) => text
             .parse::<usize>()
@@ -352,17 +493,13 @@ async fn run(cli: Cli) -> Result<(), String> {
     // How this process runs, judged with its settings by the effective policy: a refusing rule
     // stops the start before anything is served.
     {
-        let mut gateway_facts = ai6::directorates::m::policies::facts::GatewayFacts::default();
-        gateway_facts.shared_station_token_accepted = gateway.shared_station_token_accepted();
-        gateway_facts.agent_link_sees_proxy_address =
-            tls.is_none() && record.client_address_header.is_none();
-        gateway_facts.public_pages_on_api_origin = snapshot.roster.assistant().pages().public
-            && settings.located.value.unex.pages.origin.is_none();
-        gateway_policy.subject(universal_exports::GatewaySubject {
-            bootstrap: ai6::directorates::m::policies::UnexBootstrapKeys::of(&settings.located),
-            gateway: gateway_facts,
-            sealing: sealing_facts,
-        });
+        gateway_policy.subject(gateway_subject(
+            &settings,
+            &snapshot,
+            tls.is_some(),
+            gateway.shared_station_token_accepted(),
+            sealing_facts,
+        ));
         let refused = gateway_policy.follow(Some(provider.as_ref()), &snapshot);
         if let Some(first) = refused.first() {
             return Err(first.clone());

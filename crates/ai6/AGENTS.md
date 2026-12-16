@@ -7419,10 +7419,21 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   configuration provider and the Registry the bootstrap file names, like the Station.
 - `ai6 config path [--config PATH]` prints the bootstrap file in use, or `none (defaults)`.
 - `ai6 config check [--station ID] [--config PATH]` loads the stored records as `load_degraded` does and prints
-  each `unreadable FAMILY "KEY": reason` and `N records unreadable: ...` (exit 1), or `every record reads`; it
-  changes nothing. A record whose absence would loosen a check (`tls`, `access`, `plugin`, `station`, `registry`,
-  `roster`, and an `unex` record that sets `authorizer`, `sign_in_policy` or `proxy_user_header`) is never left
-  out: the load fails and says `the FAMILY record is not left out: why`. A loadout that is left out takes its Agent.
+  each `unreadable FAMILY "KEY": reason` and `N records unreadable: ...`, then judges what loaded against the
+  policy in force, as a Station starting on it would (`station::config_check::check_station`): the stored
+  configuration, the bootstrap keys, the standing facts (not the sealing trust or the account providers'
+  inline credentials, which only a running Station knows) and the provider libraries on `[station.plugins]
+  paths` under the configured profile, against the install's limits, the system file (`policies.cfg` beside
+  `ai6.cfg`, or `policies_file`) and the `policies` record. One line per finding:
+  `policy "NAME": layers install, system PATH|no system file, record`, `note ...` (a rule of the record that a
+  limit holds is set aside), `error ...` (what would stop the start: no policy can be built, the system file
+  does not read), `refuse refused by policy "P" (LAYER): SECTION KEY is V; "P" expects R`,
+  `report outside policy "P": SECTION KEY is V; "P" expects R (layer LAYER)`, and a count line
+  `N refused, M reported, K errors`. Exit 1 on an unreadable record, a refusal or an error, else
+  `every record reads and the policy refuses nothing` and 0; nothing is changed. A record whose absence would drop
+  a check (`tls`, `access`, `plugin`, `station`, `registry`, `roster`, and an `unex` record that sets `authorizer`,
+  `sign_in_policy` or `proxy_user_header`) is never left out: the load fails and says `the FAMILY record is not
+  left out: why`. A loadout that is left out takes its Agent.
 - `ai6 config public [--output PATH] [--config PATH]` writes the public `ai6.cfg` a web page reads
   (`bootstrap::public`): an allow list of the gateway's address, written as `[unex] url` (the host's
   `[unex] public_origin`, else its `[unex] url`) and, of `[oo]`, its tables' numbers and booleans

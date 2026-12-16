@@ -1473,6 +1473,17 @@ The optional `cli` feature builds the service command:
   is printed as a warning. The gateway polls the provider every `[provider] poll` seconds and
   swaps in a changed `access` or `operation_access` record (a refused one keeps the last good policy); a changed
   `unex` record (apart from its `sign_in_policy`, applied at once) or `plugin` record is logged as needing a restart.
+- `universal-exports config check [--config <PATH>] [--provider <LOC>] ...` reads the stored configuration
+  as the gateway starting on this build would and changes nothing: it prints each `unreadable FAMILY "KEY": reason`,
+  then judges the `unex` and `registry` records, the bootstrap keys and the gateway's facts (the shared Station
+  token, the agent link's view of client addresses, public pages on the API's origin, the sealing trust
+  `AI6_EXPORTS_SECRET_TRUST` names) against the policy in force: the install's limits, the system file
+  (`policies.cfg` beside `ai6.cfg`, or `policies_file`) and the `policies` record
+  (`GatewayPolicy::check`, `ai6::directorates::m::policies::check::PolicyCheck`). One line per finding, in the form
+  `ai6 config check` prints: `policy "NAME": layers ...`, `error ...` (what would stop the start: `[unex] listen`
+  beyond loopback with no `[unex.tls]`, no `public_origin`, no `station_token`, no policy can be built),
+  `refuse ...`, `report ...` and `N refused, M reported, K errors`. Exit 1 on an unreadable record, a refusal or an
+  error; the check to run against production before a restart.
 
 ### Second factors (`second_factor.rs`, `totp_store.rs`)
 

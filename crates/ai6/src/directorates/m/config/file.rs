@@ -82,7 +82,12 @@ impl FileProvider {
         for stem in stems {
             let mut present = Vec::new();
             for extension in EXTENSIONS {
-                let path = dir.join(format!("{stem}.{extension}"));
+                let name = format!("{stem}.{extension}");
+                // `policies.cfg` is the machine's system limits file, never the `policies` family's.
+                if name == crate::directorates::m::policies::SYSTEM_FILE_NAME {
+                    continue;
+                }
+                let path = dir.join(name);
                 match fs::metadata(&path) {
                     Ok(metadata) if metadata.is_file() => present.push(path),
                     Ok(_) => {}

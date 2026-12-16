@@ -348,9 +348,12 @@ enum ConfigCommand {
     },
     /// Read the stored configuration as a Station starting on this build would, changing
     /// nothing, and print each record this build cannot read and so would leave out. A record
-    /// whose absence would loosen a check (the TLS policy, the access policy) is not left out:
-    /// the whole configuration is refused and the reason printed. Exits non-zero when anything
-    /// is unreadable or refused, so a deployment can run it before it activates a build.
+    /// the checks depend on (the TLS policy, the access policy) is not left out: the whole
+    /// configuration is refused and the reason printed. Then judge the configuration, the
+    /// bootstrap file, the standing facts and the provider libraries against the policy in force
+    /// (the install's, the system file's limits and the `policies` record) and print one line per
+    /// finding, `refuse` or `report` with its layer. Exits non-zero when anything is unreadable
+    /// or refused, so a deployment can run it before it activates a build.
     Check {
         /// The Station whose own records are read over the global ones (default: `[station] id`
         /// of the bootstrap file, else the global records alone).
@@ -1373,8 +1376,10 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 }
 
 /// Runs `ai6 config check`: loads the stored configuration the way a Station starting here does
-/// (`load_degraded`), prints each record left out and why, never its values, and fails when there
-/// is one or when the configuration cannot be loaded at all.
+/// (`load_degraded`), prints each record left out and why, never its values, then judges what it
+/// loaded against the policy in force (the install's, the system file's and the stored `policies`
+/// record), as a Station starting on it would. Fails when a record is left out, when the
+/// configuration cannot be loaded at all, or when the policy refuses anything.
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
     let located = load_bootstrap(bootstrap)?;
     let provider = open_provider(&station_provider_location(&located)?, &located.value)
@@ -1395,15 +1400,19 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         .iter()
         .map(|record| format!("{} {}", record.family, record.key))
         .collect();
-    match ai6::unreadable_notice(&keys) {
-        Some(notice) => {
-            println!("{notice}: this build would leave them out");
-            Ok(ExitCode::FAILURE)
-        }
-        None => {
-            println!("every record reads");
-            Ok(ExitCode::SUCCESS)
-        }
+    let unreadable = ai6::unreadable_notice(&keys);
+    if let Some(notice) = &unreadable {
+        println!("{notice}: this build would leave them out");
+    }
+    let check = ai6::station::config_check::check_station(&located, &snapshot, station);
+    for line in check.lines() {
+        println!("{line}");
+    }
+    if unreadable.is_none() && !check.refused() {
+        println!("every record reads and the policy refuses nothing");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Ok(ExitCode::FAILURE)
     }
 }
 

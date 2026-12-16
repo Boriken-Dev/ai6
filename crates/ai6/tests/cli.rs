@@ -1503,6 +1503,67 @@ mystery = \"hunter2\"
     );
 }
 
+#[test]
+fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    let check = || {
+        ai6()
+            .args(["config", "check", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start")
+    };
+    let clean = check();
+    let said = String::from_utf8_lossy(&clean.stdout).into_owned();
+    assert!(clean.status.success(), "{said}");
+    assert!(
+        said.contains("policy \"default\": layers install, no system file, record"),
+        "{said}"
+    );
+    assert!(
+        said.contains("0 refused, ") && said.contains(", 0 errors"),
+        "{said}"
+    );
+
+    // A setting outside the policy in use is reported, and a report fails nothing.
+    std::fs::write(dir.path().join("station.toml"), "[peers]\npin = true\n").unwrap();
+    let reported = check();
+    let said = String::from_utf8_lossy(&reported.stdout).into_owned();
+    assert!(reported.status.success(), "{said}");
+    assert!(
+        said.contains("report outside policy \"default\": station peers.pin is")
+            && said.contains("(layer install)"),
+        "{said}"
+    );
+
+    // A system file's refusing limit makes the same setting a refusal: non-zero, layer named.
+    std::fs::write(
+        dir.path().join("policies.cfg"),
+        "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\non_unmet = \"refuse\"\n",
+    )
+    .unwrap();
+    let refused = check();
+    let said = String::from_utf8_lossy(&refused.stdout).into_owned();
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("refuse refused by policy \"default\" (system): station peers.pin is")
+            && said.contains("1 refused"),
+        "{said}"
+    );
+    assert!(said.contains("layers install, system "), "{said}");
+
+    // A system file that does not read stops the check with the file named.
+    std::fs::write(dir.path().join("policies.cfg"), "limits = 3\n").unwrap();
+    let broken = check();
+    assert_eq!(broken.status.code(), Some(1), "{broken:?}");
+    let said = String::from_utf8_lossy(&broken.stdout);
+    assert!(
+        said.contains("error system policy file: ") && said.contains("policies.cfg"),
+        "{said}"
+    );
+}
+
 /// Every file under `root`, read whole, so a planted value can be looked for in all of them.
 fn files_under(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     let mut found = Vec::new();

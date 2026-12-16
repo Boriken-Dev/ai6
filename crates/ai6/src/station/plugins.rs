@@ -1989,13 +1989,19 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         bundle_limits: BundleLimits::default(),
         work_dir: None,
     };
+    check_libraries_under(paths, &policy)
+}
+
+/// [`check_libraries`] under `policy`'s own profile, pins and bundle limits instead of `strict`: what a
+/// scan by a Station configured so would record, in `policy_keys` as well, with nothing loaded.
+pub fn check_libraries_under(paths: &[PathBuf], policy: &PluginPolicy) -> PluginScanSummary {
     let mut summary = PluginScanSummary {
         profile: policy.profile.as_str().to_owned(),
-        policy_keys: plugin_scan_keys(&policy),
+        policy_keys: plugin_scan_keys(policy),
         ..PluginScanSummary::default()
     };
     for candidate in candidates(paths, &mut summary) {
-        check_candidate(&candidate, &policy, &mut summary);
+        check_candidate(&candidate, policy, &mut summary);
     }
     sources::check_scripts(
         paths,

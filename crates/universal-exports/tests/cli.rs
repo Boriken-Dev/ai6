@@ -416,3 +416,64 @@ fn a_start_is_refused_by_the_system_policy_file_naming_its_layer_and_rule() {
     assert_eq!(code, Some(1), "{error}");
     assert!(error.contains("policies.cfg"), "{error}");
 }
+
+#[test]
+fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("ai6.cfg");
+    std::fs::write(
+        &config,
+        "[unex]\npublic_origin = \"https://localhost\"\nstate_dir = \"state\"\n\
+         station_token = { provider = \"inline\", value = \"inline-secret-value-of-some-length\" }\n",
+    )
+    .unwrap();
+    let check = || {
+        gateway()
+            .args(["config", "check", "--config"])
+            .arg(&config)
+            .output()
+            .unwrap()
+    };
+    let clean = check();
+    let said = String::from_utf8_lossy(&clean.stdout).into_owned();
+    assert!(clean.status.success(), "{said} {:?}", clean.stderr);
+    assert!(
+        said.contains("policy \"default\": layers install, no system file, record"),
+        "{said}"
+    );
+    assert!(
+        said.contains("0 refused, ") && said.contains(", 0 errors"),
+        "{said}"
+    );
+
+    // A system file's refusing limit on a setting the record leaves at its default.
+    std::fs::write(
+        dir.path().join("policies.cfg"),
+        "[limits.unex.\"gateway.runs\"]\nexpect = \"at_least\"\nvalue = \"8\"\non_unmet = \"refuse\"\n",
+    )
+    .unwrap();
+    let refused = check();
+    let said = String::from_utf8_lossy(&refused.stdout).into_owned();
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("refuse refused by policy \"default\" (system): unex gateway.runs is")
+            && said.contains("1 refused"),
+        "{said}"
+    );
+
+    // What would stop the start is an `error` line, and the check fails.
+    std::fs::remove_file(dir.path().join("policies.cfg")).unwrap();
+    std::fs::write(
+        &config,
+        "[unex]\nstate_dir = \"state\"\n\
+         station_token = { provider = \"inline\", value = \"inline-secret-value-of-some-length\" }\n",
+    )
+    .unwrap();
+    let stopped = check();
+    let said = String::from_utf8_lossy(&stopped.stdout).into_owned();
+    assert_eq!(stopped.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("error [unex] public_origin is required"),
+        "{said}"
+    );
+}

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ai6::ConfigProvider;
 use ai6::directorates::m::config::ConfigSnapshot;
+use ai6::directorates::m::policies::check::PolicyCheck;
 use ai6::directorates::m::policies::facts::GatewayFacts;
 use ai6::directorates::m::policies::{
     EffectivePolicy, Findings, Install, LimitsFile, PoliciesRecord, PolicyError, PolicyLayers,
@@ -245,6 +246,39 @@ impl GatewayPolicy {
             .with_sealing(subject.sealing);
         found.extend(effective.judge_facts(&facts)?.found);
         Ok((effective, Findings { found }))
+    }
+
+    /// Judges `snapshot` as the gateway starting on it would, without serving anything or keeping
+    /// what it judged: the layers the policy is made of, what was set aside, each finding and why
+    /// the judging could not be done. [`PolicyCheck::refused`] says whether the start would stop.
+    #[must_use]
+    pub fn check(
+        &self,
+        source: Option<&dyn ConfigProvider>,
+        snapshot: &ConfigSnapshot,
+    ) -> PolicyCheck {
+        let mut check = PolicyCheck::default();
+        check.layers.push("install".to_owned());
+        {
+            let mut state = self.lock();
+            Self::refresh(&mut state);
+            check.layers.push(match &state.system {
+                Some(system) => format!("system {}", system.path().display()),
+                None => "no system file".to_owned(),
+            });
+            if let Some(problem) = &state.problem {
+                check.errors.push(problem.clone());
+            }
+        }
+        check.layers.push("record".to_owned());
+        match self.judge(source, snapshot) {
+            Ok((effective, findings)) => {
+                check.policy = effective.name().to_owned();
+                check.findings = findings;
+            }
+            Err(error) => check.errors.push(error),
+        }
+        check
     }
 
     /// Judges `snapshot` and keeps the findings when none refuses; the newest revision is told
