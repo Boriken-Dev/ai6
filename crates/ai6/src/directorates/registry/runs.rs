@@ -858,6 +858,10 @@ pub struct RunResult {
     /// `Some(0)` is a Run that made none, `None` one whose safe house reported nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<u32>,
+    /// When the Run first reported this `state`, in whole Unix seconds; unset on a record written
+    /// before the Registry dated it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 impl RunResult {
@@ -882,6 +886,7 @@ impl RunResult {
             reason: None,
             denied_tools: 0,
             changes: None,
+            since: None,
         }
     }
 
@@ -1589,11 +1594,20 @@ pub(super) fn apply_fenced(
                 .take(limits.recent_event_chars.or_max())
                 .collect()
         };
+        let state = cut(result.state);
+        // The Registry dates the moment a Run came to report a state, not the holder.
+        let since = record
+            .result
+            .as_ref()
+            .filter(|held| held.state == state)
+            .and_then(|held| held.since)
+            .or(Some(now as u64));
         record.result = Some(RunResult {
-            state: cut(result.state),
+            state,
             reason: result.reason.map(cut),
             denied_tools: result.denied_tools,
             changes: result.changes,
+            since,
         });
     }
     if let Some(status) = update.status {
@@ -1645,6 +1659,7 @@ pub(super) fn lose(
         reason: Some(LOST_REASON.to_owned()),
         denied_tools: 0,
         changes: record.result.as_ref().and_then(|held| held.changes),
+        since: Some(now as u64),
     });
     Ok(())
 }
@@ -1692,6 +1707,7 @@ pub(super) fn settle_results(
                 reason: result.reason.as_deref().map(cut),
                 denied_tools: record.result.as_ref().map_or(0, |held| held.denied_tools),
                 changes: record.result.as_ref().and_then(|held| held.changes),
+                since: None,
             });
             record
         })
@@ -2345,6 +2361,7 @@ mod tests {
         the_fencing_token_follows_the_headquarters_term_and_only_grows,
         status_changes_are_fenced_and_an_ended_run_is_closed,
         a_run_keeps_its_agent_times_and_the_result_of_its_last_write,
+        a_result_is_dated_from_when_the_run_first_reported_its_state,
         only_a_lapsed_run_is_lost_and_its_holder_is_fenced_out,
         a_lost_run_reports_its_mission_queued_not_working,
         a_lost_run_keeps_how_it_ended_and_when_it_was_last_active,
@@ -2720,6 +2737,38 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert!(registry.final_report("../x").is_err());
+    }
+
+    fn a_result_is_dated_from_when_the_run_first_reported_its_state(store: &dyn Store) {
+        let registry = store.handle();
+        let opened = registry.open_run_at(new_run(), TTL, NOW).unwrap();
+        let write = |state: &str, at: f64| {
+            registry
+                .write_fenced(
+                    "s-1",
+                    "station-a",
+                    opened.fence,
+                    at,
+                    None,
+                    RunUpdate::default().result(RunResult::new(state)),
+                )
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        let base = NOW as u64;
+        assert_eq!(write("working", NOW + 10.0).since, Some(base + 10));
+        assert_eq!(write("verifying", NOW + 20.0).since, Some(base + 20));
+        assert_eq!(
+            write("verifying", NOW + 90.0).since,
+            Some(base + 20),
+            "a state written again keeps its date"
+        );
+        let read = registry.run("s-1").unwrap().unwrap().result.unwrap();
+        assert_eq!(
+            (read.state.as_str(), read.since),
+            ("verifying", Some(base + 20))
+        );
     }
 
     fn a_run_keeps_its_agent_times_and_the_result_of_its_last_write(store: &dyn Store) {

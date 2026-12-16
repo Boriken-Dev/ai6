@@ -1971,16 +1971,18 @@ fn in_flight_why(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
 }
 
 /// `verifying since T` when the latest Run of the standing Mission on the board reports its
-/// Mission verifying: T is when the Run ended, or `verifying; its run opened T` while it is
-/// still open (the Registry dates no other moment).
+/// Mission verifying: T is when the Run ended, or when the Registry first saw it report so.
+/// A record that predates that date says `verifying; its run opened T` instead.
 fn verifying_run(registry: &dyn RegistryBackend, operation: &str, name: &str) -> Option<String> {
     let id = registry
         .entered_mission_id(&MissionEntry::standing(operation, name))
         .ok()??;
     let run = registry.latest_run(&id).ok()??;
-    if run.result.as_ref()?.state != "verifying" {
-        return None;
-    }
+    let since = run
+        .result
+        .as_ref()
+        .filter(|result| result.state == "verifying")?
+        .since;
     let at = |seconds: f64| {
         time::OffsetDateTime::from_unix_timestamp(seconds as i64)
             .ok()
@@ -1989,13 +1991,12 @@ fn verifying_run(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
                     .ok()
             })
     };
-    Some(
-        match (run.closed_at.and_then(at), run.opened_at.and_then(at)) {
-            (Some(ended), _) => format!("verifying since {ended}"),
-            (None, Some(opened)) => format!("verifying; its run opened {opened}"),
-            (None, None) => "verifying".to_owned(),
-        },
-    )
+    let began = run.closed_at.or(since.map(|since| since as f64));
+    Some(match (began.and_then(at), run.opened_at.and_then(at)) {
+        (Some(began), _) => format!("verifying since {began}"),
+        (None, Some(opened)) => format!("verifying; its run opened {opened}"),
+        (None, None) => "verifying".to_owned(),
+    })
 }
 
 /// Why the Agent a sleeper is pinned to cannot take its brief, when it cannot: the same words
@@ -4114,7 +4115,7 @@ title = \"Update dependencies\"
     }
 
     #[test]
-    fn a_verifying_run_still_open_names_when_it_opened() {
+    fn a_verifying_run_still_open_says_since_when_the_registry_saw_it_verify() {
         let (_dir, roster, sleeper) = order("0 3 * * *", "standing = true\n");
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -4124,7 +4125,7 @@ title = \"Update dependencies\"
         verifying_standing(&registry, &roster, false);
         assert_eq!(
             in_flight_note(&registry, "G", "deps"),
-            "its standing Mission's last run is verifying; its run opened 2026-10-25T03:00:30Z"
+            "its standing Mission's last run is verifying since 2026-10-25T03:01:30Z"
         );
     }
 
