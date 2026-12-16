@@ -13,7 +13,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::Refused;
-use crate::relay::{Driver, MailBody, Mirror, Relay, RelayError, Subscription, unix_now};
+use crate::relay::{
+    Driver, MailBody, Mirror, Relay, RelayError, RemoteDelivery, Subscription, unix_now,
+};
+
+pub(super) enum DeliveryOutcome {
+    Taken,
+    Missing,
+    Retry,
+}
 
 pub(crate) const ATTACH_WATCHES: &str = "gateway-attach-client";
 const HUB_COMMAND: &str = "hub_command";
@@ -196,7 +204,7 @@ impl Shared {
     pub(super) async fn deliver(
         self: &Arc<Self>,
         delivery: HubDelivery,
-    ) -> Result<bool, RelayError> {
+    ) -> Result<DeliveryOutcome, RelayError> {
         self.relay.ready().await?;
         let shared = Arc::clone(self);
         tokio::task::spawn_blocking(move || shared.deliver_batch(delivery))
@@ -204,7 +212,7 @@ impl Shared {
             .map_err(io::Error::other)?
     }
 
-    fn deliver_batch(&self, delivery: HubDelivery) -> Result<bool, RelayError> {
+    fn deliver_batch(&self, delivery: HubDelivery) -> Result<DeliveryOutcome, RelayError> {
         let local = crate::relay::locked(&self.local).clone();
         let broadcasts = delivery.frames.iter().any(|frame| frame.client.is_none());
         let mut recipients = HashMap::new();
@@ -227,6 +235,7 @@ impl Shared {
             }
         }
         let mut known = true;
+        let mut expired = false;
         for frame in &delivery.frames {
             if let Some(id) = &frame.client {
                 match local.get(id) {
@@ -261,22 +270,32 @@ impl Shared {
             }
             let targeted = payloads.iter().any(|(targeted, _)| *targeted);
             let stream = stream(&id);
-            let taken = if here {
-                self.relay.deliver_attach_local(
+            if here {
+                let taken = self.relay.deliver_attach_local(
                     &stream,
                     payloads.into_iter().map(|(_, bytes)| bytes).collect(),
-                )?
+                )?;
+                known &= !targeted || taken;
             } else {
-                self.relay.deliver_attach_remote(
+                match self.relay.deliver_attach_remote(
                     &stream,
                     &delivery.station,
                     &delivery.target,
                     &payloads,
-                )?
-            };
-            known &= !targeted || taken;
+                )? {
+                    RemoteDelivery::Taken => {}
+                    RemoteDelivery::Missing => known &= !targeted,
+                    RemoteDelivery::Expired => expired = true,
+                }
+            }
         }
-        Ok(known)
+        Ok(if expired {
+            DeliveryOutcome::Retry
+        } else if known {
+            DeliveryOutcome::Taken
+        } else {
+            DeliveryOutcome::Missing
+        })
     }
 }
 
@@ -309,13 +328,24 @@ impl Client {
     }
 
     pub(super) async fn next(&mut self) -> Option<HubFrame> {
-        while let Some(bytes) = self.rx.recv().await {
-            self.queued.fetch_sub(1, Ordering::AcqRel);
-            if let Ok(frame) = serde_json::from_slice(&bytes) {
-                return Some(frame);
+        let stream = stream(&self.id);
+        loop {
+            let ttl = self.shared.relay.limits().relay.watch_ttl.0;
+            let left = self.shared.relay.watch_remaining(&stream, ttl)?;
+            if left.is_zero() {
+                return None;
+            }
+            tokio::select! {
+                received = self.rx.recv() => {
+                    let bytes = received?;
+                    self.queued.fetch_sub(1, Ordering::AcqRel);
+                    if let Ok(frame) = serde_json::from_slice(&bytes) {
+                        return Some(frame);
+                    }
+                }
+                () = tokio::time::sleep(left) => {}
             }
         }
-        None
     }
 
     pub(super) async fn close(&mut self, person: &str) {
@@ -378,6 +408,10 @@ pub(crate) struct FrameSender {
 }
 
 impl FrameSender {
+    pub(crate) fn close(&mut self) {
+        self.tx = None;
+    }
+
     pub(crate) fn push(&mut self, frame: Vec<u8>, backlog: Limit) -> bool {
         let Some(tx) = &self.tx else {
             return false;

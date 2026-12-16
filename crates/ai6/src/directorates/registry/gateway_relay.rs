@@ -223,9 +223,9 @@ pub trait GatewayRelayStore {
     ) -> io::Result<usize>;
 
     /// Appends one batch while its factor document still authorizes the write. The callback
-    /// receives the document and the next sequence for this stream under the same write lock.
-    /// Returning `None` refuses the append. A returned batch is accepted whole or refused when
-    /// it exceeds the retention bounds.
+    /// receives the document, the next sequence for this stream, and the store's current Unix time
+    /// under the same write lock. Returning `None` refuses the append. A returned batch is accepted
+    /// whole or refused when it exceeds the retention bounds.
     ///
     /// # Errors
     ///
@@ -267,8 +267,9 @@ pub trait GatewayRelayStore {
     fn frames_sweep(&self, older_than: f64) -> io::Result<usize>;
 }
 
-/// Builds a batch from a factor document and the next sequence number of the stream.
-pub type FrameBatch<'a> = dyn FnMut(&str, u64) -> io::Result<Option<Vec<(u64, Vec<u8>)>>> + 'a;
+/// Builds a batch from a factor document, the next sequence number of the stream, and the store's
+/// current Unix seconds.
+pub type FrameBatch<'a> = dyn FnMut(&str, u64, f64) -> io::Result<Option<Vec<(u64, Vec<u8>)>>> + 'a;
 
 pub(super) fn check_batch(
     rows: &[(u64, Vec<u8>)],
@@ -699,7 +700,7 @@ impl GatewayRelayStore for FileRegistry {
             .frame_files(stream)?
             .last()
             .map_or(1, |(seq, _, _)| seq + 1);
-        let Some(rows) = build(&document, first)? else {
+        let Some(rows) = build(&document, first, now())? else {
             return Ok(false);
         };
         check_batch(&rows, keep_rows, keep_bytes)?;

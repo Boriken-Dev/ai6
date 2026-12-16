@@ -278,7 +278,8 @@ impl GatewayRelayStore for SqlRegistry {
                 &[stream.into()],
             )?.map(|row| row.int(0)).transpose()?.unwrap_or(0);
             let first = u64::try_from(last).unwrap_or(0) + 1;
-            let Some(rows) = build(&document.text(0)?, first)? else {
+            let now = tx.now()?;
+            let Some(rows) = build(&document.text(0)?, first, now)? else {
                 return Ok(false);
             };
             check_batch(&rows, keep_rows, keep_bytes)?;

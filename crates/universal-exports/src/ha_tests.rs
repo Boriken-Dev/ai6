@@ -4484,7 +4484,7 @@ async fn attach_connect(node: &Node, hello: Value) -> AttachSocket {
     socket
 }
 
-async fn attach_receive(socket: &mut AttachSocket) -> Value {
+async fn attach_receive_raw(socket: &mut AttachSocket) -> tokio_tungstenite::tungstenite::Message {
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::Message as WsMessage;
     loop {
@@ -4494,10 +4494,18 @@ async fn attach_receive(socket: &mut AttachSocket) -> Value {
             .expect("the socket is open")
             .unwrap();
         match message {
-            WsMessage::Text(text) => return serde_json::from_str(&text).unwrap(),
-            WsMessage::Close(_) => return json!({"type": "closed"}),
+            WsMessage::Text(_) | WsMessage::Close(_) => return message,
             _ => {}
         }
+    }
+}
+
+async fn attach_receive(socket: &mut AttachSocket) -> Value {
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    match attach_receive_raw(socket).await {
+        WsMessage::Text(text) => serde_json::from_str(&text).unwrap(),
+        WsMessage::Close(_) => json!({"type": "closed"}),
+        _ => unreachable!(),
     }
 }
 
@@ -5047,5 +5055,97 @@ async fn ha_attach_queue_bound_refuses_commands_past_attach_queue_for_one_statio
         .await;
         let full = attach_receive(&mut socket_a3).await;
         assert_eq!(full["code"], "full", "{name}: {full}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal_closes_1013() {
+    use ai6::directorates::registry::factors::FactorChange;
+    use ai6::directorates::section_00::hub::RunTarget;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    // 1. An expired-but-present watch answers 503 (not 404).
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        let target = RunTarget::Charge {
+            scope: "operation:G".to_owned(),
+        };
+
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached = attach_receive(&mut socket).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+        let client = attached["client"].as_str().unwrap().to_owned();
+        let stream = format!("attach:{client}");
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+
+        // Overwrite the watch document so it is still present, valid, and matches Station,
+        // but its expiry is in the past against the store's clock.
+        a.relay()
+            .doc_update("gateway-attach-client", &stream, &mut |plain| {
+                let mut route: Value = serde_json::from_str(plain.expect("watch exists")).unwrap();
+                route["expires"] = json!(1.0);
+                Ok(FactorChange::Put(route.to_string()))
+            })
+            .unwrap();
+
+        let status = attach_deliver(
+            b,
+            "worker",
+            &target,
+            vec![attach_frame("event", json!({"kind": "text", "text": "retry"})).to(&client)],
+        )
+        .await;
+        assert_eq!(
+            status,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            "{name}: expired-but-present watch must answer 503"
+        );
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "missing"})).to("nobody")],
+            )
+            .await,
+            reqwest::StatusCode::NOT_FOUND,
+            "{name}: missing watch must keep 404"
+        );
+    }
+
+    // 2. When watch renewal stops for longer than watch_ttl, A closes the socket with 1013.
+    let mut limits = test_limits();
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
+    limits.relay.poll = ai6::Seconds(Duration::from_secs(60));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        claim_worker_charge(&pair);
+        let mut socket = attach_connect(
+            &pair.a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let attached = attach_receive(&mut socket).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+
+        let closed = tokio::time::timeout(Duration::from_secs(5), attach_receive_raw(&mut socket))
+            .await
+            .unwrap_or_else(|_| panic!("{name}: socket did not close after watch_ttl"));
+        match closed {
+            WsMessage::Close(Some(frame)) => {
+                assert_eq!(
+                    u16::from(frame.code),
+                    1013,
+                    "{name}: expected close 1013, got {frame:?}"
+                );
+            }
+            other => panic!("{name}: expected close frame 1013, got {other:?}"),
+        }
     }
 }

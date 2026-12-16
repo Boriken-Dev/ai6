@@ -396,6 +396,7 @@ mod tests {
     struct Stub {
         commands: VecDeque<Vec<HubCommand>>,
         deliveries: Vec<HubDelivery>,
+        frame_statuses: VecDeque<StatusCode>,
     }
 
     type Shared = Arc<Mutex<Stub>>;
@@ -412,7 +413,13 @@ mod tests {
     }
 
     async fn frames(State(stub): State<Shared>, Json(delivery): Json<HubDelivery>) -> StatusCode {
-        stub.lock().unwrap().deliveries.push(delivery);
+        let mut stub = stub.lock().unwrap();
+        if let Some(status) = stub.frame_statuses.pop_front() {
+            if !status.is_success() {
+                return status;
+            }
+        }
+        stub.deliveries.push(delivery);
         StatusCode::NO_CONTENT
     }
 
@@ -670,6 +677,89 @@ mod tests {
             "the second client was served while the first prompt was still being taken"
         );
         until("the slow prompt", || port.1.load(Ordering::Acquire)).await;
+
+        stopping.store(true, Ordering::Release);
+        tokio::task::spawn_blocking(move || polling.join().unwrap())
+            .await
+            .unwrap();
+        served.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_503_from_frames_retries_and_keeps_the_client_while_404_detaches() {
+        let stub = Shared::default();
+        let app = Router::new()
+            .route("/v1/station/hub/next", get(next))
+            .route("/v1/station/hub/frames", post(frames))
+            .with_state(stub.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let served = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let hub = Arc::new(LocalHub::default());
+        let target = RunTarget::Charge {
+            scope: "operation:G".to_owned(),
+        };
+        let port = Arc::new(Recording::default());
+        let room = hub.open(&target, port);
+
+        let link = Link::new(
+            origin,
+            "station-token".to_owned(),
+            &ureq::tls::TlsConfig::default().into(),
+            "hq".to_owned(),
+            config_with(AttachLimits {
+                command_wait: Seconds::new(1),
+                retry_delay: Seconds(Duration::from_millis(20)),
+                pause_slice: Seconds(Duration::from_millis(10)),
+                ..AttachLimits::default()
+            }),
+        );
+        let stopping = Arc::new(AtomicBool::new(false));
+        let polling = std::thread::spawn({
+            let (hub, stopping): (Arc<dyn RunHub>, _) = (hub.clone(), stopping.clone());
+            move || link.take_commands(&hub, &stopping)
+        });
+        stub.lock().unwrap().commands.push_back(vec![HubCommand::new(
+            target.clone(),
+            "c1",
+            "alice",
+            HubOp::Attach { after: None },
+        )]);
+        until("c1 attached", || room.attached() == 1).await;
+        until("c1 ready", || {
+            delivered(&stub, "c1").iter().any(|f| f.kind() == "ready")
+        })
+        .await;
+
+        // 503 retries and keeps the client attached.
+        stub.lock()
+            .unwrap()
+            .frame_statuses
+            .push_back(StatusCode::SERVICE_UNAVAILABLE);
+        room.publish_event(&coqui_acp_provider::AgentEvent::new(
+            "text",
+            Some("after-503".to_owned()),
+        ));
+        until("after-503 delivered", || {
+            delivered(&stub, "c1").iter().any(|f| {
+                f.kind() == "event"
+                    && serde_json::to_value(f).unwrap()["data"]["text"] == "after-503"
+            })
+        })
+        .await;
+        assert_eq!(room.attached(), 1, "503 must keep the client attached");
+
+        // 404 detaches the client.
+        stub.lock()
+            .unwrap()
+            .frame_statuses
+            .push_back(StatusCode::NOT_FOUND);
+        room.publish_event(&coqui_acp_provider::AgentEvent::new(
+            "text",
+            Some("after-404".to_owned()),
+        ));
+        until("c1 detached on 404", || room.attached() == 0).await;
 
         stopping.store(true, Ordering::Release);
         tokio::task::spawn_blocking(move || polling.join().unwrap())

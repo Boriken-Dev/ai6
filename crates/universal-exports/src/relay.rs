@@ -1025,6 +1025,12 @@ impl std::fmt::Debug for Relay {
     }
 }
 
+pub(crate) enum RemoteDelivery {
+    Taken,
+    Missing,
+    Expired,
+}
+
 impl Relay {
     /// Starts the relay of a gateway over `registry` and the poller that serves it, which ends
     /// when the last handle to the relay is dropped.
@@ -1883,28 +1889,30 @@ impl Relay {
         station: &str,
         target: &ai6::directorates::section_00::hub::RunTarget,
         payloads: &[(bool, Vec<u8>)],
-    ) -> Result<bool, RelayError> {
+    ) -> Result<RemoteDelivery, RelayError> {
         use crate::run_attach::shared::{ATTACH_WATCHES, Route};
         let key = self.sealing_key()?;
         let limits = self.limits().relay.clone();
         self.stats.write();
-        Ok(self.registry.frames_append_if(
+        let mut expired = false;
+        let appended = self.registry.frames_append_if(
             stream,
             (ATTACH_WATCHES, stream),
             limits.frames_rows,
             limits.frames_bytes,
-            &mut |sealed, first| {
+            &mut |sealed, first, now| {
+                expired = false;
                 let Some(route) = self
                     .open_doc(ATTACH_WATCHES, stream, sealed)
                     .and_then(|text| serde_json::from_str::<Route>(&text).ok())
-                    .filter(|route| {
-                        route.expires > unix_now()
-                            && route.gateway != self.instance
-                            && route.station == station
-                    })
+                    .filter(|route| route.gateway != self.instance && route.station == station)
                 else {
                     return Ok(None);
                 };
+                if route.expires <= now {
+                    expired = true;
+                    return Ok(None);
+                }
                 let rows = payloads
                     .iter()
                     .filter(|(targeted, _)| *targeted || route.target == *target)
@@ -1919,7 +1927,23 @@ impl Relay {
                     .collect::<io::Result<Vec<_>>>()?;
                 Ok((!rows.is_empty()).then_some(rows))
             },
-        )?)
+        )?;
+        Ok(if appended {
+            RemoteDelivery::Taken
+        } else if expired {
+            RemoteDelivery::Expired
+        } else {
+            RemoteDelivery::Missing
+        })
+    }
+
+    /// How long remains before `stream`'s last successful renewal passes `ttl`, or `None` when
+    /// the watch is absent or unrecorded.
+    pub(crate) fn watch_remaining(&self, stream: &str, ttl: Duration) -> Option<Duration> {
+        let frames = locked(&self.frames);
+        let watched = frames.watched.get(stream)?;
+        let renewed = watched.renewed?;
+        Some(ttl.saturating_sub(renewed.elapsed()))
     }
 
     /// Offers frame `seq` of `stream`, which this gateway ingests, to the gateways that show it. It
@@ -2402,6 +2426,21 @@ impl Relay {
         for stream in streams {
             if let Err(error) = self.renew_watch(&stream, limits) {
                 self.say("renewing a watch", &error);
+            }
+        }
+        // Close any attach subscriber whose last successful renewal is older than watch_ttl.
+        let mut frames = locked(&self.frames);
+        for watched in frames.watched.values_mut() {
+            if watched.attach.is_some()
+                && watched
+                    .renewed
+                    .is_some_and(|at| at.elapsed() > limits.watch_ttl.0)
+            {
+                for subscriber in &mut watched.subscribers {
+                    if let FrameSender::Attach(sender) = &mut subscriber.frames {
+                        sender.close();
+                    }
+                }
             }
         }
     }

@@ -944,19 +944,26 @@ pub(crate) async fn frames(
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
     caller.admits(&delivery.station)?;
-    let known = match &gateway.attach.shared {
+    let outcome = match &gateway.attach.shared {
         Some(shared) => shared.deliver(delivery).await.map_err(|error| {
             tracing::warn!("attach frames cannot be relayed: {error}");
             ApiError::unavailable()
         })?,
-        None => gateway
-            .attach
-            .deliver(gateway.config.unex().attach.backlog, delivery),
+        None => {
+            if gateway
+                .attach
+                .deliver(gateway.config.unex().attach.backlog, delivery)
+            {
+                shared::DeliveryOutcome::Taken
+            } else {
+                shared::DeliveryOutcome::Missing
+            }
+        }
     };
-    if known {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::not_found())
+    match outcome {
+        shared::DeliveryOutcome::Taken => Ok(StatusCode::NO_CONTENT),
+        shared::DeliveryOutcome::Missing => Err(ApiError::not_found()),
+        shared::DeliveryOutcome::Retry => Err(ApiError::unavailable()),
     }
 }
 
