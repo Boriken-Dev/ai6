@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "../src/test_binaries.rs"]
+mod test_binaries;
+
 fn ai6() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ai6"));
     // A bootstrap file named in the test's own environment must not reach the command.
@@ -190,27 +193,10 @@ fn plugins_pin_import_replaces_a_rebuilt_library_s_record_and_keeps_the_others()
     assert!(!output.status.success(), "{output:?}");
 }
 
-/// An access plugin Cargo built beside this test binary: they are dev-dependencies. The newest
-/// build, since a target directory that outlived a Guatiao move holds older ones, which declare
-/// another ABI.
+/// An access plugin Cargo built: they are dev-dependencies. The newest build, since a target
+/// directory that outlived a Guatiao move holds older ones, which declare another ABI.
 fn built_plugin(name: &str) -> std::path::PathBuf {
-    let deps = std::env::current_exe().unwrap();
-    std::fs::read_dir(deps.parent().unwrap())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
-                && path
-                    .file_name()
-                    .is_some_and(|name_found| name_found.to_string_lossy().contains(name))
-        })
-        .max_by_key(|path| {
-            std::fs::metadata(path)
-                .and_then(|meta| meta.modified())
-                .ok()
-        })
-        .expect("the plugin is built beside the test binary")
+    test_binaries::built_library(name).expect("the plugin is built")
 }
 
 /// Runs `ai6 plugins` with these arguments.

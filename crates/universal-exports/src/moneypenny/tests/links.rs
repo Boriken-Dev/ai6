@@ -154,20 +154,10 @@ pub(super) fn fake_agent_bin() -> std::path::PathBuf {
     })
 }
 
-/// The binary `name` that Cargo built, wherever Cargo put this test binary (its layout changes
-/// between releases, so no test counts parent directories). It looks, in order, at
-/// `CARGO_BIN_EXE_<name>`; `CARGO_TARGET_DIR`, then the `target/` of every directory above this
-/// package, each under `debug/`; and the first `debug` or `release` directory above the test
-/// binary. `None` when it has not been built.
-pub(super) fn built_binary(name: &str) -> Option<std::path::PathBuf> {
+/// The target directories a test may have been built into: `CARGO_TARGET_DIR`, then the `target/`
+/// of every directory above this package.
+fn target_directories() -> Vec<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    if let Some(path) = std::env::var_os(format!("CARGO_BIN_EXE_{name}"))
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-    {
-        return Some(path);
-    }
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut targets: Vec<PathBuf> = Vec::new();
     if let Some(directory) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
@@ -178,20 +168,86 @@ pub(super) fn built_binary(name: &str) -> Option<std::path::PathBuf> {
         }
     }
     targets.extend(manifest.ancestors().map(|above| above.join("target")));
-    let found = targets
+    targets
+}
+
+/// The first `debug` or `release` directory above the test binary.
+fn profile_directory() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors()
+        .skip(1)
+        .find(|directory| {
+            directory
+                .file_name()
+                .is_some_and(|last| last == "debug" || last == "release")
+        })
+        .map(std::path::Path::to_path_buf)
+}
+
+/// The binary `name` that Cargo built, wherever Cargo put this test binary (its layout changes
+/// between releases, so no test counts parent directories). It looks, in order, at
+/// `CARGO_BIN_EXE_<name>`; `CARGO_TARGET_DIR`, then the `target/` of every directory above this
+/// package, each under `debug/`; and the first `debug` or `release` directory above the test
+/// binary. `None` when it has not been built.
+pub(super) fn built_binary(name: &str) -> Option<std::path::PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(path) = std::env::var_os(format!("CARGO_BIN_EXE_{name}"))
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file())
+    {
+        return Some(path);
+    }
+    let found = target_directories()
         .iter()
         .map(|target| target.join("debug").join(&file))
         .find(|path| path.is_file());
     if found.is_some() {
         return found;
     }
-    let exe = std::env::current_exe().ok()?;
-    let profile = exe.ancestors().skip(1).find(|directory| {
-        directory
-            .file_name()
-            .is_some_and(|last| last == "debug" || last == "release")
-    })?;
-    Some(profile.join(&file)).filter(|path| path.is_file())
+    Some(profile_directory()?.join(&file)).filter(|path| path.is_file())
+}
+
+/// The newest library whose file name contains `fragment` (a plugin Cargo built because a
+/// dev-dependency names it), looked for the way `built_binary` looks: in `debug/deps/` (Cargo
+/// before 1.100 puts every library there) and `debug/build/<package>/<hash>/out/` (newer Cargo puts
+/// the ones a dependency builds there) of each place, never in the directory the test binary sits
+/// in. The newest, since a target directory that outlived a Guatiao move holds older builds, which
+/// declare another ABI.
+pub(super) fn built_library(fragment: &str) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut profiles: Vec<PathBuf> = target_directories()
+        .iter()
+        .map(|target| target.join("debug"))
+        .collect();
+    profiles.extend(profile_directory());
+    profiles.iter().find_map(|profile| {
+        let mut homes = vec![profile.join("deps")];
+        for package in std::fs::read_dir(profile.join("build"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for hash in std::fs::read_dir(package.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                homes.push(hash.path().join("out"));
+            }
+        }
+        homes
+            .iter()
+            .flat_map(|home| std::fs::read_dir(home).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
+                    && path
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().contains(fragment))
+            })
+            .max_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+    })
 }
 
 /// The relay's side of one link, on a blocking thread.

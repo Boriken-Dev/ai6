@@ -11,7 +11,7 @@ use super::*;
 const WAIT: Duration = Duration::from_secs(15);
 
 /// A binary of the workspace, built once with Cargo (which finds the target directory this test
-/// runs from) and looked for beside the test binary.
+/// runs from) and looked for where Cargo put it.
 fn built(package: &str, bin: &str, features: &[&str]) -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);

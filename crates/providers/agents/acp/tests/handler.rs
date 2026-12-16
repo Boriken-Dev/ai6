@@ -1,7 +1,9 @@
 //! The `acp` handler against a scripted ACP agent started through the real `pipe` terminal.
 
+mod support;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+use support::built;
 
 use ai6::MissionId;
 use ai6::directorates::m::identity::RunId;
@@ -31,7 +33,7 @@ fn handler(extra: &str) -> AcpHandler {
     .expect("the settings are valid")
 }
 
-/// The `pipe` terminal, loaded from the library built beside this test: linking its crate
+/// The `pipe` terminal, loaded from the library Cargo built: linking its crate
 /// here would clash with this provider's own Guatiao entry point.
 fn terminal() -> Object<dyn AgentTerminal> {
     static PLUGINS: std::sync::OnceLock<Plugins> = std::sync::OnceLock::new();
@@ -990,38 +992,4 @@ fn the_acp_handler_seeds_a_fake_agent_run_by_quoted_replay() {
     assert!(said.contains("found a bug"), "{said}");
     assert!(said.contains("continue from there"), "{said}");
     run.close().unwrap();
-}
-
-/// The newest build of `package`'s library beside this test binary. A verified load keeps a copy
-/// of each library it maps in memory for the life of the process, so a test maps the libraries it
-/// uses and not every plugin the target directory holds.
-fn built(package: &str) -> std::path::PathBuf {
-    let deps = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    let stem = package.replace('-', "_");
-    std::fs::read_dir(&deps)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
-                && path
-                    .file_stem()
-                    .and_then(|name| name.to_str())
-                    .and_then(|name| {
-                        name.strip_prefix(std::env::consts::DLL_PREFIX)
-                            .unwrap_or(name)
-                            .strip_prefix(stem.as_str())
-                    })
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        })
-        .max_by_key(|path| {
-            std::fs::metadata(path)
-                .and_then(|meta| meta.modified())
-                .ok()
-        })
-        .unwrap_or_else(|| panic!("the {package} library is built beside the test binary"))
 }

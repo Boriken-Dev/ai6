@@ -12,35 +12,27 @@ use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 
 use super::*;
 
-/// The access plugins Cargo built beside the test binary, loaded from a copy of their own: a
+/// The access plugins Cargo built, loaded from a copy of their own: a
 /// library a test loads stays mapped, and locked on Windows, for the process.
 fn plugins() -> Arc<ai6::station::plugins::Plugins> {
     static PLUGINS: OnceLock<Arc<ai6::station::plugins::Plugins>> = OnceLock::new();
     PLUGINS
         .get_or_init(|| {
-            let deps = std::env::current_exe()
-                .unwrap()
+            let libraries: Vec<PathBuf> = ["coqui_access_proxy_plugin", "coqui_access_mtls_plugin"]
+                .into_iter()
+                .map(|wanted| {
+                    super::links::built_library(wanted)
+                        .unwrap_or_else(|| panic!("{wanted} is built"))
+                })
+                .collect();
+            let scratch = libraries[0]
                 .parent()
                 .unwrap()
-                .to_path_buf();
-            let scratch = deps
                 .join("plugin-scratch")
                 .join(format!("ue-access-{}", uuid::Uuid::new_v4().simple()));
             std::fs::create_dir_all(&scratch).unwrap();
-            for wanted in ["coqui_access_proxy_plugin", "coqui_access_mtls_plugin"] {
-                let library: PathBuf = std::fs::read_dir(&deps)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path())
-                    .filter(|path| {
-                        path.extension()
-                            .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
-                            && path
-                                .file_name()
-                                .is_some_and(|name| name.to_string_lossy().contains(wanted))
-                    })
-                    .max_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
-                    .unwrap_or_else(|| panic!("{wanted} is built beside the test binary"));
-                std::fs::copy(&library, scratch.join(library.file_name().unwrap())).unwrap();
+            for library in &libraries {
+                std::fs::copy(library, scratch.join(library.file_name().unwrap())).unwrap();
             }
             Arc::new(ai6::station::plugins::Plugins::scan(&[scratch]))
         })

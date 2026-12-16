@@ -2511,17 +2511,13 @@ tty = false
         ));
     }
 
-    /// The directory the test binary sits in: Cargo builds the access plugins that the
-    /// dev-dependencies name (never used in code) beside it.
+    /// The directory Cargo builds the access plugins that the dev-dependencies name (never used in
+    /// code) in.
     fn plugin_directory() -> PathBuf {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf()
+        crate::test_binaries::library_directory().expect("the access plugins are built")
     }
 
-    /// The plugins beside the test binary, scanned once for every test: a verified load keeps a
+    /// The plugins Cargo built, scanned once for every test: a verified load keeps a
     /// copy of each library in memory for the life of the process, so each scan would cost the
     /// size of every library again.
     fn shared_plugins() -> &'static Plugins {
@@ -2673,24 +2669,8 @@ tty = false
 
     /// A directory holding one provider library, the roles plugin, as `roles.EXT`.
     fn one_library() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
-        // The newest: a target directory that outlived a Guatiao move holds older builds, which
-        // declare another ABI.
-        let original = std::fs::read_dir(plugin_directory())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == DLL_EXTENSION)
-                    && path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().contains("coqui_roles_plugin"))
-            })
-            .max_by_key(|path| {
-                std::fs::metadata(path)
-                    .and_then(|meta| meta.modified())
-                    .ok()
-            })
-            .expect("the roles plugin is built beside the test binary");
+        let original = crate::test_binaries::built_library("coqui_roles_plugin")
+            .expect("the roles plugin is built");
         let directory = scratch();
         let library = directory.path().join(format!("roles.{DLL_EXTENSION}"));
         let bytes = std::fs::read(original).unwrap();

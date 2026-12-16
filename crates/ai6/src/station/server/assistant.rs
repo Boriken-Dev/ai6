@@ -4189,30 +4189,15 @@ mod tests {
         }
     }
 
-    /// The `git` safe-house provider built beside the test binary, loaded from a copy of its
+    /// The `git` safe-house provider Cargo built, loaded from a copy of its
     /// own: a library a test loads stays mapped, and locked on Windows, for the process.
     fn git_houses() -> Houses {
         static PLUGINS: OnceLock<Arc<crate::station::plugins::Plugins>> = OnceLock::new();
         let plugins = PLUGINS
             .get_or_init(|| {
-                let deps = std::env::current_exe()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .to_path_buf();
-                let library = std::fs::read_dir(&deps)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path())
-                    .filter(|path| {
-                        path.extension()
-                            .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
-                            && path.file_name().is_some_and(|name| {
-                                name.to_string_lossy().contains("ai6_safehouse_git")
-                            })
-                    })
-                    .max_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
-                    .expect("the git safe-house provider is built beside the test binary");
-                let parent = deps.join("plugin-scratch");
+                let library = crate::test_binaries::built_library("ai6_safehouse_git")
+                    .expect("the git safe-house provider is built");
+                let parent = library.parent().unwrap().join("plugin-scratch");
                 std::fs::create_dir_all(&parent).unwrap();
                 let scratch = tempfile::Builder::new()
                     .prefix("assistant-git-")

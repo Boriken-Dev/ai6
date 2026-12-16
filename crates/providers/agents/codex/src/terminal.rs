@@ -273,6 +273,10 @@ impl Process for Program {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -314,21 +318,17 @@ mod tests {
         use std::io::BufRead;
 
         const SCRIPT: &str = r#"n=0; while IFS= read -r line; do n=$((n+1)); printf '%s\r\n' "$line"; printf '{"own":%s}\n' "$n"; done"#;
-        // The provider is loaded as a plugin from beside the test binary, as the Station does: two
-        // providers cannot be linked into one binary.
-        let beside = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_owned();
+        // The provider is loaded as a plugin Cargo built, as the Station does: two providers
+        // cannot be linked into one binary.
+        let library = super::test_support::built("ai6-terminal-pty");
         let configs = std::collections::BTreeMap::from([(
             "pty".to_owned(),
             ai6::ChosenSettings::from_serde(&serde_json::json!({ "allow_root": true })).unwrap(),
         )]);
-        let provider = Plugins::scan(&[beside])
+        let provider = Plugins::scan(&[library])
             .provider_configs(configs)
             .terminal("pty", None)
-            .expect("the pty terminal provider is built beside the test binary");
+            .expect("the pty terminal provider loads");
         let terminal = TerminalBridge::agent_terminal(provider);
         let link = Arc::new(Link::default());
         let spawn = TerminalSpawn {
