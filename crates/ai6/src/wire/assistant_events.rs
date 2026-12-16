@@ -231,6 +231,12 @@ pub struct ProposalCard {
     pub id: String,
     pub tool: String,
     pub summary: String,
+    /// What the records it writes are outside the policy in force that the stored ones were not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<ai6_diptel::station::SettingFinding>,
+    /// What else they change, one sentence each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
     pub request: ProposedRequest,
     pub needs: ProposalAuthority,
     pub status: String,

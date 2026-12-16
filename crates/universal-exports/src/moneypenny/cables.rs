@@ -212,6 +212,7 @@ fn propose(
             "send_cable"
         },
         draft: Draft {
+            outside: Default::default(),
             call: Call {
                 method: Method::from_bytes(b"CABLE").unwrap_or(Method::POST),
                 path: cable.target.clone(),

@@ -146,7 +146,7 @@ fn an_apply_takes_the_kinds_a_roster_edit_takes_and_no_other() {
 }
 
 #[test]
-fn an_apply_names_what_it_loosens_of_her_own_settings_as_a_roster_edit_does() {
+fn an_apply_shows_what_her_own_settings_are_outside_the_policy_as_a_roster_edit_does() {
     let apply = write_tool("propose_resources_apply");
     let loose = json!({"records": [
         {"kind": "agents", "key": "a", "definition": {}},
@@ -156,9 +156,13 @@ fn an_apply_names_what_it_loosens_of_her_own_settings_as_a_roster_edit_does() {
         .draft(&loose, "p", Some(&ai6::AssistantSettings::default()))
         .unwrap();
     assert!(
-        draft.summary.contains("allow_elevated"),
-        "{}",
-        draft.summary
+        draft
+            .outside
+            .findings
+            .iter()
+            .any(|finding| finding.key == "allow_elevated"),
+        "{:?}",
+        draft.outside
     );
     let unknown = apply.draft(&loose, "p", None).unwrap_err();
     assert!(
@@ -170,7 +174,8 @@ fn an_apply_names_what_it_loosens_of_her_own_settings_as_a_roster_edit_does() {
 
 #[cfg(feature = "cli")]
 #[tokio::test]
-async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores_nothing() {
+async fn an_apply_shows_what_each_record_comes_to_and_what_it_is_outside_the_policy_and_stores_nothing()
+ {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
     let directory = tempfile::tempdir().unwrap();
@@ -267,25 +272,17 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
     );
     assert!(shown.contains("008: created"), "{shown}");
     assert!(shown.contains("007: changed"), "{shown}");
-    let loosened = proposals[1]["summary"].as_str().unwrap();
+    let outside = &proposals[1];
     assert_eq!(
-        loosened,
-        "Apply 1 roster records at once (assistant/settings: created). Weakens: \
-         outside policy \"default\": assistant allow_elevated is bool(true); \"default\" expects \
-         equal false (Moneypenny's harness runs on a Station running elevated or as root)"
+        outside["summary"],
+        "Apply 1 roster records at once (assistant/settings: created)"
     );
-    assert!(
-        loosened.contains(
-            "Weakens: outside policy \"default\": assistant allow_elevated is bool(true)"
-        ),
-        "{loosened}"
-    );
-    assert_eq!(
-        loosened.matches("allow_elevated").count(),
-        1,
-        "named once: {loosened}"
-    );
-    // The one that loosens is held by the roster until it is confirmed there: a 200 that
+    let findings = outside["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "named once: {outside}");
+    assert_eq!(findings[0]["key"], "allow_elevated", "{outside}");
+    assert_eq!(findings[0]["policy"], "default", "{outside}");
+    assert_eq!(findings[0]["response"], "report", "{outside}");
+    // The one with a new finding is held by the roster until it is confirmed there: a 200 that
     // applied nothing is shown as held, not as done.
     app.send(WsMessage::Text(
         json!({"type": "confirm", "proposal": proposals[1]["id"]})

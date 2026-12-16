@@ -1,4 +1,4 @@
-//! Authorization, audit, relay and `peers_weakened` visibility for `/v1/user/stations/pairing/*`
+//! Authorization, audit, relay and visibility of the `[peers]` findings for `/v1/user/stations/pairing/*`
 //! and `/v1/station/pairing/*`.
 
 use std::sync::Arc;
@@ -38,9 +38,17 @@ async fn served(shared: SharedStationToken) -> Served {
         .registry
         .check_in(
             "hq",
-            serde_json::from_value(
-                serde_json::json!({ "peers_weakened": ["station.peers.pin = true"] }),
-            )
+            serde_json::from_value(serde_json::json!({
+                "settings": {
+                    "policy": "default",
+                    "findings": [{
+                        "policy": "default", "layer": "install", "section": "station",
+                        "key": "peers.pin", "value": "Bool(true)",
+                        "rule": {"expect": "equal", "value": "false"},
+                        "reason": "differs", "response": "report"
+                    }]
+                }
+            }))
             .unwrap(),
         )
         .unwrap();
@@ -246,11 +254,11 @@ async fn an_automatic_shared_token_cannot_access_the_pairing_relay() {
 }
 
 #[tokio::test]
-async fn stations_board_exposes_peers_weakened_only_to_station_read() {
+async fn stations_board_exposes_the_peers_findings_only_to_station_read() {
     let served = served(SharedStationToken::Auto).await;
     let client = reqwest::Client::new();
 
-    // viewer-007 holds station.read on station:hq -> sees peers_weakened.
+    // viewer-007 holds station.read on station:hq -> sees the findings.
     let board: Value = client
         .get(format!("{}/v1/stations", served.base))
         .bearer_auth(&served.viewer)
@@ -266,7 +274,7 @@ async fn stations_board_exposes_peers_weakened_only_to_station_read() {
         .iter()
         .find(|station| station["station_id"] == "hq")
         .unwrap();
-    assert_eq!(hq["peers_weakened"], json!(["station.peers.pin = true"]));
+    assert_eq!(hq["settings"]["findings"][0]["key"], "peers.pin", "{hq}");
 }
 
 #[tokio::test]

@@ -96,7 +96,7 @@ const DEVICE: &str = r#"{"station_id":"hq","id":"sha256:aa","source":"203.0.113.
 const LISTENING: &str = r#"{"station_id":"hq","listening":true,"peer_id":"sha256:bb",
   "listen":"0.0.0.0:7000","options":{"invitation":true,"device":false,"pin":true,"pin_attempts":3},
   "pin":{"expires":50.0},"slots":[{"slot":1,"id":"sha256:cc","source":"203.0.113.9:4001","expires":60.0}],
-  "peers_weakened":["pin"]}"#;
+  "findings":[{"policy":"default","layer":"install","section":"station","key":"peers.pin","value":"Bool(true)","rule":{"expect":"equal","value":"false"},"reason":"differs","response":"report"}]}"#;
 const SILENT: &str = r#"{"station_id":"hq","listening":false,"peer_id":null,"listen":null,
   "options":{"invitation":true,"device":true,"pin":false,"pin_attempts":3},"pin":null,"slots":[]}"#;
 

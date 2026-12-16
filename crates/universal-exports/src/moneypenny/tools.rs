@@ -1241,7 +1241,7 @@ static READ_TOOLS: &[ReadTool] = &[
     read_tool!(
         "station_pairing",
         "Read a Station's peer-pairing options, whether a PIN is active, pending PIN \
-                      slots and weakenings. Needs station.enroll.",
+                      slots and what the options are outside the policy in force. Needs station.enroll.",
         StationPairingArgs,
         |input, _| {
             let query = checked_optional_id(input.station_id.as_deref(), "station_id")?

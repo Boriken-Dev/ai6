@@ -14,6 +14,7 @@ mod keys;
 mod ledger;
 mod liaison;
 mod login;
+mod policy;
 mod purge;
 mod quartermaster;
 mod reports;
@@ -121,6 +122,15 @@ struct Cli {
     timeout: f64,
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// The policies the application is judged against.
+    Policy {
+        #[command(subcommand)]
+        command: policy::PolicyCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -301,6 +311,11 @@ enum Command {
     Delete(resources::Delete),
     /// List the kinds of record this gateway manages and the action each needs.
     ApiResources,
+    /// The application's configuration beyond single records.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// The overlays loadouts issue: each record and what each Station holds of it.
     Overlays {
         #[command(subcommand)]
@@ -2622,6 +2637,12 @@ async fn run() -> Result<(), String> {
         Command::Delete(args) => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             resources::delete(&resources::Gateway::new(&client, &server, &token), args).await?;
+        }
+        Command::Config {
+            command: ConfigCommand::Policy { command },
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            policy::run(&resources::Gateway::new(&client, &server, &token), command).await?;
         }
         Command::ApiResources => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
@@ -6014,9 +6035,29 @@ fn print_stations(board: &StationBoard) {
                 }
             );
         }
-        for weakened in &station.peers_weakened {
-            println!("  weakened (peers): {}", plain(weakened));
+        print_settings(station.settings.as_ref(), "  ");
+        for theater in &station.theaters {
+            policy::print_findings(&theater.findings, "  ");
+            for notice in &theater.notices {
+                println!(
+                    "  notice: theater {}: {}",
+                    plain(&theater.id),
+                    plain(notice)
+                );
+            }
         }
+    }
+    print_settings(board.gateway_settings.as_ref(), "gateway ");
+}
+
+/// What a Station's or the gateway's settings are against the policy in force: each finding, then each notice.
+fn print_settings(settings: Option<&ai6::wire::SettingsStatus>, indent: &str) {
+    let Some(settings) = settings else {
+        return;
+    };
+    policy::print_findings(&settings.findings, indent);
+    for notice in &settings.notices {
+        println!("{indent}notice\t{}", plain(notice));
     }
 }
 
@@ -6649,7 +6690,12 @@ mod tests {
                 "roles": ["execution"], "running": 0, "capacity": 1, "operations": ["G"],
                 "queue": [{"mission_id": "m", "operation_id": "G", "state": "queued"}],
                 "degraded": [{"kind": "source-poll", "subject": "work", "reason": "down"}],
-                "peers_weakened": ["strict off"],
+                "settings": {"policy": "default", "findings": [{
+                    "policy": "default", "layer": "install", "section": "station",
+                    "key": "peers.pin", "value": "Bool(true)",
+                    "rule": {"expect": "equal", "value": "false"},
+                    "reason": "differs", "response": "report"
+                }]},
             }],
             "headquarters_station": null,
         }))
@@ -6658,7 +6704,9 @@ mod tests {
         assert_eq!(station.queue[0].mission_id, "m");
         assert_eq!(station.queue[0].failures, 0);
         assert_eq!(station.degraded[0].subject, "work");
-        assert_eq!(station.peers_weakened, ["strict off"]);
+        let settings = station.settings.as_ref().unwrap();
+        assert_eq!(settings.policy, "default");
+        assert_eq!(settings.findings[0].key, "peers.pin");
     }
 
     #[test]

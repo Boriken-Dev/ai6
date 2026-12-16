@@ -388,6 +388,7 @@ impl Assistant {
             id: id.clone(),
             tool: PROPOSE,
             draft: Draft {
+                outside: Default::default(),
                 call: Call {
                     method: axum::http::Method::from_bytes(b"CABLE")
                         .unwrap_or(axum::http::Method::POST),

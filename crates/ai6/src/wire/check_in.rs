@@ -14,7 +14,6 @@ use crate::{OnRetire, ResourceLimits, Resources, Retirement, TheaterSummary};
 use crate::directorates::q::mcp_listing::OverlayReport;
 use crate::directorates::section_00::agent::StartOptions;
 use crate::providers::{FoundLibrary, ProviderEntry};
-use crate::station::settings_status::SettingsNotice;
 use crate::{AgentRole, ConfigStatus, Degradation, OperationPolicy, RouteRef, StationReport};
 
 use super::BoardQueueEntry;
@@ -365,9 +364,6 @@ check_in! {
     /// What keeps the Station from being whole.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     degraded: Vec<Degradation> => field,
-    /// The Station's effective settings and fallbacks.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    settings_status: Vec<SettingsNotice> => field,
     /// The placement and operating policies, absent when they exceeded the check-in budget.
     #[serde(skip_serializing_if = "Option::is_none")]
     operation_policies: Option<BTreeMap<String, OperationPolicy>> => policies,
@@ -514,7 +510,6 @@ mod tests {
                 "config": {"revision": "9007199254740993", "needs_restart": ["theater"]},
                 "head_of_station": {"station": "s", "at": 4, "summary": "ready", "findings": []},
                 "degraded": [{"kind": "source-poll", "subject": "work", "reason": "unreachable"}],
-                "settings_status": [{"class": "configured", "text": "set", "operation": "G"}],
                 "operation_policies": {"G": {
                     "operation": "G", "station_labels": {}, "stations": [], "theater": null,
                     "checkout": false, "agents": [], "placement": "spread",
@@ -548,7 +543,6 @@ mod tests {
             "config",
             "head_of_station",
             "degraded",
-            "settings_status",
             "operation_policies",
         ] {
             assert!(

@@ -131,26 +131,28 @@ impl From<ai6::directorates::m::locks::Bound> for EffectiveBound {
     }
 }
 
-/// The line an Operation write carries when the roster could not be read to tell what it loosens.
-const UNREADABLE: &str = "the roster could not be read to tell what this loosens";
+/// The line an Operation write carries when the roster could not be read to tell what it changes.
+const UNREADABLE: &str = "the roster could not be read to tell what this changes";
 
 /// The resolved roster, or `None` when the source cannot be read.
 fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster> {
     source.load("").ok().map(|snapshot| snapshot.roster)
 }
 
-/// What the write that took the roster from `before` to `after` loosens: a subtree cap raised
-/// or lifted, a key dropped from `locked`, a locked value raised, an Operation removed with a
-/// cap or a lock.
-fn operation_loosenings(before: Option<ai6::Roster>, after: Option<ai6::Roster>) -> Vec<String> {
+/// What the write that took the roster from `before` to `after` does to a parent's ceilings: a
+/// subtree cap raised or lifted, a key dropped from `locked`, a locked value raised, an
+/// Operation removed with a cap or a lock.
+fn ceiling_changes(before: Option<ai6::Roster>, after: Option<ai6::Roster>) -> Vec<String> {
     match (before, after) {
-        (Some(before), Some(after)) => ai6::directorates::m::locks::loosenings(&before, &after),
+        (Some(before), Some(after)) => {
+            ai6::directorates::m::locks::ceiling_changes(&before, &after)
+        }
         _ => vec![UNREADABLE.to_owned()],
     }
 }
 
-/// Audits what an accepted Operation write loosened, once, after its own audit row.
-async fn audit_loosened(
+/// Audits what an accepted Operation write did to the ceilings, once, after its own audit row.
+async fn audit_ceilings(
     gateway: &Gateway,
     person: &Person,
     resource: &str,
@@ -164,11 +166,14 @@ async fn audit_loosened(
         gateway,
         person,
         resource,
-        "roster.loosened",
+        "roster.bounds_changed",
         &format!("{target}: {}", lines.join("; ")),
     )
     .await
 }
+
+/// A finding as the routes answer it.
+pub(crate) type WireFinding = ai6_diptel::station::SettingFinding;
 
 /// An accepted edit.
 #[non_exhaustive]
@@ -176,22 +181,199 @@ async fn audit_loosened(
 pub struct RosterChange {
     /// The roster revision the edit moved to, in decimal.
     pub revision: String,
-    /// What the stored `assistant` record loosens or redirects against the settings in force
-    /// before it ([`AssistantSettings::changes_from`]), and what a stored Operation loosens
-    /// (a subtree cap raised, a lock dropped or raised, a capped or locking Operation removed);
-    /// omitted when there is nothing.
+    /// What the stored records are outside the policy in force that the records they replace were
+    /// not; omitted when there is nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub weakened: Vec<String>,
+    pub findings: Vec<WireFinding>,
+    /// What else the edit changes: what the stored `assistant` record redirects against the
+    /// settings in force before it ([`AssistantSettings::redirects_from`]), and what a stored
+    /// Operation does to the ceilings of those under it (a subtree cap raised, a lock dropped or
+    /// raised, a capped or locking Operation removed); omitted when there is nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
     /// The credentials the edit moved out of a pool record into Registry secrets, each with the request to read the
     /// answer of; omitted when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<crate::SealedCredential>,
 }
 
+/// What a write would leave of the stored records outside the policy in force.
+#[derive(Debug, Default)]
+pub(crate) struct Leaves {
+    /// Findings the written records have that the stored ones did not.
+    pub(crate) new: Vec<ai6::directorates::m::policies::SettingFinding>,
+    /// Findings whose rule refuses, in the records the write would leave.
+    pub(crate) refused: Vec<ai6::directorates::m::policies::SettingFinding>,
+    /// Whether a record of a trust-root family has a finding the stored one did not, so the
+    /// write waits for `confirm`.
+    pub(crate) holds: bool,
+    /// As `holds`, for the apply of many records: the `assistant` record's new findings wait for
+    /// `confirm` there too.
+    pub(crate) holds_apply: bool,
+}
+
+impl Leaves {
+    /// The new findings as the routes answer them.
+    pub(crate) fn wire(&self) -> Vec<WireFinding> {
+        self.new.iter().map(|finding| finding.to_wire()).collect()
+    }
+
+    /// The reason the write is refused, naming each rule's layer; `None` when nothing refuses.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        (!self.refused.is_empty()).then(|| {
+            self.refused
+                .iter()
+                .map(ai6::directorates::m::policies::SettingFinding::refusal_line)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+    }
+}
+
+/// The findings of the record `key` as `definition`, and of the family's records `family` when
+/// it is judged whole.
+fn findings_of(
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+    record: ConfigRecord,
+    scope: &ai6::ConfigScope,
+    key: &str,
+    definition: &StoredRecord,
+    family: Option<&[(String, StoredRecord)]>,
+) -> Vec<ai6::directorates::m::policies::SettingFinding> {
+    let station = match scope {
+        ai6::ConfigScope::Station(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let mut found: Vec<ai6::directorates::m::policies::SettingFinding> = Vec::new();
+    match record {
+        ConfigRecord::Assistant => {
+            if let Ok(settings) = definition.read::<AssistantSettings>()
+                && let Ok(findings) = policy.judge_assistant(&settings)
+            {
+                found.extend(findings.found);
+            }
+        }
+        ConfigRecord::Operation
+        | ConfigRecord::Theater
+        | ConfigRecord::Pool
+        | ConfigRecord::Registry
+        | ConfigRecord::Roster => {
+            if let Ok(findings) = policy.judge_record(record, key, station, definition.value()) {
+                found.extend(findings.found);
+            }
+        }
+        _ => {}
+    }
+    if matches!(
+        record,
+        ConfigRecord::Pool
+            | ConfigRecord::Cables
+            | ConfigRecord::Plugin
+            | ConfigRecord::Unex
+            | ConfigRecord::Station
+            | ConfigRecord::Tls
+    ) {
+        let judged_with: Vec<(String, StoredRecord)> = match family {
+            Some(family) => family.to_vec(),
+            None => vec![(key.to_owned(), definition.clone())],
+        };
+        for finding in policy.judge_stored_records(record, &judged_with).found {
+            if !found.iter().any(|held| held.line() == finding.line()) {
+                found.push(finding);
+            }
+        }
+    }
+    found
+}
+
+/// Judges what storing `records` would leave against `policy`: the findings the written
+/// records have that the stored ones did not, those that refuse, and whether a trust-root
+/// family's record has a new one.
+pub(crate) fn judge_write(
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+    source: &dyn ai6::ConfigProvider,
+    scope: &ai6::ConfigScope,
+    records: &[(ConfigRecord, String, StoredRecord)],
+) -> Result<Leaves, RosterError> {
+    let mut leaves = Leaves::default();
+    for (record, key, definition) in records {
+        if *record == ConfigRecord::Policies {
+            continue;
+        }
+        let current: Option<Vec<(String, StoredRecord)>> = source
+            .definitions(*record, scope)
+            .ok()
+            .map(|found| found.records);
+        // The plugin family is judged whole, since its pins are read together.
+        let family_before: Option<Vec<(String, StoredRecord)>> =
+            (*record == ConfigRecord::Plugin).then(|| current.clone().unwrap_or_default());
+        let family_after = family_before.as_ref().map(|before| {
+            let mut after = before.clone();
+            for (changed, key, definition) in records {
+                if changed != record {
+                    continue;
+                }
+                match after.iter_mut().find(|(found, _)| found == key) {
+                    Some(held) => held.1 = definition.clone(),
+                    None => after.push((key.clone(), definition.clone())),
+                }
+            }
+            after
+        });
+        let before = match current
+            .as_ref()
+            .and_then(|held| held.iter().find(|(found, _)| found == key))
+        {
+            Some((_, held)) => {
+                findings_of(policy, *record, scope, key, held, family_before.as_deref())
+            }
+            None => Vec::new(),
+        };
+        let after = findings_of(
+            policy,
+            *record,
+            scope,
+            key,
+            definition,
+            family_after.as_deref(),
+        );
+        for finding in after {
+            if finding.response == ai6::directorates::m::policies::OnUnmet::Refuse {
+                if !leaves
+                    .refused
+                    .iter()
+                    .any(|held| held.line() == finding.line())
+                {
+                    leaves.refused.push(finding.clone());
+                }
+            }
+            let known = before.iter().any(|held| held.line() == finding.line());
+            if !known && !leaves.new.iter().any(|held| held.line() == finding.line()) {
+                if ai6::directorates::m::config::TRUST_ROOT.contains(record) {
+                    leaves.holds = true;
+                    leaves.holds_apply = true;
+                } else if *record == ConfigRecord::Assistant {
+                    leaves.holds_apply = true;
+                }
+                leaves.new.push(finding);
+            }
+        }
+    }
+    Ok(leaves)
+}
+
 /// Why the source refused an edit (HTTP 422).
 #[derive(Serialize)]
 pub(crate) struct Refused {
     pub(crate) refused: String,
+}
+
+/// Why the policy in force refuses an edit (HTTP 422): the reason names each rule's layer, and
+/// `findings` carries them as data.
+#[derive(Serialize)]
+pub(crate) struct RefusedByPolicy {
+    pub(crate) refused: String,
+    pub(crate) findings: Vec<WireFinding>,
 }
 
 /// An edit named a revision the record no longer has (HTTP 409).
@@ -213,7 +395,7 @@ struct Family {
 
 /// The route kinds gated by `config.read` and `config.manage` on `config:<family>`, and the
 /// family each names.
-pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 16] = [
+pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 17] = [
     ("station", ConfigRecord::Station),
     ("plugins", ConfigRecord::Plugin),
     ("tls", ConfigRecord::Tls),
@@ -230,6 +412,7 @@ pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 16] = [
     ("secrets", ConfigRecord::Secret),
     ("secret_providers", ConfigRecord::SecretProvider),
     ("pools", ConfigRecord::Pool),
+    ("policies", ConfigRecord::Policies),
 ];
 
 /// The route kinds gated by `roster.read` and `roster.manage` on `config:roster`.
@@ -308,7 +491,8 @@ pub(crate) struct Scoped {
     /// For a removal: go ahead though another record names this one.
     #[serde(default)]
     force: bool,
-    /// For a write: store a record of a trust-root family though it loosens what is in force.
+    /// For a write: store a record of a trust-root family though it has a finding the stored one
+    /// does not.
     #[serde(default)]
     confirm: bool,
 }
@@ -321,39 +505,6 @@ fn scope_of(record: ConfigRecord, scoped: &Scoped) -> Result<ai6::ConfigScope, A
         }
         Some(_) => Err(ApiError::bad_request()),
     }
-}
-
-/// What the changed records of a trust-root family give up that the family's stored records
-/// do not already give up.
-pub(crate) fn loosened(
-    source: &dyn ai6::ConfigProvider,
-    record: ConfigRecord,
-    scope: &ai6::ConfigScope,
-    changes: &[(String, StoredRecord)],
-) -> Result<Vec<String>, RosterError> {
-    if !ai6::directorates::m::config::TRUST_ROOT.contains(&record) {
-        return Ok(Vec::new());
-    }
-    let current = source.definitions(record, scope)?.records;
-    let mut after = current.clone();
-    for (key, definition) in changes {
-        match after.iter_mut().find(|(found, _)| found == key) {
-            Some(held) => held.1 = definition.clone(),
-            None => after.push((key.clone(), definition.clone())),
-        }
-    }
-    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
-    let before: Vec<String> = policy
-        .judge_stored_records(record, &current)
-        .into_iter()
-        .map(|finding| finding.line())
-        .collect();
-    Ok(policy
-        .judge_stored_records(record, &after)
-        .into_iter()
-        .map(|finding| finding.line())
-        .filter(|line| !before.contains(line))
-        .collect())
 }
 
 fn checked_key(key: &str, bytes: ai6::Limit) -> Result<(), ApiError> {
@@ -446,6 +597,15 @@ pub(crate) async fn records(
     } else {
         Vec::new()
     };
+    // The policy in force, to say which settings of the assistant record differ from it.
+    let policy = if record == ConfigRecord::Assistant {
+        let gateway = gateway.clone();
+        tokio::task::spawn_blocking(move || gateway.effective_policy().ok())
+            .await
+            .map_err(|_| ApiError::internal())?
+    } else {
+        None
+    };
     let definitions = tokio::task::spawn_blocking(move || source.definitions(record, &scope))
         .await
         .map_err(|_| ApiError::internal())?
@@ -463,25 +623,19 @@ pub(crate) async fn records(
             .map(|(key, mut definition)| RosterRecord {
                 // The revision is of what is stored; what is shown holds no credential.
                 revision: token(Some(&definition)),
-                settings_differ: if record == ConfigRecord::Assistant {
-                    definition
+                settings_differ: match (&policy, record == ConfigRecord::Assistant) {
+                    (Some(policy), true) => definition
                         .read::<AssistantSettings>()
                         .map(|settings| {
-                            ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+                            policy
                                 .judge_assistant(&settings)
                                 .unwrap_or_default()
                                 .into_iter()
-                                .map(|finding| {
-                                    ai6::station::settings_status::SettingsNotice::assistant(
-                                        &finding.line(),
-                                    )
-                                    .text
-                                })
+                                .map(|finding| finding.line())
                                 .collect()
                         })
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
                 },
                 key,
                 definition: {
@@ -717,7 +871,8 @@ pub(crate) async fn effective(
 }
 
 /// What an edit came to: accepted at a revision, refused with a reason, or a failure.
-/// `weakened` is what an accepted edit loosens.
+/// `findings` and `changes` are what an accepted edit leaves outside the policy and what else it
+/// changes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn settle(
     gateway: &Gateway,
@@ -726,7 +881,8 @@ pub(crate) async fn settle(
     target: String,
     outcome: Result<Option<ai6::ConfigRevision>, ai6::RosterError>,
     accepted: &str,
-    weakened: Vec<String>,
+    findings: Vec<WireFinding>,
+    changes: Vec<String>,
     sealed: Vec<crate::SealedCredential>,
 ) -> Result<Response, ApiError> {
     match outcome {
@@ -734,7 +890,8 @@ pub(crate) async fn settle(
             audit(gateway, person, resource, accepted, &target).await?;
             Ok(Json(RosterChange {
                 revision: revision.get().to_string(),
-                weakened,
+                findings,
+                changes,
                 sealed,
             })
             .into_response())
@@ -779,34 +936,75 @@ async fn mark_refusal(
     Ok(crate::inline_seal::mark_change(definition, stored.as_ref()))
 }
 
-/// What storing `records` would loosen, as `put_record` and `apply` tell it: the settings of the `assistant` record
-/// and the trust-root families against what is stored. Read before anything is asked of a Station, so a write held for
-/// `confirm` asks nothing.
-fn loosening(
-    source: &dyn ai6::ConfigProvider,
+/// Why the policy in force or the system file's limits refuse `definition` as the stored `policies`
+/// record; `None` for any other family, or when it stands.
+async fn policy_refusal(
+    gateway: &Gateway,
+    record: ConfigRecord,
+    definition: &StoredRecord,
+) -> Option<String> {
+    if record != ConfigRecord::Policies {
+        return None;
+    }
+    let next = match definition.read::<ai6::directorates::m::policies::PoliciesRecord>() {
+        Ok(next) => next,
+        Err(reason) => return Some(format!("policies: {reason}")),
+    };
+    let policy = gateway.policies().clone();
+    tokio::task::spawn_blocking(move || policy.check_record(&next).err())
+        .await
+        .ok()
+        .flatten()
+        .map(|error| format!("policies: {error}"))
+}
+
+/// What storing `records` would leave of the stored records outside the effective policy.
+pub(crate) async fn judged(
+    gateway: &Gateway,
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
     scope: &ai6::ConfigScope,
-    records: &[(ConfigRecord, String, StoredRecord)],
-) -> Result<Vec<String>, RosterError> {
-    let mut weakened = Vec::new();
-    for (record, _, definition) in records {
-        if *record == ConfigRecord::Assistant
-            && let Ok(settings) = definition.read::<AssistantSettings>()
-        {
-            let current = source.load("")?.roster.assistant().clone();
-            weakened.extend(settings.changes_from(&current));
-        }
-    }
-    for trusted in ai6::directorates::m::config::TRUST_ROOT {
-        let changes: Vec<(String, StoredRecord)> = records
-            .iter()
-            .filter(|(record, _, _)| *record == trusted)
-            .map(|(_, key, definition)| (key.clone(), definition.clone()))
-            .collect();
-        if !changes.is_empty() {
-            weakened.extend(loosened(source, trusted, scope, &changes)?);
-        }
-    }
-    Ok(weakened)
+    records: Vec<(ConfigRecord, String, StoredRecord)>,
+) -> Result<Leaves, ApiError> {
+    let (gateway, source, scope) = (gateway.clone(), source.clone(), scope.clone());
+    tokio::task::spawn_blocking(move || {
+        let policy = gateway
+            .effective_policy()
+            .map_err(|_| ApiError::unavailable())?;
+        judge_write(&policy, source.as_ref(), &scope, &records).map_err(|_| ApiError::unavailable())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+/// The 422 for a write the policy in force refuses, audited, naming each rule's layer.
+pub(crate) async fn refused_by_policy(
+    gateway: &Gateway,
+    person: &Person,
+    resource: &str,
+    target: &str,
+    leaves: &Leaves,
+    reason: String,
+) -> Result<Response, ApiError> {
+    audit(
+        gateway,
+        person,
+        resource,
+        "roster.refused",
+        &format!("{target}: {reason}"),
+    )
+    .await?;
+    Ok((
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(RefusedByPolicy {
+            refused: reason,
+            findings: leaves
+                .refused
+                .iter()
+                .map(ai6::directorates::m::policies::SettingFinding::to_wire)
+                .collect(),
+        }),
+    )
+        .into_response())
 }
 
 /// Why `definition` names settings that are not those of the provider it chose, against what the
@@ -834,9 +1032,12 @@ async fn provider_refusal(
 }
 
 /// `PUT /v1/user/roster/{kind}/{key}` with the record's definition as a JSON object: needs
-/// `roster.manage`. 200 with the new revision, and for the `assistant` record what it loosens
-/// or redirects against the settings in force (`weakened`);
-/// 422 with the reason when the roster it would leave is not acceptable; 409 when the source
+/// `roster.manage`. 200 with the new revision, what the stored record is outside the policy in
+/// force that the one it replaces was not (`findings`) and, for the `assistant` record, what it
+/// redirects against the settings in force (`changes`); a trust-root record with a new finding is
+/// held until `confirm=true` (`applied: false`);
+/// 422 with the reason when the policy in force or the roster it would leave does not accept it
+/// (`refused`, with the rule's layer, and `findings`); 409 when the source
 /// takes no edits, or with `changed` when `If-Match` names a revision the record no longer has.
 pub(crate) async fn put_record(
     State(gateway): State<Gateway>,
@@ -881,35 +1082,50 @@ pub(crate) async fn put_record(
         .await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
     }
+    if let Some(refused) = policy_refusal(&gateway, record, &definition).await {
+        audit(
+            &gateway,
+            &person,
+            &family.resource,
+            "roster.refused",
+            &format!("{target}: {refused}"),
+        )
+        .await?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
+    }
+    // What the policy in force says of the records this would leave, before anything is asked of a
+    // Station or stored: a refusing rule answers 422, and a record of a trust-root family with a new
+    // finding waits for `confirm`.
+    let leaves = judged(
+        &gateway,
+        &source,
+        &scope,
+        vec![(record, key.clone(), definition.clone())],
+    )
+    .await?;
+    if let Some(reason) = leaves.refusal() {
+        return refused_by_policy(
+            &gateway,
+            &person,
+            &family.resource,
+            &target,
+            &leaves,
+            reason,
+        )
+        .await;
+    }
+    if leaves.holds && !scoped.confirm {
+        return Ok(Json(Held {
+            applied: false,
+            findings: leaves.wire(),
+            changes: Vec::new(),
+        })
+        .into_response());
+    }
     // A credential a pool allows written in its record is moved into a Registry secret: the Stations are asked
     // before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
     if record == ConfigRecord::Pool && crate::inline_seal::allows(&definition) {
-        if !scoped.confirm {
-            let (held_source, held_scope, held_key, held_definition) = (
-                source.clone(),
-                scope.clone(),
-                key.clone(),
-                definition.clone(),
-            );
-            let held = tokio::task::spawn_blocking(move || {
-                loosening(
-                    held_source.as_ref(),
-                    &held_scope,
-                    &[(record, held_key, held_definition)],
-                )
-            })
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::unavailable())?;
-            if !held.is_empty() {
-                return Ok(Json(Held {
-                    applied: false,
-                    weakened: held,
-                })
-                .into_response());
-            }
-        }
         match crate::inline_seal::prepare(
             &gateway,
             &person,
@@ -950,22 +1166,10 @@ pub(crate) async fn put_record(
         .unwrap_or_default();
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
     let expected = expected_revision(&headers);
-    let confirm = scoped.confirm;
     let pool_key = key.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        if !confirm {
-            let held = loosened(
-                source.as_ref(),
-                record,
-                &scope,
-                &[(key.clone(), definition.clone())],
-            )?;
-            if !held.is_empty() {
-                return Ok(Ok((None, held, Vec::new())));
-            }
-        }
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
-        // What an `assistant` record changes is told against the settings in force just
+        // What an `assistant` record redirects is told against the settings in force just
         // before it, and only for an accepted edit, whose definition the source parsed the
         // same way.
         let current = (record == ConfigRecord::Assistant)
@@ -1000,56 +1204,20 @@ pub(crate) async fn put_record(
             Ok(revision) => revision,
             Err(changed) => return Ok(Err(changed)),
         };
-        let mut weakened = current
+        let mut changes = current
             .zip(definition.read::<AssistantSettings>().ok())
-            .map(|(current, settings)| settings.changes_from(&current))
+            .map(|(current, settings)| settings.redirects_from(&current))
             .unwrap_or_default();
-        // A pool sets what Moneypenny's runs on its accounts reach, in place of the `assistant`
-        // record's network, and is edited with the pools' own action: what it newly gives up is
-        // told as a weakening and audited with the person who set it.
-        if record == ConfigRecord::Pool {
-            let lines = |records: &[(String, StoredRecord)]| -> Vec<String> {
-                ai6::directorates::m::policies::EffectivePolicy::shipped_default()
-                    .judge_stored_records(record, records)
-                    .into_iter()
-                    .map(|finding| finding.line())
-                    .collect()
-            };
-            let before = held_pool
-                .clone()
-                .map(|held| lines(&[(key.clone(), held)]))
-                .unwrap_or_default();
-            weakened.extend(
-                lines(&[(key.clone(), definition.clone())])
-                    .into_iter()
-                    .filter(|line| !before.contains(line)),
-            );
-        }
-        let loosening = before
-            .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+        let ceilings = before
+            .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
-        weakened.extend(loosening.iter().cloned());
-        Ok(Ok((Some(revision), weakened, loosening)))
+        changes.extend(ceilings.iter().cloned());
+        Ok(Ok((revision, changes, ceilings)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
-    let (outcome, weakened, loosening) = match outcome {
-        Ok(Ok((None, weakened, _))) => {
-            crate::inline_seal::revert(
-                &gateway,
-                &person,
-                moved.as_ref(),
-                &reverting,
-                &reverting_scope,
-            )
-            .await?;
-            return Ok(Json(Held {
-                applied: false,
-                weakened,
-            })
-            .into_response());
-        }
-        Ok(Ok((Some(revision), weakened, loosening))) => (Ok(Some(revision)), weakened, loosening),
+    let (outcome, changes, ceilings) = match outcome {
+        Ok(Ok((revision, changes, ceilings))) => (Ok(Some(revision)), changes, ceilings),
         Ok(Err(changed)) => {
             crate::inline_seal::revert(
                 &gateway,
@@ -1073,7 +1241,7 @@ pub(crate) async fn put_record(
             (Err(error), Vec::new(), Vec::new())
         }
     };
-    let weakened = if outcome.is_ok() {
+    let changes = if outcome.is_ok() {
         // The record is stored: nothing below may fail the answer. The moved secrets are audited, and the ones this
         // write no longer names are retired.
         for credential in &sealed {
@@ -1097,19 +1265,27 @@ pub(crate) async fn put_record(
         if record == ConfigRecord::Pool {
             crate::inline_seal::after_write(&reverting, &reverting_scope, &pool_key).await;
         }
-        let mut weakened = weakened;
-        weakened.extend(notes);
-        weakened
+        let mut changes = changes;
+        changes.extend(notes);
+        changes
     } else {
-        weakened
+        changes
     };
-    // The audit row names the person who set it (its actor) and what the pool now gives up.
-    let target = if record == ConfigRecord::Pool && !weakened.is_empty() {
-        format!("{target}, weakened: {}", weakened.join("; "))
+    // The audit row names the person who set it (its actor) and what the pool now differs by.
+    let target = if record == ConfigRecord::Pool && !leaves.new.is_empty() {
+        format!(
+            "{target}, outside policy: {}",
+            leaves
+                .new
+                .iter()
+                .map(ai6::directorates::m::policies::SettingFinding::line)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
     } else {
         target
     };
-    let loosened_target = target.clone();
+    let audited_target = target.clone();
     let response = settle(
         &gateway,
         &person,
@@ -1117,16 +1293,17 @@ pub(crate) async fn put_record(
         target,
         outcome,
         "roster.update",
-        weakened,
+        leaves.wire(),
+        changes,
         sealed,
     )
     .await?;
-    audit_loosened(
+    audit_ceilings(
         &gateway,
         &person,
         &family.resource,
-        &loosened_target,
-        &loosening,
+        &audited_target,
+        &ceilings,
     )
     .await?;
     Ok(response)
@@ -1176,10 +1353,10 @@ pub(crate) async fn remove_record(
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         Ok(match source.remove(record, &scope, &key)? {
             Some(revision) => {
-                let loosening = before
-                    .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+                let ceilings = before
+                    .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
                     .unwrap_or_default();
-                Removal::Removed(revision, names, loosening)
+                Removal::Removed(revision, names, ceilings)
             }
             None => Removal::Gone,
         })
@@ -1205,11 +1382,11 @@ pub(crate) async fn remove_record(
             )
                 .into_response())
         }
-        Ok(Removal::Removed(revision, names, loosening)) => {
+        Ok(Removal::Removed(revision, names, ceilings)) => {
             if record == ConfigRecord::Pool {
                 crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key).await;
             }
-            let loosened_target = target.clone();
+            let ceilings_target = target.clone();
             let target = if names.is_empty() {
                 target
             } else {
@@ -1222,16 +1399,17 @@ pub(crate) async fn remove_record(
                 target,
                 Ok(Some(revision)),
                 "roster.remove",
-                loosening.clone(),
+                Vec::new(),
+                ceilings.clone(),
                 Vec::new(),
             )
             .await?;
-            audit_loosened(
+            audit_ceilings(
                 &gateway,
                 &person,
                 &family.resource,
-                &loosened_target,
-                &loosening,
+                &ceilings_target,
+                &ceilings,
             )
             .await?;
             Ok(response)
@@ -1244,6 +1422,7 @@ pub(crate) async fn remove_record(
                 target,
                 Err(error),
                 "roster.remove",
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
             )
@@ -1260,15 +1439,17 @@ enum Removal {
     Gone,
     /// Other records name it, and the request did not force.
     Named(Vec<String>),
-    /// Removed, what still named it, and what the removal loosens.
+    /// Removed, what still named it, and what the removal does to the ceilings under it.
     Removed(ai6::ConfigRevision, Vec<String>, Vec<String>),
 }
 
-/// An edit held back because it loosens what is in force; repeat it with `confirm=true`.
+/// An edit held back because a record of a trust-root family has a finding the stored one does not;
+/// repeat it with `confirm=true`.
 #[derive(Serialize)]
 struct Held {
     applied: bool,
-    weakened: Vec<String>,
+    findings: Vec<WireFinding>,
+    changes: Vec<String>,
 }
 
 /// A request to store records of any served families together.
@@ -1280,7 +1461,7 @@ pub(crate) struct ApplyRequest {
     /// Check and report; store nothing.
     #[serde(default)]
     dry_run: bool,
-    /// Store though the records loosen what is in force.
+    /// Store though a record of a trust-root family has a finding the stored one does not.
     #[serde(default)]
     confirm: bool,
     records: Vec<ApplyRecord>,
@@ -1309,17 +1490,21 @@ struct AppliedRecord {
 /// What an apply came to.
 #[derive(Serialize)]
 struct Applied {
-    /// Whether the records are stored: false for a dry run, and for records that loosen what is
-    /// in force until the request is repeated with `confirm`.
+    /// Whether the records are stored: false for a dry run, and for records with a new finding in a
+    /// trust-root family until the request is repeated with `confirm`.
     applied: bool,
     /// The configuration revision stored at; absent when nothing was stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
     records: Vec<AppliedRecord>,
-    /// What the records loosen or redirect against what is in force, and what a stored
-    /// Operation loosens (a subtree cap raised, a lock dropped or raised).
+    /// What the records leave outside the policy in force that the stored ones were not.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    weakened: Vec<String>,
+    findings: Vec<WireFinding>,
+    /// What else the records change: what the `assistant` record redirects, what a stored
+    /// Operation does to the ceilings under it (a subtree cap raised, a lock dropped or raised),
+    /// and what a dry run would seal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<String>,
     /// The credentials moved out of pool records into Registry secrets, each with the request to read the answer of.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sealed: Vec<crate::SealedCredential>,
@@ -1435,24 +1620,65 @@ pub(crate) async fn apply(
                 .into_response());
         }
     }
+    for (family, key, definition) in &records {
+        if let Some(refused) = policy_refusal(&gateway, family.record, definition).await {
+            let target = format!("{} {key}", family.record.name());
+            audit(
+                &gateway,
+                &person,
+                &family.resource,
+                "roster.refused",
+                &format!("{target}: {refused}"),
+            )
+            .await?;
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(Refused {
+                    refused: format!("{target}: {refused}"),
+                }),
+            )
+                .into_response());
+        }
+    }
     let (dry_run, confirm) = (request.dry_run, request.confirm);
-    // What the records would loosen, read before anything is asked of a Station: records held for `confirm` ask nothing.
-    let held_back = if confirm || dry_run {
-        Vec::new()
-    } else {
-        let (source, scope, held): (_, _, Vec<(ConfigRecord, String, StoredRecord)>) = (
-            source.clone(),
-            scope.clone(),
-            records
-                .iter()
-                .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
-                .collect(),
-        );
-        tokio::task::spawn_blocking(move || loosening(source.as_ref(), &scope, &held))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::unavailable())?
-    };
+    // What the policy in force says of the records this would leave, read before anything is asked of a Station:
+    // a refusing rule answers 422 (a dry run included), and records held for `confirm` ask nothing.
+    let leaves = judged(
+        &gateway,
+        &source,
+        &scope,
+        records
+            .iter()
+            .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
+            .collect(),
+    )
+    .await?;
+    if let Some(reason) = leaves.refusal() {
+        for (family, key, _) in &records {
+            audit(
+                &gateway,
+                &person,
+                &family.resource,
+                "roster.refused",
+                &format!("{} {key}: {reason}", family.record.name()),
+            )
+            .await?;
+        }
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(RefusedByPolicy {
+                refused: reason,
+                findings: leaves
+                    .refused
+                    .iter()
+                    .map(ai6::directorates::m::policies::SettingFinding::to_wire)
+                    .collect(),
+            }),
+        )
+            .into_response());
+    }
+    let hold = leaves.holds_apply && !confirm && !dry_run;
+    let findings = leaves.wire();
     // The pools as they are stored, for the values a write replaces, and the credentials the pools given here move
     // into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry run, and the
     // asks are taken back when the records are held for `confirm` or refused).
@@ -1490,7 +1716,7 @@ pub(crate) async fn apply(
         if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
             continue;
         }
-        let ask = !dry_run && held_back.is_empty();
+        let ask = !dry_run && !hold;
         let found = match crate::inline_seal::prepare(
             &gateway,
             &person,
@@ -1560,9 +1786,8 @@ pub(crate) async fn apply(
         .collect();
     let read_scope = scope.clone();
     let (stored_source, stored_scope) = (source.clone(), scope.clone());
-    // What was found to loosen, before anything was asked, decides: the store step does not decide again on what it
+    // What was found before anything was asked decides: the store step does not decide again on what it
     // finds then, which another writer may have changed in between.
-    let hold = !held_back.is_empty();
     // Backstop: a pool that allows credentials in its record is never stored with one still in it.
     let reports = if dry_run {
         Vec::new()
@@ -1595,48 +1820,22 @@ pub(crate) async fn apply(
                 stored.push((*record, key.clone(), definition.clone()));
             }
         }
-        // What an `assistant` record changes is told against the settings in force just before it.
-        let mut weakened = Vec::new();
+        // What an `assistant` record redirects is told against the settings in force just before it.
+        let mut said = Vec::new();
         for (record, _, definition) in &stored {
             if *record == ConfigRecord::Assistant
                 && let Ok(settings) = definition.read::<AssistantSettings>()
             {
                 let current = source.load("")?.roster.assistant().clone();
-                weakened.extend(settings.changes_from(&current));
-            }
-        }
-        for trusted in ai6::directorates::m::config::TRUST_ROOT {
-            let changes: Vec<(String, StoredRecord)> = stored
-                .iter()
-                .filter(|(record, _, _)| *record == trusted)
-                .map(|(_, key, definition)| (key.clone(), definition.clone()))
-                .collect();
-            if !changes.is_empty() {
-                weakened.extend(loosened(source.as_ref(), trusted, &read_scope, &changes)?);
+                said.extend(settings.redirects_from(&current));
             }
         }
         if stored.is_empty() {
-            return Ok(Applying::Done(
-                changes,
-                None,
-                weakened,
-                Vec::new(),
-                Vec::new(),
-            ));
+            return Ok(Applying::Done(changes, None, said, Vec::new(), Vec::new()));
         }
-        if dry_run {
+        if dry_run || hold {
             source.check_all(&read_scope, &stored)?;
-            return Ok(Applying::Held(changes, weakened));
-        }
-        if hold {
-            source.check_all(&read_scope, &stored)?;
-            let mut lines = weakened;
-            for line in held_back {
-                if !lines.contains(&line) {
-                    lines.push(line);
-                }
-            }
-            return Ok(Applying::Held(changes, lines));
+            return Ok(Applying::Held(changes, said));
         }
         for (record, key, definition) in &stored {
             if *record == ConfigRecord::Pool
@@ -1649,9 +1848,9 @@ pub(crate) async fn apply(
                 return Ok(Applying::Unmoved(key.clone()));
             }
         }
-        if !weakened.is_empty() && !confirm {
+        if !said.is_empty() && !confirm {
             source.check_all(&read_scope, &stored)?;
-            return Ok(Applying::Held(changes, weakened));
+            return Ok(Applying::Held(changes, said));
         }
         let now = i64::try_from(
             std::time::SystemTime::now()
@@ -1680,10 +1879,10 @@ pub(crate) async fn apply(
         } else {
             source.put_all_if(&read_scope, &stored, &expected)?
         };
-        let loosening = before_roster
-            .map(|before| operation_loosenings(before, roster_of(source.as_ref())))
+        let ceilings = before_roster
+            .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
-        weakened.extend(loosening.iter().cloned());
+        said.extend(ceilings.iter().cloned());
         let warnings = source
             .load("")
             .map(|held| lines(&held.roster))
@@ -1691,9 +1890,7 @@ pub(crate) async fn apply(
             .into_iter()
             .filter(|line| !before.contains(line))
             .collect();
-        Ok(Applying::Done(
-            changes, revision, weakened, warnings, loosening,
-        ))
+        Ok(Applying::Done(changes, revision, said, warnings, ceilings))
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -1740,7 +1937,7 @@ pub(crate) async fn apply(
             .await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
         }
-        Ok(Applying::Held(changes, mut weakened)) => {
+        Ok(Applying::Held(changes, mut said)) => {
             crate::inline_seal::revert_all(
                 &gateway,
                 &person,
@@ -1749,18 +1946,19 @@ pub(crate) async fn apply(
                 &stored_scope,
             )
             .await?;
-            weakened.extend(would);
+            said.extend(would);
             Ok(Json(Applied {
                 applied: false,
                 revision: None,
                 records: view(changes),
-                weakened,
+                findings,
+                changes: said,
                 sealed: Vec::new(),
                 warnings: Vec::new(),
             })
             .into_response())
         }
-        Ok(Applying::Done(changes, revision, weakened, warnings, loosening)) => {
+        Ok(Applying::Done(changes, revision, said, warnings, ceilings)) => {
             // The records are stored: nothing below may fail the answer.
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
                 if *change != "unchanged"
@@ -1781,7 +1979,7 @@ pub(crate) async fn apply(
                 });
             if let Some(((resource, target), _)) = first
                 && let Err(error) =
-                    audit_loosened(&gateway, &person, resource, target, &loosening).await
+                    audit_ceilings(&gateway, &person, resource, target, &ceilings).await
             {
                 eprintln!(
                     "universal-exports: the audit row of {target} could not be written: {}",
@@ -1793,13 +1991,14 @@ pub(crate) async fn apply(
                     crate::inline_seal::after_write(&stored_source, &stored_scope, key).await;
                 }
             }
-            let mut weakened = weakened;
-            weakened.extend(notes);
+            let mut said = said;
+            said.extend(notes);
             Ok(Json(Applied {
                 applied: true,
                 revision: revision.map(|revision| revision.get().to_string()),
                 records: view(changes),
-                weakened,
+                findings,
+                changes: said,
                 sealed,
                 warnings,
             })
@@ -1842,7 +2041,7 @@ pub(crate) async fn apply(
     }
 }
 
-/// What a test does between an apply reading what its records loosen and storing them.
+/// What a test does between an apply reading what its records leave outside the policy and storing them.
 #[cfg(test)]
 type Between = std::sync::Arc<dyn Fn(&dyn ai6::ConfigProvider, &[String]) + Send + Sync>;
 
@@ -1854,7 +2053,7 @@ pub(crate) fn tests_between() -> &'static std::sync::Mutex<Option<Between>> {
 
 /// What an apply did before it answered.
 enum Applying {
-    /// Checked, and not stored: a dry run, or records that loosen something.
+    /// Checked, and not stored: a dry run, or records held for `confirm`.
     Held(
         Vec<(ConfigRecord, String, &'static str, String)>,
         Vec<String>,
@@ -2522,7 +2721,7 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn the_assistant_record_is_edited_like_any_other_and_reports_its_weakenings() {
+    async fn the_assistant_record_is_edited_like_any_other_and_tells_what_it_changes() {
         use ai6::{ConfigProvider, SqlProvider};
 
         let directory = tempfile::tempdir().unwrap();
@@ -2565,14 +2764,15 @@ mod tests {
         .await;
         assert_eq!(strict.status(), StatusCode::OK);
         let strict: serde_json::Value = strict.json().await.unwrap();
-        // Looser than nothing in force, but it moves where people's memory goes.
+        // Outside no rule of the policy, but it moves where people's memory goes.
+        assert!(strict.get("findings").is_none(), "{strict}");
         assert_eq!(
-            strict["weakened"].as_array().map(Vec::len),
+            strict["changes"].as_array().map(Vec::len),
             Some(1),
             "{strict}"
         );
         assert!(
-            strict["weakened"][0]
+            strict["changes"][0]
                 .as_str()
                 .unwrap()
                 .starts_with("assistant.personal_repo changes"),
@@ -2589,10 +2789,13 @@ mod tests {
         .await;
         assert_eq!(loose.status(), StatusCode::OK);
         let loose: serde_json::Value = loose.json().await.unwrap();
-        let weakened = loose["weakened"].as_array().unwrap();
-        assert_eq!(weakened.len(), 4, "{loose}");
-        assert!(
-            weakened[0].as_str().unwrap().contains("allow_elevated"),
+        let findings = loose["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{loose}");
+        assert_eq!(findings[0]["key"], "allow_elevated", "{loose}");
+        assert_eq!(findings[0]["response"], "report", "{loose}");
+        assert_eq!(
+            loose["changes"].as_array().map(Vec::len),
+            Some(3),
             "{loose}"
         );
         // The same record again changes nothing in force, so nothing is reported.
@@ -2606,7 +2809,8 @@ mod tests {
         .await;
         assert_eq!(again.status(), StatusCode::OK);
         let again: serde_json::Value = again.json().await.unwrap();
-        assert!(again.get("weakened").is_none(), "{again}");
+        assert!(again.get("findings").is_none(), "{again}");
+        assert!(again.get("changes").is_none(), "{again}");
         let settings = source.load("").unwrap().roster.assistant().clone();
         assert!(settings.allow_elevated());
         assert_eq!(
@@ -3366,12 +3570,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(held["applied"], false);
-        assert!(
-            held["weakened"][0]
-                .as_str()
-                .unwrap()
-                .contains("allow_elevated")
-        );
+        assert_eq!(held["findings"][0]["key"], "allow_elevated", "{held}");
         assert_eq!(station.revision("").unwrap(), before);
         assert!(audits(&served, "roster.update").is_empty());
 
@@ -3388,9 +3587,9 @@ mod tests {
         .unwrap();
         assert_eq!(done["applied"], true);
         assert!(
-            done["weakened"]
+            done["findings"]
                 .as_array()
-                .is_some_and(|weakened| !weakened.is_empty())
+                .is_some_and(|findings| !findings.is_empty())
         );
         assert!(
             station
@@ -3717,7 +3916,7 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn the_station_record_pairing_options_are_edited_through_the_gateway_with_weakening_confirmation()
+    async fn the_station_record_pairing_options_are_edited_through_the_gateway_with_confirmation_of_new_findings()
      {
         use ai6::{ConfigProvider, SqlProvider};
 
@@ -3750,8 +3949,8 @@ mod tests {
         assert_eq!(held.status(), StatusCode::OK);
         let held: serde_json::Value = held.json().await.unwrap();
         assert_eq!(held["applied"], false, "{held}");
-        let weakened = held["weakened"].as_array().unwrap();
-        let text = serde_json::to_string(weakened).unwrap();
+        let findings = held["findings"].as_array().unwrap();
+        let text = serde_json::to_string(findings).unwrap();
         for expected in [
             "peers.pin",
             "peers.pin_attempts",
@@ -3835,7 +4034,7 @@ mod tests {
             )
         };
 
-        // A pool that leaves the network to the `assistant` record weakens nothing.
+        // A pool that leaves the network to the `assistant` record is outside no rule.
         let plain: serde_json::Value =
             put(json!({"handler": "claude", "account": {"work": {"kind": "harness-login"}}}))
                 .await
@@ -3843,28 +4042,25 @@ mod tests {
                 .await
                 .unwrap();
         assert!(
-            plain["weakened"].as_array().is_none_or(Vec::is_empty),
+            plain["findings"].as_array().is_none_or(Vec::is_empty),
             "{plain}"
         );
 
-        // `open` is a weakening the person who set it is told, and the audit row names them.
+        // `open` is outside the policy in force: the person who set it is told, and the audit row names it.
         let opened = put(json!({"handler": "claude", "assistant_network": "open", "account": {"work": {"kind": "harness-login"}}})).await;
         assert_eq!(opened.status(), StatusCode::OK);
         let opened: serde_json::Value = opened.json().await.unwrap();
-        let lines = opened["weakened"].as_array().unwrap();
+        let lines = opened["findings"].as_array().unwrap();
         assert_eq!(lines.len(), 1, "{opened}");
         assert!(
-            lines[0]
-                .as_str()
-                .unwrap()
-                .contains("pool:team assistant_network"),
+            lines[0]["section"] == "pool:team" && lines[0]["key"] == "assistant_network",
             "{opened}"
         );
         let updates = audits(&served, "roster.update");
         assert_eq!(updates.len(), 2, "{updates:?}");
         let last = updates
             .iter()
-            .find(|row| row.target.contains("weakened:"))
+            .find(|row| row.target.contains("outside policy:"))
             .expect("the audit row of the finding");
         assert!(last.actor.contains("operator-007"), "{}", last.actor);
         assert!(
@@ -3873,7 +4069,7 @@ mod tests {
             last.target
         );
 
-        // Saving the same weakening again is not new.
+        // Saving the same value again is not new.
         let again: serde_json::Value =
             put(json!({"handler": "claude", "assistant_network": "open", "account": {"work": {"kind": "harness-login"}}}))
                 .await
@@ -3881,7 +4077,7 @@ mod tests {
                 .await
                 .unwrap();
         assert!(
-            again["weakened"].as_array().is_none_or(Vec::is_empty),
+            again["findings"].as_array().is_none_or(Vec::is_empty),
             "{again}"
         );
     }
@@ -3922,7 +4118,7 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn an_operation_write_that_loosens_a_cap_or_a_lock_is_told_and_audited() {
+    async fn an_operation_write_that_changes_a_cap_or_a_lock_is_told_and_audited() {
         let (served, _directory) = capped_roster().await;
         let put = |definition: serde_json::Value| {
             let served = &served;
@@ -3942,19 +4138,19 @@ mod tests {
 
         // Tightening the cap says nothing.
         let lowered = put(parent_definition(&["clearance", "max_concurrent"], 1)).await;
-        assert!(lowered.get("weakened").is_none(), "{lowered}");
-        assert!(audits(&served, "roster.loosened").is_empty());
+        assert!(lowered.get("changes").is_none(), "{lowered}");
+        assert!(audits(&served, "roster.bounds_changed").is_empty());
 
         // Raising it is told and audited once.
         let raised = put(parent_definition(&["clearance", "max_concurrent"], 5)).await;
-        let lines = raised["weakened"].as_array().unwrap();
+        let lines = raised["changes"].as_array().unwrap();
         assert_eq!(lines.len(), 1, "{raised}");
         let line = lines[0].as_str().unwrap();
         assert!(
             line.contains("\"P\"") && line.contains("max_concurrent"),
             "{line}"
         );
-        let rows = audits(&served, "roster.loosened");
+        let rows = audits(&served, "roster.bounds_changed");
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert!(
             rows[0].target.contains("P") && rows[0].target.contains("max_concurrent raised"),
@@ -3964,7 +4160,7 @@ mod tests {
 
         // Dropping a key from `locked` is one line and one more row.
         let dropped = put(parent_definition(&["max_concurrent"], 5)).await;
-        let lines = dropped["weakened"].as_array().unwrap();
+        let lines = dropped["changes"].as_array().unwrap();
         assert_eq!(lines.len(), 1, "{dropped}");
         assert!(
             lines[0]
@@ -3973,7 +4169,7 @@ mod tests {
                 .contains("no longer locks clearance"),
             "{dropped}"
         );
-        assert_eq!(audits(&served, "roster.loosened").len(), 2);
+        assert_eq!(audits(&served, "roster.bounds_changed").len(), 2);
     }
 
     #[cfg(feature = "cli")]
@@ -3991,14 +4187,14 @@ mod tests {
         .await;
         assert_eq!(removed.status(), StatusCode::OK);
         let removed: serde_json::Value = removed.json().await.unwrap();
-        let lines = removed["weakened"].as_array().unwrap();
+        let lines = removed["changes"].as_array().unwrap();
         assert_eq!(lines.len(), 1, "{removed}");
         assert!(
             lines[0].as_str().unwrap().contains("\"Q\"")
                 && lines[0].as_str().unwrap().contains("subtree cap"),
             "{removed}"
         );
-        assert_eq!(audits(&served, "roster.loosened").len(), 1);
+        assert_eq!(audits(&served, "roster.bounds_changed").len(), 1);
 
         let applied = call(
             &served,
@@ -4015,7 +4211,7 @@ mod tests {
         assert_eq!(applied.status(), StatusCode::OK);
         let applied: serde_json::Value = applied.json().await.unwrap();
         assert_eq!(applied["applied"], true, "{applied}");
-        let lines = applied["weakened"].as_array().unwrap();
+        let lines = applied["changes"].as_array().unwrap();
         assert_eq!(lines.len(), 1, "{applied}");
         assert!(
             lines[0]
@@ -4024,7 +4220,7 @@ mod tests {
                 .contains("no longer locks clearance"),
             "{applied}"
         );
-        let rows = audits(&served, "roster.loosened");
+        let rows = audits(&served, "roster.bounds_changed");
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert!(
             rows.iter()
@@ -4080,6 +4276,271 @@ mod tests {
                  "bound": {"kind": "at_most", "most": 3, "usd": false}},
             ]),
             "{answer}"
+        );
+    }
+
+    /// What the tests below read and write: the `station` and `policies` records, as the operator.
+    const POLICY_ROLES: &str = r#"
+        [role.policy-managers]
+        actions = ["config.read", "config.manage"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:station"
+        role = "policy-managers"
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:policies"
+        role = "policy-managers"
+    "#;
+
+    /// A `policies` record that uses `lab`, which refuses a PIN.
+    fn lab_refusing_a_pin() -> serde_json::Value {
+        json!({
+            "use": "lab",
+            "policy": {"lab": {
+                "from": "default",
+                "rules": {"station": {"peers.pin": {
+                    "expect": "equal", "value": "false", "on_unmet": "refuse",
+                    "note": "a PIN is a short secret",
+                }}},
+            }},
+        })
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_write_with_a_refused_finding_is_422_and_stores_nothing() {
+        use ai6::ConfigProvider;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, _) = sql_source(&directory);
+        let served = served_with_roster(POLICY_ROLES, Some(source.clone())).await;
+        let stored = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(lab_refusing_a_pin()),
+        )
+        .await;
+        assert_eq!(stored.status(), StatusCode::OK, "{:?}", stored.text().await);
+        let before = source.revision("").unwrap();
+
+        let pin = json!({"peers": {"pin": true}});
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings?confirm=true",
+            Some(pin.clone()),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let refused: serde_json::Value = refused.json().await.unwrap();
+        let reason = refused["refused"].as_str().unwrap();
+        assert!(
+            reason.contains("refused by policy \"lab\" (record)") && reason.contains("peers.pin"),
+            "{refused}"
+        );
+        assert_eq!(refused["findings"][0]["response"], "refuse", "{refused}");
+        assert_eq!(refused["findings"][0]["layer"], "record", "{refused}");
+        assert_eq!(source.revision("").unwrap(), before, "nothing was stored");
+        assert!(
+            source
+                .definitions(ai6::ConfigRecord::Station, &ai6::ConfigScope::Global)
+                .unwrap()
+                .records
+                .is_empty()
+        );
+        assert_eq!(audits(&served, "roster.refused").len(), 1);
+
+        // The same records through an apply, a dry run included, are refused alike.
+        for dry_run in [false, true] {
+            let applied = call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                "resources/apply",
+                Some(json!({"dry_run": dry_run, "confirm": true, "records": [
+                    {"kind": "station", "key": "settings", "definition": pin.clone()},
+                ]})),
+            )
+            .await;
+            assert_eq!(applied.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let applied: serde_json::Value = applied.json().await.unwrap();
+            assert!(
+                applied["refused"]
+                    .as_str()
+                    .unwrap()
+                    .contains("refused by policy \"lab\" (record)"),
+                "{applied}"
+            );
+        }
+        assert_eq!(source.revision("").unwrap(), before, "nothing was stored");
+
+        // A value the rule accepts is stored.
+        let accepted = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings",
+            Some(json!({"peers": {"pin": false}})),
+        )
+        .await;
+        assert_eq!(accepted.status(), StatusCode::OK);
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_policies_write_is_live_at_the_next_revision() {
+        use ai6::ConfigProvider;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, _) = sql_source(&directory);
+        let served = served_with_roster(POLICY_ROLES, Some(source.clone())).await;
+        let pin = |confirm: &str| {
+            call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                if confirm.is_empty() {
+                    "roster/station/settings"
+                } else {
+                    "roster/station/settings?confirm=true"
+                },
+                Some(json!({"peers": {"pin": true}})),
+            )
+        };
+        // Under the shipped `default` a PIN is reported, and a trust-root record waits for a person to confirm.
+        let held: serde_json::Value = pin("").await.json().await.unwrap();
+        assert_eq!(held["applied"], false, "{held}");
+        assert_eq!(held["findings"][0]["response"], "report", "{held}");
+        assert_eq!(pin("yes").await.status(), StatusCode::OK);
+
+        let effective = |served: &Served| {
+            let (base, token) = (served.base.clone(), served.operator.clone());
+            async move {
+                reqwest::Client::new()
+                    .get(format!("{base}/v1/user/policies/effective"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<serde_json::Value>()
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(effective(&served).await["policy"], "default");
+
+        // A policy that refuses a PIN is in force at the next write, with no restart.
+        let revision = source.revision("").unwrap();
+        let lab = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(lab_refusing_a_pin()),
+        )
+        .await;
+        assert_eq!(lab.status(), StatusCode::OK);
+        assert_ne!(source.revision("").unwrap(), revision);
+        assert_eq!(effective(&served).await["policy"], "lab");
+        assert_eq!(pin("yes").await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // `open` holds no rules: the same write is stored, with nothing outside the policy.
+        let open = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(json!({"use": "open"})),
+        )
+        .await;
+        assert_eq!(open.status(), StatusCode::OK);
+        assert_eq!(effective(&served).await["policy"], "open");
+        let stored: serde_json::Value = pin("").await.json().await.unwrap();
+        assert!(stored["revision"].is_string(), "{stored}");
+        assert!(stored.get("findings").is_none(), "{stored}");
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_policy_rule_at_a_system_held_key_is_refused_at_write() {
+        use ai6::ConfigProvider;
+        use ai6::directorates::m::policies::SystemFile;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, _) = sql_source(&directory);
+        let file = directory.path().join("policies.cfg");
+        std::fs::write(
+            &file,
+            "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"false\"\non_unmet = \"refuse\"\nnote = \"this machine takes no PIN\"\n",
+        )
+        .unwrap();
+        let system = SystemFile::read(&file).unwrap();
+        let served = crate::controls::tests::served_configured(
+            POLICY_ROLES,
+            Some(source.clone()),
+            None,
+            |gateway| gateway.policy(Arc::new(crate::GatewayPolicy::new(Some(system)))),
+        )
+        .await;
+
+        // A rule of the record at the held key is refused, naming the layer that holds it.
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(lab_refusing_a_pin()),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let refused: serde_json::Value = refused.json().await.unwrap();
+        let reason = refused["refused"].as_str().unwrap();
+        assert!(
+            reason.contains("peers.pin") && reason.contains("held by the system file's limits"),
+            "{refused}"
+        );
+        // Nothing of it was stored, and a rule at another key is.
+        assert!(
+            source
+                .definitions(ai6::ConfigRecord::Policies, &ai6::ConfigScope::Global)
+                .unwrap()
+                .records
+                .is_empty()
+        );
+        let other = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/policies/settings",
+            Some(
+                json!({"use": "lab", "policy": {"lab": {"from": "default", "rules": {
+                    "station": {"peers.pin_attempts": {"expect": "at_least", "value": "3"}}
+                }}}}),
+            ),
+        )
+        .await;
+        assert_eq!(other.status(), StatusCode::OK, "{:?}", other.text().await);
+
+        // And the machine's own limit refuses the write it covers, under the shipped policy.
+        let pin = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings?confirm=true",
+            Some(json!({"peers": {"pin": true}})),
+        )
+        .await;
+        assert_eq!(pin.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let pin: serde_json::Value = pin.json().await.unwrap();
+        assert!(
+            pin["refused"].as_str().unwrap().contains("(system)"),
+            "{pin}"
         );
     }
 }

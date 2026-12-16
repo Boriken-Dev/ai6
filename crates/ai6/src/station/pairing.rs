@@ -738,7 +738,11 @@ impl PeerService {
     }
 
     /// Non-secret pairing status for Universal Exports / operator inspection.
-    pub fn status_wire(&self, station_id: &str, peers_weakened: Vec<String>) -> PairingStatus {
+    pub fn status_wire(
+        &self,
+        station_id: &str,
+        findings: Vec<ai6_diptel::station::SettingFinding>,
+    ) -> PairingStatus {
         let desk = self.desk();
         let options = desk.options();
         PairingStatus {
@@ -765,7 +769,7 @@ impl PeerService {
                     expires: unix_secs(slot.expires),
                 })
                 .collect(),
-            peers_weakened,
+            findings,
         }
     }
 

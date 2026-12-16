@@ -147,9 +147,9 @@ pub struct PairingStatus {
     pub pin: Option<PairingPinSummary>,
     /// Active joiner-shown PIN slots waiting for entry.
     pub slots: Vec<PairingSlotSummary>,
-    /// Reported weakenings on `[peers]`.
+    /// What `[peers]` is outside the policy in force: the `station` section's `peers.*` findings.
     #[serde(default)]
-    pub peers_weakened: Vec<String>,
+    pub findings: Vec<ai6_diptel::station::SettingFinding>,
 }
 
 /// Newly shown pairing PIN returned directly to the operator who requested it.

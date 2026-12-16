@@ -1169,11 +1169,9 @@ impl AssistantSettings {
             .map(|(_, repo)| repo)
     }
 
-    /// What replacing `current` with these settings widens or redirects, each in a sentence
-    /// an operator can act on: a policy finding `current` does not have, an interpreter, host or
-    /// network policy it does not allow, a personal, shared or organisation repository that
-    /// changes, a catalog skill added or with another path or pin, and a group or person
-    /// table that is removed or changes a key it set. Empty when nothing does.
+    /// What replacing `current` with these settings changes, each in a sentence an operator can
+    /// act on: a policy finding `current` does not have, then what
+    /// [`redirects_from`](Self::redirects_from) lists. Empty when nothing does.
     pub fn changes_from(&self, current: &AssistantSettings) -> Vec<String> {
         let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let before: Vec<String> = policy
@@ -1190,6 +1188,18 @@ impl AssistantSettings {
                     .collect()
             })
             .unwrap_or_default();
+        changes.extend(self.redirects_from(current));
+        changes
+    }
+
+    /// What replacing `current` with these settings adds or redirects, each in a sentence an
+    /// operator can act on: an interpreter, host or network setting it does not have, a
+    /// personal, shared or organisation repository that changes, a catalog skill added or with
+    /// another path or pin, and a group or person table that is removed or changes a key it set.
+    /// Empty when nothing does. Whether a value is outside the policy in force is for the policy
+    /// to say, not this list.
+    pub fn redirects_from(&self, current: &AssistantSettings) -> Vec<String> {
+        let mut changes = Vec::new();
         for name in self
             .interpreters
             .iter()
@@ -1197,9 +1207,9 @@ impl AssistantSettings {
         {
             changes.push(format!("assistant.interpreters adds {name:?}"));
         }
-        if self.network > current.network {
+        if self.network != current.network {
             changes.push(format!(
-                "assistant.network loosens from {:?} to {:?}",
+                "assistant.network changes from {:?} to {:?}",
                 current.network.as_str(),
                 self.network.as_str()
             ));
@@ -1789,7 +1799,7 @@ mod tests {
         )
         .unwrap();
         assert!(current.changes_from(&current).is_empty());
-        // Weakening nothing against the defaults, yet loosening and redirecting what is set.
+        // Nothing outside the default policy but the findings below, yet it changes and redirects what is set.
         let next: AssistantSettings = crate::directorates::m::records::from_toml(
             "personal_repo = \"/srv/elsewhere/{person_digest}.git\"\n\
              network = \"limited\"\n\
@@ -1817,7 +1827,7 @@ mod tests {
             "{changes:#?}"
         );
         for expected in [
-            "assistant.network loosens from \"denied\" to \"limited\"",
+            "assistant.network changes from \"denied\" to \"limited\"",
             "assistant.allowed_hosts adds \"docs.example.com\"",
             "assistant.personal_repo changes from \"/srv/mp/{person_digest}.git\" to",
             "assistant.shared.ops.repo changes from \"/srv/ops.git\" to \"/srv/ops-2.git\"",

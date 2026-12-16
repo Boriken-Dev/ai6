@@ -1,0 +1,388 @@
+//! The gateway's own policy layers.
+//!
+//! The gateway judges what it holds against the one effective policy, as a Station does: the
+//! install's shipped policies, the system file beside `unex.cfg` (or the bootstrap's
+//! `policies_file`), which holds limits the stored `policies` record cannot go beyond, and the
+//! root `policies` record read from the configuration provider. The system file is re-read when
+//! its modification time or size changes; the record is followed at the provider's revision. A
+//! change that the effective policy refuses is not applied: the policy in force stays, and the
+//! refusal is told in the gateway's settings.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ai6::ConfigProvider;
+use ai6::directorates::m::config::ConfigSnapshot;
+use ai6::directorates::m::policies::facts::GatewayFacts;
+use ai6::directorates::m::policies::{
+    EffectivePolicy, Findings, Install, LimitsFile, PoliciesRecord, PolicyError, PolicyLayers,
+    SealingFacts, StationFacts, SystemFile, UnexBootstrapKeys,
+};
+use ai6_diptel::station::SettingsStatus;
+
+/// What the gateway's settings are judged with besides its records: facts about how this
+/// process was started, fixed until it restarts.
+#[derive(Clone, Debug, Default)]
+pub struct GatewaySubject {
+    /// The keys of the bootstrap file it started from.
+    pub bootstrap: UnexBootstrapKeys,
+    /// How this process runs (the shared Station token, the address its agent link sees, where
+    /// public pages are served).
+    pub gateway: GatewayFacts,
+    /// Its sealing trust, when it pins one.
+    pub sealing: SealingFacts,
+}
+
+/// The policy layers the gateway holds and the findings of its latest accepted judgement.
+#[derive(Debug, Default)]
+pub struct GatewayPolicy {
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    system: Option<SystemFile>,
+    /// Counts the reads of the system file that changed it, so a cached policy built from an
+    /// older read is rebuilt.
+    generation: u64,
+    subject: GatewaySubject,
+    cached: Option<Cached>,
+    judged: Option<Judged>,
+    /// Why the newest revision or system file was not applied; cleared by one that is.
+    problem: Option<String>,
+}
+
+#[derive(Debug)]
+struct Cached {
+    revision: ai6::ConfigRevision,
+    generation: u64,
+    effective: Arc<EffectivePolicy>,
+}
+
+#[derive(Debug)]
+struct Judged {
+    revision: ai6::ConfigRevision,
+    generation: u64,
+    policy: String,
+    findings: Findings,
+}
+
+impl GatewayPolicy {
+    /// A gateway whose system file is `system` (none when there is no file).
+    #[must_use]
+    pub fn new(system: Option<SystemFile>) -> Self {
+        Self {
+            state: Mutex::new(State {
+                system,
+                ..State::default()
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells what this process was started with, which its settings are judged beside.
+    pub fn subject(&self, subject: GatewaySubject) {
+        let mut state = self.lock();
+        state.subject = subject;
+        state.judged = None;
+    }
+
+    /// The limits of the system file, none without one.
+    #[must_use]
+    pub fn limits(&self) -> Option<LimitsFile> {
+        self.lock()
+            .system
+            .as_ref()
+            .map(|system| system.limits().clone())
+    }
+
+    /// Re-reads the system file when it changed. A file that no longer reads leaves the limits
+    /// as they were and is told in [`status`](Self::status).
+    fn refresh(state: &mut State) {
+        let Some(system) = state.system.as_mut() else {
+            return;
+        };
+        match system.reload_if_changed() {
+            Ok(true) => state.generation += 1,
+            Ok(false) => {}
+            Err(error) => {
+                state.problem = Some(format!("the system policy file was not applied: {error}"));
+            }
+        }
+    }
+
+    /// Whether `next` can be the stored `policies` record under the install's and the system
+    /// file's limits.
+    ///
+    /// # Errors
+    ///
+    /// The first thing that is wrong, naming the layer that holds a key when it is one.
+    pub fn check_record(&self, next: &PoliciesRecord) -> Result<(), PolicyError> {
+        let limits = {
+            let mut state = self.lock();
+            Self::refresh(&mut state);
+            state.system.as_ref().map(|system| system.limits().clone())
+        };
+        PolicyLayers::new(
+            Install::shipped()?.clone(),
+            limits,
+            PoliciesRecord::default(),
+        )?
+        .check_record(next)
+    }
+
+    /// The policy the gateway judges with now: the install, the system file and the stored
+    /// `policies` record of `source` (the shipped `default` when there is none). When the newest
+    /// record or system file does not make an acceptable policy, the one in force stays and the
+    /// reason is told in [`status`](Self::status).
+    ///
+    /// # Errors
+    ///
+    /// A sentence when no policy has been built yet and this one cannot be.
+    pub fn effective(
+        &self,
+        source: Option<&dyn ConfigProvider>,
+    ) -> Result<Arc<EffectivePolicy>, String> {
+        let mut state = self.lock();
+        Self::refresh(&mut state);
+        let revision = match source {
+            Some(source) => source.revision("").map_err(|error| error.to_string())?,
+            None => ai6::ConfigRevision::default(),
+        };
+        if let Some(cached) = &state.cached
+            && cached.revision == revision
+            && cached.generation == state.generation
+        {
+            return Ok(cached.effective.clone());
+        }
+        let record = match source {
+            Some(source) => {
+                source
+                    .load_degraded("")
+                    .map_err(|error| error.to_string())?
+                    .settings
+                    .policies
+            }
+            None => PoliciesRecord::default(),
+        };
+        self.build(&mut state, revision, record)
+    }
+
+    fn build(
+        &self,
+        state: &mut State,
+        revision: ai6::ConfigRevision,
+        record: PoliciesRecord,
+    ) -> Result<Arc<EffectivePolicy>, String> {
+        let limits = state.system.as_ref().map(|system| system.limits().clone());
+        let built = Install::shipped()
+            .map_err(|error| error.to_string())
+            .and_then(|install| {
+                PolicyLayers::new(install.clone(), limits, record)
+                    .and_then(|layers| layers.effective())
+                    .map_err(|error| error.to_string())
+            });
+        match built {
+            Ok(effective) => {
+                let effective = Arc::new(effective);
+                state.cached = Some(Cached {
+                    revision,
+                    generation: state.generation,
+                    effective: effective.clone(),
+                });
+                state.problem = None;
+                Ok(effective)
+            }
+            Err(error) => match &state.cached {
+                Some(cached) => {
+                    let kept = cached.effective.clone();
+                    state.problem = Some(format!(
+                        "revision {} of the configuration was not applied to the gateway's policy: {error}",
+                        revision.get()
+                    ));
+                    // The revision is told once: it is the one in force from now on.
+                    if let Some(cached) = state.cached.as_mut() {
+                        cached.revision = revision;
+                        cached.generation = state.generation;
+                    }
+                    Ok(kept)
+                }
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Judges the gateway's own settings in `snapshot` (its `unex` and `registry` records and the
+    /// bootstrap and facts it was started with) against the effective policy.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the policy cannot be built or a subject does not read.
+    pub fn judge(
+        &self,
+        source: Option<&dyn ConfigProvider>,
+        snapshot: &ConfigSnapshot,
+    ) -> Result<(Arc<EffectivePolicy>, Findings), String> {
+        let effective = self.effective(source)?;
+        let subject = self.lock().subject.clone();
+        let mut found = Vec::new();
+        found.extend(effective.judge_unex_bootstrap(&subject.bootstrap)?.found);
+        found.extend(
+            effective
+                .judge_section("unex", &snapshot.settings.unex)?
+                .found,
+        );
+        found.extend(
+            effective
+                .judge_section("registry", &snapshot.settings.registry)?
+                .found,
+        );
+        let facts = StationFacts::default()
+            .with_unex(&snapshot.settings.unex)
+            .with_gateway(subject.gateway)
+            .with_sealing(subject.sealing);
+        found.extend(effective.judge_facts(&facts)?.found);
+        Ok((effective, Findings { found }))
+    }
+
+    /// Judges `snapshot` and keeps the findings when none refuses; the newest revision is told
+    /// as not applied when one does, and what was kept stays. Returns the findings that refuse.
+    pub fn follow(
+        &self,
+        source: Option<&dyn ConfigProvider>,
+        snapshot: &ConfigSnapshot,
+    ) -> Vec<String> {
+        {
+            let mut state = self.lock();
+            Self::refresh(&mut state);
+            if let Some(judged) = &state.judged
+                && judged.revision == snapshot.revision
+                && judged.generation == state.generation
+            {
+                return Vec::new();
+            }
+        }
+        match self.judge(source, snapshot) {
+            Ok((effective, findings)) => {
+                let refused: Vec<String> = findings
+                    .refused()
+                    .map(ai6::directorates::m::policies::SettingFinding::refusal_line)
+                    .collect();
+                let mut state = self.lock();
+                if refused.is_empty() {
+                    let previous = state.judged.as_ref().map(|judged| judged.findings.clone());
+                    log_changes(previous.as_ref(), &findings);
+                    state.judged = Some(Judged {
+                        revision: snapshot.revision,
+                        generation: state.generation,
+                        policy: effective.name().to_owned(),
+                        findings,
+                    });
+                } else {
+                    for line in &refused {
+                        tracing::error!("{line}");
+                    }
+                    state.problem = Some(format!(
+                        "revision {} was not applied: {}",
+                        snapshot.revision.get(),
+                        refused.join("; ")
+                    ));
+                    let generation = state.generation;
+                    if let Some(judged) = state.judged.as_mut() {
+                        judged.revision = snapshot.revision;
+                        judged.generation = generation;
+                    }
+                }
+                refused
+            }
+            Err(error) => {
+                self.lock().problem = Some(error.clone());
+                vec![error]
+            }
+        }
+    }
+
+    /// Judges the configuration again when the system file changed since the last judgement and
+    /// the provider has no newer revision. Returns the findings that refuse.
+    pub fn recheck(&self, source: &dyn ConfigProvider) -> Vec<String> {
+        {
+            let mut state = self.lock();
+            Self::refresh(&mut state);
+            if state
+                .judged
+                .as_ref()
+                .is_none_or(|judged| judged.generation == state.generation)
+            {
+                return Vec::new();
+            }
+        }
+        match source.load_degraded("") {
+            Ok(snapshot) => self.follow(Some(source), &snapshot),
+            Err(error) => vec![error.to_string()],
+        }
+    }
+
+    /// What the gateway's settings are against the policy in force: the policy's name, what is
+    /// outside it, and why a newer revision or system file was not applied.
+    #[must_use]
+    pub fn status(&self, notices: Vec<String>) -> SettingsStatus {
+        let state = self.lock();
+        let mut notices = notices;
+        if let Some(problem) = &state.problem {
+            notices.push(problem.clone());
+        }
+        match &state.judged {
+            Some(judged) => judged.findings.to_wire(&judged.policy, notices),
+            None => SettingsStatus {
+                policy: state.cached.as_ref().map_or_else(
+                    || ai6::directorates::m::policies::DEFAULT_POLICY.to_owned(),
+                    |cached| cached.effective.name().to_owned(),
+                ),
+                findings: Vec::new(),
+                notices,
+            },
+        }
+    }
+}
+
+/// Logs, at `info`, each finding that was not there before.
+fn log_changes(previous: Option<&Findings>, current: &Findings) {
+    for finding in &current.found {
+        if previous.is_none_or(|previous| !previous.found.contains(finding)) {
+            tracing::info!("universal-exports: {}", finding.line());
+        }
+    }
+}
+
+/// `GET /v1/user/policies/effective`: needs `config.read` on `config:policies`. The policy in
+/// force (the install's, the system file's limits and the stored `policies` record laid together):
+/// each section's rules, with the layer each came from.
+pub(crate) async fn effective_view(
+    axum::extract::State(gateway): axum::extract::State<crate::Gateway>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<ai6::wire::policies::EffectivePolicyView>, crate::ApiError> {
+    let person = crate::resolve_user(&gateway, crate::bearer(&headers)?).await?;
+    if !crate::resource_action_allowed(
+        &gateway,
+        person,
+        "config:policies".to_owned(),
+        "config.read",
+    )
+    .await?
+    {
+        return Err(crate::ApiError::refused(
+            axum::http::StatusCode::FORBIDDEN,
+            "the policies family needs config.read on config:policies".to_owned(),
+        ));
+    }
+    let policy = {
+        let gateway = gateway.clone();
+        tokio::task::spawn_blocking(move || gateway.effective_policy())
+            .await
+            .map_err(|_| crate::ApiError::internal())?
+            .map_err(|_| crate::ApiError::unavailable())?
+    };
+    Ok(axum::Json(policy.view()))
+}

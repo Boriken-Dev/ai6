@@ -550,6 +550,7 @@ impl Assistant {
             id: format!("proposal-{}", uuid::Uuid::new_v4().simple()),
             tool,
             draft: actions::Draft {
+                outside: Default::default(),
                 call,
                 scope: actions::Scope::Resource(RESOURCE.to_owned()),
                 action: actions::ROUTE_DECIDES,

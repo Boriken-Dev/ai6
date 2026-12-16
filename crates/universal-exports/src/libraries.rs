@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::access_admin::token;
-use crate::roster::{Refused, audit, changed_response, loosened, settle, store};
+use crate::roster::{Refused, audit, changed_response, judged, refused_by_policy, settle, store};
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, resolve_user, resource_action_allowed,
 };
@@ -74,8 +74,8 @@ struct Held {
     applied: bool,
     /// What will load that did not, in words.
     changes: Vec<String>,
-    /// What the record then gives up that the stored ones do not already give up.
-    weakened: Vec<String>,
+    /// What the record is then outside the policy in force that the stored ones are not.
+    findings: Vec<crate::roster::WireFinding>,
     /// The revision of the Station's own record now, to send back with `confirm`.
     record_revision: String,
     /// For a publisher trust, the key to send back with `confirm`.
@@ -435,26 +435,22 @@ pub(crate) async fn approve(
             ));
         }
     }
-    let weakened = {
-        let source = source.clone();
-        let (key, definition, host) = (key.clone(), definition.clone(), host.clone());
-        tokio::task::spawn_blocking(move || {
-            loosened(
-                source.as_ref(),
-                ConfigRecord::Plugin,
-                &ConfigScope::Station(host),
-                &[(key, definition)],
-            )
-        })
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::unavailable())?
-    };
+    let leaves = judged(
+        &gateway,
+        &source,
+        &ConfigScope::Station(host.clone()),
+        vec![(ConfigRecord::Plugin, key.clone(), definition.clone())],
+    )
+    .await?;
+    if let Some(reason) = leaves.refusal() {
+        return refused_by_policy(&gateway, &person, RESOURCE, &target, &leaves, reason).await;
+    }
+    let findings = leaves.wire();
     if !request.confirm {
         return Ok(Json(Held {
             applied: false,
             changes,
-            weakened,
+            findings,
             record_revision: token(own.as_ref()),
             publisher: (trust == Trust::Publisher).then(|| admitted.clone()),
         })
@@ -485,7 +481,8 @@ pub(crate) async fn approve(
                 format!("{target} ({field} {admitted})"),
                 Ok(Some(revision)),
                 "plugin.approve",
-                weakened,
+                findings,
+                Vec::new(),
                 Vec::new(),
             )
             .await
@@ -499,6 +496,7 @@ pub(crate) async fn approve(
                 target,
                 Err(error),
                 "plugin.approve",
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
             )

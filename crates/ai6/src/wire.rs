@@ -37,6 +37,7 @@ pub mod notes;
 mod opaque_json;
 pub mod pages;
 pub mod pairing;
+pub mod policies;
 pub mod pools;
 pub mod purge;
 pub mod quarantine;
@@ -63,12 +64,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::station::settings_status::SettingsNotice;
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
     MissionVerdict, ProbeReport, Provenance, Requirements, Resources, Restriction, RouteRef,
     RunEnd, RunStart, StationReport,
 };
+pub use ai6_diptel::station::{RuleView, SettingFinding, SettingsStatus};
 
 /// One Run entry returned by the public board API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
@@ -227,9 +228,10 @@ pub struct StationBoard {
     /// reads no Station.
     #[serde(default)]
     pub gateway_degraded: Vec<Degradation>,
-    /// The gateway's effective settings and credential reach reported to Station readers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gateway_settings_status: Vec<SettingsNotice>,
+    /// What the gateway's own settings are against the policy in force, reported to Station
+    /// readers: the policy, the findings and the notices; absent for a person who reads no Station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_settings: Option<SettingsStatus>,
     /// The Operations the person may read, from the Stations and the tree of Operations they
     /// publish, each with its nearest readable ancestor.
     #[serde(default)]
@@ -288,46 +290,13 @@ pub struct BoardStation {
     /// until one is filed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_of_station: Option<StationReport>,
-    /// Each Operation's issue settings looser than the default, one line each.
-    #[serde(default)]
-    #[map(default)]
-    pub issues_weakened: Vec<String>,
-    /// Peer-pairing settings looser than the strict defaults, one line each; empty when whole or
-    /// when the caller may not read the Station.
-    #[serde(default)]
-    #[map(default)]
-    pub peers_weakened: Vec<String>,
-    /// Classified settings reported by a Station that supports them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings_status: Vec<SettingsNotice>,
-    /// Original named check-in lists, for clients that read the unclassified reports.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub bootstrap_weakened: Vec<String>,
-    /// Original Station TLS policy report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub tls_weakened: Vec<String>,
-    /// Original handler settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub agents_weakened: Vec<String>,
-    /// Original plugin scan report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub plugins_weakened: Vec<String>,
-    /// Original Moneypenny settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub assistant_weakened: Vec<String>,
-    /// Original Cable relay settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub cables_weakened: Vec<String>,
-    /// Original sealing trust report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[map(default)]
-    pub secrets_weakened: Vec<String>,
+    /// What the Station's configuration is against the policy in force: the policy's name, the
+    /// findings (one per setting outside it, with the rule's layer and whether it reports or
+    /// refuses) and the runtime notices. The findings of an Operation are those of the
+    /// Operations the person may read; absent when the Station reports none or the caller may
+    /// not read the Station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStatus>,
     /// What keeps the Station from being whole while it runs: a refused library, a Source it
     /// cannot poll or write to, Runs making no progress. Empty when it is whole; only a person
     /// who reads the Station sees it.
@@ -399,14 +368,15 @@ pub struct BoardTheater {
     /// Why the Station cannot reach the Theater now, when it cannot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// Settings looser than their defaults, and credentials found on the Theater outside
-    /// AI6's leases.
+    /// What the Theater's record is outside the policy in force: the Station's findings of
+    /// section `theater:<id>`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
-    pub weakened: Vec<String>,
-    /// Classified reports for the Theater, including ambient credentials detected by its probe.
+    pub findings: Vec<SettingFinding>,
+    /// Credentials found on the Theater outside AI6's leases, which no policy rule covers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings_status: Vec<SettingsNotice>,
+    #[map(default)]
+    pub notices: Vec<String>,
     /// What the Theater must have before Runs run there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requirements>,

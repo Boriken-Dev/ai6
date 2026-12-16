@@ -3304,9 +3304,6 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.common.labels = labels;
     check_in.common.operations = operations;
     check_in.common.handlers = Some(available_handlers(state));
-    check_in.common.peers_weakened = state.config.peers_finding_lines();
-    check_in.common.plugins_weakened = state.plugins.scan_summary().weakened.clone();
-    check_in.settings_status = state.config.settings_status().into_iter().collect();
     check_in.common.settings = Some(
         state
             .config

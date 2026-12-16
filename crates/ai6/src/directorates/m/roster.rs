@@ -4839,7 +4839,7 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     fn loosened(before: &str, after: &str) -> Vec<String> {
-        locks::loosenings(
+        locks::ceiling_changes(
             &read_operations(before).unwrap(),
             &read_operations(after).unwrap(),
         )

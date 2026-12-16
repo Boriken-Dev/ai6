@@ -72,7 +72,7 @@ async fn gateway(
             "records": [{
                 "kind": "charge", "key": "operation:G", "change": "changed", "revision": "r2"
             }],
-            "weakened": ["charge limit raised"]
+            "findings": [{"policy":"default","layer":"install","section":"charge","key":"limit","value":"Number(9)","rule":{"expect":"at_most","value":"4"},"reason":"above","response":"report"}]
         }),
         ("GET", "/v1/user/resources") => json!([{
             "kind": "charge", "route": "charges", "resource": "config:roster",
@@ -300,7 +300,7 @@ async fn reads_and_writes_keep_the_config_editor_wire_format() {
                 file.path().to_str().unwrap(),
                 "--dry-run",
             ],
-            "charge/operation:G would be changed\nweakening\tcharge limit raised\ndry run: nothing stored\n",
+            "charge/operation:G would be changed\nfinding\treport\toutside policy \"default\": charge limit is Number(9); \"default\" expects at_most 4\ndry run: nothing stored\n",
             vec![expect(
                 Method::POST,
                 "resources/apply",

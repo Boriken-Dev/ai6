@@ -851,7 +851,7 @@ async fn the_example_configuration_s_documents_load_as_they_are_written() {
 }
 
 #[tokio::test]
-async fn a_trust_root_record_that_loosens_waits_for_the_person_to_confirm() {
+async fn a_trust_root_record_with_a_new_finding_waits_for_the_person_to_confirm() {
     let deployment = first_install().await;
     let stored = |record: ConfigRecord| {
         deployment
@@ -879,7 +879,7 @@ async fn a_trust_root_record_that_loosens_waits_for_the_person_to_confirm() {
         denied.err
     );
 
-    // Held back: the weakening is printed and nothing is stored, and no one is asked on a pipe.
+    // Held back: the finding is printed and nothing is stored, and no one is asked on a pipe.
     let held = ai6ctl(
         &deployment,
         &deployment.boss,
@@ -890,7 +890,7 @@ async fn a_trust_root_record_that_loosens_waits_for_the_person_to_confirm() {
     .await;
     assert!(!held.ok && held.err.contains("--yes"), "{}", held.err);
     assert!(
-        held.out.contains("weakening\t") && held.out.contains("station_grants"),
+        held.out.contains("finding\t") && held.out.contains("cross_operation"),
         "{}",
         held.out
     );
@@ -912,8 +912,8 @@ async fn a_trust_root_record_that_loosens_waits_for_the_person_to_confirm() {
         confirmed.out
     );
     assert!(
-        confirmed.out.contains("weakening\t"),
-        "the weakening is still reported: {}",
+        confirmed.out.contains("finding\t"),
+        "the finding is still reported: {}",
         confirmed.out
     );
     assert_eq!(stored(ConfigRecord::Cables).len(), 1);
@@ -948,9 +948,9 @@ async fn a_trust_root_record_that_loosens_waits_for_the_person_to_confirm() {
         tight.out,
         tight.err
     );
-    assert!(!tight.out.contains("weakening"));
+    assert!(!tight.out.contains("finding\t"));
 
-    // `set` is held the same way: a SHA-1 pin loosens, a SHA-256 pin does not.
+    // `set` is held the same way: a SHA-1 pin is outside the policy, a SHA-256 pin is not.
     let sha1 = format!("pin=sha1:{}", "0".repeat(40));
     let held = ai6ctl(
         &deployment,
@@ -982,7 +982,7 @@ async fn adding_a_sign_in_provider_is_stored_without_a_confirmation() {
     let one = "[unex]\nauthenticators = [{ provider = \"coqui_access_system\" }]\n";
     let two = "[unex]\nauthenticators = [{ provider = \"coqui_access_system\" }, { provider = \"coqui_access_key\", config = { prefix = \"ck_\" } }]\n";
     for document in [one, two] {
-        // No --yes: nothing is loosened, so nothing waits to be confirmed.
+        // No --yes: nothing is outside the policy, so nothing waits to be confirmed.
         let applied = ai6ctl(
             &deployment,
             &deployment.boss,
@@ -992,7 +992,7 @@ async fn adding_a_sign_in_provider_is_stored_without_a_confirmation() {
         )
         .await;
         assert!(applied.ok, "{}{}", applied.out, applied.err);
-        assert!(!applied.out.contains("weakening"), "{}", applied.out);
+        assert!(!applied.out.contains("finding\t"), "{}", applied.out);
     }
     let records = stored();
     assert_eq!(records.len(), 1);

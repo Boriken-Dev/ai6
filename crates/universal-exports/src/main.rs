@@ -142,19 +142,6 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
     let provider = options.open_config(&location).map_err(|error| {
         format!("the configuration provider at {shown} cannot be opened: {error}")
     })?;
-    let mut sql_keys = ai6::directorates::m::policies::UnexBootstrapKeys::default();
-    sql_keys.provider.sql_tls = ai6::directorates::m::policies::SqlTls::of(Some(&location));
-    for finding in ai6::directorates::m::policies::EffectivePolicy::shipped_default()
-        .judge_unex_bootstrap(&sql_keys)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|finding| finding.key == "provider.sql_tls")
-    {
-        log(
-            "universal-exports",
-            SettingsNotice::sql("configuration provider", &location, &finding.line()),
-        );
-    }
     Ok(provider)
 }
 
@@ -184,18 +171,12 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<(), String> {
     let settings = settings(&cli)?;
-    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
-    for finding in policy
-        .judge_unex_bootstrap(&ai6::directorates::m::policies::UnexBootstrapKeys::of(
-            &settings.located,
-        ))
-        .unwrap_or_default()
-    {
-        log(
-            "universal-exports",
-            SettingsNotice::bootstrap(&finding.line()),
-        );
-    }
+    // The machine's own limits on the policy: a file that exists and does not read stops the start.
+    let system_policies = settings
+        .located
+        .system_policies()
+        .map_err(|error| error.to_string())?;
+    let gateway_policy = Arc::new(universal_exports::GatewayPolicy::new(system_policies));
     let listen = settings.located.unex_listen();
     let tls = own_tls(&settings)?;
     if tls.is_none() && listen.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
@@ -225,23 +206,6 @@ async fn run(cli: Cli) -> Result<(), String> {
         .load_degraded("")
         .map_err(|error| format!("the configuration provider: {error}"))?;
     let record = snapshot.settings.unex.clone();
-    for finding in policy
-        .judge_section("unex", &record)
-        .unwrap_or_default()
-        .into_iter()
-        .chain(
-            policy
-                .judge_facts(
-                    &ai6::directorates::m::policies::StationFacts::default().with_unex(&record),
-                )
-                .unwrap_or_default(),
-        )
-    {
-        log(
-            "universal-exports",
-            SettingsNotice::bootstrap(&finding.line()),
-        );
-    }
     record
         .limits()
         .validate()
@@ -267,31 +231,8 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|error| error.to_string())
         })
         .map_err(|error| format!("shared access-token Registry is unavailable: {error}"))?;
-    let mut registry_sql_keys = ai6::directorates::m::policies::UnexBootstrapKeys::default();
-    registry_sql_keys.registry.sql_tls =
-        ai6::directorates::m::policies::SqlTls::of(Some(&registry_location));
-    for finding in policy
-        .judge_unex_bootstrap(&registry_sql_keys)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|finding| finding.key == "registry.sql_tls")
-    {
-        log(
-            "universal-exports",
-            SettingsNotice::sql("Registry", &registry_location, &finding.line()),
-        );
-    }
     // The Registry opens with the defaults and takes the `registry` record, now and at each poll.
     snapshot.settings.registry.apply_to(registry.as_ref());
-    for finding in policy
-        .judge_section("registry", &snapshot.settings.registry)
-        .unwrap_or_default()
-    {
-        log(
-            "universal-exports",
-            SettingsNotice::configured(finding.line()),
-        );
-    }
     let followed_registry = registry.clone();
     let host_chiefs = settings.located.value.unex.access.chief.clone();
     check_host_chiefs(&host_chiefs)?;
@@ -358,6 +299,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     // The roots are a local file the operator writes, never a Registry record, so a Station that
     // writes the Registry cannot widen what the gateway seals a value to.
+    let mut sealing_facts = ai6::directorates::m::policies::SealingFacts::default();
     match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
         Some(path) => {
             let trust = ai6::directorates::q::sealing::TrustFile::open(std::path::Path::new(&path))
@@ -373,19 +315,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                         .map(|trust| trust.build())
                 })
                 .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
-            for finding in ai6::directorates::m::policies::EffectivePolicy::shipped_default()
-                .judge_facts(
-                    &ai6::directorates::m::policies::StationFacts::default().with_sealing(
-                        ai6::directorates::m::policies::SealingFacts::of_trust(&trust),
-                    ),
-                )
-                .unwrap_or_default()
-            {
-                log(
-                    "universal-exports",
-                    SettingsNotice::sealing(&finding.line()),
-                );
-            }
+            sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
             gateway = gateway.secret_trust(trust);
             for warning in gateway.secret_prompt_warnings() {
                 log("universal-exports", SettingsNotice::sealing(&warning));
@@ -419,23 +349,25 @@ async fn run(cli: Cli) -> Result<(), String> {
     };
     gateway = gateway.station_auth(shared, proof_nonces);
     let mut degraded = degradations(&settings, &snapshot);
-    for weakening in gateway.station_auth_weakenings() {
-        let mode = match shared {
-            universal_exports::SharedStationToken::Allowed => "on",
-            _ => "auto",
-        };
-        log(
-            "universal-exports",
-            SettingsNotice::risk(format!(
-                "AI6_EXPORTS_SHARED_STATION_TOKEN is set to {mode} (default auto): {weakening}"
-            )),
-        );
-        degraded.push(ai6::Degradation::new(
-            "station-credentials",
-            "the shared Station token",
-            weakening,
-            vec!["which Station each /v1/station request comes from".to_owned()],
-        ));
+    // How this process runs, judged with its settings by the effective policy: a refusing rule
+    // stops the start before anything is served.
+    {
+        let mut gateway_facts = ai6::directorates::m::policies::facts::GatewayFacts::default();
+        gateway_facts.shared_station_token_accepted = gateway.shared_station_token_accepted();
+        gateway_facts.agent_link_sees_proxy_address =
+            tls.is_none() && record.client_address_header.is_none();
+        gateway_facts.public_pages_on_api_origin = snapshot.roster.assistant().pages().public
+            && settings.located.value.unex.pages.origin.is_none();
+        gateway_policy.subject(universal_exports::GatewaySubject {
+            bootstrap: ai6::directorates::m::policies::UnexBootstrapKeys::of(&settings.located),
+            gateway: gateway_facts,
+            sealing: sealing_facts,
+        });
+        let refused = gateway_policy.follow(Some(provider.as_ref()), &snapshot);
+        if let Some(first) = refused.first() {
+            return Err(first.clone());
+        }
+        gateway = gateway.policy(gateway_policy.clone());
     }
     let relay_key_path = settings
         .located
@@ -524,7 +456,6 @@ async fn run(cli: Cli) -> Result<(), String> {
     // She is always wired in, so a later change to the record can switch her on, off or to another
     // Agent; until it does, a disabled one answers as if absent.
     {
-        let assistant_record = snapshot.roster.assistant();
         let configured = if record.assistant {
             assistant_config(&snapshot)?
         } else {
@@ -562,11 +493,6 @@ async fn run(cli: Cli) -> Result<(), String> {
         gateway = gateway
             .pages(config)
             .map_err(|error| format!("pages: {error}"))?;
-        if let Some(weakening) =
-            public_pages_weakening(pages.origin.is_some(), assistant_record.pages().public)
-        {
-            log("universal-exports", SettingsNotice::configured(weakening));
-        }
         if let Some(origin) = &pages.origin {
             let listen = settings.located.pages_listen();
             let own = gateway.clone();
@@ -577,11 +503,6 @@ async fn run(cli: Cli) -> Result<(), String> {
                 }
             });
         }
-    }
-    if let Some(weakening) =
-        agent_link_address_weakening(tls.is_some(), record.client_address_header.is_some())
-    {
-        log("universal-exports", SettingsNotice::configured(weakening));
     }
     let liaison_settings = &settings.located.value.unex.liaison;
     if liaison_settings.listen.is_some() || !liaison_settings.peer.is_empty() {
@@ -829,12 +750,26 @@ async fn follow_policy(
         let outcome = {
             let live = live.clone();
             let sign_in = sign_in.clone();
+            let policy = applied.server.policies().clone();
             tokio::task::spawn_blocking(move || {
                 let snapshot = match provider.changes_since("", since) {
                     Ok(Some(snapshot)) => snapshot,
-                    Ok(None) => return Ok(None),
+                    Ok(None) => {
+                        // A changed system file is judged like a revision.
+                        let refused = policy.recheck(provider.as_ref());
+                        return if refused.is_empty() {
+                            Ok(None)
+                        } else {
+                            Err(refused.join("; "))
+                        };
+                    }
                     Err(error) => return Err(error.to_string()),
                 };
+                // The policy judges the revision first: one it refuses is not applied.
+                let refused = policy.follow(Some(provider.as_ref()), &snapshot);
+                if !refused.is_empty() {
+                    return Err(refused.join("; "));
+                }
                 // The sign-in policy is applied live; the rest of the record waits for a restart.
                 let mut unex = base.settings.unex.to_running(&snapshot.settings.unex);
                 unex.sign_in_policy = snapshot.settings.unex.sign_in_policy.clone();
@@ -956,24 +891,7 @@ async fn follow_policy(
                         kept
                     }
                 };
-                let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
-                let unex_limit_findings =
-                    |limits: &ai6::directorates::m::unex_limits::UnexLimits| {
-                        policy
-                            .judge_unex_limits(limits)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|f| f.line())
-                            .collect::<Vec<_>>()
-                    };
                 if running != unex_limits {
-                    let previous = unex_limit_findings(&unex_limits);
-                    for line in unex_limit_findings(&running)
-                        .into_iter()
-                        .filter(|line| !previous.contains(line))
-                    {
-                        log("universal-exports", SettingsNotice::configured(line));
-                    }
                     applied.gateway.set_unex_limits(running.clone());
                     eprintln!("universal-exports: limits applied");
                     unex_limits = running;
@@ -981,21 +899,6 @@ async fn follow_policy(
                 if record != limits {
                     record.apply_to(applied.registry.as_ref());
                     eprintln!("universal-exports: Registry limits applied");
-                    let previous: Vec<String> = policy
-                        .judge_section("registry", &limits)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|f| f.line())
-                        .collect();
-                    for line in policy
-                        .judge_section("registry", &record)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|f| f.line())
-                        .filter(|line| !previous.contains(line))
-                    {
-                        log("universal-exports", SettingsNotice::configured(line));
-                    }
                     limits = record;
                 }
                 eprintln!(
@@ -1016,7 +919,7 @@ async fn follow_policy(
             Ok(Err(error)) => {
                 if refused.as_ref() != Some(&error) {
                     eprintln!(
-                        "universal-exports: configuration refused, keeping the access policy it runs: {error}"
+                        "universal-exports: configuration refused, keeping the one it runs: {error}"
                     );
                     live.mark_invalid(&error);
                     refused = Some(error);
@@ -1653,24 +1556,6 @@ async fn shutdown_signal() {
     }
 }
 
-/// What a public link gives up when pages share the API's origin: an outsider then sees a page
-/// she made under the app's own address.
-/// What the agent link's per-address limits cannot do when a proxy is in front and the gateway is not
-/// told where to read the client's address: a gateway with no TLS of its own serves behind one, since
-/// its public origin is https.
-fn agent_link_address_weakening(own_tls: bool, address_header: bool) -> Option<&'static str> {
-    (!own_tls && !address_header).then_some(
-        "the agent link route (/v1/assistant/agent-link) counts sockets, refused codes and places per \n         address, and with no `client_address_header` and no TLS of its own the gateway sees only its \n         proxy's address, so those limits count every client as one",
-    )
-}
-
-fn public_pages_weakening(own_origin: bool, public: bool) -> Option<&'static str> {
-    (public && !own_origin).then_some(
-        "[assistant.pages] public is set to true (default false) with no [unex.pages] origin: a public link shows a page \
-         Moneypenny made, to anyone holding it, under the app's own address",
-    )
-}
-
 /// Refuses a `[unex.access] chief` entry that is not a named person, account or group.
 fn check_host_chiefs(chiefs: &[String]) -> Result<(), String> {
     for subject in chiefs {
@@ -1694,21 +1579,6 @@ mod tests {
         assert!(error.contains("[unex.access] chief"), "{error}");
         assert!(error.contains("named person"), "{error}");
         assert!(super::check_host_chiefs(&["person:ada".to_owned()]).is_ok());
-    }
-
-    #[test]
-    fn a_public_link_on_the_apis_own_origin_is_a_weakening() {
-        assert!(super::public_pages_weakening(false, true).is_some());
-        assert!(super::public_pages_weakening(true, true).is_none());
-        assert!(super::public_pages_weakening(false, false).is_none());
-    }
-
-    #[test]
-    fn a_gateway_behind_a_proxy_that_cannot_tell_clients_apart_reports_the_agent_link_limits() {
-        let line = super::agent_link_address_weakening(false, false).unwrap();
-        assert!(line.contains("/v1/assistant/agent-link"), "{line}");
-        assert!(super::agent_link_address_weakening(false, true).is_none());
-        assert!(super::agent_link_address_weakening(true, false).is_none());
     }
 
     use super::*;

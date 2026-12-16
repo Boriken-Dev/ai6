@@ -84,7 +84,7 @@ pub(crate) struct Moved {
     sealer: Sealer,
     /// What a dry run says would move (`pool.<id>.account.<name>.<key> would be sealed under scope <scope>`).
     pub(crate) would: Vec<String>,
-    /// What the answer reports of the secrets made: a weakening each lists no Operation.
+    /// What the answer reports of the secrets made: each that lists no Operation.
     pub(crate) notes: Vec<String>,
 }
 
@@ -1626,10 +1626,10 @@ mod tests {
         assert_eq!(dry.status(), StatusCode::OK);
         let dry: serde_json::Value = dry.json().await.unwrap();
         assert_eq!(dry["applied"], false, "{dry}");
-        let weakened = dry["weakened"].to_string();
+        let changes = dry["changes"].to_string();
         assert!(
-            weakened.contains("pool.gw.account.a.api_key would be sealed under scope global"),
-            "{weakened}"
+            changes.contains("pool.gw.account.a.api_key would be sealed under scope global"),
+            "{changes}"
         );
         assert!(requests(&rig).is_empty(), "a dry run asks nothing");
         assert!(held(&rig, ConfigRecord::Pool).is_empty());
@@ -1941,12 +1941,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_answer_reports_a_moved_secret_that_lists_no_operation_as_a_weakening() {
+    async fn the_answer_tells_a_moved_secret_that_lists_no_operation() {
         let rig = rig(true).await;
         let sent = put(&rig, &rig.served.operator, pool(PLANTED), None, true).await;
         let answer: serde_json::Value = sent.json().await.unwrap();
         assert!(
-            answer["weakened"]
+            answer["changes"]
                 .to_string()
                 .contains("lists no `operations`"),
             "{answer}"
@@ -1956,7 +1956,7 @@ mod tests {
         let sent = put_pool(&rig, &rig.served.operator, "named", named).await;
         let answer: serde_json::Value = sent.json().await.unwrap();
         assert!(
-            !answer["weakened"]
+            !answer["changes"]
                 .to_string()
                 .contains("lists no `operations`"),
             "{answer}"

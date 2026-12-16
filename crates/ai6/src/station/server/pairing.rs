@@ -64,19 +64,7 @@ pub(super) fn answer(
     request: &PairingRequest,
 ) -> PairingAnswer {
     let peer_limits = &state.station.limits().peers;
-    let peers_weakened: Vec<String> = {
-        let station = crate::directorates::m::config::StationRuntime {
-            peers: peer_limits.clone(),
-            ..Default::default()
-        };
-        crate::directorates::m::policies::EffectivePolicy::shipped_default()
-            .judge_section("station", &station)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|finding| finding.key.starts_with("peers."))
-            .map(|finding| finding.line())
-            .collect()
-    };
+    let findings = state.config.peers_findings();
     #[cfg(feature = "station-tls")]
     let service = peers.as_ref();
     #[cfg(not(feature = "station-tls"))]
@@ -84,7 +72,7 @@ pub(super) fn answer(
 
     #[cfg(feature = "station-tls")]
     if let Some(service) = service {
-        return answer_with_service(&state.station_id, service, request, peers_weakened);
+        return answer_with_service(&state.station_id, service, request, findings);
     }
 
     match &request.action {
@@ -105,7 +93,7 @@ pub(super) fn answer(
                 },
                 pin: None,
                 slots: Vec::new(),
-                peers_weakened,
+                findings,
             },
         ),
         _ => err_answer(
@@ -122,7 +110,7 @@ fn answer_with_service(
     station_id: &str,
     service: &crate::station::pairing::PeerService,
     request: &PairingRequest,
-    peers_weakened: Vec<String>,
+    findings: Vec<ai6_diptel::station::SettingFinding>,
 ) -> PairingAnswer {
     let approver = remote_approver(request.actor.as_deref());
     match &request.action {
@@ -130,7 +118,7 @@ fn answer_with_service(
             &request.id,
             station_id,
             200,
-            &service.status_wire(station_id, peers_weakened),
+            &service.status_wire(station_id, findings),
         ),
         PairingAction::Invite(invite) => {
             let uses = invite.uses.unwrap_or(1);

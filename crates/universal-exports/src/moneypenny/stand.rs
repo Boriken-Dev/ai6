@@ -312,6 +312,7 @@ mod tests {
 
     fn draft(method: Method, path: &str, body: Option<JsonValue>) -> actions::Draft {
         actions::Draft {
+            outside: Default::default(),
             call: Call {
                 method,
                 path: path.to_owned(),

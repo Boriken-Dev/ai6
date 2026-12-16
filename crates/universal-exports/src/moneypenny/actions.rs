@@ -53,6 +53,37 @@ pub(crate) struct Draft {
     /// The action the person needs on the scope.
     pub(crate) action: &'static str,
     pub(crate) summary: String,
+    /// What the records it writes are outside the policy in force, and what else they change,
+    /// as data: the card shows them beside the summary.
+    pub(crate) outside: Outside,
+}
+
+/// What a proposal's records leave outside the policy in force that the stored ones did not, and
+/// what else they change.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Outside {
+    pub(crate) findings: Vec<ai6_diptel::station::SettingFinding>,
+    pub(crate) changes: Vec<String>,
+}
+
+impl Outside {
+    /// Adds what a route answered, each finding and change once.
+    pub(crate) fn add(
+        &mut self,
+        findings: Vec<ai6_diptel::station::SettingFinding>,
+        changes: Vec<String>,
+    ) {
+        for finding in findings {
+            if !self.findings.contains(&finding) {
+                self.findings.push(finding);
+            }
+        }
+        for change in changes {
+            if !self.changes.contains(&change) {
+                self.changes.push(change);
+            }
+        }
+    }
 }
 
 /// The [`Draft::action`] of a change the route lets a person make of their own, such as revoking
@@ -228,6 +259,8 @@ impl Proposal {
             id: self.id.clone(),
             tool: self.tool.to_owned(),
             summary: self.draft.summary.clone(),
+            findings: self.draft.outside.findings.clone(),
+            changes: self.draft.outside.changes.clone(),
             request: ProposedRequest {
                 method: self.draft.call.method.as_str().to_owned(),
                 path: self.draft.call.path.clone(),
@@ -316,6 +349,7 @@ impl Planned {
     pub(crate) fn compare_settings(
         &mut self,
         current: Option<&ai6::AssistantSettings>,
+        policy: &ai6::directorates::m::policies::EffectivePolicy,
     ) -> Result<(), Outcome> {
         if self.edits_assistant() {
             let current = current.ok_or_else(|| {
@@ -324,15 +358,22 @@ impl Planned {
                      this changes could not be shown.",
                 )
             })?;
-            let changes: Vec<_> = self
-                .assistant
-                .iter()
-                .flat_map(|next| next.changes_from(current))
-                .collect();
-            if !changes.is_empty() {
+            let lines = |settings: &ai6::AssistantSettings| -> Vec<_> {
+                policy
+                    .judge_assistant(settings)
+                    .map(|findings| findings.found)
+                    .unwrap_or_default()
+            };
+            let before = lines(current);
+            for next in &self.assistant {
+                let findings = lines(next)
+                    .into_iter()
+                    .filter(|finding| !before.iter().any(|held| held.line() == finding.line()))
+                    .map(|finding| finding.to_wire())
+                    .collect();
                 self.draft
-                    .summary
-                    .push_str(&format!(". Weakens: {}", changes.join("; ")));
+                    .outside
+                    .add(findings, next.redirects_from(current));
             }
         }
         Ok(())
@@ -363,7 +404,10 @@ impl WriteTool {
     ) -> Result<Draft, Outcome> {
         let call = mcp::call_with(self.name, input).map_err(Outcome::invalid_input)?;
         let mut planned = self.plan(&call, proposal_id)?;
-        planned.compare_settings(current)?;
+        planned.compare_settings(
+            current,
+            ai6::directorates::m::policies::EffectivePolicy::shipped_default(),
+        )?;
         Ok(planned.draft)
     }
 }
@@ -1056,6 +1100,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 None => (Scope::Resource("config:access".to_owned()), summary),
             };
             Ok(Draft {
+                outside: Default::default(),
                 summary,
                 call: Call {
                     method,
@@ -1128,6 +1173,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 ),
             };
             Ok(Draft {
+                outside: Default::default(),
                 summary,
                 call: Call { method, path, body },
                 scope: Scope::Resource("config:accounts".to_owned()),
@@ -1161,6 +1207,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 _ => return Err(format!("{scope:?} is not a charge")),
             };
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Run the next turn of the charge {scope} now"),
                 call: post(format!("/v1/user/charges/{}/wake", encode(scope)), None),
                 scope: rights,
@@ -1178,6 +1225,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let operation = checked_id(&input.operation_id, "operation_id")?;
             let pattern = &input.target_pattern;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!(
                     "Authorise {} steps on {pattern:?} in Operation {operation} for {} seconds",
                     shown(&input.kinds),
@@ -1213,6 +1261,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 })
                 .flatten();
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("{decision} held brief {key} in Operation {operation}"),
                 call: post(
                     format!(
@@ -1240,6 +1289,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let issue = checked_id(&input.issue, "issue")?;
             let body = input.body.as_str();
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("comment on issue {issue}: {body}"),
                 call: post(
                     format!(
@@ -1267,6 +1317,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let operation = checked_id(&input.operation_id, "operation_id")?;
             let tracker = checked_id(&input.tracker, "tracker")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("create an issue in {tracker}: {}", input.title),
                 call: post(
                     format!("/v1/user/operations/{}/issues", encode(operation)),
@@ -1308,6 +1359,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 },
             };
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!(
                     "{} issue {issue} on Mission {mission}",
                     input.decision.as_str()
@@ -1337,6 +1389,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 }),
             };
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!(
                     "{decision} issue proposal {proposal} in Operation {operation}{}",
                     if mark_ready { " and mark it ready" } else { "" }
@@ -1369,6 +1422,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 return Err("name something to change".to_owned());
             }
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("change issue {issue}: {body}"),
                 call: post(
                     format!(
@@ -1399,6 +1453,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             checked_optional_id(input.agent_id.as_deref(), "agent_id")?;
             checked_optional_id(input.role.as_deref(), "role")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Queue a Mission in Operation {operation}: {}", input.title),
                 call: post(
                     format!("/v1/user/operations/{}/missions", encode(operation)),
@@ -1420,6 +1475,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let mission = checked_id(&input.mission_id, "mission_id")?;
             let agent = checked_optional_id(input.agent.as_deref(), "agent")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!(
                     "{} Mission {mission} in Operation {operation}",
                     input.action.as_str()
@@ -1453,6 +1509,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let proposal = checked_id(&input.proposal_id, "proposal_id")?;
             let decision = input.decision.as_str();
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("{decision} Mission proposal {proposal} in Operation {operation}"),
                 call: post(
                     format!(
@@ -1496,6 +1553,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 .then(|| assistant_record(key, &definition))
                 .transpose()?;
             let draft = Draft {
+                outside: Default::default(),
                 summary,
                 call: Call {
                     method: Method::PUT,
@@ -1520,6 +1578,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let kind = input.kind.0.as_str();
             let key = checked_id(&input.key, "key")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Remove roster {kind}/{key}"),
                 call: Call {
                     method: Method::DELETE,
@@ -1542,6 +1601,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let station = checked_id(&input.station_id, "station_id")?;
             let body = serde_json::to_value(input).expect("limits are written as JSON");
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Set Station {station}'s limits to {body}"),
                 call: Call {
                     method: Method::PUT,
@@ -1561,6 +1621,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
         |input, _| {
             let station = checked_id(&input.station_id, "station_id")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Withdraw any active pairing PIN on Station {station}."),
                 call: Call {
                     method: Method::DELETE,
@@ -1724,7 +1785,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(strict.call.path, "/v1/user/roster/assistant/settings");
-        assert!(!strict.summary.contains("Weakens"), "{}", strict.summary);
+        assert!(strict.outside.findings.is_empty(), "{:?}", strict.outside);
         let loose = edit
             .draft(
                 &json!({"kind": "assistant", "key": "settings",
@@ -1734,9 +1795,13 @@ mod tests {
             )
             .unwrap();
         assert!(
-            loose.summary.contains("allow_elevated"),
-            "{}",
-            loose.summary
+            loose
+                .outside
+                .findings
+                .iter()
+                .any(|finding| finding.key == "allow_elevated"),
+            "{:?}",
+            loose.outside
         );
         for refused in [
             json!({"kind": "assistant", "key": "moneypenny", "definition": {}}),
@@ -1750,7 +1815,7 @@ mod tests {
             assert!(error.text.starts_with("INVALID_INPUT"), "{}", error.text);
         }
         // Compared with the settings in force, not the defaults: a record that drops a group's
-        // narrowing and moves the personal repository weakens nothing against the defaults.
+        // narrowing and moves the personal repository differs from nothing in the default policy.
         let current = ai6::AssistantSettings::builder()
             .personal_repo("/srv/mp/{person_digest}.git")
             .group(
@@ -1767,7 +1832,15 @@ mod tests {
             "assistant.group.contractors is removed",
             "assistant.personal_repo changes",
         ] {
-            assert!(moved.summary.contains(named), "{}", moved.summary);
+            assert!(
+                moved
+                    .outside
+                    .changes
+                    .iter()
+                    .any(|change| change.contains(named)),
+                "{:?}",
+                moved.outside
+            );
         }
         let unknown = edit.draft(&quiet, "p-5", None).unwrap_err();
         assert!(

@@ -149,78 +149,6 @@ pub struct CheckIn {
         deserialize_with = "read_key"
     )]
     pub source_facts: Option<PublishedSources>,
-    /// Each Operation's issue settings looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub issues_weakened: Vec<String>,
-    /// Peer-pairing settings looser than the strict defaults, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub peers_weakened: Vec<String>,
-    /// Bootstrap settings looser than the strict defaults, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub bootstrap_weakened: Vec<String>,
-    /// The Station's TLS policy where it is looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub tls_weakened: Vec<String>,
-    /// Handler settings looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub agents_weakened: Vec<String>,
-    /// What the plugin scan accepted that the strict profile refuses, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub plugins_weakened: Vec<String>,
-    /// Moneypenny's settings looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub assistant_weakened: Vec<String>,
-    /// Cable relay settings looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub cables_weakened: Vec<String>,
-    /// Sealing trust looser than the default, one line each.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_key"
-    )]
-    #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub secrets_weakened: Vec<String>,
     /// What judging the Station's configuration against its effective policy found, plus runtime
     /// notices.
     #[serde(
@@ -274,6 +202,43 @@ pub struct SettingFinding {
     pub response: String,
 }
 
+impl SettingFinding {
+    fn expected_and_note(&self) -> (String, String) {
+        let expected = match (&self.rule.value, self.rule.values.is_empty()) {
+            (Some(value), _) => format!("{} {value}", self.rule.expect),
+            (None, false) => format!("{} {}", self.rule.expect, self.rule.values.join(", ")),
+            (None, true) => self.rule.expect.clone(),
+        };
+        let note = self
+            .note
+            .as_deref()
+            .map(|note| format!(" ({note})"))
+            .unwrap_or_default();
+        (expected, note)
+    }
+
+    /// The finding as a sentence, built from the data and never parsed back.
+    #[must_use]
+    pub fn line(&self) -> String {
+        let (expected, note) = self.expected_and_note();
+        format!(
+            "outside policy {:?}: {} {} is {}; {:?} expects {expected}{note}",
+            self.policy, self.section, self.key, self.value, self.policy
+        )
+    }
+
+    /// The sentence for a finding whose rule refuses, naming the policy, layer, section, key and
+    /// rule.
+    #[must_use]
+    pub fn refusal_line(&self) -> String {
+        let (expected, note) = self.expected_and_note();
+        format!(
+            "refused by policy {:?} ({}): {} {} is {}; {:?} expects {expected}{note}",
+            self.policy, self.layer, self.section, self.key, self.value, self.policy
+        )
+    }
+}
+
 /// What judging a Station's settings produced, plus runtime notices.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
@@ -316,15 +281,6 @@ impl CheckIn {
         "operation_lineage",
         "operation_names",
         "source_facts",
-        "issues_weakened",
-        "peers_weakened",
-        "bootstrap_weakened",
-        "tls_weakened",
-        "agents_weakened",
-        "plugins_weakened",
-        "assistant_weakened",
-        "cables_weakened",
-        "secrets_weakened",
         "settings",
     ];
 }
@@ -446,7 +402,6 @@ mod tests {
             operation_lineage: Some(BTreeMap::from([("G".to_owned(), Vec::new())])),
             operation_names: BTreeMap::from([("G".to_owned(), "guatiao".to_owned())]),
             source_facts: None,
-            peers_weakened: vec!["line".to_owned()],
             ..CheckIn::default()
         };
         assert_eq!(
@@ -455,8 +410,7 @@ mod tests {
                 r#"{"host":"h","platform":"linux","process_id":7,"roles":["execution"],"#,
                 r#""capacity":2,"running":1,"labels":{"site":"a"},"operations":["G"],"#,
                 r#""runnable_operations":["G"],"#,
-                r#""operation_lineage":{"G":[]},"operation_names":{"G":"guatiao"},"#,
-                r#""peers_weakened":["line"]}"#
+                r#""operation_lineage":{"G":[]},"operation_names":{"G":"guatiao"}}"#
             )
         );
     }

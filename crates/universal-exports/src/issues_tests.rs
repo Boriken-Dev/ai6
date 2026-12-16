@@ -737,7 +737,7 @@ async fn approving_with_mark_ready_records_it_for_a_person_who_may() {
 }
 
 #[tokio::test]
-async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads() {
+async fn a_stations_findings_of_an_operation_show_only_to_those_who_read_it() {
     let roles = format!(
         r#"{ROLES}
         [role.station-reader]
@@ -756,16 +756,26 @@ async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads()
             "worker",
             serde_json::from_value(serde_json::json!({
                 "operations": ["G", "L"],
-                "issues_weakened": [
-                    "Operation \"G\" issues is weakened: issues.create direct",
-                    "Operation \"L\" issues is weakened: issues.links any",
-                ],
-                "settings_status": [
-                    {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"},
-                    {"operation": "L", "class": "risk_status", "text": "hidden setting"},
-                ],
-                "tls_weakened": ["TLS setting report"]
-            })).unwrap(),
+                "settings": {
+                    "policy": "default",
+                    "findings": [
+                        {"policy": "default", "layer": "install", "section": "operation:G",
+                         "key": "issues.create", "value": "Text(direct)",
+                         "rule": {"expect": "equal", "value": "propose"},
+                         "reason": "differs", "response": "report"},
+                        {"policy": "default", "layer": "install", "section": "operation:L",
+                         "key": "issues.links", "value": "Text(any)",
+                         "rule": {"expect": "equal", "value": "linked"},
+                         "reason": "differs", "response": "report"},
+                        {"policy": "default", "layer": "install", "section": "tls",
+                         "key": "min_version", "value": "Text(1.2)",
+                         "rule": {"expect": "equal", "value": "1.3"},
+                         "reason": "differs", "response": "report"}
+                    ],
+                    "notices": ["a runtime notice"]
+                }
+            }))
+            .unwrap(),
         )
         .unwrap();
     let board: Value = reqwest::Client::new()
@@ -783,15 +793,12 @@ async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads()
         .iter()
         .find(|station| station["station_id"] == "worker")
         .unwrap();
-    assert_eq!(
-        worker["issues_weakened"],
-        json!(["Operation \"G\" issues is weakened: issues.create direct"])
-    );
-    assert_eq!(worker["tls_weakened"], json!(["TLS setting report"]));
-    assert_eq!(
-        worker["settings_status"],
-        json!([
-            {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"}
-        ])
-    );
+    let sections: Vec<&str> = worker["settings"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["section"].as_str().unwrap())
+        .collect();
+    assert_eq!(sections, ["operation:G", "tls"], "{worker}");
+    assert_eq!(worker["settings"]["notices"], json!(["a runtime notice"]));
 }

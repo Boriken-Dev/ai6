@@ -625,7 +625,19 @@ pub(crate) async fn plan_proposal(
     } else {
         None
     };
-    planned.compare_settings(current.as_ref())?;
+    let policy = {
+        let gateway = gateway.clone();
+        tokio::task::spawn_blocking(move || gateway.effective_policy().ok())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(
+                    ai6::directorates::m::policies::EffectivePolicy::shipped_default().clone(),
+                )
+            })
+    };
+    planned.compare_settings(current.as_ref(), &policy)?;
     let actions::Planned { draft, preview, .. } = planned;
     Ok((preview, draft))
 }
@@ -2672,6 +2684,7 @@ fn commit_proposal(
         id: format!("proposal-{}", Uuid::new_v4().simple()),
         tool,
         draft: actions::Draft {
+            outside: Default::default(),
             call: tools::Call {
                 method: axum::http::Method::from_bytes(b"COMMIT")
                     .unwrap_or(axum::http::Method::POST),

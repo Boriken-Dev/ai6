@@ -291,9 +291,7 @@ pub(crate) async fn run_pair(
                         .map_or_else(String::new, |src| format!(" from {}", plain(src))),
                 );
             }
-            for weakened in &status.peers_weakened {
-                println!("  weakened: {}", plain(weakened));
-            }
+            crate::policy::print_findings(&status.findings, "  ");
         }
         PairCommand::Submit { slot } => {
             let pin = read_pin_from_stdin()?;

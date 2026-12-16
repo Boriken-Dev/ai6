@@ -6,8 +6,9 @@
 //! root has revoked it, and it names the Station. The route then sees [`StationCaller::Station`],
 //! and a `station` it is asked to act for that differs from the certificate's is refused. The
 //! shared Station token is the older credential and names no one: it is accepted as
-//! [`StationCaller::Shared`] while [`SharedStationToken`] says so, and every use is a reported
-//! weakening, since any holder can speak for any Station.
+//! [`StationCaller::Shared`] while [`SharedStationToken`] says so. Whether it is accepted is a
+//! fact the gateway's policy judges (`facts.gateway.shared_station_token_accepted`), since any
+//! holder can speak for any Station.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
@@ -29,7 +30,7 @@ pub enum SharedStationToken {
     /// it did, and says so.
     #[default]
     Auto,
-    /// Accepted always (`on`): the operator's weakening, reported.
+    /// Accepted always (`on`): the operator's choice, judged by the policy in force.
     Allowed,
     /// Refused always (`off`).
     Refused,
@@ -251,28 +252,6 @@ impl Gateway {
         }
     }
 
-    /// What keeps the Stations' credentials from being what they should be, one line each, for the
-    /// log and for a person who reads the Stations: the shared token being accepted, and a
-    /// gateway that cannot tell Stations apart.
-    #[must_use]
-    pub fn station_auth_weakenings(&self) -> Vec<String> {
-        let mut found = Vec::new();
-        if self.shared_station_token_accepted() {
-            found.push(match self.station_auth.shared() {
-                SharedStationToken::Allowed => "the shared Station token is accepted \
-                    (AI6_EXPORTS_SHARED_STATION_TOKEN=on): any Station that holds it can report, \
-                    poll and answer as any other Station"
-                    .to_owned(),
-                _ => "the shared Station token is accepted because this gateway pins no root \
-                    (AI6_EXPORTS_SECRET_TRUST): any Station that holds it can report, poll and \
-                    answer as any other Station; certify the Stations and pin their root to \
-                    refuse it"
-                    .to_owned(),
-            });
-        }
-        found
-    }
-
     /// Authenticates one `/v1/station/*` request.
     async fn station_caller(
         &self,
@@ -343,7 +322,7 @@ impl Gateway {
                     "the shared Station token was refused: this gateway pins a \
                      root, so a Station proves itself with its certificate; certify it with `ai6 \
                      secret-trust certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to \
-                     accept the token as a weakening"
+                     accept the token"
                 );
             }
             return Err(ApiError::unauthorized());

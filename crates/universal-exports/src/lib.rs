@@ -50,12 +50,14 @@ mod mcp_tools;
 mod mcp_tools_tests;
 mod models;
 pub use browser_link::BrowserWebTransport;
+pub use policy::{GatewayPolicy, GatewaySubject};
 mod moneypenny;
 mod oo_preferences;
 #[cfg(test)]
 mod oo_preferences_tests;
 mod orders;
 mod page_access;
+mod policy;
 mod pools;
 mod principals;
 #[cfg(test)]
@@ -958,6 +960,8 @@ pub struct Gateway {
     registry: Option<Arc<dyn RegistryBackend>>,
     /// How a Station proves itself on `/v1/station/*` (see [`station_auth`]).
     station_auth: std::sync::Arc<station_auth::StationAuth>,
+    /// The gateway's policy layers: the system file beside `unex.cfg` and what its settings were last judged to be.
+    policy: Arc<policy::GatewayPolicy>,
     /// The key that signs the secret requests this gateway leaves for the Stations, and how long
     /// each stays valid in seconds.
     secret_requester: Option<(ai6::directorates::q::sealing::Signer, f64)>,
@@ -1245,6 +1249,7 @@ impl Gateway {
             inner: std::sync::Arc::new(Mutex::new(Inner::default())),
             registry: None,
             station_auth: std::sync::Arc::default(),
+            policy: Arc::default(),
             secret_requester: None,
             secret_trust: ai6::directorates::q::sealing::Trust::default(),
             device_nonces: Arc::default(),
@@ -1430,6 +1435,29 @@ impl Gateway {
     pub fn roster(mut self, source: Arc<dyn ConfigProvider>) -> Self {
         self.roster = Some(source);
         self
+    }
+
+    /// Gives the gateway the policy layers it judges with: its system file, and what it was
+    /// started with. Without it the gateway judges against the shipped `default` policy and the
+    /// stored `policies` record.
+    #[must_use]
+    pub fn policy(mut self, policy: Arc<GatewayPolicy>) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// The gateway's policy layers.
+    #[must_use]
+    pub fn policies(&self) -> &Arc<GatewayPolicy> {
+        &self.policy
+    }
+
+    /// The policy this gateway judges what it stores with now (its system file's limits over the
+    /// stored `policies` record). Reads the provider, so call it off the async workers.
+    pub(crate) fn effective_policy(
+        &self,
+    ) -> Result<Arc<ai6::directorates::m::policies::EffectivePolicy>, String> {
+        self.policy.effective(self.roster.as_deref())
     }
 
     /// Reads what is known of a Source instance (its web page, intake labels) through `facts`;
@@ -3043,6 +3071,7 @@ impl Gateway {
                 post(libraries::approve),
             )
             .route("/v1/user/resources", get(roster::resources))
+            .route("/v1/user/policies/effective", get(policy::effective_view))
             .route("/v1/user/resources/apply", post(roster::apply))
             .route("/v1/user/roster/{kind}", get(roster::records))
             .route(
@@ -3367,28 +3396,21 @@ async fn board(
     Ok(Json(authorized_board_runs(&gateway, &headers).await?))
 }
 
-/// What the settings report says of the gateway itself: the choices its record makes that the
-/// defaults do not, and the ceiling of `/v1/mcp` when it differs from the assistant settings.
-fn gateway_settings(gateway: &Gateway) -> Vec<ai6::station::settings_status::SettingsNotice> {
-    let unex = gateway.config.unex();
-    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
-    policy
-        .judge_unex_limits(&unex)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|finding| finding.line())
-        .chain(gateway.assistant().and_then(|assistant| {
-            unex.mcp_ceiling_differs(assistant.config().tool_calls_per_minute())
-        }))
-        .map(ai6::station::settings_status::SettingsNotice::configured)
-        .chain(
+/// What the settings report says of the gateway itself: the policy in force with what is outside
+/// it, and the ceiling of `/v1/mcp` when it differs from the assistant settings (data, not a
+/// judgement).
+fn gateway_settings(gateway: &Gateway) -> ai6_diptel::station::SettingsStatus {
+    let ceiling: Vec<String> = gateway
+        .assistant()
+        .and_then(|assistant| {
             gateway
-                .station_auth_weakenings()
-                .into_iter()
-                .map(ai6::station::settings_status::SettingsNotice::risk),
-        )
-        .map(|notice| notice.in_context("Universal Exports"))
-        .collect()
+                .config
+                .unex()
+                .mcp_ceiling_differs(assistant.config().tool_calls_per_minute())
+        })
+        .into_iter()
+        .collect();
+    gateway.policy.status(ceiling)
 }
 
 async fn stations(
@@ -3414,7 +3436,7 @@ async fn stations(
         .as_secs_f64();
     let tree = OperationTree::from_check_ins(&station_records);
     let degraded = gateway.degraded.clone();
-    let gateway_settings_status = gateway_settings(&gateway);
+    let gateway_settings = gateway_settings(&gateway);
     let visible = tokio::task::spawn_blocking(move || {
         let mut stations = Vec::new();
         // The gateway is read as a Station is: by a rule that reads Stations at `*`, which holds
@@ -3469,15 +3491,10 @@ async fn stations(
             if !reads_station {
                 board.head_of_station = None;
                 board.degraded.clear();
-                board.peers_weakened.clear();
-                board.settings_status.clear();
-                board.bootstrap_weakened.clear();
-                board.tls_weakened.clear();
-                board.agents_weakened.clear();
-                board.plugins_weakened.clear();
-                board.assistant_weakened.clear();
-                board.cables_weakened.clear();
-                board.secrets_weakened.clear();
+                board.settings = None;
+                for theater in &mut board.theaters {
+                    theater.findings.clear();
+                }
             }
             stations.push(board);
         }
@@ -3527,11 +3544,7 @@ async fn stations(
             stations,
             headquarters_station,
             gateway_degraded,
-            gateway_settings_status: if reads_any_station {
-                gateway_settings_status
-            } else {
-                Vec::new()
-            },
+            gateway_settings: reads_any_station.then_some(gateway_settings),
             operations,
         })
     })
@@ -3551,6 +3564,16 @@ fn board_station(
     let seen = record.seen();
     let check_in = record.into_check_in();
     let common = check_in.common;
+    // The findings of an Operation are for those who may read it.
+    let settings = common.settings.map(|mut settings| {
+        settings.findings.retain(|finding| {
+            finding
+                .section
+                .strip_prefix("operation:")
+                .is_none_or(|operation| operations.iter().any(|read| read == operation))
+        });
+        settings
+    });
     BoardStation {
         healthy: now - seen <= gone_dark_after.as_secs_f64(),
         headquarters: headquarters
@@ -3562,36 +3585,10 @@ fn board_station(
         running: common.running,
         capacity: common.capacity,
         operations: operations.to_vec(),
-        theaters: station_theaters(check_in.theaters),
+        theaters: station_theaters(check_in.theaters, settings.as_ref()),
         resources: check_in.resources,
         config: check_in.config,
-        issues_weakened: common
-            .issues_weakened
-            .into_iter()
-            .filter(|line| {
-                operations
-                    .iter()
-                    .any(|operation| line.starts_with(&format!("Operation {operation:?} ")))
-            })
-            .collect(),
-        peers_weakened: common.peers_weakened,
-        settings_status: check_in
-            .settings_status
-            .into_iter()
-            .filter(|notice| {
-                notice
-                    .operation
-                    .as_ref()
-                    .is_none_or(|operation| operations.contains(operation))
-            })
-            .collect(),
-        bootstrap_weakened: common.bootstrap_weakened,
-        tls_weakened: common.tls_weakened,
-        agents_weakened: common.agents_weakened,
-        plugins_weakened: common.plugins_weakened,
-        assistant_weakened: common.assistant_weakened,
-        cables_weakened: common.cables_weakened,
-        secrets_weakened: common.secrets_weakened,
+        settings,
         head_of_station: check_in.head_of_station,
         degraded: check_in.degraded,
         queue: check_in
@@ -3603,11 +3600,25 @@ fn board_station(
 }
 
 /// The Theaters a Station published; one without the key reaches only its own host.
-fn station_theaters(published: Option<Vec<ai6::TheaterSummary>>) -> Vec<BoardTheater> {
+fn station_theaters(
+    published: Option<Vec<ai6::TheaterSummary>>,
+    settings: Option<&ai6::wire::SettingsStatus>,
+) -> Vec<BoardTheater> {
     published
         .unwrap_or_else(|| vec![ai6::TheaterSummary::local()])
         .into_iter()
         .map(|theater| BoardTheater {
+            findings: settings
+                .into_iter()
+                .flat_map(|settings| settings.findings.iter())
+                .filter(|finding| {
+                    finding
+                        .section
+                        .strip_prefix("theater:")
+                        .is_some_and(|found| found == theater.id)
+                })
+                .cloned()
+                .collect(),
             id: theater.id,
             access: theater.access.as_str().to_owned(),
             host: theater.host,
@@ -3619,12 +3630,7 @@ fn station_theaters(published: Option<Vec<ai6::TheaterSummary>>) -> Vec<BoardThe
             harnesses: theater.harnesses,
             workdir: theater.workdir,
             unavailable: theater.unavailable,
-            settings_status: theater
-                .weakened
-                .iter()
-                .map(|line| ai6::station::settings_status::SettingsNotice::theater(line))
-                .collect(),
-            weakened: theater.weakened,
+            notices: theater.weakened,
             requires: theater.requires,
             report: theater.report,
             made_for: theater.made_for,

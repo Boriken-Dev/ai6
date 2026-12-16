@@ -171,11 +171,12 @@ pub(crate) fn check<'a>(
     Ok(())
 }
 
-/// What a change to the roster loosens, one line each, sorted by Operation: a subtree cap
+/// What a change to the roster does to the ceilings a parent holds over its subtree, one line
+/// each, sorted by Operation: a subtree cap
 /// raised or lifted, a key dropped from `locked`, a locked value raised (the ceiling of every
 /// Operation under it), and an Operation removed while it held a cap or a lock. Tightening,
 /// a new lock, a new Operation and a move to another parent give none.
-pub fn loosenings(before: &Roster, after: &Roster) -> Vec<String> {
+pub fn ceiling_changes(before: &Roster, after: &Roster) -> Vec<String> {
     let mut lines = Vec::new();
     for old in before.operations() {
         let id = &old.id;

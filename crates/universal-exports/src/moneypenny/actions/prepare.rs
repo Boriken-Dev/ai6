@@ -107,7 +107,7 @@ async fn ask(
 struct LibraryPreview {
     applied: bool,
     changes: Vec<String>,
-    weakened: Vec<String>,
+    findings: Vec<ai6_diptel::station::SettingFinding>,
     record_revision: String,
     publisher: Option<String>,
 }
@@ -160,12 +160,7 @@ async fn library_approval(
     for change in preview.changes {
         draft.summary.push_str(&format!(" {change}."));
     }
-    if !preview.weakened.is_empty() {
-        draft.summary.push_str(&format!(
-            " Settings that differ from the default: {}.",
-            preview.weakened.join(". ")
-        ));
-    }
+    draft.outside.add(preview.findings, Vec::new());
     Ok(())
 }
 
@@ -175,7 +170,9 @@ struct DryApply {
     #[serde(default)]
     records: Vec<DryRecord>,
     #[serde(default)]
-    weakened: Vec<String>,
+    findings: Vec<ai6_diptel::station::SettingFinding>,
+    #[serde(default)]
+    changes: Vec<String>,
 }
 
 /// One record of a dry run: its kind, key and what applying it would do.
@@ -193,7 +190,7 @@ struct DryRefusal {
 }
 
 /// `propose_resources_apply`: runs the apply as a dry run and puts what each record would come to
-/// and what it loosens into the summary. The records must be few enough to read.
+/// and what they leave outside the policy in force into the card. The records must be few enough to read.
 async fn apply(
     gateway: &Gateway,
     bearer: &str,
@@ -253,31 +250,14 @@ async fn apply(
         })
         .collect();
     // What the draft already named of her own settings, and what the route adds.
-    let mut weakens = draft
-        .summary
-        .split_once(". Weakens: ")
-        .map(|(_, named)| named.to_owned())
-        .unwrap_or_default();
-    for line in dry.weakened {
-        let listed = weakens == line
-            || weakens.starts_with(&format!("{line}; "))
-            || weakens.ends_with(&format!("; {line}"))
-            || weakens.contains(&format!("; {line}; "));
-        if !listed {
-            if !weakens.is_empty() {
-                weakens.push_str("; ");
-            }
-            weakens.push_str(&line);
-        }
-    }
+    let mut outside = std::mem::take(&mut draft.outside);
+    outside.add(dry.findings, dry.changes);
+    draft.outside = outside;
     draft.summary = format!(
         "Apply {} roster records at once ({})",
         records,
         came_to.join("; ")
     );
-    if !weakens.is_empty() {
-        draft.summary.push_str(&format!(". Weakens: {weakens}"));
-    }
     Ok(())
 }
 

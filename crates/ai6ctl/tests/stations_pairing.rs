@@ -300,7 +300,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
     );
     assert!(hq_peers.store().is_accepted(&worker_peers.id()));
 
-    // Both Stations appear in `ai6ctl stations`, along with HQ's `[peers]` weakening.
+    // Both Stations appear in `ai6ctl stations`, along with HQ's `[peers]` findings.
     let mut listed = String::new();
     let list_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < list_deadline {
@@ -318,7 +318,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
         listed.contains("hq\t") && listed.contains("worker\t"),
         "expected both Stations in `ai6ctl stations` output:\n{listed}"
     );
-    assert!(listed.contains("weakened (peers):"), "{listed}");
+    assert!(listed.contains("peers.pin"), "{listed}");
 
     // Device-flow lookup, approval, and denial through `ai6ctl stations pair` work too.
     let open_link = JoinLink {

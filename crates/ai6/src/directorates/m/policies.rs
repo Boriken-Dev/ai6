@@ -1096,6 +1096,57 @@ impl EffectivePolicy {
         &self.name
     }
 
+    /// Every rule of every section with its response, note and the layer it came from, as the
+    /// gateway serves the policy in force.
+    #[must_use]
+    pub fn view(&self) -> crate::wire::policies::EffectivePolicyView {
+        use crate::wire::policies::{EffectivePolicyView, RuleLine, SectionRules};
+        EffectivePolicyView {
+            policy: self.name.clone(),
+            sections: self
+                .sections
+                .iter()
+                .filter(|(_, section)| !section.profile.is_empty())
+                .map(|(name, section)| SectionRules {
+                    section: name.clone(),
+                    rules: {
+                        let mut rules: Vec<RuleLine> = section
+                            .profile
+                            .entries()
+                            .iter()
+                            .map(|(path, rule)| {
+                                let key = path.to_string();
+                                let view = RuleView::of(rule.expect());
+                                RuleLine {
+                                    rule: ai6_diptel::station::RuleView {
+                                        expect: view.expect,
+                                        value: view.value,
+                                        values: view.values,
+                                    },
+                                    response: if rule.on_unmet() == coqui_builder::Response::Refuse
+                                    {
+                                        OnUnmet::Refuse.as_str().to_owned()
+                                    } else {
+                                        OnUnmet::Report.as_str().to_owned()
+                                    },
+                                    note: section.note(&key).map(str::to_owned),
+                                    layer: section
+                                        .layer(&key)
+                                        .unwrap_or(LayerName::Install)
+                                        .name()
+                                        .to_owned(),
+                                    key,
+                                }
+                            })
+                            .collect();
+                        rules.sort_by(|left, right| left.key.cmp(&right.key));
+                        rules
+                    },
+                })
+                .collect(),
+        }
+    }
+
     /// The names of the sections that hold rules.
     pub fn section_names(&self) -> impl Iterator<Item = &str> {
         self.sections.keys().map(String::as_str)
@@ -1795,36 +1846,14 @@ pub struct SettingFinding {
 }
 
 impl SettingFinding {
-    fn expected_and_note(&self) -> (String, String) {
-        let expected = match (&self.rule.value, self.rule.values.is_empty()) {
-            (Some(value), _) => format!("{} {value}", self.rule.expect),
-            (None, false) => format!("{} {}", self.rule.expect, self.rule.values.join(", ")),
-            (None, true) => self.rule.expect.clone(),
-        };
-        let note = self
-            .note
-            .as_deref()
-            .map(|note| format!(" ({note})"))
-            .unwrap_or_default();
-        (expected, note)
-    }
-
     /// The finding as a sentence, built from the data and never parsed back.
     pub fn line(&self) -> String {
-        let (expected, note) = self.expected_and_note();
-        format!(
-            "outside policy {:?}: {} {} is {}; {:?} expects {expected}{note}",
-            self.policy, self.section, self.key, self.value, self.policy
-        )
+        self.to_wire().line()
     }
 
     /// Refusal sentence naming the policy, layer, section, key and rule.
     pub fn refusal_line(&self) -> String {
-        let (expected, note) = self.expected_and_note();
-        format!(
-            "refused by policy {:?} ({}): {} {} is {}; {:?} expects {expected}{note}",
-            self.policy, self.layer, self.section, self.key, self.value, self.policy
-        )
+        self.to_wire().refusal_line()
     }
 
     /// Converts this finding into its DipTel wire representation.

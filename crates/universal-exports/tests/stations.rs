@@ -278,6 +278,20 @@ async fn a_route_that_names_no_station_still_knows_who_asks() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// What the shipped policy finds of how the gateway takes the shared Station token.
+fn outside_policy(gateway: &universal_exports::Gateway) -> Vec<String> {
+    let mut gateway_facts = ai6::directorates::m::policies::facts::GatewayFacts::default();
+    gateway_facts.shared_station_token_accepted = gateway.shared_station_token_accepted();
+    ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(
+            &ai6::directorates::m::policies::StationFacts::default().with_gateway(gateway_facts),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|finding| finding.key)
+        .collect()
+}
+
 #[tokio::test]
 async fn the_shared_token_is_refused_once_a_root_is_pinned_unless_the_operator_allows_it() {
     let root = SigningKey::generate();
@@ -289,18 +303,16 @@ async fn the_shared_token_is_refused_once_a_root_is_pinned_unless_the_operator_a
         StatusCode::UNAUTHORIZED,
         "a pinned root turns the shared token off"
     );
-    assert!(auto.gateway.station_auth_weakenings().is_empty());
+    assert!(outside_policy(&auto.gateway).is_empty());
 
     let allowed = serve(Some(&root), SharedStationToken::Allowed).await;
     assert_eq!(
         call(&allowed, Method::GET, target, Credential::Token, None).await,
         StatusCode::NO_CONTENT
     );
-    let weakened = allowed.gateway.station_auth_weakenings();
-    assert_eq!(weakened.len(), 1, "{weakened:?}");
-    assert!(
-        weakened[0].contains("AI6_EXPORTS_SHARED_STATION_TOKEN=on"),
-        "{weakened:?}"
+    assert_eq!(
+        outside_policy(&allowed.gateway),
+        ["gateway.shared_station_token_accepted"]
     );
 
     let refused = serve(None, SharedStationToken::Refused).await;
@@ -311,7 +323,7 @@ async fn the_shared_token_is_refused_once_a_root_is_pinned_unless_the_operator_a
 }
 
 #[tokio::test]
-async fn a_gateway_with_no_root_keeps_taking_the_shared_token_and_says_so() {
+async fn a_gateway_with_no_root_keeps_taking_the_shared_token_and_the_policy_says_so() {
     let rig = serve(None, SharedStationToken::Auto).await;
     assert_eq!(
         call(
@@ -324,9 +336,10 @@ async fn a_gateway_with_no_root_keeps_taking_the_shared_token_and_says_so() {
         .await,
         StatusCode::NO_CONTENT
     );
-    let weakened = rig.gateway.station_auth_weakenings();
-    assert_eq!(weakened.len(), 1, "{weakened:?}");
-    assert!(weakened[0].contains("pins no root"), "{weakened:?}");
+    assert_eq!(
+        outside_policy(&rig.gateway),
+        ["gateway.shared_station_token_accepted"]
+    );
     // A wrong token is refused all the same.
     let status = reqwest::Client::new()
         .get(format!("{}/v1/station/inputs/next?wait_ms=1", rig.base))

@@ -124,12 +124,6 @@ impl LiveConfig {
         live.settings_status = current;
     }
 
-    pub(super) fn settings_status(
-        &self,
-    ) -> BTreeSet<crate::station::settings_status::SettingsNotice> {
-        self.lock().settings_status.clone()
-    }
-
     /// The configuration Station `station` starts with: `started`, its view of `source`,
     /// running `roster`, and the loadouts `catalog` when they came from the provider (`None`
     /// when they were set in code, which no reload replaces).
@@ -197,14 +191,14 @@ impl LiveConfig {
         live.policy_findings.to_wire(policy, notices)
     }
 
-    /// The lines of the latest `station` `peers.*` policy findings, for check-in compatibility.
-    pub(super) fn peers_finding_lines(&self) -> Vec<String> {
+    /// The latest `station` `peers.*` policy findings, as the pairing status carries them.
+    pub(super) fn peers_findings(&self) -> Vec<ai6_diptel::station::SettingFinding> {
         self.lock()
             .policy_findings
             .found
             .iter()
             .filter(|finding| finding.section == "station" && finding.key.starts_with("peers."))
-            .map(crate::directorates::m::policies::SettingFinding::line)
+            .map(crate::directorates::m::policies::SettingFinding::to_wire)
             .collect()
     }
 

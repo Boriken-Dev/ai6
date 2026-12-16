@@ -385,3 +385,34 @@ fn a_gateway_closes_its_key_files_that_are_open_to_other_users_and_says_which() 
     assert!(lines[0].contains("browser-link-identity"), "{said}");
     assert!(lines[0].contains(".key"), "{said}");
 }
+
+#[test]
+fn a_start_is_refused_by_the_system_policy_file_naming_its_layer_and_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = one_file(dir.path(), free_port());
+    // This machine's own limit: the Station token is named in the shared configuration, never a file.
+    std::fs::write(
+        dir.path().join("policies.cfg"),
+        "[limits.unex_bootstrap.\"unex.station_token\"]\nexpect = \"one_of\"\nvalues = [\"named\"]\n\
+         on_unmet = \"refuse\"\nnote = \"this machine takes its Station token by name\"\n",
+    )
+    .unwrap();
+    let (code, error) = stopped(gateway().arg("--config").arg(&config));
+    assert_eq!(code, Some(1), "{error}");
+    assert!(
+        error.contains("refused by policy \"default\" (system)")
+            && error.contains("unex_bootstrap unex.station_token")
+            && error.contains("this machine takes its Station token by name"),
+        "{error}"
+    );
+
+    // A file that does not read stops the start as an unreadable bootstrap does.
+    std::fs::write(
+        dir.path().join("policies.cfg"),
+        "[limits.station]\nnot a table\n",
+    )
+    .unwrap();
+    let (code, error) = stopped(gateway().arg("--config").arg(&config));
+    assert_eq!(code, Some(1), "{error}");
+    assert!(error.contains("policies.cfg"), "{error}");
+}

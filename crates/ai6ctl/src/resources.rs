@@ -114,7 +114,7 @@ pub(crate) struct Apply {
     /// There is no `--if-revision`: the records are stored together, not against one revision.
     #[arg(long)]
     dry_run: bool,
-    /// Store though the records loosen what is in force, without asking.
+    /// Store though the records have findings the stored ones do not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
     #[command(flatten)]
@@ -134,7 +134,7 @@ pub(crate) struct Edit {
     /// Refuse the save unless the record is at this revision (default: the one read).
     #[arg(long, value_name = "REVISION")]
     if_revision: Option<String>,
-    /// Store though the record loosens what is in force, without asking.
+    /// Store though the record has findings the stored one does not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
     #[command(flatten)]
@@ -155,7 +155,7 @@ pub(crate) struct Set {
     /// Refuse the change unless the record is at this revision (default: the one read).
     #[arg(long, value_name = "REVISION")]
     if_revision: Option<String>,
-    /// Store though the record loosens what is in force, without asking.
+    /// Store though the record has findings the stored one does not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
     #[command(flatten)]
@@ -174,7 +174,7 @@ pub(crate) struct Unset {
     /// Refuse the change unless the record is at this revision (default: the one read).
     #[arg(long, value_name = "REVISION")]
     if_revision: Option<String>,
-    /// Store though the record loosens what is in force, without asking.
+    /// Store though the record has findings the stored one does not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
     #[command(flatten)]
@@ -208,11 +208,11 @@ pub(crate) struct Gateway<'a> {
 // These views read the configuration routes while the gateway's roster module still uses
 // JSON definitions at the storage seam. Only fields used by these commands are read here.
 #[derive(Deserialize)]
-struct Stored {
-    key: String,
+pub(crate) struct Stored {
+    pub(crate) key: String,
     #[serde(deserialize_with = "read_definition")]
-    definition: SerdeValue,
-    revision: String,
+    pub(crate) definition: SerdeValue,
+    pub(crate) revision: String,
 }
 
 #[derive(Deserialize)]
@@ -255,7 +255,9 @@ struct Change {
     applied: Option<bool>,
     revision: Option<String>,
     #[serde(default)]
-    weakened: Vec<String>,
+    findings: Vec<ai6::wire::SettingFinding>,
+    #[serde(default)]
+    changes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -312,7 +314,7 @@ impl<'a> Gateway<'a> {
 
     /// One request. A refusal comes back as the gateway's reason; `changed` and `refused` say
     /// what they are.
-    async fn send<T: DeserializeOwned>(
+    pub(crate) async fn send<T: DeserializeOwned>(
         &self,
         method: Method,
         segments: &[&str],
@@ -367,7 +369,11 @@ impl<'a> Gateway<'a> {
     }
 
     /// The records of `kind`, by key.
-    async fn list(&self, kind: &str, station: Option<&str>) -> Result<Vec<Stored>, String> {
+    pub(crate) async fn list(
+        &self,
+        kind: &str,
+        station: Option<&str>,
+    ) -> Result<Vec<Stored>, String> {
         let query: Vec<(&str, &str)> = station.map(|id| ("station", id)).into_iter().collect();
         let listed: Records = self
             .send(Method::GET, &["roster", kind], &query, None, None::<&()>)
@@ -394,8 +400,8 @@ impl<'a> Gateway<'a> {
     }
 
     /// Stores one record over the one read (`revision`, `"0"`: none), and prints the new
-    /// revision and what the record loosens.
-    async fn put(
+    /// revision and what the record is outside the policy in force.
+    pub(crate) async fn put(
         &self,
         (kind, key): (&str, &str),
         station: Option<&str>,
@@ -416,9 +422,9 @@ impl<'a> Gateway<'a> {
                 Some(&definition),
             )
             .await?;
-        // A record that loosens what is in force waits for a person to say so.
+        // A record with a finding the stored one does not have waits for a person to say so.
         if changed.applied == Some(false) {
-            if !confirmed(&changed.weakened)? {
+            if !confirmed(&changed)? {
                 return Err("nothing stored".to_owned());
             }
             query.push(("confirm", "true"));
@@ -442,12 +448,14 @@ fn print_change(change: &Change) {
     if let Some(revision) = &change.revision {
         println!("revision\t{}", plain(revision));
     }
-    print_weakenings(&change.weakened);
+    print_outside(change);
 }
 
-fn print_weakenings(weakened: &[String]) {
-    for weakening in weakened {
-        println!("weakening\t{}", plain(weakening));
+/// What the answer says of the records: each finding, and each other change.
+fn print_outside(change: &Change) {
+    crate::policy::print_findings(&change.findings, "");
+    for line in &change.changes {
+        println!("change\t{}", plain(line));
     }
 }
 
@@ -461,7 +469,7 @@ fn written(format: Format, value: &impl Serialize) -> Result<String, String> {
 }
 
 /// The record `key` of `kind` as a document the other commands read: `[kind.key]`.
-fn document(
+pub(crate) fn document(
     kind: &str,
     records: impl IntoIterator<Item = (String, SerdeValue)>,
     format: Format,
@@ -620,11 +628,12 @@ fn read_documents(files: &[String], format: Option<Format>) -> Result<Vec<ApplyR
     Ok(found)
 }
 
-fn confirmed(weakened: &[String]) -> Result<bool, String> {
-    print_weakenings(weakened);
+fn confirmed(change: &Change) -> Result<bool, String> {
+    print_outside(change);
     if !std::io::stdin().is_terminal() {
         return Err(
-            "these records loosen what is in force; repeat with --yes to store them".to_owned(),
+            "these records have findings the stored ones do not; repeat with --yes to store them"
+                .to_owned(),
         );
     }
     print!("Store them? [y/N] ");
@@ -705,7 +714,7 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         )
         .await?;
     if answer.change.applied == Some(false) && !command.dry_run {
-        if !confirmed(&answer.change.weakened)? {
+        if !confirmed(&answer.change)? {
             return Err("nothing stored".to_owned());
         }
         request.confirm = true;
@@ -729,7 +738,7 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         println!("{}/{} {verb}", plain(&record.kind), plain(&record.key));
     }
     if command.dry_run {
-        print_weakenings(&answer.change.weakened);
+        print_outside(&answer.change);
         println!("dry run: nothing stored");
     } else {
         print_change(&answer.change);

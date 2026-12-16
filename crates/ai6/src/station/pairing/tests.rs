@@ -715,10 +715,14 @@ async fn the_operator_service_methods_never_leak_shown_pins_in_status_and_enforc
     );
 
     let shown = no_invite.service.show_pin("station-1").unwrap();
+    let finding = ai6_diptel::station::SettingFinding {
+        key: "peers.pin".to_owned(),
+        ..Default::default()
+    };
     let pin_status = no_invite
         .service
-        .status_wire("station-1", vec!["pin = true".to_owned()]);
-    assert_eq!(pin_status.peers_weakened, vec!["pin = true"]);
+        .status_wire("station-1", vec![finding.clone()]);
+    assert_eq!(pin_status.findings, vec![finding]);
     assert!(pin_status.pin.is_some());
     let status_json = serde_json::to_string(&pin_status).unwrap();
     assert!(

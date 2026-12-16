@@ -417,7 +417,10 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
         "{held}"
     );
     assert!(
-        held["weakened"][0].as_str().unwrap().contains(&key),
+        held["findings"][0]["value"]
+            .as_str()
+            .unwrap()
+            .contains(&key),
         "{held}"
     );
     assert_eq!(held["publisher"], key);

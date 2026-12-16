@@ -75,6 +75,7 @@ fn plain_items(schema: &mut SchemaDoc, field: &str) {
 
 fn on_operation(operation: &str, action: &'static str, call: Call, summary: String) -> Draft {
     Draft {
+        outside: Default::default(),
         summary,
         call,
         scope: Scope::Operation(operation.to_owned()),
@@ -741,6 +742,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 let agent = need(&input.agent, "agent")?;
                 return Ok((
                     Draft {
+                        outside: Default::default(),
                         summary: format!(
                             "Release Agent {agent} from quarantine in every Operation: {}",
                             required_text(input.reason.as_deref(), "reason")?
@@ -883,6 +885,7 @@ pub(super) static MORE: &[WriteTool] = &[
             let change = input.change.as_str();
             let (rights, action) = control_of(scope)?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("{change} the charge {scope}"),
                 call: post(format!("/v1/user/charges/{}/{change}", encode(scope)), None),
                 scope: rights,
@@ -977,6 +980,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 ),
             };
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!("{summary} compartment {compartment}"),
                 call,
                 scope: Scope::Resource(format!("compartment:{compartment}")),
@@ -1050,6 +1054,7 @@ pub(super) static MORE: &[WriteTool] = &[
         |input, _| {
             let key = checked_id(&input.id, "id")?;
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!("Revoke API key {key}"),
                 call: delete(format!("/v1/user/keys/{}", encode(key))),
                 scope: Scope::Resource("config:accounts".to_owned()),
@@ -1069,6 +1074,7 @@ pub(super) static MORE: &[WriteTool] = &[
         |input, _| {
             let link = checked_id(&input.link_id, "link_id")?;
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!("Revoke the link {link} to the person's own agent"),
                 call: delete(format!("/v1/user/assistant/agent-links/{}", encode(link))),
                 scope: Scope::Resource("config:assistant".to_owned()),
@@ -1086,6 +1092,7 @@ pub(super) static MORE: &[WriteTool] = &[
         |input, _| {
             let link = checked_id(&input.link_id, "link_id")?;
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!("Confirm the pending link {link} to the person's own agent"),
                 call: post(
                     format!("/v1/user/assistant/agent-links/{}/confirm", encode(link)),
@@ -1122,6 +1129,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 }
             };
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!(
                     "Approve library {file} (digest {digest}) on Station {station} with \
                      trust {trust}, which admits {admits}."
@@ -1149,6 +1157,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 return Err("station_id is not a valid Station identifier".to_owned());
             }
             Ok(Draft {
+                outside: Default::default(),
                 summary: format!(
                     "List tools for MCP server {name} on Station {station}. Confirming starts \
                      the server's configured command there, lists its tools and stops it"
@@ -1360,6 +1369,7 @@ pub(super) static MORE: &[WriteTool] = &[
         |input, _| {
             let body = input.body.0.clone().into_json();
             let draft = Draft {
+                outside: Default::default(),
                 summary: "Replace the person's Outer Office preferences".to_owned(),
                 call: put("/v1/user/oo-preferences".to_owned(), Some(opaque(body))),
                 scope: Scope::Resource("config:accounts".to_owned()),
@@ -1392,6 +1402,7 @@ pub(super) static MORE: &[WriteTool] = &[
                     return Err("operation_id is required for that change".to_owned());
                 }
                 return Ok(Draft {
+                    outside: Default::default(),
                     summary: format!("Lift the limit of account {pool}/{account} of her pools"),
                     call: post(format!("/v1/user/assistant/pools/{tail}/clear-limit"), None),
                     scope: Scope::Resource("config:assistant".to_owned()),
@@ -1488,6 +1499,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 };
                 return Ok((
                     Draft {
+                        outside: Default::default(),
                         summary,
                         call,
                         scope: Scope::Resource("config:reports".to_owned()),
@@ -1534,6 +1546,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 }
             };
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!("{summary} Report {id}"),
                 call,
                 scope: rights,
@@ -1554,7 +1567,7 @@ pub(super) static MORE: &[WriteTool] = &[
                       {kind, key, definition}; kind is operations, agents, roles, covers or \
                       assistant, as propose_roster_edit takes them), all or none, at most as \
                       many as the deployment allows. The proposal shows what each record would \
-                      create or change and what it loosens. Nothing changes until the person \
+                      create or change and what each leaves outside the policy in force. Nothing changes until the person \
                       confirms it in the app. Needs roster.manage.",
         ResourcesApplyArgs,
         |schema| {
@@ -1579,6 +1592,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 }
             }
             let draft = Draft {
+                outside: Default::default(),
                 summary: format!("Apply {} roster records at once", records.len()),
                 call: post(
                     "/v1/user/resources/apply".to_owned(),

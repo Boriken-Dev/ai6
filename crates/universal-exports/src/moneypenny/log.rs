@@ -395,6 +395,8 @@ mod tests {
                 status,
                 tool: "propose_mission".to_owned(),
                 summary: "A Mission".to_owned(),
+                findings: Vec::new(),
+                changes: Vec::new(),
                 request: ai6::wire::assistant_events::ProposedRequest {
                     method: "POST".to_owned(),
                     path: "/missions".to_owned(),

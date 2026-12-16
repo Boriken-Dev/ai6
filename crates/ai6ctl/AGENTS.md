@@ -248,9 +248,12 @@ plural (`charge`, `agents`); every verb takes `--station ID` for a Station's own
   reads every document (a directory's, but `ai6.cfg`; `-` is standard input named `stdin.cfg`)
   with `ai6::config::parse_document`, sends them to `POST /v1/user/resources/apply` and prints
   `KIND/KEY created|changed|unchanged` (`would be` for a dry run), then `revision` and each
-  `weakening`. All or none; exit 1 with `refused: REASON` when the configuration they would
-  leave is not acceptable. A record that loosens what is in force is held: the weakenings are
-  printed and the command asks `Store them? [y/N]` on a terminal, else refuses unless `-y`.
+  `finding	<report|refuse>	<sentence>` (what the stored records are outside the policy in
+  force that the ones they replace were not) and each `change	<sentence>`. All or none; exit 1
+  with `refused: REASON` when the configuration they would leave is not acceptable, or when a rule of
+  the policy in force that refuses is unmet (REASON names the policy, its layer and the rule). A
+  record of a trust-root family (or an `assistant` record) with a new finding is held: the findings
+  are printed and the command asks `Store them? [y/N]` on a terminal, else refuses unless `-y`.
 - `ai6ctl set KIND KEY FIELD=VALUE ...` changes fields of the stored record (made when there is
   none), a dotted FIELD for a nested table. VALUE is read as the field's type in the kind's
   `/schema` (`4`, `true`, `a,b` or JSON for a list, JSON for a table, `none` for an unbounded
@@ -265,8 +268,15 @@ plural (`charge`, `agents`); every verb takes `--station ID` for a Station's own
   X`). `ai6ctl delete KIND KEY [--force] [--if-revision REV]` is refused while other records
   name it, listing them; `--force` removes it and the audit record says what named it.
 - Every write prints `KIND/KEY configured|deleted`, `revision` (the configuration revision) and
-  any `weakening`. A person without the kind's action is refused naming the family
+  any `finding` and `change`. A person without the kind's action is refused naming the family
   (`the charge family needs config.manage on config:charge`).
+- `ai6ctl config policy show NAME [-o cfg|toml|json|yaml]` prints a policy, shipped or recorded, as the
+  `policies` record holds it. `ai6ctl config policy derive NAME [--from POLICY] [-y]` stores a skeleton of
+  a new policy that derives from POLICY (default `default`) into the record. `ai6ctl config policy
+  effective` prints the policy in force (`GET /v1/user/policies/effective`): `policy NAME`, then each
+  section as `[section]` with its rules as `KEY<TAB>RULE<TAB>report|refuse<TAB>LAYER<TAB>NOTE`.
+- `ai6ctl stations` prints, under each Station, its `finding` lines (what its configuration is outside
+  the policy in force) and `notice` lines, and a Theater's; the gateway's own under `gateway finding`.
 
 ### Compartments
 
