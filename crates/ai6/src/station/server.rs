@@ -3873,7 +3873,7 @@ async fn start_theater_tools(
     environment: &mut BTreeMap<String, String>,
     (mission, agent): (&Mission, &str),
     commands_get: Option<BTreeMap<String, String>>,
-    way: theater_mcp::OwnWay,
+    (way, rooted): (theater_mcp::OwnWay, bool),
 ) -> Result<(theater_mcp::Hands, Option<String>), String> {
     let client = state.transports.client(theater_id)?;
     let capabilities = client
@@ -3891,6 +3891,7 @@ async fn start_theater_tools(
         ),
         commands_get,
         way,
+        rooted,
     )
     .await
     .map_err(|error| format!("Theater MCP listener failed: {error}"))?;
@@ -6515,10 +6516,13 @@ async fn start_mission(
             &mut environment,
             (&mission, &agent.id),
             theater_environment.take(),
-            theater_mcp::OwnWay::of(
-                &handler_provider,
-                review || held_to_reading || matches!(agent.clearance.as_str(), "desk" | "read"),
-            ),
+            {
+                // A Run with no command reads under its working directory only.
+                let desk = review
+                    || held_to_reading
+                    || matches!(agent.clearance.as_str(), "desk" | "read");
+                (theater_mcp::OwnWay::of(&handler_provider, desk), desk)
+            },
         )
         .await
         .map_err(configuration_error)?;
@@ -7919,12 +7923,12 @@ async fn resume_mission(
             &mut environment,
             (&mission, &resume_agent.id),
             resumed_theater_environment.take(),
-            theater_mcp::OwnWay::of(
-                &handler_provider,
-                review
+            {
+                let desk = review
                     || held_to_reading
-                    || matches!(resume_agent.clearance.as_str(), "desk" | "read"),
-            ),
+                    || matches!(resume_agent.clearance.as_str(), "desk" | "read");
+                (theater_mcp::OwnWay::of(&handler_provider, desk), desk)
+            },
         )
         .await
         .map_err(configuration_error)?;

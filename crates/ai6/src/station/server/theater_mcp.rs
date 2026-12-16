@@ -80,7 +80,20 @@ impl Endpoint {
         check: StepCheck,
         limits: (TheaterToolLimits, usize),
     ) -> std::io::Result<Self> {
-        let theater = Theater::open(client, root, check, limits, None)?;
+        let theater = Theater::open(client, root, check, limits, None, false)?;
+        Self::serve(&theater, capabilities).await
+    }
+
+    /// As [`start`](Self::start) for a Run whose reads are held to `root` (a desk or read Run).
+    #[cfg(test)]
+    pub(super) async fn start_rooted(
+        client: Arc<TransportClient>,
+        capabilities: Capabilities,
+        root: Option<String>,
+        check: StepCheck,
+        limits: (TheaterToolLimits, usize),
+    ) -> std::io::Result<Self> {
+        let theater = Theater::open(client, root, check, limits, None, true)?;
         Self::serve(&theater, capabilities).await
     }
 
@@ -153,6 +166,7 @@ impl Theater {
         check: StepCheck,
         (limits, nesting): (TheaterToolLimits, usize),
         environment: Option<std::collections::BTreeMap<String, String>>,
+        rooted: bool,
     ) -> std::io::Result<Self> {
         let provider = client
             .environment_in(root.as_deref(), &environment.unwrap_or_default())
@@ -166,6 +180,7 @@ impl Theater {
             limits: limits.clone(),
             nesting,
             root: root.clone(),
+            rooted,
         });
         Ok(Self {
             env,
@@ -241,8 +256,9 @@ impl Hands {
         limits: (TheaterToolLimits, usize),
         environment: Option<std::collections::BTreeMap<String, String>>,
         way: OwnWay,
+        rooted: bool,
     ) -> std::io::Result<Self> {
-        let theater = Theater::open(client, root, check, limits, environment)?;
+        let theater = Theater::open(client, root, check, limits, environment, rooted)?;
         let tools = match way {
             OwnWay::Served => None,
             _ => Some(Endpoint::serve(&theater, capabilities).await?),
@@ -401,6 +417,9 @@ struct GreenInk {
     limits: TheaterToolLimits,
     nesting: usize,
     root: Option<String>,
+    /// Whether file reads and listings are held to `root`: a desk or read Run has no command, and its reads are the
+    /// working directory's as its own file tools' are.
+    rooted: bool,
 }
 
 impl GreenInk {
@@ -442,9 +461,66 @@ impl CallPolicy for GreenInk {
             Action::Terminal { .. } => Err(
                 "interactive terminals are off on this Theater: run commands with exec".to_owned(),
             ),
+            Action::Read(path) | Action::List(path)
+                if self.rooted && !inside(self.root.as_deref(), path) =>
+            {
+                Err(format!(
+                    "this Run reads only under its working directory, and {path} is not under it"
+                ))
+            }
             _ => Ok(()),
         }
     }
+}
+
+/// The parts of `path`, a Theater path in either syntax, with `.` and doubled separators dropped and each `..` applied.
+/// `None` when a `..` goes above the start of a relative path or above the top of an absolute one.
+fn parts_of(path: &str) -> Option<Vec<String>> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in path.replace('\\', "/").split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other.to_owned()),
+        }
+    }
+    Some(parts)
+}
+
+/// Whether `path` is the directory `root` or below it, by its text alone: a link on the Theater is not followed, which
+/// only the Theater can do. A relative path is the root's own, and an absolute one must name it. With no root known only a
+/// relative path is let through, and none may start at the home directory (`~`).
+fn inside(root: Option<&str>, path: &str) -> bool {
+    let unified = path.replace('\\', "/");
+    if unified.starts_with('~') {
+        return false;
+    }
+    let absolute = unified.starts_with('/')
+        || unified
+            .as_bytes()
+            .get(1..3)
+            .is_some_and(|rest| rest == b":/");
+    if !absolute {
+        return parts_of(&unified).is_some();
+    }
+    let (Some(root), Some(parts)) = (root, parts_of(&unified)) else {
+        return false;
+    };
+    let Some(root_parts) = parts_of(root) else {
+        return false;
+    };
+    // A drive letter (`C:`) is not case sensitive, and neither is a Windows path.
+    let windows = unified.as_bytes().get(1) == Some(&b':');
+    parts.len() >= root_parts.len()
+        && parts.iter().zip(&root_parts).all(|(a, b)| {
+            if windows {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        })
 }
 
 /// A duration as the whole milliseconds a transport request takes.
@@ -656,6 +732,7 @@ mod tests {
             (limits, 4),
             None,
             OwnWay::TakeOver,
+            false,
         )
         .await
         .unwrap();
@@ -710,6 +787,7 @@ mod tests {
                 (TheaterToolLimits::default(), 4),
                 None,
                 way,
+                false,
             )
             .await
             .unwrap();
@@ -739,6 +817,7 @@ mod tests {
             (TheaterToolLimits::default(), 4),
             None,
             OwnWay::Served,
+            false,
         )
         .await
         .unwrap();
@@ -760,6 +839,7 @@ mod tests {
                 (TheaterToolLimits::default(), 4),
                 None,
                 way,
+                false,
             )
             .await
             .unwrap();
@@ -864,6 +944,87 @@ mod tests {
         let (failed, _) = call(&tools, "fs_read", serde_json::json!({"path": "nope.txt"})).await;
         assert!(failed, "a missing file is a refusal");
         tools.cancel().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_desk_runs_reads_stay_under_its_working_directory_on_the_theater() {
+        let theater = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
+        let endpoint = Endpoint::start_rooted(
+            client,
+            capabilities,
+            Some("/work".to_owned()),
+            unchecked(),
+            (TheaterToolLimits::default(), 4),
+        )
+        .await
+        .unwrap();
+        let tools = connect(&endpoint).await;
+        memory.put(
+            "/work/src/main.rs",
+            b"fn main() {}
+",
+        );
+        memory.put(
+            "/etc/secret.txt",
+            b"outside
+",
+        );
+        let (failed, read) = call(
+            &tools,
+            "fs_read",
+            serde_json::json!({"path": "src/main.rs"}),
+        )
+        .await;
+        assert!(!failed, "{read}");
+        let (failed, read) = call(
+            &tools,
+            "fs_read",
+            serde_json::json!({"path": "/work/src/main.rs"}),
+        )
+        .await;
+        assert!(!failed, "{read}");
+        for (tool, path) in [
+            ("fs_read", "/etc/secret.txt"),
+            ("fs_read", "../etc/secret.txt"),
+            ("fs_read", "/work/../etc/secret.txt"),
+            ("fs_list", "/etc"),
+            ("fs_list", ".."),
+        ] {
+            let (failed, answer) = call(&tools, tool, serde_json::json!({ "path": path })).await;
+            assert!(
+                failed,
+                "{tool} {path} read outside the working directory: {answer}"
+            );
+            assert!(answer.contains("under its working directory"), "{answer}");
+        }
+        tools.cancel().await.unwrap();
+    }
+
+    #[test]
+    fn a_path_is_inside_a_root_by_its_parts_not_its_spelling() {
+        let inside = |root: &str, path: &str| super::inside(Some(root), path);
+        assert!(
+            inside("/work", "src/a.rs")
+                && inside("/work", "./a/../b")
+                && inside("/work", "/work/x")
+        );
+        assert!(inside("/work", "/work") && inside("/work", "/work//a/./b"));
+        assert!(
+            !inside("/work", "/work2/x")
+                && !inside("/work", "/")
+                && !inside("/work", "/etc/passwd")
+        );
+        assert!(
+            !inside("/work", "..")
+                && !inside("/work", "a/../../b")
+                && !inside("/work", "/work/../x")
+        );
+        assert!(!inside("/work", "~/.ssh/id") && !inside("/work", "~"));
+        assert!(inside("C:/work", "c:\\WORK\\a.rs") && !inside("C:/work", "D:/work/a"));
+        assert!(!inside("C:/work", "C:\\work\\..\\x"));
+        assert!(super::inside(None, "a/b") && !super::inside(None, "/a/b"));
     }
 
     #[tokio::test]
