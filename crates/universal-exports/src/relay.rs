@@ -2640,11 +2640,11 @@ impl Relay {
     /// delivering a hole or dropping a frame without a word.
     fn deliver_rows(&self, key: &RelayKey, rows: &[FrameRow], to: &mut Subscriber) {
         for row in rows {
-            if let FrameSender::Attach(sender) = &mut to.frames {
-                if row.seq != to.last_seq + 1 {
-                    sender.close();
-                    return;
-                }
+            if let FrameSender::Attach(sender) = &mut to.frames
+                && row.seq != to.last_seq + 1
+            {
+                sender.close();
+                return;
             }
             let opened = std::str::from_utf8(&row.frame)
                 .ok()

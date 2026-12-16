@@ -414,10 +414,10 @@ mod tests {
 
     async fn frames(State(stub): State<Shared>, Json(delivery): Json<HubDelivery>) -> StatusCode {
         let mut stub = stub.lock().unwrap();
-        if let Some(status) = stub.frame_statuses.pop_front() {
-            if !status.is_success() {
-                return status;
-            }
+        if let Some(status) = stub.frame_statuses.pop_front()
+            && !status.is_success()
+        {
+            return status;
         }
         stub.deliveries.push(delivery);
         StatusCode::NO_CONTENT
