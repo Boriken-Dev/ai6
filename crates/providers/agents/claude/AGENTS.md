@@ -516,6 +516,40 @@ only managed settings besides AI6's. Inferred, not checked against a live Claude
 authenticates under `--restricted`. A Claude Code that does not know a flag refuses to start,
 which ends the review without an answer.
 
+## Web egress through the Station's proxy
+
+A Mission's Run whose `web` reaches a host, with its harness on the Station's host, gets
+`HTTP_PROXY` and `HTTPS_PROXY` (`http://run:<token>@127.0.0.1:<port>`, a proxy of its own) and an
+empty `NO_PROXY` in its environment from the Station (`ai6::station::egress`; the handler passes
+the environment on and builds nothing for it). Measured 2026-12-16 with Claude Code 2.1.335
+(Linux arm64, the npm package, in WSL), a throwaway `HOME` and `CLAUDE_CONFIG_DIR` (holding
+`{"skipWebFetchPreflight":true}`), an environment built from nothing, `ANTHROPIC_BASE_URL` a
+loopback stand-in for the Messages API, `NODE_EXTRA_CA_CERTS` the certificate of a local TLS
+origin for `*.test` names, and a logging proxy that answered nothing from the internet:
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose --tools WebFetch \
+  --allowedTools 'WebFetch(domain:*)' --permission-mode dontAsk
+  # HTTP_PROXY=HTTPS_PROXY=http://run:<token>@127.0.0.1:<port>  NO_PROXY=
+```
+
+- `WebFetch` of `http://host/…` is upgraded to `https` and goes out as `CONNECT host:443` through
+  the proxy; every request, `CONNECT` and absolute-form alike, carries `Proxy-Authorization: Basic
+  base64(run:<token>)`.
+- A redirect to the same host (`/a` to `/b`) it follows itself, and the second request is a second
+  `CONNECT` through the proxy: each hop is a request the proxy sees.
+- A redirect to another host it does not follow: the tool result is `REDIRECT DETECTED` with the
+  `Location`, and the model's `WebFetch` of that URL is a new `CONNECT` through the proxy.
+- With `NO_PROXY` empty the model's own API requests (`POST /v1/messages`) go through the proxy
+  too, so the proxy lets a harness's own hosts through (`[web_proxy] harness_hosts` and the URLs
+  the Station puts in the environment).
+- A `403` answered to a `CONNECT` reaches the model as `proxy refused the connection`.
+
+Not measured: Claude Code on Windows or macOS, a real account's traffic (its API host and
+sign-in hosts), and `WebSearch` (offered only at `open`). The proxy is the boundary the
+`assistant web-gate` hook is not: the hook resolves the name before the fetch and the harness
+resolves it again, and the hook sees no redirect.
+
 ## Compacting and clearing a live Run
 
 `session_commands()` reports `compact` and `clear`. A message in `ai6::SessionCommand`'s form

@@ -185,7 +185,11 @@ the Codex documentation. Not exercised against a live Codex.
 A Mission's app server gets `-c web_search="..."` from `AgentStart::web` (`RunNetwork`, the
 Operation's `web` narrowed by the brief): `live` when it is `open`, otherwise `disabled`, since a
 search takes no host list, so `limited` has none. A thread held to `desk` keeps its
-`web_search="disabled"` of the no-built-in-tool list, and a trial's is `disabled` whatever the policy. A thread at `field` or `00`
+`web_search="disabled"` of the no-built-in-tool list, and a trial's is `disabled` whatever the policy. Codex has no
+`WebFetch`: its only web tool is `web_search`, offered only at `open`, and the Station's Run proxy (`[web_proxy]`, see the
+`claude` handler's "Web egress") is not given to a Codex Run, since no request of that tool was measured to leave the
+Station's host through `HTTPS_PROXY` (Codex 0.166.0: not exercised against a live search). `web_denied` is not applied to
+it. A thread at `field` or `00`
 keeps its shell and gets that list less `features.shell_tool=false` and `web_search` (`field_argv`): no sub-agent tools, no
 `request_user_input`, no app connectors, a skills catalog of one token. `codex debug prompt-input` renders 54 KB for it, not 85 KB
 (Codex 0.166.0).

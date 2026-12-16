@@ -3,10 +3,12 @@
 //! An Operation's `web` is `denied` (the default: no `WebFetch`, no `WebSearch`), `limited`
 //! (`WebFetch` to `web_hosts` only) or `open` (`WebFetch` anywhere and `WebSearch`, a weakening).
 //! `web_denied` names what even those may not reach; its default keeps a fetch off the Station's
-//! own machine, its network and the cloud metadata services. The gate that enforces it checks the
-//! addresses a name resolves to before the fetch; it does not see a redirect or a later change of
-//! the name's address, so it is a best-effort check and not a boundary. A Mission's brief may ask
-//! for less ([`BriefWeb`]) and never for more.
+//! own machine, its network and the cloud metadata services. The Run's web proxy
+//! (`station::egress`) checks the address each request connects to, redirect hops included, so it
+//! is the boundary for a harness that sends its fetches through it; the `assistant web-gate` hook
+//! checks the addresses a name resolves to before the fetch, and on its own does not see a
+//! redirect or a later change of the name's address. A Mission's brief may ask for less
+//! ([`BriefWeb`]) and never for more.
 
 use serde::{Deserialize, Serialize};
 

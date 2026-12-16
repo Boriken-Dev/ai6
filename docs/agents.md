@@ -228,17 +228,40 @@ web_denied = ["loopback", "link-local", "metadata", "private"]  # the default
 A `desk` Run (or one at a clearance the handler does not know) has no web tool on either handler,
 whatever the policy: it reads and reports.
 
-**What the gate does and does not.** The hook runs before each `WebFetch`. It refuses a host that
-is not on `web_hosts` (when `web` is `limited`) and a host that names, or resolves to, an address of
-`web_denied`, whose default is the loopback, link-local, metadata (cloud instance metadata services)
-and private networks. It checks the name's addresses before the fetch and the fetch resolves the
-name again, and it does not see a redirect, so a name that changes its address in between, or a
-page that redirects to a denied address, is not caught. It is a best-effort check, not a boundary:
-where that matters, keep the Station off networks you do not want fetched. A listed host that does
-not resolve at the check is refused. The gate is installed whenever `WebFetch` is offered, also
-when an Agent's own `allowed_tools` rule offers it (to `web_hosts` when `web` is `limited`, to any
-host but `web_denied` otherwise). Under a locked `web` the gate's program is always the
-executable hosting the handler, whatever `AI6_GREEN_INK_GATE` says for the Agent.
+**What keeps a fetch to the policy.** `web_denied` defaults to the loopback, link-local, metadata
+(cloud instance metadata services) and private networks. Two checks hold a `WebFetch` to it and to
+`web_hosts`:
+
+- **The Run's web proxy** (the boundary), for a `claude` Run whose harness runs on the Station's
+  host. The Station starts a loopback proxy for the Run and puts it in the Run's environment
+  (`HTTP_PROXY` and `HTTPS_PROXY` with a token of the Run's in the URL, `NO_PROXY` empty); Claude
+  Code sends each `WebFetch`, and each redirect it follows, through it as a request of its own
+  (measured with Claude Code 2.1.335, `crates/providers/agents/claude/AGENTS.md`, "Web egress").
+  The proxy resolves the host itself, refuses with `403` naming the host, the address and the
+  `web_denied` entry when the host is not on `web_hosts` (`limited`) or any address it resolves to
+  is denied, connects, and checks the address the connection reached before it relays a byte. So a
+  name that changes its address between a check and the fetch, and a redirect to a denied address,
+  are refused. A request without the Run's token is `407`. A redirect to another host is not
+  followed by `WebFetch`: the model fetches that URL as a new request, which is checked again.
+  The harness's own traffic goes through the proxy too, so its own hosts (`harness_hosts`, by
+  default `api.anthropic.com`, and the URLs the Station puts in the Run's environment) pass
+  unchecked; the `station` record's `[web_proxy]` table sets them, the handlers that use the proxy
+  and the proxy's limits ([configuration](configuration.md)).
+- **The `assistant web-gate` hook**, which runs before each `WebFetch` and refuses early, in words
+  the model reads. It refuses a host that is not on `web_hosts` and a host that names, or resolves
+  to, an address of `web_denied`. It checks the name's addresses before the fetch and the fetch
+  resolves the name again, and it does not see a redirect, so on its own it is a best-effort check
+  and not a boundary. A listed host that does not resolve at the check is refused. It is installed
+  whenever `WebFetch` is offered, also when an Agent's own `allowed_tools` rule offers it (to
+  `web_hosts` when `web` is `limited`, to any host but `web_denied` otherwise). Under a locked
+  `web` its program is always the executable hosting the handler, whatever `AI6_GREEN_INK_GATE`
+  says for the Agent.
+
+The hook is the only check, so `web_denied` is best effort there, for a Run whose harness is not on
+the Station's host (a field runner's Theater, a harness under the detached wrapper: a loopback
+proxy is out of its reach), for a handler not named in `[web_proxy] handlers`, and for Codex, which
+has no `WebFetch` and whose `web_search` (offered only at `open`) is not sent through the proxy,
+since no request of it was measured to leave the Station's host that way.
 
 `WebFetch` and the hook's name resolution run where the harness runs: on the Station, or, under
 the field runner (`ai6 runner`), on the Theater's host, so a Run on a remote Theater reaches the

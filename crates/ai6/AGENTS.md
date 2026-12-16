@@ -768,7 +768,7 @@ pub struct Operation {
     pub locked: Vec<String>,                      // keys whose value here is a ceiling for descendants; empty locks none
     pub web: NetworkPolicy,                       // its Missions' web tools: denied (default), limited to web_hosts, or open; lockable
     pub web_hosts: Vec<String>,                   // the hosts a limited web reaches: a name or `*.name`
-    pub web_denied: Vec<String>,                  // what the web gate refuses (default loopback, link-local, metadata, private); a locked web needs the ancestor's entries; best effort, no redirects
+    pub web_denied: Vec<String>,                  // what the web gate refuses (default loopback, link-local, metadata, private); a locked web needs the ancestor's entries; the Run's web proxy checks the connected address (claude, on the Station's host), the hook alone is best effort
     pub station_labels: BTreeMap<String, String>,
     pub stations: Vec<String>,                    // Stations allowed to run it; empty allows all
     pub cover: String,
