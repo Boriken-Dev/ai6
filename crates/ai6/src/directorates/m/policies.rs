@@ -589,6 +589,28 @@ fn section_key(section: &str) -> &str {
     }
 }
 
+/// `section` and every section that is merged beneath it when a record is judged: for
+/// `family:key@station` its own name, `family:key` and `family`; for `family:key` and
+/// `family@station` its own name and `family`; any other section only itself.
+fn covering_sections(section: &str) -> Vec<String> {
+    let mut covering = vec![section.to_owned()];
+    if section.starts_with("provider:") {
+        return covering;
+    }
+    let (name, station) = match section.split_once('@') {
+        Some((name, station)) => (name, Some(station)),
+        None => (section, None),
+    };
+    let family = name.split(':').next().unwrap_or_default();
+    if name != family && station.is_some() {
+        covering.push(name.to_owned());
+    }
+    if section != family {
+        covering.push(family.to_owned());
+    }
+    covering
+}
+
 /// The sections AI6 describes: a family's stored record is read whole, as it would run, and
 /// judged through the description of its type. A section not listed here is accepted by name in a
 /// policy and judged by nothing yet.
@@ -922,13 +944,19 @@ impl PolicyLayers {
         Ok(())
     }
 
-    /// The layer whose limits fix `key` of `section` with a refusing rule: the install first.
+    /// The layer whose limits fix `key` of `section` with a refusing rule: the install first. A
+    /// limit at a wider section holds the key in every section laid over it (`operation` holds it
+    /// at `operation:G`, `operation:G@alpha` and `operation@alpha`), since those are merged over
+    /// the wider one when a record is judged.
     fn held_by(&self, section: &str, key: &str) -> Option<LayerName> {
+        let covering = covering_sections(section);
         let refuses = |rules: &Rules| {
-            rules
-                .get(section)
-                .and_then(|keys| keys.get(key))
-                .is_some_and(|rule| rule.on_unmet == Some(OnUnmet::Refuse))
+            covering.iter().any(|wider| {
+                rules
+                    .get(wider)
+                    .and_then(|keys| keys.get(key))
+                    .is_some_and(|rule| rule.on_unmet == Some(OnUnmet::Refuse))
+            })
         };
         if refuses(&self.install.limits.limits) {
             Some(LayerName::Install)
@@ -1035,50 +1063,81 @@ impl PolicyLayers {
     /// As [`check_record`](Self::check_record).
     pub fn effective(&self) -> Result<EffectivePolicy, PolicyError> {
         let mut sections: BTreeMap<String, Section> = BTreeMap::new();
-        let mut lay = |at: &str, rules: &Rules, layer: LayerName, only: Option<OnUnmet>| {
-            for (section, keys) in rules {
-                let picked: BTreeMap<String, PolicyRule> = keys
-                    .iter()
-                    .filter(|(_, rule)| {
-                        only.is_none_or(|want| rule.on_unmet.unwrap_or_default() == want)
-                    })
-                    .map(|(key, rule)| (key.clone(), rule.clone()))
-                    .collect();
-                sections
-                    .entry(section.clone())
-                    .or_default()
-                    .lay(at, section, &picked, layer)?;
-            }
-            Ok::<(), PolicyError>(())
-        };
+        // The rules of the limits that refuse, by the section they are written at: laid again,
+        // last, over whatever a more specific section of the policy in use says of the same key.
+        let mut fixed: BTreeMap<String, Section> = BTreeMap::new();
+        let mut lay =
+            |at: &str, rules: &Rules, layer: LayerName, only: Option<OnUnmet>, keep: bool| {
+                for (section, keys) in rules {
+                    let picked: BTreeMap<String, PolicyRule> = keys
+                        .iter()
+                        .filter(|(_, rule)| {
+                            only.is_none_or(|want| rule.on_unmet.unwrap_or_default() == want)
+                        })
+                        .map(|(key, rule)| (key.clone(), rule.clone()))
+                        .collect();
+                    sections
+                        .entry(section.clone())
+                        .or_default()
+                        .lay(at, section, &picked, layer)?;
+                    if keep {
+                        fixed
+                            .entry(section.clone())
+                            .or_default()
+                            .lay(at, section, &picked, layer)?;
+                    }
+                }
+                Ok::<(), PolicyError>(())
+            };
         let system = self.system.as_ref();
         let report = Some(OnUnmet::Report);
         let refuse = Some(OnUnmet::Refuse);
         if let Some(system) = system {
-            lay("system limits", &system.limits, LayerName::System, report)?;
+            lay(
+                "system limits",
+                &system.limits,
+                LayerName::System,
+                report,
+                false,
+            )?;
         }
         lay(
             "install limits",
             &self.install.limits.limits,
             LayerName::Install,
             report,
+            false,
         )?;
         let chain = self.chain(&self.record.using)?;
         for (name, policy, layer) in chain.iter().rev() {
-            lay(&format!("policy {name}"), &policy.rules, *layer, None)?;
+            lay(
+                &format!("policy {name}"),
+                &policy.rules,
+                *layer,
+                None,
+                false,
+            )?;
         }
         if let Some(system) = system {
-            lay("system limits", &system.limits, LayerName::System, refuse)?;
+            lay(
+                "system limits",
+                &system.limits,
+                LayerName::System,
+                refuse,
+                true,
+            )?;
         }
         lay(
             "install limits",
             &self.install.limits.limits,
             LayerName::Install,
             refuse,
+            true,
         )?;
         Ok(EffectivePolicy {
             name: self.record.using.clone(),
             sections,
+            fixed,
         })
     }
 }
@@ -1088,6 +1147,8 @@ impl PolicyLayers {
 pub struct EffectivePolicy {
     name: String,
     sections: BTreeMap<String, Section>,
+    /// The refusing limits alone, by section, which [`section`](Self::section) lays last.
+    fixed: BTreeMap<String, Section>,
 }
 
 impl EffectivePolicy {
@@ -1153,23 +1214,32 @@ impl EffectivePolicy {
     }
 
     /// The rules for one family, one record of it, and one Station's copy of that: the family's
-    /// own section, then `<family>:<key>` over it, then `<family>:<key>@<station>`.
+    /// own section, then `<family>:<key>` over it, then `<family>:<key>@<station>`; then the
+    /// rules of the limits that refuse are laid again over the result, in the same order, so no
+    /// more specific section of a policy takes a fixed key back.
     pub fn section(&self, family: &str, key: Option<&str>, station: Option<&str>) -> Section {
-        let mut merged = self.sections.get(family).cloned().unwrap_or_default();
+        let mut names = vec![family.to_owned()];
         if let Some(key) = key {
             let record = format!("{family}:{key}");
-            if let Some(section) = self.sections.get(&record) {
+            if let Some(station) = station {
+                names.push(record.clone());
+                names.push(format!("{record}@{station}"));
+            } else {
+                names.push(record);
+            }
+        } else if let Some(station) = station {
+            names.push(format!("{family}@{station}"));
+        }
+        let mut merged = self.sections.get(family).cloned().unwrap_or_default();
+        for name in &names[1..] {
+            if let Some(section) = self.sections.get(name) {
                 merged = merged.over(section);
             }
-            if let Some(station) = station
-                && let Some(section) = self.sections.get(&format!("{record}@{station}"))
-            {
+        }
+        for name in &names {
+            if let Some(section) = self.fixed.get(name) {
                 merged = merged.over(section);
             }
-        } else if let Some(station) = station
-            && let Some(section) = self.sections.get(&format!("{family}@{station}"))
-        {
-            merged = merged.over(section);
         }
         merged
     }

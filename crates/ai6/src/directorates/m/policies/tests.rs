@@ -601,6 +601,125 @@ fn a_record_rule_at_a_key_the_system_limits_hold_is_refused() {
 }
 
 #[test]
+fn a_record_rule_in_a_more_specific_section_cannot_go_beyond_a_limit_that_refuses() {
+    let system = limits(
+        "operation",
+        "issues.preset",
+        refusing(RuleKind::Equal, "strict"),
+    );
+    let held = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        Some(system),
+        PoliciesRecord::default(),
+    )
+    .unwrap();
+
+    // Every section merged over `operation` when one record is judged is held, whatever the rule.
+    for section in [
+        "operation",
+        "operation:G",
+        "operation@alpha",
+        "operation:G@alpha",
+    ] {
+        for rule in [
+            PolicyRule::new(RuleKind::Any),
+            rule(RuleKind::Equal, "licensed"),
+        ] {
+            let mut record = using("lab");
+            record
+                .policy
+                .insert("lab".to_owned(), with_rules(section, "issues.preset", rule));
+            match held.check_record(&record) {
+                Err(PolicyError::Held { at, layer }) => {
+                    assert_eq!(layer, LayerName::System, "{section}");
+                    assert!(at.contains(section), "{at}");
+                }
+                other => panic!("{section}: {other:?}"),
+            }
+        }
+    }
+
+    // Another key of the same section is the record's to write.
+    let mut record = using("lab");
+    record.policy.insert(
+        "lab".to_owned(),
+        with_rules(
+            "operation:G",
+            "issues.max_created",
+            rule(RuleKind::AtLeast, "3"),
+        ),
+    );
+    held.check_record(&record).unwrap();
+
+    // A limit written at a record's own section holds that record and the copies of it, not another record.
+    let one = limits(
+        "operation:G",
+        "issues.preset",
+        refusing(RuleKind::Equal, "strict"),
+    );
+    let held_one = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        Some(one),
+        PoliciesRecord::default(),
+    )
+    .unwrap();
+    for (section, held) in [
+        ("operation:G", true),
+        ("operation:G@alpha", true),
+        ("operation:H", false),
+        ("operation", false),
+    ] {
+        let mut record = using("lab");
+        record.policy.insert(
+            "lab".to_owned(),
+            with_rules(section, "issues.preset", PolicyRule::new(RuleKind::Any)),
+        );
+        assert_eq!(held_one.check_record(&record).is_err(), held, "{section}");
+    }
+}
+
+#[test]
+fn a_shipped_policy_at_a_more_specific_section_does_not_take_a_refused_limit_back() {
+    // The records are checked, but a shipped policy is data of the install: its own rule at
+    // `operation:G` or `operation@alpha` must not clear what the system file fixed for `operation`.
+    for specific in ["operation:G", "operation@alpha", "operation:G@alpha"] {
+        let default = format!(
+            "{}\n[rules.\"{specific}\"]\n\"issues.preset\" = {{ expect = \"any\" }}\n",
+            include_str!("../../../../policies/default.toml")
+        );
+        let install = Install::read(
+            &default,
+            include_str!("../../../../policies/open.toml"),
+            include_str!("../../../../policies/limits.toml"),
+        )
+        .unwrap();
+        let system = limits(
+            "operation",
+            "issues.preset",
+            refusing(RuleKind::Equal, "strict"),
+        );
+        let effective = PolicyLayers::new(install, Some(system), PoliciesRecord::default())
+            .unwrap()
+            .effective()
+            .unwrap();
+        let section = effective.section("operation", Some("G"), Some("alpha"));
+        let key: KeyPath = "issues.preset".parse().unwrap();
+        assert_eq!(
+            section.profile().get(&key),
+            Some(&Expect::Equal("strict".to_owned())),
+            "{specific}"
+        );
+        assert_eq!(section.layer("issues.preset"), Some(LayerName::System));
+        let bare = effective.section("operation", None, Some("alpha"));
+        assert_eq!(
+            bare.profile().get(&key),
+            Some(&Expect::Equal("strict".to_owned())),
+            "{specific}"
+        );
+    }
+}
+
+#[test]
 fn a_report_limit_is_a_default_the_record_replaces() {
     let system = limits("station", "peers.pin", rule(RuleKind::Equal, "false"));
     let layers = PolicyLayers::new(
