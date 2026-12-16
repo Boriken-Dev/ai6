@@ -4553,6 +4553,7 @@ fn attach_frame(kind: &str, data: Value) -> ai6::directorates::section_00::hub::
 }
 
 fn claim_worker_charge(pair: &Pair) {
+    known_station(pair, "worker");
     pair.registry
         .claim_charge("operation:G", "kg", "worker", Duration::from_secs(600))
         .unwrap();
@@ -5493,5 +5494,45 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
         }
         let want: Vec<String> = (1..=6).map(|i| format!("{i:02}")).collect();
         assert_eq!(got, want, "{name}: byte-split batch delivered whole in order");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_for_a_station_that_is_away_is_refused_until_it_is_there() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = &pair.a;
+        pair.registry
+            .claim_charge("operation:G", "kg", "away", Duration::from_secs(600))
+            .unwrap();
+
+        let mut refused = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let error = attach_receive(&mut refused).await;
+        assert_eq!(error["type"], "error", "{name}: {error}");
+        assert_eq!(error["code"], "station_away", "{name}: {error}");
+
+        known_station(&pair, "away");
+        let started = Instant::now();
+        loop {
+            let mut socket = attach_connect(
+                a,
+                json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+            )
+            .await;
+            let msg = attach_receive(&mut socket).await;
+            if msg["type"] == "attached" {
+                break;
+            }
+            assert_eq!(msg["code"], "station_away", "{name}: {msg}");
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: never became reachable"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }

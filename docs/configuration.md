@@ -1286,7 +1286,7 @@ pending_per_station = 8
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `clients` | 16 | **People attached to a Run.** People attached to one Run at once, per gateway. |
-| `queue` | 256 | **Requests waiting for a Station.** Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail. |
+| `queue` | 256 | **Requests waiting for a Station.** Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail, and commands expire unread after `[unex.relay] mail_ttl`. |
 | `backlog` | 1,024 | **Frames queued for one person.** Frames queued for one attached person's socket; one who falls further behind is let go and may attach again. |
 | `prompt_bytes` | 16 KiB | **Longest prompt.** Bytes of one prompt. |
 | `frame_slack` | 4 KiB | **Slack of a frame.** Bytes a frame may hold beyond the largest prompt written out in JSON (six bytes for each byte of the prompt, at worst): what a hello, an answer or any other frame needs. |

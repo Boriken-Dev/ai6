@@ -9550,7 +9550,7 @@
                 }
               ],
               "title": "Requests waiting for a Station",
-              "description": "Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail.",
+              "description": "Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail, and commands expire unread after `[unex.relay] mail_ttl`.",
               "default": 256
             },
             "backlog": {

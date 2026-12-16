@@ -322,7 +322,8 @@ pub struct UnexAttachLimits {
     #[map(default = UnexAttachLimits::default().clients)]
     pub clients: Limit,
     /// Requests of attached people waiting for their Station to take them, for each Station.
-    /// With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail.
+    /// With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail,
+    /// and commands expire unread after `[unex.relay] mail_ttl`.
     #[schema(title = "Requests waiting for a Station")]
     #[map(default = UnexAttachLimits::default().queue)]
     pub queue: Limit,

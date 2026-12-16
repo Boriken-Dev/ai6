@@ -369,6 +369,10 @@ pub(crate) async fn attached(
         refuse(&mut sender, "no_run", "No Station runs that Run now.").await;
         return;
     };
+    if !gateway.station_reachable(&station).await {
+        refuse(&mut sender, "station_away", "Station away.").await;
+        return;
+    }
     if subject.audit(&gateway, &person, "attach").await.is_err() {
         refuse(
             &mut sender,
