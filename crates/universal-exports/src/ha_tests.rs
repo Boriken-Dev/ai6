@@ -4702,7 +4702,7 @@ async fn ha_attach_a_person_at_a_sends_a_prompt_and_the_station_polling_at_b_tak
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_attach_frames_posted_alternately_to_a_and_b_reach_the_person_at_a_once_and_in_order() {
-    use ai6::directorates::section_00::hub::RunTarget;
+    use ai6::directorates::section_00::hub::{HubOp, RunTarget};
 
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
@@ -4751,8 +4751,15 @@ async fn ha_attach_frames_posted_alternately_to_a_and_b_reach_the_person_at_a_on
             "{name}: a different Station cannot deliver to this client"
         );
 
-        // Post 20 frames alternately to A and B: even to B, odd to A.
+        // Post 20 frames alternately to A and B: even to B, odd to A. Both gateways read the
+        // Registry in full (the resync) in the middle of it, as they do at their own pace.
         for i in 1..=20u64 {
+            if i == 10 {
+                for node in [a, b] {
+                    let relay_limits = node.relay().limits().relay.clone();
+                    node.relay().resync(&relay_limits);
+                }
+            }
             let node = if i % 2 == 0 { b } else { a };
             let frame = attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
                 .to(&client);
@@ -4763,7 +4770,12 @@ async fn ha_attach_frames_posted_alternately_to_a_and_b_reach_the_person_at_a_on
             );
         }
 
-        // Also post broadcast frames (no explicit client) alternately to B and A.
+        // Also post broadcast frames (no explicit client) alternately to B and A, after a resync
+        // that rebuilds the copy of who watches what.
+        for node in [a, b] {
+            let relay_limits = node.relay().limits().relay.clone();
+            node.relay().resync(&relay_limits);
+        }
         for i in 21..=24u64 {
             let node = if i % 2 == 0 { b } else { a };
             let frame = attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}));
@@ -4787,6 +4799,72 @@ async fn ha_attach_frames_posted_alternately_to_a_and_b_reach_the_person_at_a_on
                 .await
                 .is_err(),
             "{name}: no duplicate at the end of the stream"
+        );
+
+        // The person drops the socket and attaches again, naming the last frame shown: the new
+        // client is told of frames from where it left off, once and in order, and the old one is
+        // let go (a frame for it is refused 404 once its watch has ended).
+        drop(socket);
+        let mut again = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G", "after": 24}),
+        )
+        .await;
+        let attached = attach_receive(&mut again).await;
+        assert_eq!(attached["type"], "attached", "{name}: {attached}");
+        let renewed = attached["client"].as_str().unwrap().to_owned();
+        assert_ne!(renewed, client, "{name}");
+        let started = Instant::now();
+        loop {
+            let commands = attach_poll(a, "worker", 1_000).await;
+            if commands.iter().any(|command| {
+                command.client == renewed && command.op == HubOp::Attach { after: Some(24) }
+            }) {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: no Attach after 24"
+            );
+        }
+        let started = Instant::now();
+        loop {
+            let status = attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "old"})).to(&client)],
+            )
+            .await;
+            if status == reqwest::StatusCode::NOT_FOUND {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: the old client is still attached"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for i in 25..=30u64 {
+            let node = if i % 2 == 0 { b } else { a };
+            let frame = attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
+                .to(&renewed);
+            assert_eq!(
+                attach_deliver(node, "worker", &target, vec![frame]).await,
+                reqwest::StatusCode::NO_CONTENT,
+                "{name}: frame {i} for the reconnected client"
+            );
+        }
+        let mut seen = Vec::new();
+        for _ in 25..=30 {
+            let shown = attach_receive(&mut again).await;
+            assert_eq!(shown["type"], "frame", "{name}: {shown}");
+            seen.push(shown["frame"]["data"]["text"].as_str().unwrap().to_owned());
+        }
+        let expected: Vec<String> = (25..=30).map(|i| format!("{i:02}")).collect();
+        assert_eq!(
+            seen, expected,
+            "{name}: the reconnected client sees its frames once, in order"
         );
     }
 }
@@ -5383,13 +5461,14 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
         scope: "operation:G".to_owned(),
     };
 
-    // 1. Trimmed gap before A polls closes A's socket with 1013 and delivers no hole.
+    // 1. A gap the bounds trimmed before A read it closes A's socket with 1013 and delivers no hole.
+    // The eight rows go in as one write that trims four of them, so no poll of A can fall between
+    // two writes and no timing decides what A sees: its first row is 5, not the 1 it is owed.
     let mut gap_limits = test_limits();
     gap_limits.relay.frames_rows = 4;
-    gap_limits.relay.poll = ai6::Seconds(Duration::from_millis(600));
     for pair in pairs(gap_limits).await {
         let name = pair.backing.name();
-        let (a, b) = (&pair.a, &pair.b);
+        let a = &pair.a;
         claim_worker_charge(&pair);
 
         let mut socket = attach_connect(
@@ -5403,20 +5482,10 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
             .to_owned();
         assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
 
-        // Two back-to-back batches of 4 frames trim rows 1..=4 before A polls.
-        for range in [1..=4u64, 5..=8u64] {
-            let batch: Vec<_> = range
-                .map(|i| {
-                    attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
-                        .to(&client)
-                })
-                .collect();
-            assert_eq!(
-                attach_deliver(b, "worker", &target, batch).await,
-                reqwest::StatusCode::NO_CONTENT,
-                "{name}"
-            );
-        }
+        let rows: Vec<(u64, Vec<u8>)> = (1..=8u64).map(|seq| (seq, b"sealed".to_vec())).collect();
+        pair.registry
+            .frames_append(&format!("attach:{client}"), &rows, 4, 1 << 20)
+            .unwrap();
 
         let msg = tokio::time::timeout(Duration::from_secs(5), attach_receive_raw(&mut socket))
             .await

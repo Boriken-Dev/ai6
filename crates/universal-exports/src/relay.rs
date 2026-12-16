@@ -2312,7 +2312,7 @@ impl Relay {
     }
 
     /// Full reads of what is mirrored, and the tidying only a full read shows the need of.
-    fn resync(&self, limits: &UnexRelayLimits) {
+    pub(crate) fn resync(&self, limits: &UnexRelayLimits) {
         let drivers: Vec<Arc<dyn Driver>> = locked(&self.drivers).clone();
         for driver in drivers {
             self.stats.read();
