@@ -1062,14 +1062,16 @@ pub(super) fn remaining_cases(policy: &Judges) {
             ("provider:agent/claude", "hook_plugin"),
         ]
     );
-    let codex_val = parse_as(Format::Toml, "allowed_tools = [\"functions.exec\"]\n").unwrap();
+    // Codex has no handler setting a policy judges; what it reads is the tool check an Agent's
+    // environment names, which `warn` turns from holding the thread back to starting it.
+    let codex_val = parse_as(Format::Toml, "tool_check = \"warn\"\n").unwrap();
     let codex_found = policy
         .default
         .judge_handler_settings("codex", &codex_val)
         .unwrap();
     assert_eq!(
         codex_found.places(),
-        [("provider:agent/codex", "allowed_tools")]
+        [("provider:agent/codex", "tool_check")]
     );
-    assert_eq!(codex_found.refused().count(), 1);
+    assert_eq!(codex_found.refused().count(), 0);
 }

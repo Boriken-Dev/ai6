@@ -513,7 +513,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "hook_plugin" = { expect = "equal", value = "false", note = "Claude Code reports events to a loopback listener whose token the Run's commands can read" }
 
 [rules."provider:agent/codex"]
-"allowed_tools" = { expect = "items_equal", values = [], on_unmet = "refuse", note = "Codex offers extra tools outside the Run's configured MCP servers" }
+"tool_check" = { expect = "equal", value = "strict", note = "Codex starts and resumes a thread even when a tool outside the Run's configured MCP servers is found (AI6_CODEX_TOOL_CHECK is not strict)" }
 
 # A compartment's limits.
 [rules.compartment]

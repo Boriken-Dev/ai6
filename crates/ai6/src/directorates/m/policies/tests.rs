@@ -1127,3 +1127,103 @@ fn the_agent_keeping_a_charge_is_judged_with_the_system_files_limits() {
         ("charge.keeper_clearance", "system")
     );
 }
+
+fn snapshot_of(files: &[(&str, &str)]) -> crate::directorates::m::config::ConfigSnapshot {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    crate::directorates::m::config::ConfigProvider::load(
+        &crate::directorates::m::config::FileProvider::new(dir.path()),
+        "",
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_handler_is_judged_as_built_over_the_stations_provider_table() {
+    let policy = EffectivePolicy::shipped_default();
+    let agents = "[agent.007]\nhandler = \"claude\"\n[agent.007.handler_settings]\nallowed_tools = [\"Read\"]\n";
+    // The Station's `[providers.claude]` turns the hook plugin on for every route that sets any.
+    let with = snapshot_of(&[
+        ("agents.toml", agents),
+        ("station.toml", "[providers.claude]\nhook_plugin = true\n"),
+    ]);
+    let found = policy.judge_snapshot(&with, None, None).unwrap();
+    assert_eq!(
+        found.places(),
+        [("provider:agent/claude", "hook_plugin")],
+        "{found:?}"
+    );
+    // Without it, the route's own settings are all there is, and they are inside the policy.
+    let without = snapshot_of(&[("agents.toml", agents)]);
+    assert!(
+        policy
+            .judge_snapshot(&without, None, None)
+            .unwrap()
+            .is_empty()
+    );
+    // A route that sets nothing is not judged by the Station's table alone, as before.
+    let bare = snapshot_of(&[
+        ("agents.toml", "[agent.007]\nhandler = \"claude\"\n"),
+        ("station.toml", "[providers.claude]\nhook_plugin = true\n"),
+    ]);
+    assert!(policy.judge_snapshot(&bare, None, None).unwrap().is_empty());
+}
+
+#[test]
+fn the_codex_tool_check_an_agents_environment_names_is_judged() {
+    let policy = EffectivePolicy::shipped_default();
+    let codex = |env: &str| {
+        snapshot_of(&[(
+            "agents.toml",
+            &format!("[agent.007]\nhandler = \"codex\"\n[agent.007.env]\n{env}\n"),
+        )])
+    };
+    let warn = policy
+        .judge_snapshot(&codex("AI6_CODEX_TOOL_CHECK = \"WARN\""), None, None)
+        .unwrap();
+    assert_eq!(warn.places(), [("provider:agent/codex", "tool_check")]);
+    assert_eq!(warn.refused().count(), 0);
+    for env in ["AI6_CODEX_TOOL_CHECK = \"strict\"", "OTHER = \"1\""] {
+        assert!(
+            policy
+                .judge_snapshot(&codex(env), None, None)
+                .unwrap()
+                .is_empty(),
+            "{env}"
+        );
+    }
+}
+
+#[test]
+fn a_handler_ai6_describes_nothing_of_is_judged_by_what_its_settings_hold() {
+    let snapshot = snapshot_of(&[
+        (
+            "agents.toml",
+            "[agent.007]\nhandler = \"mock-agent\"\n[agent.007.handler_settings]\nunsafe = true\ncolour = \"red\"\n",
+        ),
+        (
+            "policies.toml",
+            "use = \"lab\"\n[policy.lab]\nfrom = \"default\"\n\
+             [policy.lab.rules.\"provider:agent/mock-agent\"]\n\
+             unsafe = { expect = \"equal\", value = \"false\" }\n\
+             absent_key = { expect = \"equal\", value = \"false\" }\n",
+        ),
+    ]);
+    let effective = PolicyLayers::new(
+        Install::shipped().unwrap().clone(),
+        None,
+        snapshot.settings.policies.clone(),
+    )
+    .unwrap()
+    .effective()
+    .unwrap();
+    let found = effective.judge_snapshot(&snapshot, None, None).unwrap();
+    // A rule at a key the settings do not hold judges nothing.
+    assert_eq!(
+        found.places(),
+        [("provider:agent/mock-agent", "unsafe")],
+        "{found:?}"
+    );
+}

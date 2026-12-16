@@ -268,6 +268,22 @@ fn findings_of(
                     .found,
             );
         }
+        ConfigRecord::Agent => {
+            // A route is judged as its Runs would build the handler: over the `[providers.<id>]`
+            // tables of the Station's own record.
+            let providers = source
+                .definitions(ConfigRecord::Station, &ai6::ConfigScope::Global)
+                .ok()
+                .and_then(|held| held.records.into_iter().next())
+                .and_then(|(_, stored)| stored.read::<ai6::StationRuntime>().ok())
+                .map(|runtime| runtime.limits().providers)
+                .unwrap_or_default();
+            let judged_with: Vec<(String, StoredRecord)> = match family {
+                Some(family) => family.to_vec(),
+                None => vec![(key.to_owned(), definition.clone())],
+            };
+            found.extend(policy.judge_stored_agents(&judged_with, &providers)?.found);
+        }
         ConfigRecord::Secret | ConfigRecord::SecretProvider => {
             // The facts of the secrets are read of the two families together, with this record
             // laid over what is stored.
@@ -300,7 +316,6 @@ fn findings_of(
             | ConfigRecord::Unex
             | ConfigRecord::Station
             | ConfigRecord::Tls
-            | ConfigRecord::Agent
             | ConfigRecord::Review
             | ConfigRecord::Compartment
     ) {

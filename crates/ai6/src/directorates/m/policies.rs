@@ -1568,23 +1568,28 @@ impl EffectivePolicy {
                 });
             }
         }
+        let providers = snapshot.settings.station.limits().providers;
         for id in snapshot.roster.agent_ids() {
             let Ok(agent) = snapshot.roster.agent(None, id) else {
                 continue;
             };
             for route in agent.route_list() {
-                if route.handler_settings.is_empty() {
-                    continue;
-                }
-                extend(
-                    self.judge_handler_settings(&route.handler, route.handler_settings.value())?,
-                );
+                let on_route = agent.on_route(&route);
+                extend(self.judge_route(
+                    &route.handler,
+                    &route.handler_settings,
+                    &on_route.env,
+                    providers.get(&route.handler),
+                )?);
             }
         }
         Ok(Findings { found })
     }
 
     /// An Agent route's `handler_settings` judged against `provider:agent/<handler>`.
+    ///
+    /// A handler AI6 describes no settings of is judged by what its settings hold, each key as the
+    /// kind of value it is: a rule at a key they do not hold judges nothing.
     ///
     /// # Errors
     ///
@@ -1600,8 +1605,55 @@ impl EffectivePolicy {
                 let (description, whole) = read?;
                 Ok(self.judge_with(&label, &section, &description, &whole))
             }
-            None => Ok(Findings::default()),
+            None => {
+                let (description, whole) = views::described_by_value(value);
+                let mut findings = self.judge_with(&label, &section, &description, &whole);
+                findings.found.retain(|finding| {
+                    !matches!(finding.reason.as_str(), "missing" | "unknown_key")
+                });
+                Ok(findings)
+            }
         }
+    }
+
+    /// One route of an Agent as its Runs would build the handler: the route's `handler_settings`
+    /// laid over the Station's `[providers.<id>]` table (`defaults`), and the environment of the
+    /// Run, judged against `provider:agent/<handler>`. A route with no settings of its own is
+    /// judged only for what its environment says (Codex's tool check).
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the settings do not read.
+    pub fn judge_route(
+        &self,
+        handler: &str,
+        settings: &crate::provider_settings::ChosenSettings,
+        env: &BTreeMap<String, String>,
+        defaults: Option<&crate::provider_settings::ChosenSettings>,
+    ) -> Result<Findings, String> {
+        let subject = if handler == "codex" {
+            // The handler reads no setting a policy judges; its tool check is the Run's environment.
+            if !env.contains_key(views::CODEX_TOOL_CHECK_ENV) {
+                return Ok(Findings::default());
+            }
+            views::CodexSettingsKeys::of_env(env)
+                .to_value()
+                .map_err(|error| error.to_string())?
+        } else {
+            if settings.is_empty() {
+                return Ok(Findings::default());
+            }
+            let read = |value: &Value| {
+                BTreeMap::<String, Value>::from_value(value).map_err(|error| error.to_string())
+            };
+            let mut table = match defaults {
+                Some(defaults) => read(defaults.value())?,
+                None => BTreeMap::new(),
+            };
+            table.extend(read(settings.value())?);
+            table.to_value().map_err(|error| error.to_string())?
+        };
+        self.judge_handler_settings(handler, &subject)
     }
 
     /// Judges a resolved account pool against its `pool:<id>` policy section.
@@ -1792,19 +1844,11 @@ impl EffectivePolicy {
                 }
             }
             ConfigRecord::Agent => {
-                for (_, definition) in records {
-                    for route in crate::directorates::m::roster::stored_agent_routes(definition)
+                out.found.extend(
+                    self.judge_stored_agents(records, &BTreeMap::new())
                         .map_err(named)?
-                    {
-                        if route.settings.is_empty() {
-                            continue;
-                        }
-                        out.found.extend(
-                            self.judge_handler_settings(&route.handler, route.settings.value())?
-                                .found,
-                        );
-                    }
-                }
+                        .found,
+                );
             }
             ConfigRecord::Review => {
                 for (key, definition) in records {
@@ -1827,6 +1871,34 @@ impl EffectivePolicy {
                 }
             }
             _ => {}
+        }
+        Ok(out)
+    }
+
+    /// The routes of stored Agent records judged as their Runs would build the handler: laid over
+    /// `providers`, the Station's `[providers.<id>]` tables.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when a record does not read as an Agent or its settings do not read.
+    pub fn judge_stored_agents(
+        &self,
+        records: &[(String, crate::directorates::m::config::StoredRecord)],
+        providers: &BTreeMap<String, crate::provider_settings::ChosenSettings>,
+    ) -> Result<Findings, String> {
+        let mut out = Findings::default();
+        for (_, definition) in records {
+            for route in crate::directorates::m::roster::stored_agent_routes(definition)? {
+                out.found.extend(
+                    self.judge_route(
+                        &route.handler,
+                        &route.settings,
+                        &route.env,
+                        providers.get(&route.handler),
+                    )?
+                    .found,
+                );
+            }
         }
         Ok(out)
     }

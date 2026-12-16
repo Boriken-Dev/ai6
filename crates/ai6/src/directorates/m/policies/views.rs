@@ -1072,15 +1072,42 @@ impl ClaudeSettingsKeys {
     }
 }
 
+/// The variable of an Agent's environment the Codex handler reads its tool check from.
+pub const CODEX_TOOL_CHECK_ENV: &str = "AI6_CODEX_TOOL_CHECK";
+
+fn strict_tool_check() -> String {
+    "strict".to_owned()
+}
+
 /// The judged keys of `provider:agent/codex`.
 #[non_exhaustive]
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 pub struct CodexSettingsKeys {
-    /// Extra tools permitted for Codex beyond its restricted set.
-    #[map(default)]
-    pub allowed_tools: Vec<String>,
+    /// What Codex does when a tool outside the Run's configured MCP servers is found, from
+    /// `AI6_CODEX_TOOL_CHECK` in the Agent's environment: `strict` (the default, also when it is
+    /// unset) holds the thread back; `warn` starts it all the same.
+    #[map(default = strict_tool_check())]
+    pub tool_check: String,
+}
+
+impl Default for CodexSettingsKeys {
+    fn default() -> Self {
+        Self {
+            tool_check: strict_tool_check(),
+        }
+    }
+}
+
+impl CodexSettingsKeys {
+    /// Reads the tool check of an Agent's environment, the way the handler does: without case.
+    #[must_use]
+    pub fn of_env(env: &std::collections::BTreeMap<String, String>) -> Self {
+        Self {
+            tool_check: env
+                .get(CODEX_TOOL_CHECK_ENV)
+                .map_or_else(strict_tool_check, |value| value.trim().to_ascii_lowercase()),
+        }
+    }
 }
 
 fn read_tool_lists(value: &Value) -> Result<(Vec<String>, Vec<String>), String> {
@@ -1095,4 +1122,36 @@ fn read_tool_lists(value: &Value) -> Result<(Vec<String>, Vec<String>), String> 
             .map(Option::unwrap_or_default)
     };
     Ok((read("allowed_tools")?, read("denied_tools")?))
+}
+
+/// A table of settings of a handler AI6 describes nothing of, described by what it holds: each key
+/// as the kind of value it is (a flag, a whole number, a number, a text or a list of texts), with
+/// the keys of any other kind left out, and the table itself with them.
+pub(crate) fn described_by_value(value: &Value) -> (coqui_builder::Description, Value) {
+    use coqui_builder::Description;
+    use coqui_builder::describe::Field;
+
+    let mut fields = Vec::new();
+    let mut kept = guatiao::Map::new();
+    if let Some(map) = TryAsRef::<guatiao::Map>::try_as_ref(value) {
+        for entry in map.iter() {
+            let held = entry.value();
+            let description = if bool::from_value(held).is_ok() {
+                Description::leaf::<bool>()
+            } else if i64::from_value(held).is_ok() {
+                Description::leaf::<i64>()
+            } else if f64::from_value(held).is_ok() {
+                Description::leaf::<f64>()
+            } else if String::from_value(held).is_ok() {
+                Description::leaf::<String>()
+            } else if <Vec<String>>::from_value(held).is_ok() {
+                Description::list(Description::leaf::<String>())
+            } else {
+                continue;
+            };
+            fields.push(Field::new(entry.key(), description));
+            kept.set(entry.key(), held.clone());
+        }
+    }
+    (Description::group(fields), kept.into())
 }
