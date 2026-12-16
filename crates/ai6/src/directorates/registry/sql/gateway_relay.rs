@@ -4,7 +4,7 @@
 use std::io;
 
 use super::SqlRegistry;
-use crate::directorates::registry::factors::{FactorStore, validate_factor_key};
+use crate::directorates::registry::factors::validate_factor_key;
 use crate::directorates::registry::gateway_relay::{
     BRIEF_FAMILY, FrameAdmit, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead,
     RUN_FAMILY, RelayHeads, batch_bounds, check_mail, check_seq, check_stream, exists_error,
