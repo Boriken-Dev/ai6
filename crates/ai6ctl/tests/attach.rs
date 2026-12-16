@@ -147,6 +147,11 @@ async fn served(roles: &str) -> Served {
         .unwrap(),
         Arc::new(registry),
     )
+    // Every gateway with a Registry seals its Run documents under one shared key.
+    .relay_key(
+        universal_exports::relay::RelayKey::parse("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
+            .unwrap(),
+    )
     .access_providers(AccessProviders::new(
         Arc::new(People),
         Arc::new(People),
