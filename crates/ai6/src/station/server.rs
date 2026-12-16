@@ -4669,6 +4669,8 @@ fn finish_terminal_intake_claim(state: &DaemonState, lease: &Lease) -> Option<()
     }
     vetting::review_ended(state, lease, &mission);
     review::reviewer_ended(state, lease, &mission);
+    // An answer-only Codex thread's home goes with its Mission; a crash's login stays for the next thread to recover.
+    crate::directorates::section_00::answer_only::sweep(mission_id);
     let outcome = terminal_outcome(state, mission_id, &mission);
     finish_intake_claim(state, lease, &outcome, mission.state == MissionState::Done)
 }

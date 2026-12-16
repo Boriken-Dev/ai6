@@ -103,6 +103,7 @@ fn purge(state: &DaemonState, due: &[Due]) -> Removal {
         match state.intake.delete_mission(&mission.mission_id, None) {
             Ok(removed) => {
                 removal.missions += 1;
+                crate::directorates::section_00::answer_only::sweep(&mission.mission_id);
                 for (kind, count) in removed.counts {
                     *removal.counts.entry(kind).or_default() += count;
                 }

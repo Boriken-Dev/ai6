@@ -3,7 +3,8 @@
 //! Codex renders `CODEX_HOME/AGENTS.md` into every thread's prompt, and no setting turns that off
 //! (Codex 0.166.0, `codex debug prompt-input`). An answer-only thread therefore runs with a home
 //! the Station writes: the account's `auth.json` and nothing else Codex reads as the user's own
-//! instructions or configuration. It is kept per Mission, so a resume finds the thread's rollout.
+//! instructions or configuration. It is kept per Mission, so a resume finds the thread's rollout,
+//! and the Station removes it when the Mission ends ([`ai6::directorates::section_00::answer_only`]).
 //!
 //! Codex renews a login by itself and its refresh token is single use, so the copy is written back
 //! to the configured home when the thread closes, but only if it changed and the original has not
@@ -29,6 +30,13 @@ const STALE_LOCK: Duration = Duration::from_secs(30);
 
 /// How long a start or a close waits for the login lock.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The homes whose thread is running in this process, with how many: a login in one is not a
+/// crash's leftover.
+fn running() -> &'static Mutex<BTreeMap<PathBuf, usize>> {
+    static RUNNING: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+    &RUNNING
+}
 
 /// The logins of every home are compared and written under this lock, and under a lock file for
 /// another process of the same Station user.
@@ -127,13 +135,29 @@ impl AnswerOnlyHome {
         }
         let source = records::configured_dir(environment, "CODEX_HOME", ".codex");
         let original_file = source.as_ref().map(|source| source.join(LOGIN));
-        let original = original_file
+        let mut original = original_file
             .as_ref()
             .and_then(|file| std::fs::read(file).ok());
+        let mut running = running()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let copy = dir.join(LOGIN);
+        if !running.contains_key(&dir)
+            && let Ok(leftover) = std::fs::read(&copy)
+        {
+            // A crash left it: a login Codex renewed there may be newer than the configured one.
+            if let (Some(file), Some(current)) = (&original_file, &original)
+                && renewed_after(&leftover, current)
+            {
+                private_file::replace(file, &leftover)?;
+                original = Some(leftover);
+            }
+            let _ = std::fs::remove_file(&copy);
+        }
         if let Some(bytes) = &original {
             private_file::replace(&copy, bytes)?;
         }
+        *running.entry(dir.clone()).or_default() += 1;
         Ok(Self {
             root: root.to_owned(),
             dir,
@@ -190,6 +214,15 @@ impl AnswerOnlyHome {
             }
         }
         let _ = std::fs::remove_file(copy);
+        let mut running = running()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = running.get_mut(&self.dir) {
+            *count -= 1;
+            if *count == 0 {
+                running.remove(&self.dir);
+            }
+        }
     }
 }
 
@@ -436,6 +469,53 @@ pub(crate) mod tests {
         std::fs::write(source.join("auth.json"), b"three").unwrap();
         home.release();
         assert_eq!(std::fs::read(source.join("auth.json")).unwrap(), b"three");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_newer_login_a_crash_left_is_recovered_at_the_next_start_and_an_older_one_is_not() {
+        let base = scratch("crash");
+        let source = base.join("user");
+        std::fs::create_dir_all(&source).unwrap();
+        let root = base.join("root");
+        let environment = environment_of(&source);
+        std::fs::write(
+            source.join("auth.json"),
+            login("2026-12-16T10:00:00Z", "start"),
+        )
+        .unwrap();
+        let home = AnswerOnlyHome::prepare_in(&root, &environment, "m").unwrap();
+        std::fs::write(
+            home.dir().join("auth.json"),
+            login("2026-12-16T11:00:00Z", "renewed"),
+        )
+        .unwrap();
+        // The process dies: no release runs, and nothing in this one counts the home as running.
+        running().lock().unwrap().remove(home.dir());
+        std::mem::forget(home);
+        let next = AnswerOnlyHome::prepare_in(&root, &environment, "m").unwrap();
+        assert_eq!(
+            std::fs::read(source.join("auth.json")).unwrap(),
+            login("2026-12-16T11:00:00Z", "renewed")
+        );
+        assert_eq!(
+            std::fs::read(next.dir().join("auth.json")).unwrap(),
+            login("2026-12-16T11:00:00Z", "renewed")
+        );
+        std::fs::write(
+            next.dir().join("auth.json"),
+            login("2026-12-16T09:00:00Z", "stale"),
+        )
+        .unwrap();
+        running().lock().unwrap().remove(next.dir());
+        std::mem::forget(next);
+        let last = AnswerOnlyHome::prepare_in(&root, &environment, "m").unwrap();
+        assert_eq!(
+            std::fs::read(source.join("auth.json")).unwrap(),
+            login("2026-12-16T11:00:00Z", "renewed"),
+            "an older leftover is dropped"
+        );
+        drop(last);
         let _ = std::fs::remove_dir_all(&base);
     }
 
