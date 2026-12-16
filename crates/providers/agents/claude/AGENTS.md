@@ -244,6 +244,16 @@ the working directory and covers `Glob` and `Grep`. Measured with 2.1.326 agains
 stand-in: a file inside the working directory read, and `Read`, `Grep` and `Glob` of the directory
 above it were denied, which the bare `Read,Glob,Grep` rules had allowed, and so were a symlink in the working directory to a file outside it and one to a directory (Windows). No setting of AI6 adds to it, and no settings file loads: the flags are `--setting-sources=` (one token, the empty list) and `--strict-mcp-config`, so the Station user's `~/.claude/settings.json` cannot widen it. Measured 2026-12-16 with Claude Code 2.1.345 on Windows against the loopback stand-in, with `PROBE_USER_SETTINGS` writing `permissions.allow = ["Read(//**)", "Glob(//**)", "Grep(//**)"]` and `additionalDirectories` of the directory above the working directory into the config directory's `settings.json`, flags `--tools Read,Glob,Grep --permission-mode dontAsk --allowedTools Read(/**)`: with `--setting-sources user` (what the read clearance sent before), no flag at all, the `Read`, `Glob` and `Grep` outside the working directory ran; with `--setting-sources ""`, `--setting-sources=`, or `--setting-sources project` they were denied and the calls inside ran. `--setting-sources=` also keeps AI6's own `--settings` working (a `permissions.deny` passed that way still denied a read). A config directory of the Run's own, as pool accounts have, was not needed.
 
+What else of the Station user's own configuration `--setting-sources=` keeps out, measured 2026-12-17 with 2.1.345
+against the stand-in with a config directory holding a user `CLAUDE.md` (a marker), a user skill whose description
+holds a marker (`Skill` offered), a `PreToolUse` hook on `Read` in the user `settings.json` that writes a file, and a
+`.claude.json` with a per-project `allowedTools = ["Read(//**)"]` and a user-scope MCP server: with
+`--setting-sources user` the model's requests carried the `CLAUDE.md` and the skill markers and the hook ran; with
+`--setting-sources=` the requests carried neither marker, the hook did not run, and the outside read stayed denied
+under both (the `.claude.json` project permission widened nothing). `--strict-mcp-config`, which every Run is
+started with, keeps the user-scope MCP server out. Nothing of the user's configuration reached a Run started that
+way.
+
 An `allowed_tools` rule for a tool on the deny list takes that tool off it; an `mcp__` rule offers
 nothing, since `--tools` is about built-in tools. In remote-hands mode the eight tools
 `Bash,PowerShell,Edit,Write,NotebookEdit,Read,Glob,Grep` leave `--tools` and the default allow
