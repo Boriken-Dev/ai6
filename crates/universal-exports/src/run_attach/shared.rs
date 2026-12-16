@@ -367,33 +367,49 @@ impl Client {
                 tracing::warn!("an attachment watch cannot be ended: {error}");
             }
             if let Some(command) = command {
-                let ttl = shared.relay.limits().relay.mail_ttl.0;
-                let send = async move {
-                    loop {
-                        let limits = shared.relay.limits();
-                        match shared
-                            .mail(&station, command.clone(), limits.attach.queue)
-                            .await
-                        {
-                            Ok(()) => break,
-                            Err(RelayError::Full) => tokio::time::sleep(limits.relay.poll.0).await,
-                            Err(error) => {
-                                tracing::warn!(
-                                    "an attach detach command cannot be mailed: {error}"
-                                );
-                                break;
-                            }
-                        }
-                    }
-                };
                 // Release the socket after ending its watch. A full post can be retried while
                 // the Station drains it, up to the normal lifetime of a piece of mail.
                 tokio::spawn(async move {
-                    let _ = tokio::time::timeout(ttl, send).await;
+                    retry_detach(
+                        || shared.relay.limits(),
+                        |queue| shared.mail(&station, command.clone(), queue),
+                    )
+                    .await;
                 });
             }
         }))
     }
+}
+
+async fn retry_detach<F, Fut>(limits: impl Fn() -> Arc<ai6::UnexLimits>, mut attempt: F)
+where
+    F: FnMut(Limit) -> Fut,
+    Fut: std::future::Future<Output = Result<(), RelayError>>,
+{
+    let initial = limits();
+    let ttl = initial.relay.mail_ttl.0;
+    let mut delay = initial.relay.poll.0;
+    let send = async move {
+        loop {
+            let current = limits();
+            match attempt(current.attach.queue).await {
+                Ok(()) => break,
+                Err(RelayError::Full) => {
+                    let cap = current.relay.mail_ttl.0;
+                    tokio::time::sleep(delay.min(cap)).await;
+                    delay = delay
+                        .max(Duration::from_millis(1))
+                        .saturating_mul(2)
+                        .min(cap);
+                }
+                Err(error) => {
+                    tracing::warn!("an attach detach command cannot be mailed: {error}");
+                    break;
+                }
+            }
+        }
+    };
+    let _ = tokio::time::timeout(ttl, send).await;
 }
 
 impl Drop for Client {
@@ -472,5 +488,34 @@ impl Driver for Sweep {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn detach_retries_back_off_exponentially_up_to_mail_ttl() {
+        let mut unex = ai6::UnexLimits::default();
+        unex.relay.poll = ai6::Seconds(Duration::from_millis(20));
+        unex.relay.mail_ttl = ai6::Seconds(Duration::from_millis(500));
+        let unex = Arc::new(unex);
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        retry_detach(
+            || Arc::clone(&unex),
+            |_| {
+                attempts.fetch_add(1, Ordering::Relaxed);
+                std::future::ready(Err(RelayError::Full))
+            },
+        )
+        .await;
+        // 20 + 40 + 80 + 160 + 320 exceeds 500 ms after 5 tries (versus ~25 at a flat 20 ms poll).
+        let count = attempts.load(Ordering::Relaxed);
+        assert!(
+            count <= 6,
+            "expected exponential backoff (<= 6 tries in 500 ms), got {count}"
+        );
     }
 }

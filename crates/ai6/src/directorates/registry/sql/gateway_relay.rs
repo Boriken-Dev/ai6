@@ -4,7 +4,7 @@
 use std::io;
 
 use super::SqlRegistry;
-use crate::directorates::registry::factors::validate_factor_key;
+use crate::directorates::registry::factors::{FactorStore, validate_factor_key};
 use crate::directorates::registry::gateway_relay::{
     BRIEF_FAMILY, FrameBatch, FrameRow, GatewayMail, GatewayRelayStore, MailHead, RUN_FAMILY,
     RelayHeads, check_batch, check_mail, check_seq, check_stream, exists_error, quota_error,
@@ -265,6 +265,9 @@ impl GatewayRelayStore for SqlRegistry {
         build: &mut FrameBatch<'_>,
     ) -> io::Result<bool> {
         check_stream(stream)?;
+        if self.factor_get(family, key)?.is_none() {
+            return Ok(false);
+        }
         self.write(|tx, revision| {
             let Some(document) = tx.query_opt(
                 "SELECT text FROM ai6_factors WHERE family = $1 AND doc_key = $2",

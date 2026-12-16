@@ -1686,5 +1686,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn frames_append_if_on_a_missing_watch_opens_no_write_transaction() {
+        use crate::directorates::registry::factors::{FactorChange, FactorStore};
+        use crate::directorates::registry::gateway_relay::GatewayRelayStore;
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            let revision = clock_revision(&registry);
+            let (calls, _) = registry.tally();
+            let appended = registry
+                .frames_append_if("attach:c1", ("watch", "missing"), 10, 1024, &mut |_, _, _| {
+                    Ok(Some(vec![(1, b"x".to_vec())]))
+                })
+                .unwrap();
+            assert!(!appended);
+            let (after, _) = registry.tally();
+            assert_eq!(after, calls, "no write transaction opened");
+            assert_eq!(clock_revision(&registry), revision, "and no clock moved");
+
+            registry
+                .factor_update("watch", "present", &mut |_| {
+                    Ok(FactorChange::Put("v".to_owned()))
+                })
+                .unwrap();
+            let written = registry
+                .frames_append_if("attach:c1", ("watch", "present"), 10, 1024, &mut |_, seq, _| {
+                    Ok(Some(vec![(seq, b"x".to_vec())]))
+                })
+                .unwrap();
+            assert!(written);
+        });
+    }
+
     use db::Value;
 }
