@@ -8806,6 +8806,7 @@ pub ai6::directorates::registry::limits::StationLimits::mission_capacity: ai6::b
 pub ai6::directorates::registry::limits::StationLimits::record_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::StationLimits::records: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::StationLimits::settings_bytes: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
 pub fn ai6::directorates::registry::limits::StationLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::TimelineLimits
@@ -9987,6 +9988,7 @@ pub fn ai6::directorates::registry::runs::RunRecord::takes_verdict(&self) -> cor
 pub ai6::directorates::registry::runs::RunResult::changes: core::option::Option<u32>
 pub ai6::directorates::registry::runs::RunResult::denied_tools: u32
 pub ai6::directorates::registry::runs::RunResult::reason: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::runs::RunResult::since: core::option::Option<u64>
 pub ai6::directorates::registry::runs::RunResult::state: alloc::string::String
 impl ai6::directorates::registry::runs::RunResult
 pub const ai6::directorates::registry::runs::RunResult::HANDED_OFF: &'static str
@@ -13182,6 +13184,7 @@ pub fn ai6::station::limits::RunnerLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::SchedulerLimits
 pub ai6::station::limits::SchedulerLimits::check_in: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::claim_backoff: ai6::bounds::Seconds
+pub ai6::station::limits::SchedulerLimits::claim_backoff_max: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::claim_exclusion: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::claim_progress: ai6::bounds::TimeLimit
 pub ai6::station::limits::SchedulerLimits::control_timeout: ai6::bounds::TimeLimit
@@ -20027,6 +20030,7 @@ pub ai6::RunRef::run_id: alloc::string::String
 pub ai6::RunResult::changes: core::option::Option<u32>
 pub ai6::RunResult::denied_tools: u32
 pub ai6::RunResult::reason: core::option::Option<alloc::string::String>
+pub ai6::RunResult::since: core::option::Option<u64>
 pub ai6::RunResult::state: alloc::string::String
 impl ai6::directorates::registry::runs::RunResult
 pub const ai6::directorates::registry::runs::RunResult::HANDED_OFF: &'static str
@@ -20886,6 +20890,7 @@ pub ai6::StationLimits::mission_capacity: ai6::bounds::Limit
 pub ai6::StationLimits::record_bytes: ai6::bounds::Limit
 pub ai6::StationLimits::records: ai6::bounds::Limit
 pub ai6::StationLimits::settings_bytes: ai6::bounds::Limit
+pub ai6::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
 pub fn ai6::directorates::registry::limits::StationLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::StationLinkRecord
