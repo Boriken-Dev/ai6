@@ -81,7 +81,7 @@ pub(crate) struct RunFiles {
 impl RunFiles {
     /// Makes the directory beside `working_directory`, and in it the agent file (which a resumed
     /// conversation does not read, keeping the agent of its first launch), the MCP config with the
-    /// plan's servers' URLs and tokens, and the hook.
+    /// plan's URL and stdio servers, and the hook.
     pub(crate) fn create(
         working_directory: &str,
         plan: &Plan,
@@ -113,7 +113,7 @@ impl RunFiles {
             &agent_dir.join("agent.md"),
             agent_file(&files.agent, plan, context).as_bytes(),
         )?;
-        if !plan.servers.is_empty() {
+        if !plan.servers.is_empty() || !plan.stdio_servers.is_empty() {
             let config = mcp_config(plan, mcp_timeout_secs)?;
             write_private(
                 &dot_agents.join("mcp_config.json"),
@@ -222,14 +222,26 @@ fn agent_file(name: &str, plan: &Plan, context: &str) -> String {
 const THEATER_PREFIX: &str = "AI6_THEATER_MCP";
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct McpConfig {
-    mcp_servers: Ordered<McpServer>,
+#[serde(untagged)]
+enum McpServer<'a> {
+    Http(HttpServer),
+    Stdio {
+        command: &'a str,
+        args: &'a [String],
+        #[serde(rename = "timeoutSeconds", skip_serializing_if = "Option::is_none")]
+        timeout_seconds: Option<TimeoutSeconds>,
+    },
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct McpServer {
+struct McpConfig<'a> {
+    mcp_servers: Ordered<McpServer<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HttpServer {
     server_url: String,
     headers: McpHeaders,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -263,7 +275,7 @@ fn theater_timeout_secs(plan: &Plan) -> Option<u64> {
 /// agy's `mcp_config.json`, which expands no `${VARIABLE}` in a URL or a header (agy 1.4.12 sent the
 /// text as written), so it holds the values. A positive `mcp_timeout_secs` applies to every
 /// server and is the operator's choice; at 0 the Theater server gets the Station's own timeout.
-fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig, ProviderError> {
+fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig<'_>, ProviderError> {
     let mut mcp_servers = Ordered::default();
     for (name, prefix) in &plan.servers {
         let url = plan_value(plan, prefix, "URL")?;
@@ -277,12 +289,24 @@ fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig, ProviderError
         };
         mcp_servers.insert(
             name.clone(),
-            McpServer {
+            McpServer::Http(HttpServer {
                 server_url: url,
                 headers: McpHeaders {
                     authorization: format!("Bearer {token}"),
                 },
                 timeout_seconds,
+            }),
+        );
+    }
+    for (name, argv) in &plan.stdio_servers {
+        let (command, args) = argv.split_first().expect("the loadout checks the command");
+        mcp_servers.insert(
+            name.clone(),
+            McpServer::Stdio {
+                command,
+                args,
+                timeout_seconds: (timeout_secs != 0)
+                    .then_some(TimeoutSeconds::Operator(timeout_secs)),
             },
         );
     }

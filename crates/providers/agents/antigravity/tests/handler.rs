@@ -402,6 +402,51 @@ fn endpoint(prefix: &str) -> [(String, String); 2] {
     ]
 }
 
+#[test]
+fn a_loadout_starts_its_stdio_server_and_denies_only_the_named_tool() {
+    let (_dir, wd) = checkout();
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let mut request = start_request(&wd, "field");
+    request.loadout.mcp_servers.push(ai6::LoadoutMcp {
+        name: "fixture".to_owned(),
+        command: vec!["mcp-fixture".to_owned(), "$WORKTREE/input".to_owned()],
+        deny: vec!["withheld".to_owned()],
+    });
+    let mut resume = resume_request(&wd, CONV, "field");
+    resume.loadout = request.loadout.clone();
+    let _run = started(&fake, request, "");
+    let resumed = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let _resumed = handler("")
+        .resume(resume, resumed.clone().into_object())
+        .unwrap();
+    for launch in [fake.launch(), resumed.launch()] {
+        assert_eq!(
+            launch.mcp.as_ref().unwrap()["mcpServers"]["fixture"],
+            json!({"command": "mcp-fixture", "args": [format!("{wd}/input")]}),
+        );
+        let settings = launch.settings();
+        let contains = |key: &str, rule: &str| {
+            settings["permissions"][key]
+                .as_array()
+                .unwrap()
+                .contains(&json!(rule))
+        };
+        assert!(contains("allow", "mcp(fixture/*)"));
+        assert!(contains("deny", "mcp(fixture/withheld)"));
+        assert!(!contains("deny", "mcp(fixture/permitted)"));
+    }
+}
+
+#[test]
+fn agy_declares_its_loadout_stdio_controls_and_reports_unsupported_sandbox_parts() {
+    let support = handler("").loadout_support().unwrap();
+    assert_eq!(support.mcp, None);
+    assert_eq!(support.mcp_deny, None);
+    assert!(support.sandbox_write.unwrap().contains("write paths"));
+    assert!(support.sandbox_no_network.unwrap().contains("network"));
+    assert!(support.sandbox_hosts.unwrap().contains("hosts"));
+}
+
 /// Every event up to and including the first of `until`, however slow the machine.
 fn events_until(run: &Object<dyn AgentSession>, until: &[&str]) -> Vec<AgentEvent> {
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -1676,7 +1721,7 @@ fn a_resumed_run_refuses_a_clear() {
 }
 
 #[test]
-fn a_loadout_is_refused_with_the_reason_never_dropped() {
+fn a_loadout_stdio_server_is_refused_when_the_harness_uses_a_theaters_tools() {
     let (_root, wd) = checkout();
     let server = ai6::LoadoutMcp {
         name: "files".to_owned(),
@@ -1685,6 +1730,7 @@ fn a_loadout_is_refused_with_the_reason_never_dropped() {
     };
     let mut request = start_request(&wd, "field");
     request.loadout.mcp_servers = vec![server];
+    request.environment.extend(endpoint("AI6_THEATER_MCP"));
     // Accepting a deny list or a sandbox away is no leave to drop a server.
     request.loadout.accepted = [
         ai6::ACCEPT_MCP_DENY,
@@ -1695,9 +1741,9 @@ fn a_loadout_is_refused_with_the_reason_never_dropped() {
     .to_vec();
     let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
     let Err(refused) = handler("").start(request, fake.into_object()) else {
-        panic!("agy starts no stdio server");
+        panic!("agy would start the server on the Station");
     };
-    assert!(refused.to_string().contains("not measured"), "{refused}");
+    assert!(refused.to_string().contains("Theater's tools"), "{refused}");
     // The positive control: the same Run with no loadout starts.
     let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
     assert!(

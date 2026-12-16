@@ -300,6 +300,8 @@ struct Plan {
     deny: Vec<String>,
     /// Each MCP server's name and the prefix of its two variables.
     servers: Vec<(String, String)>,
+    /// Loadout MCP servers, each with its resolved program and arguments.
+    stdio_servers: Vec<(String, Vec<String>)>,
     /// The Run's environment, where those variables are.
     endpoints: BTreeMap<String, String>,
     restriction: Option<Restriction>,
@@ -403,9 +405,8 @@ impl AgentHandler for AntigravityHandler {
         Ok(Some(self.config.executable.clone()))
     }
 
-    /// agy applies none of a loadout: only URL servers are measured (its `mcp_config.json`), the only
-    /// sandbox it has (`--sandbox`) is not, and no rule denies one of a server's tools by anything but
-    /// `mcp(<server>/<tool>)`, which has not been tried for a stdio server.
+    /// agy starts stdio servers and applies per-tool permission rules. Its terminal sandbox does
+    /// not express a loadout's filesystem or network limits.
     fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
         Ok(loadout_support())
     }
@@ -615,7 +616,10 @@ impl AntigravityHandler {
     /// Decides what this launch may do, refusing what the handler cannot hold it to.
     fn plan(&self, launch: &Launch<'_>) -> Result<Plan, ProviderError> {
         if !launch.loadout.is_empty() {
-            if launch.assistant.is_some() || launch.answer_only {
+            if launch.assistant.is_some()
+                || launch.answer_only
+                || !clearance_runs_commands(launch.clearance)
+            {
                 return Err(refuse(
                     Status::GUATIAO_ERR_UNSUPPORTED,
                     "a Run that reads and answers takes no loadout",
@@ -644,6 +648,28 @@ impl AntigravityHandler {
         } else {
             self.mission_plan(launch)?
         };
+        for server in &launch.loadout.mcp_servers {
+            if !mcp_rule_name(&server.name) || server.deny.iter().any(|tool| !mcp_rule_name(tool)) {
+                return Err(refuse(
+                    Status::GUATIAO_ERR_BAD_VALUE,
+                    format!(
+                        "MCP server {:?} has a name or denied tool that cannot be used as a literal agy permission rule",
+                        server.name
+                    ),
+                ));
+            }
+            plan.stdio_servers.push((
+                server.name.clone(),
+                server.command_in(launch.working_directory),
+            ));
+            plan.allow.push(format!("mcp({}/*)", server.name));
+            plan.deny.extend(
+                server
+                    .deny
+                    .iter()
+                    .map(|tool| format!("mcp({}/{tool})", server.name)),
+            );
+        }
         plan.endpoints.clone_from(launch.environment);
         Ok(plan)
     }
@@ -807,6 +833,7 @@ impl AntigravityHandler {
             allow,
             deny: RESTRICTED_DENIED.map(str::to_owned).to_vec(),
             servers,
+            stdio_servers: Vec::new(),
             endpoints: BTreeMap::new(),
             restriction: Some(Restriction {
                 servers: names,
@@ -975,6 +1002,7 @@ fn answer_only_plan() -> Plan {
         allow: Vec::new(),
         deny,
         servers: Vec::new(),
+        stdio_servers: Vec::new(),
         endpoints: BTreeMap::new(),
         restriction: Some(Restriction {
             servers: Vec::new(),
@@ -1089,12 +1117,29 @@ fn refuse(status: Status, error: impl std::fmt::Display) -> ProviderError {
     ProviderError::new(status, &error.to_string())
 }
 
-/// What this handler applies of a loadout: none of it, and why.
+/// Names used as literal segments of an agy MCP permission rule.
+fn mcp_rule_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+/// What this handler can apply from a loadout.
 fn loadout_support() -> LoadoutSupport {
-    LoadoutSupport::none(
-        "agy's stdio MCP servers and its `--sandbox` are not measured against agy 1.4.12: only the \
-         URL servers of its `mcp_config.json` are, so AI6 hands it none of a loadout",
-    )
+    LoadoutSupport {
+        mcp: None,
+        mcp_deny: None,
+        sandbox_write: Some(
+            "agy's terminal sandbox cannot select the loadout's write paths".into(),
+        ),
+        sandbox_no_network: Some(
+            "agy's terminal sandbox does not provide a loadout control for no network".into(),
+        ),
+        sandbox_hosts: Some(
+            "agy's terminal sandbox cannot select the loadout's network hosts".into(),
+        ),
+    }
 }
 
 #[cfg(test)]
