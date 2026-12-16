@@ -1152,7 +1152,11 @@ fn add_settings(
         add_overlay_skills(argv, overlays);
         add_mission_settings(argv, environment, overlays, mode.web);
     } else {
-        add_project_settings(argv, mode.project_settings, mode.project_mcp);
+        if mode.commands {
+            add_project_settings(argv, mode.project_settings, mode.project_mcp);
+        } else {
+            add_desk_settings(argv, mode.project_settings, mode.project_mcp);
+        }
         add_field_tools(argv, environment, settings, mode.commands, mode.web);
         add_mcp(argv, environment);
         add_overlay_skills(argv, overlays);
@@ -2203,6 +2207,24 @@ fn add_no_settings(argv: &mut Vec<String>) {
         "--setting-sources=".to_owned(),
         "--strict-mcp-config".to_owned(),
     ]);
+}
+
+/// The settings a `desk` Run loads: none of the Station user's (`--setting-sources=`), and the working
+/// directory's own only when AI6 allowed them, as the `project` source. A Run with no command reads under its
+/// working directory by `Read(/**)`, which the user's `permissions.allow` or `additionalDirectories` would
+/// otherwise widen. `--strict-mcp-config` is added unless both `allowed` and `mcp` hold.
+fn add_desk_settings(argv: &mut Vec<String>, allowed: bool, mcp: bool) {
+    argv.push(
+        if allowed {
+            "--setting-sources=project"
+        } else {
+            "--setting-sources="
+        }
+        .to_owned(),
+    );
+    if !(allowed && mcp) {
+        argv.push("--strict-mcp-config".to_owned());
+    }
 }
 
 /// Gives Claude Code its own spend ceiling for this process (print mode only).
@@ -6969,6 +6991,61 @@ denied_tools = [\"Bash(rm *)\"]
                 .iter()
                 .all(|bare| field.iter().any(|rule| rule == bare)),
             "{field:?}"
+        );
+    }
+
+    #[test]
+    fn a_desk_run_loads_no_settings_of_the_station_user_and_the_projects_only_when_allowed() {
+        let sources = |commands: bool, project: bool, mcp: bool| {
+            let mut argv = Vec::new();
+            add_settings(
+                &mut argv,
+                &cable_environment(),
+                "wd",
+                Mode {
+                    project_settings: project,
+                    project_mcp: mcp,
+                    answer_only: false,
+                    commands,
+                    reads_only: false,
+                    web: &RunNetwork::default(),
+                },
+                &ClaudeSettings::default(),
+                None,
+                &RunOverlays::default(),
+            )
+            .unwrap();
+            let strict = argv.iter().any(|a| a == "--strict-mcp-config");
+            let flags: Vec<_> = argv
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.starts_with("--setting-sources"))
+                .map(|(i, a)| {
+                    if a == "--setting-sources" {
+                        format!("{a} {}", argv[i + 1])
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            (flags, strict)
+        };
+        assert_eq!(
+            sources(false, false, false),
+            (vec!["--setting-sources=".to_owned()], true)
+        );
+        assert_eq!(
+            sources(false, true, false),
+            (vec!["--setting-sources=project".to_owned()], true)
+        );
+        assert_eq!(
+            sources(false, true, true),
+            (vec!["--setting-sources=project".to_owned()], false)
+        );
+        // A field Run's shell reads anything, so its sources stay as they were.
+        assert_eq!(
+            sources(true, false, false),
+            (vec!["--setting-sources user".to_owned()], true)
         );
     }
 

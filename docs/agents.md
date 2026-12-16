@@ -172,7 +172,7 @@ in the first two rows (`--tools`), so anything else is not there to call.
 
 | | By default |
 | --- | --- |
-| Allowed | Reading and searching: `Read`, `Glob`, `Grep`, anywhere the Station's user can read at `field` and `00` (a command does too). At `desk`, and for a Run held to reading until its plan passes, under the working directory only (`Read(/**)`) |
+| Allowed | Reading and searching: `Read`, `Glob`, `Grep`, anywhere the Station's user can read at `field` and `00` (a command does too). At `desk`, and for a Run held to reading until its plan passes, under the working directory only (`Read(/**)`), on a remote-hands Theater too (`fs_read` and `fs_list`); neither loads a settings file of the Station user (`--setting-sources=`, and `project` at `desk` when the Operation allows project settings), so the user's own `permissions.allow` cannot widen them |
 | Allowed | Editing inside the working directory: `Edit`, `Write`, `NotebookEdit`, by the one rule `Edit(/**)`; `.git` and `.claude` stay refused to these tools. A checklist: `TodoWrite` and the `Task` tools that replace it. AI6's own MCP servers. At `field` and `00` clearance, commands: `Bash`, `PowerShell` |
 | Not allowed | `WebFetch` and `WebSearch` unless the Operation's `web` offers them ([Web tools](#web-tools-of-a-mission)), `Agent` sub-agents, skills, any other MCP server, every other built-in tool, and writing outside the working directory through the file tools. At `desk` clearance, or a clearance the handler does not know, `Bash` and `PowerShell` too |
 

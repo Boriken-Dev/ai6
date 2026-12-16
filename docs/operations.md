@@ -439,7 +439,7 @@ pin = "sha256:..."                # what `ai6 harness pin DIR` prints
 
 | `project_settings` | The harness loads |
 | --- | --- |
-| `ignore` (default) | only the user's configuration and AI6's own: Claude Code runs with `--setting-sources user --strict-mcp-config`, so no project settings, hooks, skills, subagents, commands, project `CLAUDE.md` or `.mcp.json` servers; Codex runs with the working directory marked an untrusted project; the Antigravity CLI has no such switch, so its handler refuses a working directory that carries them |
+| `ignore` (default) | only the user's configuration and AI6's own: Claude Code runs with `--setting-sources user --strict-mcp-config` (a `desk` Run, and one held to reading, with an empty source list, so none of the user's settings either), so no project settings, hooks, skills, subagents, commands, project `CLAUDE.md` or `.mcp.json` servers; Codex runs with the working directory marked an untrusted project; the Antigravity CLI has no such switch, so its handler refuses a working directory that carries them |
 | `pinned` | the project's configuration while its manifest (below) has the digest `pin`; otherwise it starts as `ignore` |
 | `load` | whatever is there; a Station prints it as a weakening when it starts |
 

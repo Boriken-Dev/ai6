@@ -226,6 +226,15 @@ three were denied (`permission_denials`: `Read`, `Glob`, `Grep`) and the same ca
 directory ran. An `allowed_tools` rule of a bare `Read`, `Glob` or `Grep` is still on the default list
 (no weakening is reported for it) and lifts the rooting for that tool.
 
+A desk Run loads no settings of the Station user either: `--setting-sources=` (the empty list, one token) and
+`--strict-mcp-config`, and `--setting-sources=project` instead when `project_settings` is allowed (an
+Operation's trust of its own checkout). Measured 2026-12-17 with 2.1.345 against the same stand-in with the
+desk's flags and a user `settings.json` holding `permissions.allow = ["Read(//**)", "Glob(//**)",
+"Grep(//**)"]` and an `additionalDirectories` entry for the directory above the working directory: with
+`--setting-sources user` (what the desk sent before) `Read`, `Glob` and `Grep` outside the working directory ran;
+with `--setting-sources=` all three were denied and the same calls inside ran. A field Run keeps
+`--setting-sources user`: its shell reads anything anyway.
+
 At `ai6::READ_CLEARANCE` (`read`, a Run held to reading until its plan passes) `--tools
 Read,Glob,Grep`, `--permission-mode dontAsk`, the deny list of `desk` and all that writes or
 runs, and `--allowedTools [mcp__ai6-cables,]Read(/**)`: a `Read` rule given as a flag is rooted at
