@@ -16,17 +16,13 @@
 //! receives `{"type":"attached","client","target"}`, `{"type":"frame","frame":HubFrame}` for
 //! everything the Run shows, and `{"type":"error","code","message"}`.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ai6::directorates::m::charges::ChargeScope;
-use ai6::directorates::section_00::hub::{
-    HubCommand, HubDelivery, HubEvent, HubFrame, HubOp, RunTarget,
-};
+use ai6::directorates::section_00::hub::{HubDelivery, HubEvent, HubOp, RunTarget};
 use ai6::wire::attach::{AttachmentInput as FromClient, AttachmentOutput};
-use ai6::{AuditRecord, Limit, Person, UnexAttachLimits};
+use ai6::{AuditRecord, Person, UnexAttachLimits};
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -34,7 +30,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 use crate::{ApiError, Gateway, actor_of, bearer, resolve_user, resource_action_allowed};
@@ -52,59 +47,7 @@ const STATION_CONTROL: &str = "station.configure";
 /// each Station.
 #[derive(Default)]
 pub(crate) struct Relay {
-    inner: Mutex<Book>,
-    ready: Notify,
     shared: Option<Arc<shared::Shared>>,
-}
-
-#[derive(Default)]
-struct Book {
-    next: u64,
-    commands: HashMap<String, VecDeque<HubCommand>>,
-    clients: HashMap<String, Slot>,
-}
-
-struct Slot {
-    target: RunTarget,
-    station: String,
-    sender: mpsc::UnboundedSender<HubFrame>,
-    /// Frames sent and not yet taken by the person's socket.
-    queued: std::sync::Arc<AtomicUsize>,
-}
-
-/// What a person's socket reads: the frames the gateway queued for them.
-struct Frames {
-    frames: mpsc::UnboundedReceiver<HubFrame>,
-    queued: std::sync::Arc<AtomicUsize>,
-}
-
-impl Frames {
-    async fn next(&mut self) -> Option<HubFrame> {
-        let frame = self.frames.recv().await?;
-        self.queued.fetch_sub(1, Ordering::AcqRel);
-        Some(frame)
-    }
-}
-
-enum Connection {
-    Local(Frames),
-    Shared(Box<shared::Client>),
-}
-
-impl Connection {
-    async fn next(&mut self) -> Option<HubFrame> {
-        match self {
-            Self::Local(frames) => frames.next().await,
-            Self::Shared(client) => client.next().await,
-        }
-    }
-
-    async fn close(&mut self, relay: &Relay, client: &str, person: &str) {
-        match self {
-            Self::Local(_) => relay.close(client, person),
-            Self::Shared(client) => client.close(person).await,
-        }
-    }
 }
 
 /// Why a request could not be taken.
@@ -123,7 +66,6 @@ impl Relay {
     pub(crate) fn with_relay(relay: Arc<crate::relay::Relay>) -> Arc<Self> {
         Arc::new(Self {
             shared: Some(shared::Shared::new(relay)),
-            ..Self::default()
         })
     }
 
@@ -134,193 +76,18 @@ impl Relay {
         target: &RunTarget,
         person: &str,
         after: Option<u64>,
-    ) -> Result<(String, Connection), Refused> {
-        match &self.shared {
-            Some(shared) => {
-                let client = shared
-                    .open(
-                        limits,
-                        station.to_owned(),
-                        target.clone(),
-                        person.to_owned(),
-                        after,
-                    )
-                    .await?;
-                Ok((client.id.clone(), Connection::Shared(Box::new(client))))
-            }
-            None => self
-                .open(limits, station, target, person, after)
-                .map(|(id, frames)| (id, Connection::Local(frames))),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Book> {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Attaches `person` to `target`, run by `station`: the client's ID and its frames.
-    fn open(
-        &self,
-        limits: &UnexAttachLimits,
-        station: &str,
-        target: &RunTarget,
-        person: &str,
-        after: Option<u64>,
-    ) -> Result<(String, Frames), Refused> {
-        let mut state = self.lock();
-        let attached = state
-            .clients
-            .values()
-            .filter(|slot| &slot.target == target)
-            .count();
-        if !limits.clients.allows(attached + 1) {
-            return Err(Refused::Full);
-        }
-        let waiting = state.commands.get(station).map_or(0, VecDeque::len);
-        if !limits.queue.allows(waiting + 1) {
-            return Err(Refused::Busy);
-        }
-        state.next += 1;
-        let client = format!("c{}-{}", state.next, Uuid::new_v4().simple());
-        let (sender, frames) = mpsc::unbounded_channel();
-        let queued = std::sync::Arc::new(AtomicUsize::new(0));
-        state.clients.insert(
-            client.clone(),
-            Slot {
-                target: target.clone(),
-                station: station.to_owned(),
-                sender,
-                queued: queued.clone(),
-            },
-        );
-        state
-            .commands
-            .entry(station.to_owned())
-            .or_default()
-            .push_back(HubCommand::new(
+    ) -> Result<(String, shared::Client), Refused> {
+        let shared = self.shared.as_ref().ok_or(Refused::Unavailable)?;
+        let client = shared
+            .open(
+                limits,
+                station.to_owned(),
                 target.clone(),
-                client.clone(),
-                person,
-                HubOp::Attach { after },
-            ));
-        drop(state);
-        self.ready.notify_waiters();
-        Ok((client, Frames { frames, queued }))
-    }
-
-    /// Passes a request of `client`'s person to the Station.
-    fn submit(
-        &self,
-        limits: &UnexAttachLimits,
-        client: &str,
-        person: &str,
-        op: HubOp,
-        order: Option<u64>,
-    ) -> Result<(), Refused> {
-        let mut state = self.lock();
-        let Some((station, target)) = state
-            .clients
-            .get(client)
-            .map(|slot| (slot.station.clone(), slot.target.clone()))
-        else {
-            return Err(Refused::Gone);
-        };
-        let queue = state.commands.entry(station).or_default();
-        if !limits.queue.allows(queue.len() + 1) {
-            return Err(Refused::Busy);
-        }
-        let mut command = HubCommand::new(target, client, person, op);
-        command.id = order;
-        queue.push_back(command);
-        drop(state);
-        self.ready.notify_waiters();
-        Ok(())
-    }
-
-    /// Lets `client` go and tells its Station, whatever is waiting for it.
-    fn close(&self, client: &str, person: &str) {
-        let mut state = self.lock();
-        if let Some(slot) = state.clients.remove(client) {
-            state
-                .commands
-                .entry(slot.station)
-                .or_default()
-                .push_back(HubCommand::new(slot.target, client, person, HubOp::Detach));
-            drop(state);
-            self.ready.notify_waiters();
-        }
-    }
-
-    /// Hands what a Station delivered to the people it is for. `false` when it was for a client
-    /// that is not here (gone), so the Station stops sending to it.
-    fn deliver(&self, backlog: Limit, delivery: HubDelivery) -> bool {
-        let mut state = self.lock();
-        let mut known = true;
-        let mut dropped: Vec<String> = Vec::new();
-        for frame in delivery.frames {
-            let closing = frame.kind() == "closed";
-            let recipients: Vec<String> = match &frame.client {
-                Some(client) => {
-                    if state
-                        .clients
-                        .get(client)
-                        .is_some_and(|slot| slot.station == delivery.station)
-                    {
-                        vec![client.clone()]
-                    } else {
-                        known = false;
-                        Vec::new()
-                    }
-                }
-                None => state
-                    .clients
-                    .iter()
-                    .filter(|(_, slot)| {
-                        slot.target == delivery.target && slot.station == delivery.station
-                    })
-                    .map(|(client, _)| client.clone())
-                    .collect(),
-            };
-            for client in recipients {
-                let Some(slot) = state.clients.get(&client) else {
-                    continue;
-                };
-                // A person further behind than the backlog allows is let go.
-                let room = backlog.allows(slot.queued.load(Ordering::Acquire) + 1);
-                let sent = room && {
-                    slot.queued.fetch_add(1, Ordering::AcqRel);
-                    let sent = slot.sender.send(frame.clone()).is_ok();
-                    if !sent {
-                        slot.queued.fetch_sub(1, Ordering::AcqRel);
-                    }
-                    sent
-                };
-                if !sent || closing {
-                    dropped.push(client);
-                }
-            }
-        }
-        // A person who fell too far behind is let go, as one whose Run closed is.
-        for client in dropped {
-            if let Some(slot) = state.clients.remove(&client) {
-                state
-                    .commands
-                    .entry(slot.station)
-                    .or_default()
-                    .push_back(HubCommand::new(slot.target, client, "", HubOp::Detach));
-            }
-        }
-        known
-    }
-
-    fn take(&self, station: &str) -> Vec<HubCommand> {
-        self.lock()
-            .commands
-            .get_mut(station)
-            .map(|queue| queue.drain(..).collect())
-            .unwrap_or_default()
+                person.to_owned(),
+                after,
+            )
+            .await?;
+        Ok((client.id.clone(), client))
     }
 }
 
@@ -653,7 +420,7 @@ pub(crate) async fn attached(
         .await
         .is_err()
     {
-        frames.close(&relay, &client, &person.id).await;
+        frames.close(&person.id).await;
         return;
     }
     let widest = frame_limit(&limits);
@@ -730,7 +497,7 @@ pub(crate) async fn attached(
             },
             shown = frames.next() => match shown {
                 Some(shown) => {
-                    run_closed = matches!(frames, Connection::Shared(_)) && shown.kind() == "closed";
+                    run_closed = shown.kind() == "closed";
                     let (id, refusal) = match &shown.event {
                         HubEvent::Accepted(accepted) => (Some(accepted.id), None),
                         HubEvent::Error(error) if error.refused.as_deref() == Some("prompt") => {
@@ -788,16 +555,11 @@ pub(crate) async fn attached(
             },
         }
     }
-    if matches!(frames, Connection::Shared(_)) {
-        frames.close(&relay, &client, &person.id).await;
-    }
+    frames.close(&person.id).await;
     // A person who detached and waited for the Station's answers is told the attachment is over.
     if leaving.is_some() {
         let _ = sender.send(close(1000, "detached")).await;
-    }
-    if matches!(frames, Connection::Local(_)) {
-        frames.close(&relay, &client, &person.id).await;
-    } else if run_closed && leaving.is_none() {
+    } else if run_closed {
         let _ = sender
             .send(close(1013, "the attachment ended; attach again"))
             .await;
@@ -857,10 +619,13 @@ async fn request(
         .await
         .map_err(|_| ("unavailable", "That could not be recorded.".to_owned()))?;
     let order = (what == "prompt").then_some(*prompts);
-    let result = match &gateway.attach.shared {
-        Some(shared) => shared.submit(limits, client, &person.id, op, order).await,
-        None => gateway.attach.submit(limits, client, &person.id, op, order),
+    let Some(shared) = &gateway.attach.shared else {
+        return Err((
+            "unavailable",
+            "That request could not be relayed.".to_owned(),
+        ));
     };
+    let result = shared.submit(limits, client, &person.id, op, order).await;
     result.map_err(|refused| match refused {
         Refused::Gone => (
             "gone",
@@ -903,34 +668,23 @@ pub(crate) async fn next(
         .wait_ms
         .map_or(limits.poll_wait.0, Duration::from_millis)
         .min(limits.max_wait.0);
-    if let Some(shared) = &gateway.attach.shared {
-        caller.admits(&query.station)?;
-        let commands = shared
-            .take(&query.station, wait, limits.queue)
-            .await
-            .map_err(|error| {
-                tracing::warn!("an attach command cannot be taken: {error}");
-                ApiError::unavailable()
-            })?;
-        return if commands.is_empty() {
-            Ok(StatusCode::NO_CONTENT.into_response())
-        } else {
-            Ok(Json(commands).into_response())
-        };
-    }
-    let deadline = tokio::time::Instant::now() + wait;
-    let relay = gateway.attach.clone();
-    loop {
-        let notified = relay.ready.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let commands = relay.take(&query.station);
-        if !commands.is_empty() {
-            return Ok(Json(commands).into_response());
-        }
-        if tokio::time::timeout_at(deadline, notified).await.is_err() {
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
+    caller.admits(&query.station)?;
+    let shared = gateway
+        .attach
+        .shared
+        .as_ref()
+        .ok_or_else(ApiError::unavailable)?;
+    let commands = shared
+        .take(&query.station, wait, limits.queue)
+        .await
+        .map_err(|error| {
+            tracing::warn!("an attach command cannot be taken: {error}");
+            ApiError::unavailable()
+        })?;
+    if commands.is_empty() {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Ok(Json(commands).into_response())
     }
 }
 
@@ -944,22 +698,15 @@ pub(crate) async fn frames(
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
     caller.admits(&delivery.station)?;
-    let outcome = match &gateway.attach.shared {
-        Some(shared) => shared.deliver(delivery).await.map_err(|error| {
-            tracing::warn!("attach frames cannot be relayed: {error}");
-            ApiError::unavailable()
-        })?,
-        None => {
-            if gateway
-                .attach
-                .deliver(gateway.config.unex().attach.backlog, delivery)
-            {
-                shared::DeliveryOutcome::Taken
-            } else {
-                shared::DeliveryOutcome::Missing
-            }
-        }
-    };
+    let shared = gateway
+        .attach
+        .shared
+        .as_ref()
+        .ok_or_else(ApiError::unavailable)?;
+    let outcome = shared.deliver(delivery).await.map_err(|error| {
+        tracing::warn!("attach frames cannot be relayed: {error}");
+        ApiError::unavailable()
+    })?;
     match outcome {
         shared::DeliveryOutcome::Taken => Ok(StatusCode::NO_CONTENT),
         shared::DeliveryOutcome::Missing => Err(ApiError::not_found()),
@@ -970,6 +717,9 @@ pub(crate) async fn frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ai6::directorates::section_00::hub::HubFrame;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
     fn target() -> RunTarget {
         RunTarget::Charge {
@@ -977,25 +727,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_request_for_a_client_already_let_go_is_gone_and_not_busy() {
-        let relay = Relay::default();
-        let refused = relay.submit(
-            &UnexAttachLimits::default(),
-            "nobody",
-            "p",
-            HubOp::Interrupt,
-            None,
+    fn test_shared(backlog: ai6::Limit) -> (tempfile::TempDir, Arc<shared::Shared>) {
+        let dir = tempfile::tempdir().unwrap();
+        let registry: Arc<dyn ai6::RegistryBackend> = Arc::new(ai6::FileRegistry::open(dir.path()));
+        let mut unex = ai6::UnexLimits::default();
+        unex.attach.backlog = backlog;
+        let config = Arc::new(
+            crate::GatewayConfig::new(
+                "https://localhost",
+                crate::controls::tests::STATION_TOKEN,
+                crate::GatewayLimits::default(),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            )
+            .unwrap()
+            .unex_limits(unex),
         );
+        let relay = crate::relay::Relay::start(registry, config);
+        relay.set_key(crate::relay::RelayKey::parse(&URL_SAFE_NO_PAD.encode([7u8; 32])).unwrap());
+        (dir, shared::Shared::new(relay))
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_client_already_let_go_is_gone_and_not_busy() {
+        let (_dir, shared) = test_shared(ai6::Limit::at(8));
+        let refused = shared
+            .submit(
+                &UnexAttachLimits::default(),
+                "nobody",
+                "p",
+                HubOp::Interrupt,
+                None,
+            )
+            .await;
         assert!(matches!(refused, Err(Refused::Gone)));
     }
 
-    #[test]
-    fn a_person_further_behind_than_the_backlog_is_let_go() {
-        let relay = Relay::default();
+    #[tokio::test]
+    async fn a_person_further_behind_than_the_backlog_is_let_go() {
+        let (_dir, shared) = test_shared(ai6::Limit::at(1));
         let limits = UnexAttachLimits::default();
-        let (client, mut frames) = relay
-            .open(&limits, "worker", &target(), "p", None)
+        let mut client = shared
+            .open(&limits, "worker".to_owned(), target(), "p".to_owned(), None)
+            .await
             .ok()
             .unwrap();
         let frame = |text: &str| {
@@ -1009,18 +783,43 @@ mod tests {
                     },
                 ),
             )
+            .to(&client.id)
         };
         let delivery = HubDelivery::new("worker", target(), vec![frame("a"), frame("b")]);
-        // Room for one frame: the second finds the person behind, and they are let go.
-        assert!(relay.deliver(Limit::at(1), delivery));
-        assert!(matches!(
-            relay.submit(&limits, &client, "p", HubOp::Interrupt, None),
-            Err(Refused::Gone)
-        ));
-        let first = frames.frames.try_recv().unwrap();
+        // Room for one frame: the second overflows backlog and closes the client channel.
+        assert!(shared.deliver(delivery).await.is_ok());
+        let first = client.next().await.unwrap();
         assert!(
             matches!(&first.event, HubEvent::Event(event) if event.text.as_deref() == Some("a"))
         );
-        assert!(frames.frames.try_recv().is_err());
+        assert!(client.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn hub_routes_without_a_registry_return_unavailable() {
+        let gateway = Gateway::new(
+            crate::GatewayConfig::new(
+                "https://localhost",
+                crate::controls::tests::STATION_TOKEN,
+                crate::GatewayLimits::default(),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            )
+            .unwrap(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, gateway.router()).await;
+        });
+        let status = reqwest::Client::new()
+            .get(format!("{base}/v1/station/hub/next?station=worker&wait_ms=10"))
+            .bearer_auth(crate::controls::tests::STATION_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        server.abort();
     }
 }
