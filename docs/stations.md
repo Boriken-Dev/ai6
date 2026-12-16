@@ -599,6 +599,18 @@ carries one (controls, the assistant desk, attach, pages). The certificate is th
 for its sealing, so there is no second credential to make, rotate or revoke: `ai6 secret-trust revoke`
 stops a Station here as it stops it there, within `revocation_refresh` (5 seconds by default).
 
+A certified Station registers Runs in its own name and takes typed input for its own Runs. It can
+publish lifecycle updates, terminal output and event frames, and issue attach grants and access tokens
+only for Runs registered in its name. Replicas read the same registration from the Registry, so the
+Station can publish at any gateway that shares it. A link enrolled with a certificate uses the same
+registration checks for lifecycle updates and terminal output. An HTTP request for another Station's
+Run gets `403` with the route and the reason. The response leaves the owner's identity private.
+
+Certified access-token issuance requires `run_id`. The gateway records that Run with the token.
+A certified Station can revoke the token while that Run is registered in its name. Only the shared
+token can write a Run registered without a Station. Only the certified Station holding the
+live Headquarters lease can take or answer a source read. The shared token works as described below.
+
 A Station proves itself this way when its `sealing.trust` pins a root and it has a certificate that holds. A
 Station that has no certificate that holds sends the shared `[unex] station_token` after all, and says so
 once on standard error; a gateway that pins a root refuses it. A Station never sends both.
@@ -609,7 +621,7 @@ other. `AI6_EXPORTS_SHARED_STATION_TOKEN` on the gateway sets whether it is stil
 | Value | Meaning |
 | --- | --- |
 | `auto` (default) | Accepted while the gateway pins no root (`AI6_EXPORTS_SECRET_TRUST` names none), since no certificate could be believed; refused as soon as one root is pinned. |
-| `on` | Accepted always. A weakening, reported. |
+| `on` | Accepted always. The gateway reports that it accepts the shared token. |
 | `off` | Refused always. |
 
 While the token is accepted the gateway says so on standard error at start and `/v1/stations` lists it among the
@@ -621,8 +633,8 @@ one gateway together, so a deployment moves one Station at a time:
 
 1. Upgrade the gateway first: an older one does not read proofs, so a Station that proves itself is refused by it.
    A gateway that already pins a root refuses the token under `auto` as soon as it is upgraded, so put
-   `AI6_EXPORTS_SHARED_STATION_TOKEN=on` in its environment before the upgrade. This is the weakening, and it is
-   reported (start-up line, `/v1/stations`). Stations that have not moved keep working.
+   `AI6_EXPORTS_SHARED_STATION_TOKEN=on` in its environment before the upgrade. The gateway reports the
+   setting at start-up and in `/v1/stations`. Stations that have not moved keep working.
 2. Make each Station prove itself: pin the root in its `sealing.trust` and certify it (`ai6 secret-trust pin` and
    `certify-station`, see [Secrets](agents.md#logins-kept-in-the-registry)), then upgrade and restart it. It sends
    proofs from its first request; with no certificate that holds it sends the token and says so on its standard
@@ -634,10 +646,8 @@ one gateway together, so a deployment moves one Station at a time:
    A Station's `[unex] station_token` is then never sent while its certificate holds; the gateway still needs its own
    copy to start.
 
-The proof says nothing of a request's body, which a TLS connection keeps whole: a gateway behind a reverse proxy
-that ends TLS should be reached from the proxy over a network no one else is on. What the gateway does not yet
-bind to a Station is a Run (any certified Station can write any Run's events), the input queue and the source-read
-queue; those have no `station` to check.
+TLS protects the request body in transit. A gateway behind a reverse proxy that ends TLS should be
+reached from the proxy over a network no one else is on.
 
 ### Renew a Station certificate without interrupting it
 

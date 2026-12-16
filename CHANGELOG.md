@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Certified Stations can publish lifecycle updates, terminal output and event frames, and issue attach grants and access tokens only for their own registered Runs. Token revocation also checks the recorded Run. Source reads and answers require the certified caller to hold the Headquarters lease. Gateway replicas use the same Registry registration, including for publishing on certificate-enrolled Station links.
 - An API key no longer reads its own person's Moneypenny conversations whatever its scope: the list, `/log`, `/context` and `/transcript` (also from memory) answer `403` naming `run.context@config:assistant` unless the key carries that scope and its person still holds it. A sign-in reads as before.
 - Remote Mission briefs use the filed Mission prompt for the board and Moneypenny's text filter.
 - A live change to `[unex.gateway] attach_tries` takes effect on the next attach attempt.
