@@ -337,9 +337,15 @@ impl Client {
         let stream = stream(&self.id);
         loop {
             let ttl = self.shared.relay.limits().relay.watch_ttl.0;
-            let left = self.shared.relay.watch_remaining(&stream, ttl)?;
+            let mut left = self.shared.relay.watch_remaining(&stream, ttl)?;
             if left.is_zero() {
-                return None;
+                // A watch that is not renewed (the Registry stalls) ends the attachment only
+                // while another gateway is up to relay frames it would then miss; a gateway
+                // alone keeps its person and looks again after a watch_ttl.
+                if self.shared.relay.others_up() > 0 {
+                    return None;
+                }
+                left = ttl.max(Duration::from_millis(10));
             }
             tokio::select! {
                 received = self.rx.recv() => {

@@ -2492,10 +2492,13 @@ impl Relay {
                 self.say("renewing a watch", &error);
             }
         }
-        // Close any attach subscriber whose last successful renewal is older than watch_ttl.
+        // Close any attach subscriber whose last successful renewal is older than watch_ttl, while
+        // another gateway is up to relay frames to it; a gateway alone has none to miss.
+        let others = self.others_up() > 0;
         let mut frames = locked(&self.frames);
         for watched in frames.watched.values_mut() {
-            if watched.attach.is_some()
+            if others
+                && watched.attach.is_some()
                 && watched
                     .renewed
                     .is_some_and(|at| at.elapsed() > limits.watch_ttl.0)

@@ -5129,13 +5129,19 @@ async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal
         );
     }
 
-    // 2. When watch renewal stops for longer than watch_ttl, A closes the socket with 1013.
+    // 2. When watch renewal stops for longer than watch_ttl and another gateway is up, A closes the
+    // socket with 1013.
     let mut limits = test_limits();
     limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
     limits.relay.poll = ai6::Seconds(Duration::from_secs(60));
     for pair in pairs(limits).await {
         let name = pair.backing.name();
         claim_worker_charge(&pair);
+        let started = Instant::now();
+        while pair.a.relay().others_up() == 0 {
+            assert!(started.elapsed() < patience(&pair), "{name}: B never seen");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let mut socket = attach_connect(
             &pair.a,
             json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
@@ -5778,4 +5784,50 @@ async fn ha_attach_a_gateway_whose_clock_runs_a_whole_watch_ttl_behind_is_not_an
             "{name}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_a_gateway_alone_keeps_its_person_when_its_watch_is_not_renewed() {
+    // The poll is long, so nothing renews the watch while the case runs, and the watch_ttl short,
+    // so it lapses at once: with another gateway up that closes the socket (the case above).
+    let mut limits = test_limits();
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
+    limits.relay.poll = ai6::Seconds(Duration::from_secs(60));
+    let directory = tempfile::tempdir().unwrap();
+    let registry: Arc<dyn RegistryBackend> = Arc::new(ai6::FileRegistry::open(directory.path()));
+    let alone = node(registry.clone(), &limits, key()).await;
+    let operator = issue_access_token_record(
+        registry.clone(),
+        "operator-007".to_owned(),
+        Duration::from_secs(600),
+        TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    registry
+        .check_in(
+            "worker",
+            serde_json::from_value(serde_json::json!({ "operations": [] })).unwrap(),
+        )
+        .unwrap();
+    registry
+        .claim_charge("operation:G", "kg", "worker", Duration::from_secs(600))
+        .unwrap();
+
+    let mut socket = attach_connect(
+        &alone,
+        json!({"type": "hello", "token": operator, "charge": "operation:G"}),
+    )
+    .await;
+    assert_eq!(attach_receive(&mut socket).await["type"], "attached");
+    assert_eq!(alone.relay().others_up(), 0);
+    // Three times the watch_ttl, then still open.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(750), attach_receive_raw(&mut socket))
+            .await
+            .is_err(),
+        "a gateway alone closed its person's socket over a watch it could not renew"
+    );
 }
