@@ -44,14 +44,14 @@ fn roster(operations: &str) -> Roster {
 }
 
 #[test]
-fn a_station_with_nothing_standing_out_has_no_facts_to_report() {
+pub(super) fn a_station_with_nothing_standing_out_has_no_facts_to_report() {
     let facts = StationFacts::of(&roster("[operation.A]\n"), None, None, None, false);
     assert_eq!(facts, StationFacts::default());
     assert_eq!(keys(&facts), Vec::<String>::new());
 }
 
 #[test]
-fn each_secret_fact_is_a_list_of_names() {
+pub(super) fn each_secret_fact_is_a_list_of_names() {
     let catalog = LoadoutCatalog::from_text(
         crate::bootstrap::format::Format::Toml,
         "[loadout.007]\nsecrets = ['absolute', 'env', 'open', 'ink', 'fine']\n\
@@ -100,7 +100,7 @@ fn each_secret_fact_is_a_list_of_names() {
 }
 
 #[test]
-fn each_assistant_fact_is_one_the_old_list_told() {
+pub(super) fn each_assistant_fact_is_one_the_old_list_told() {
     let settings = AssistantSettings::builder()
         .allow_elevated(true)
         .network(NetworkPolicy::Open, Vec::new())
@@ -142,7 +142,7 @@ fn each_assistant_fact_is_one_the_old_list_told() {
 }
 
 #[test]
-fn each_operation_fact_names_the_operations() {
+pub(super) fn each_operation_fact_names_the_operations() {
     let roster = roster(
         "[operation.A]\n\
          [operation.B]\nweb = \"open\"\nweb_denied = [\"loopback\"]\n\
@@ -170,7 +170,7 @@ fn each_operation_fact_names_the_operations() {
 }
 
 #[test]
-fn each_plugin_fact_names_the_libraries() {
+pub(super) fn each_plugin_fact_names_the_libraries() {
     use crate::directorates::registry::bona_fides::{LibraryPin, PinSet};
     let sha1 = format!("sha1:{}", "ab".repeat(20))
         .parse::<coqui_peer::PeerId>()
@@ -200,7 +200,7 @@ fn each_plugin_fact_names_the_libraries() {
 }
 
 #[test]
-fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
+pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
     use crate::directorates::m::config::{StoredRecord, UnexRecord};
     use crate::directorates::q::sealing::{DEFAULT_DEVICE_LIFETIME_MAX, Trust};
     use crate::directorates::q::{Account, AccountKind, AccountPool, ProvidedAccount};
@@ -300,7 +300,7 @@ fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
 }
 
 #[test]
-fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
+pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
     let (default, open) = judges();
 
     // beside_local_missions

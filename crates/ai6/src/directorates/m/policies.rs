@@ -1247,6 +1247,14 @@ impl PolicyHandle {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// `(section, key)` of every finding the policy named `default` made on this thread, which a
+    /// test reads to say which rules a set of fixtures tripped.
+    static TRIPPED: std::cell::RefCell<BTreeSet<(String, String)>> =
+        const { std::cell::RefCell::new(BTreeSet::new()) };
+}
+
 /// The policy the application is judged against: its name and its sections.
 #[derive(Debug, Clone)]
 pub struct EffectivePolicy {
@@ -2123,6 +2131,13 @@ impl EffectivePolicy {
 
     fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
         let key = found.key().to_string();
+        #[cfg(test)]
+        if self.name == DEFAULT_POLICY {
+            TRIPPED.with(|set| {
+                set.borrow_mut()
+                    .insert((section_key(label).to_owned(), key.clone()));
+            });
+        }
         SettingFinding {
             policy: self.name.clone(),
             layer: section

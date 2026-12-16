@@ -104,6 +104,29 @@ fn cases() -> Vec<Case> {
             s.secrets.redact_retained = false
         }),
         (
+            "every overlay bound lifted and unpinned overlays issued",
+            &[
+                "overlays.bytes",
+                "overlays.context_bytes",
+                "overlays.file_bytes",
+                "overlays.files",
+                "overlays.manifest_bytes",
+                "overlays.manifest_depth",
+                "overlays.output_bytes",
+                "overlays.unpinned",
+            ],
+            |s| {
+                s.overlays.manifest_bytes = Limit::UNBOUNDED;
+                s.overlays.manifest_depth = Limit::UNBOUNDED;
+                s.overlays.files = Limit::UNBOUNDED;
+                s.overlays.bytes = Limit::UNBOUNDED;
+                s.overlays.file_bytes = Limit::UNBOUNDED;
+                s.overlays.context_bytes = Limit::UNBOUNDED;
+                s.overlays.output_bytes = Limit::UNBOUNDED;
+                s.overlays.unpinned = true;
+            },
+        ),
+        (
             "host_fetch_origins any",
             &["accounts.host_fetch_origins"],
             |s| s.accounts.host_fetch_origins = FetchOrigins::Any,
@@ -372,7 +395,7 @@ fn a_rule_the_type_of_its_section_cannot_hold_is_refused() {
 }
 
 #[test]
-fn default_reports_what_the_producers_listed() {
+pub(super) fn default_reports_what_the_producers_listed() {
     let policy = layers(PoliciesRecord::default()).effective().unwrap();
     for (what, expected, change) in cases() {
         let mut station = StationRuntime::default();
@@ -1225,5 +1248,83 @@ fn a_handler_ai6_describes_nothing_of_is_judged_by_what_its_settings_hold() {
         found.places(),
         [("provider:agent/mock-agent", "unsafe")],
         "{found:?}"
+    );
+}
+
+/// Every rule of the shipped `default` policy, `section key` a line, as it stood when the table was
+/// last read through. A rule added to `default.toml` is added here with its fixture; one that is
+/// deleted is found missing here, and a fixture that stops tripping one is found below.
+const DEFAULT_RULES: &str = include_str!("../../../../policies/default_rules.txt");
+
+#[test]
+fn the_default_policy_holds_exactly_the_rules_the_table_lists() {
+    let shipped = Install::shipped().unwrap().policy(DEFAULT_POLICY).unwrap();
+    let mut held: Vec<String> = shipped
+        .rules
+        .iter()
+        .flat_map(|(section, keys)| keys.keys().map(move |key| format!("{section} {key}")))
+        .collect();
+    held.sort();
+    let listed: Vec<String> = DEFAULT_RULES.lines().map(str::to_owned).collect();
+    let deleted: Vec<&String> = listed.iter().filter(|line| !held.contains(line)).collect();
+    let added: Vec<&String> = held.iter().filter(|line| !listed.contains(line)).collect();
+    assert!(
+        deleted.is_empty() && added.is_empty(),
+        "deleted from default.toml: {deleted:#?}; added to it with no line in default_rules.txt: {added:#?}"
+    );
+}
+
+/// Rules of `default.toml` no value can trip: a bound whose default is no bound, which "at least
+/// no bound" holds whatever is set, since nothing is looser than none. They are kept so the policy
+/// says what it asks of each setting, and the test below holds each to being exactly that.
+const NOTHING_LOOSER: [(&str, &str); 4] = [
+    ("assistant", "limits.conversation_cost_micro_usd"),
+    ("assistant", "limits.turn_cost_micro_usd"),
+    ("registry", "limits.reports.keep_closed"),
+    ("unex", "gateway.session_max"),
+];
+
+#[test]
+fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
+    super::TRIPPED.with(|set| set.borrow_mut().clear());
+    // The fixtures of every family: the golden table, the facts, and the moment facts.
+    default_reports_what_the_producers_listed();
+    super::facts_tests::a_station_with_nothing_standing_out_has_no_facts_to_report();
+    super::facts_tests::each_secret_fact_is_a_list_of_names();
+    super::facts_tests::each_assistant_fact_is_one_the_old_list_told();
+    super::facts_tests::each_operation_fact_names_the_operations();
+    super::facts_tests::each_plugin_fact_names_the_libraries();
+    super::facts_tests::remaining_operation_agent_pool_unex_sealing_and_gateway_facts();
+    super::facts_tests::moment_facts_refuse_by_default_and_name_policy_layer_and_rule();
+    let tripped = super::TRIPPED.with(|set| set.borrow().clone());
+    let shipped = Install::shipped().unwrap().policy(DEFAULT_POLICY).unwrap();
+    for (section, key) in NOTHING_LOOSER {
+        let rule = &shipped.rules[section][key];
+        assert_eq!(
+            (rule.expect, rule.value.as_deref()),
+            (RuleKind::AtLeast, Some("none")),
+            "{section} {key} is not a rule nothing can trip"
+        );
+        assert!(
+            !tripped.contains(&(section.to_owned(), key.to_owned())),
+            "{section} {key} was tripped: it is not a rule nothing can trip"
+        );
+    }
+    let mut untripped = Vec::new();
+    for (section, keys) in &shipped.rules {
+        for key in keys.keys() {
+            let path: KeyPath = key.parse().unwrap();
+            if NOTHING_LOOSER.contains(&(section.as_str(), key.as_str())) {
+                continue;
+            }
+            if !tripped.contains(&(section.clone(), path.to_string())) {
+                untripped.push(format!("{section} {key}"));
+            }
+        }
+    }
+    assert!(
+        untripped.is_empty(),
+        "{} rules of default.toml that no fixture trips: {untripped:#?}",
+        untripped.len()
     );
 }

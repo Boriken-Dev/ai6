@@ -626,6 +626,28 @@ pub(super) fn tls_cases(policy: &Judges) {
             policy.kx_groups = Some(vec!["X25519".to_owned()]);
             policy
         }),
+        ("waiting", {
+            let mut policy = Policy::default();
+            policy.waiting.per_source += 1;
+            policy.waiting.total += 1;
+            policy.waiting.rerecord += Duration::from_secs(1);
+            policy
+        }),
+        ("certificate", {
+            let mut policy = Policy::default();
+            policy.certificate = coqui_peer_tls::CertificateType::RawPublicKey;
+            policy
+        }),
+        ("crypto", {
+            let mut policy = Policy::default();
+            policy.crypto = coqui_peer_tls::Crypto::AwsLc;
+            policy
+        }),
+        ("profiles", {
+            let mut policy = Policy::default();
+            policy.cipher_profiles = Vec::new();
+            policy
+        }),
         ("everything", {
             let mut policy = Policy::legacy();
             policy.allow_resumption = true;
@@ -985,23 +1007,101 @@ pub(super) fn remaining_cases(policy: &Judges) {
         raised.pin_mismatch = true;
         raised.md5_pin = true;
         raised.sha1_pin = true;
+        raised.unpinned_without_pin_set = true;
+        raised.publisher_signature_only = true;
+        raised.reaches_other_providers = true;
+        raised.unsandboxed_account_provider = true;
+        raised.source_paths = true;
+        raised.source_home = true;
+        raised.source_other_setting = true;
+        raised.shared_interpreter_reach_widened = true;
         raised.bundle_limits.manifest_bytes += 1;
+        raised.bundle_limits.total_bytes += 1;
+        raised.bundle_limits.files += 1;
+        raised.bundle_limits.depth += 1;
         raised.bundle_limits.paths += 1;
         let found = policy.default.judge_plugin_scan(&raised).unwrap();
         assert_eq!(
             found.places(),
             [
+                ("plugin_scan", "bundle_limits.depth"),
+                ("plugin_scan", "bundle_limits.files"),
                 ("plugin_scan", "bundle_limits.manifest_bytes"),
                 ("plugin_scan", "bundle_limits.paths"),
+                ("plugin_scan", "bundle_limits.total_bytes"),
                 ("plugin_scan", "md5_pin"),
                 ("plugin_scan", "pin_mismatch"),
                 ("plugin_scan", "profile_off"),
+                ("plugin_scan", "publisher_signature_only"),
+                ("plugin_scan", "reaches_other_providers"),
                 ("plugin_scan", "sha1_pin"),
+                ("plugin_scan", "shared_interpreter_reach_widened"),
+                ("plugin_scan", "source_home"),
+                ("plugin_scan", "source_other_setting"),
+                ("plugin_scan", "source_paths"),
                 ("plugin_scan", "unpinned_with_pin_set"),
+                ("plugin_scan", "unpinned_without_pin_set"),
+                ("plugin_scan", "unsandboxed_account_provider"),
             ]
         );
         assert_eq!(found.refused().count(), 3);
         assert!(policy.open.judge_plugin_scan(&raised).unwrap().is_empty());
+    }
+
+    // The same keys as a scan sets them: the profile, the pins and the bundle limits are read
+    // from the policy a scan runs under, and nothing here sets a key by hand.
+    #[cfg(feature = "daemon")]
+    {
+        use crate::PluginProfile;
+        use crate::station::plugins::{BundleLimits, PluginPolicy, check_libraries_under};
+        let stored = |pin: String| {
+            crate::directorates::m::config::StoredRecord::from_serde(&serde_json::json!({
+                "pin": pin
+            }))
+            .unwrap()
+        };
+        let pins = crate::directorates::m::config::pin_set([(
+            "sha1.so".to_owned(),
+            stored(format!("sha1:{}", "a".repeat(40))),
+        )])
+        .unwrap();
+        let mut limits = BundleLimits::default();
+        limits.manifest_bytes += 1;
+        limits.paths += 1;
+        let directory = tempfile::tempdir().unwrap();
+        let scanned = check_libraries_under(
+            &[directory.path().to_path_buf()],
+            &PluginPolicy::builder(Some(pins))
+                .profile(PluginProfile::Off)
+                .bundle_limits(limits)
+                .build(),
+        );
+        let found = policy
+            .default
+            .judge_plugin_scan(&scanned.policy_keys)
+            .unwrap();
+        assert_eq!(
+            found.places(),
+            [
+                ("plugin_scan", "bundle_limits.manifest_bytes"),
+                ("plugin_scan", "bundle_limits.paths"),
+                ("plugin_scan", "profile_off"),
+                ("plugin_scan", "sha1_pin"),
+            ]
+        );
+        let reported = PluginPolicy::builder(None)
+            .profile(PluginProfile::Strict)
+            .build();
+        assert!(
+            policy
+                .default
+                .judge_plugin_scan(
+                    &check_libraries_under(&[directory.path().to_path_buf()], &reported)
+                        .policy_keys
+                )
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // `provider:agent/*`.
@@ -1074,4 +1174,60 @@ pub(super) fn remaining_cases(policy: &Judges) {
         [("provider:agent/codex", "tool_check")]
     );
     assert_eq!(codex_found.refused().count(), 0);
+
+    // The keys of a bootstrap file a database password and a listener each set.
+    {
+        use crate::bootstrap::Bootstrap;
+        let mut station = super::BootstrapKeys::from_bootstrap(&Bootstrap::default());
+        station.registry.sql_password_in_url = true;
+        let found = policy.default.judge_bootstrap(&station).unwrap();
+        assert_eq!(
+            found.places(),
+            [("bootstrap", "registry.sql_password_in_url")]
+        );
+        assert!(policy.open.judge_bootstrap(&station).unwrap().is_empty());
+        let mut gateway = super::UnexBootstrapKeys::from_bootstrap(&Bootstrap::default());
+        gateway.registry.sql_password_in_url = true;
+        gateway.unex.listen_beyond_loopback_without_tls = true;
+        gateway.unex.pages_listen_beyond_loopback = true;
+        let found = policy.default.judge_unex_bootstrap(&gateway).unwrap();
+        assert_eq!(
+            found.places(),
+            [
+                ("unex_bootstrap", "registry.sql_password_in_url"),
+                ("unex_bootstrap", "unex.listen_beyond_loopback_without_tls"),
+                ("unex_bootstrap", "unex.pages_listen_beyond_loopback"),
+            ]
+        );
+        assert_eq!(found.refused().count(), 2);
+        assert!(
+            policy
+                .open
+                .judge_unex_bootstrap(&gateway)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    // The facts of sealing trust and of publishers, each a flag or a list.
+    {
+        let mut facts = super::StationFacts::default();
+        facts.plugins.publisher_signature_alone = vec!["ed25519:00".to_owned()];
+        facts.sealing.ignore_revocations = true;
+        facts.sealing.m_signer_in_registry = true;
+        facts.sealing.pins_no_root = true;
+        facts.sealing.station_not_certified = true;
+        let found = policy.default.judge_facts(&facts).unwrap();
+        assert_eq!(
+            found.places(),
+            [
+                ("facts", "plugins.publisher_signature_alone"),
+                ("facts", "sealing.ignore_revocations"),
+                ("facts", "sealing.m_signer_in_registry"),
+                ("facts", "sealing.pins_no_root"),
+                ("facts", "sealing.station_not_certified"),
+            ]
+        );
+        assert!(policy.open.judge_facts(&facts).unwrap().is_empty());
+    }
 }
