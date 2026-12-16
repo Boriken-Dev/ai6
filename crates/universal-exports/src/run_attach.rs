@@ -656,7 +656,7 @@ pub(crate) struct NextQuery {
 
 /// `GET /v1/station/hub/next?station=ID&wait_ms=N`: what attached people asked of the Runs the
 /// Station keeps (`200` and a JSON array of [`HubCommand`]), or `204` after `wait_ms` (default
-/// `[attach] poll_wait`, at most `[attach] max_wait`).
+/// `[attach] poll_wait`, at most `[attach] max_wait`), also when the gateway has no Registry.
 pub(crate) async fn next(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -673,11 +673,12 @@ pub(crate) async fn next(
         .map_or(limits.poll_wait.0, Duration::from_millis)
         .min(limits.max_wait.0);
     caller.admits(&query.station)?;
-    let shared = gateway
-        .attach
-        .shared
-        .as_ref()
-        .ok_or_else(ApiError::unavailable)?;
+    // With no Registry nobody can attach, so the Station that asks is told there is nothing, after
+    // the wait it asked for, and not refused at once (it would ask again every second).
+    let Some(shared) = gateway.attach.shared.as_ref() else {
+        tokio::time::sleep(wait).await;
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
     let commands = shared
         .take(&query.station, wait, limits.queue)
         .await
@@ -724,6 +725,7 @@ mod tests {
     use ai6::directorates::section_00::hub::HubFrame;
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use std::time::Instant;
 
     fn target() -> RunTarget {
         RunTarget::Charge {
@@ -800,7 +802,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hub_routes_without_a_registry_return_unavailable() {
+    async fn hub_next_without_a_registry_waits_then_answers_204_and_frames_answer_503() {
         let gateway = Gateway::new(
             crate::GatewayConfig::new(
                 "https://localhost",
@@ -816,11 +818,27 @@ mod tests {
         let server = tokio::spawn(async move {
             let _ = axum::serve(listener, gateway.router()).await;
         });
+        let started = Instant::now();
         let status = reqwest::Client::new()
             .get(format!(
-                "{base}/v1/station/hub/next?station=worker&wait_ms=10"
+                "{base}/v1/station/hub/next?station=worker&wait_ms=300"
             ))
             .bearer_auth(crate::controls::tests::STATION_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "answered after {:?}, not after the wait it was asked to make",
+            started.elapsed()
+        );
+        let delivery = HubDelivery::new("worker", target(), Vec::new());
+        let status = reqwest::Client::new()
+            .post(format!("{base}/v1/station/hub/frames"))
+            .bearer_auth(crate::controls::tests::STATION_TOKEN)
+            .json(&delivery)
             .send()
             .await
             .unwrap()
