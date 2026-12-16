@@ -3117,6 +3117,34 @@ secret = "history-codex-b"
         }
     }
 
+    /// The AOS session variables of a pooled Run name its account by the label it has in its pool and
+    /// say how it signs in, and never hold its credential.
+    #[tokio::test]
+    async fn a_pooled_run_sees_its_account_in_the_aos_session_variables() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _now, _) = pooled_state(root.path(), "", "", ENV_POOLS);
+        declare(&state);
+        create_mission(&state, "pooled-aos");
+        start_mission_by_id(&state, "pooled-aos").await;
+        wait_for_done(&state, "pooled-aos").await;
+        let (_, _, environment, _) = calls("pooled-aos").remove(0);
+        assert_eq!(environment["AGENTS_ACCOUNT"], "alpha");
+        assert_eq!(environment["AGENTS_ACCOUNT_KIND"], "subscription");
+        assert!(
+            !environment.contains_key("AGENTS_ACCOUNT_PROVIDER"),
+            "a harness no vendor is known for has no provider"
+        );
+        assert_eq!(environment["AGENTS_HOST"], "ai6");
+        assert_eq!(environment["AGENTS_HARNESS"], "mock-pooled");
+        for (name, value) in &environment {
+            if name == "AGENT" || name.starts_with("AGENTS_") {
+                assert!(!value.is_empty(), "{name} is empty");
+                assert!(!value.contains("fake-"), "{name} holds the credential");
+            }
+        }
+        until_released(&state).await;
+    }
+
     #[tokio::test]
     async fn a_run_gets_exactly_one_account_credential_and_frees_it_when_done() {
         let root = tempfile::tempdir().unwrap();

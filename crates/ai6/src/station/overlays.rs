@@ -1047,7 +1047,7 @@ fn check_usable(identity: &str, read: &ReadOverlay) -> Result<(), String> {
 }
 
 /// The harness id AOS hints are written for, from the handler provider's.
-fn harness_id(handler: &str) -> &str {
+pub(crate) fn harness_id(handler: &str) -> &str {
     match handler {
         "claude" => "claude-code",
         other => other,

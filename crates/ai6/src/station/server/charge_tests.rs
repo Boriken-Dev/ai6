@@ -656,6 +656,45 @@ async fn a_charge_asks_for_the_cache_its_wake_interval_pays_back() {
     }
 }
 
+/// A charge's turn is given the AOS session variables it knows: its host and harness, and its
+/// own directory as the project root; none is empty.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_turn_sees_the_aos_session_variables() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "aos1";
+    let seen: Arc<Mutex<Option<BTreeMap<String, String>>>> = Arc::new(Mutex::new(None));
+    let keep = seen.clone();
+    TURNS.lock().unwrap().insert(
+        key(tag),
+        Arc::new(move |_: &str, environment: &BTreeMap<String, String>| {
+            keep.lock()
+                .unwrap()
+                .get_or_insert_with(|| environment.clone());
+        }),
+    );
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look at the board");
+    tend_until(&state, "a turn for the control", || turns(&state, tag) == 1).await;
+    let environment = seen.lock().unwrap().clone().expect("the turn ran");
+    assert_eq!(environment["AGENTS_HOST"], "ai6");
+    assert!(!environment["AGENTS_HARNESS"].is_empty());
+    assert_eq!(environment["AGENT"], environment["AGENTS_HARNESS"]);
+    assert!(
+        Path::new(&environment["AGENTS_PROJECT_ROOT"])
+            .ends_with(Path::new("charges").join(key(tag))),
+        "{:?}",
+        environment.get("AGENTS_PROJECT_ROOT")
+    );
+    for (name, value) in &environment {
+        if name == "AGENT" || name.starts_with("AGENTS_") {
+            assert!(!value.is_empty(), "{name} is empty");
+        }
+    }
+    TURNS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_takes_one_turn_per_wake_and_is_no_mission() {
     let root = tempfile::tempdir().unwrap();

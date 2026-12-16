@@ -68,6 +68,7 @@ mod routes;
 #[cfg(test)]
 mod secret_prompt_tests;
 mod secret_prompts;
+mod session_variables;
 mod settings_report;
 mod sign_in;
 #[cfg(feature = "publisher")]
@@ -6271,6 +6272,15 @@ async fn start_mission(
         );
     }
     credentials::withhold_tracker_environment(&state, &mut environment);
+    // The session variables are the base environment the overlays are applied to.
+    session_variables::provide_session(
+        &mut environment,
+        &session_variables::Session {
+            handler: &handler_provider,
+            model: model.as_deref(),
+            project_root: Some(&area.path),
+        },
+    );
     // Before what is the Station's to set, which an overlay's environment does not override.
     let mut issued_overlays = crate::directorates::section_00::agent::RunOverlays::default();
     let mut issued_digests = Vec::new();
@@ -7481,6 +7491,14 @@ async fn resume_mission(
         .map_err(configuration_error)?;
     }
     credentials::withhold_tracker_environment(&state, &mut environment);
+    session_variables::provide_session(
+        &mut environment,
+        &session_variables::Session {
+            handler: &handler_provider,
+            model: model.as_deref(),
+            project_root: Some(&working_directory),
+        },
+    );
     let resume_manifest = state
         .missions
         .lock()

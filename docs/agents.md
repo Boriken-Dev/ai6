@@ -2287,6 +2287,14 @@ What they may read and how much is bounded by the `knowledge_*` settings of
   start. A limited Windows token is stopped by that deny; an elevated one gets past it for a delete, a
   new directory and whatever asks to back up (Git Bash wrote a new file through one), and root gets past
   file modes. Each is reported as `read-only-not-enforced`.
+- **The session variables** of the Agent Overlay Specification, in the base environment the overlays are applied
+  to, so an overlay written once adapts to the harness: `AGENTS_HOST` (`ai6`), `AGENTS_HARNESS` and `AGENT` (the
+  harness id of the table below), `AGENTS_VENDOR` (`anthropic` for Claude Code, `openai` for Codex, `google` for
+  Antigravity; none for `acp`), `AGENTS_MODEL` (the route's model) and `AGENTS_PROJECT_ROOT` (the Run's working
+  directory). The Run's pool account adds `AGENTS_ACCOUNT` (its name in the pool), `AGENTS_ACCOUNT_KIND`
+  (`subscription`, `api-key` or `gateway`) and `AGENTS_ACCOUNT_PROVIDER` once it is leased, so the harness and its commands see them and
+  an overlay's setup does not. A variable whose value is not known is not set, never empty, and one the Agent's `env`, a
+  route or an overlay already set is kept. A charge's turn and an assistant conversation get them too. None holds a credential.
 - **`bin/`** first on `PATH`, `lib/python/` on `PYTHONPATH` and `lib/node/` on `NODE_PATH`, with the
   rest of the overlay's `env` and `env_files`, in the order of application. An Agent with no `PATH`
   keeps where a process given none looks; on a Theater, the login `PATH`. An overlay may not set a

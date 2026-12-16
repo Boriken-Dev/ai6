@@ -845,6 +845,13 @@ fn issue_for(
     }
     trackers.strip(environment);
     keep(state, mission_id, leases)?;
+    // The account is leased, so its name, how it signs in and who serves it are known.
+    super::session_variables::provide_account(
+        state,
+        mission_id,
+        agent.handler.as_deref().unwrap_or_default(),
+        environment,
+    );
     remember_masks(state, mission_id, Some(catalog), environment);
     Ok(withheld)
 }

@@ -1335,6 +1335,14 @@ impl Desk {
             environment.insert("TMPDIR".to_owned(), temp.clone());
             environment.insert("CLAUDE_CODE_TMPDIR".to_owned(), temp);
         }
+        super::session_variables::provide_session(
+            &mut environment,
+            &super::session_variables::Session {
+                handler: &handler,
+                model: agent.model.as_deref(),
+                project_root: Some(&area),
+            },
+        );
         let flags = Arc::new(Flags {
             busy: AtomicBool::new(true),
             alive: AtomicBool::new(true),

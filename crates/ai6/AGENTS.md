@@ -5342,6 +5342,20 @@ Station's own `station::overlays` (not public) fetches overlays to its store und
 `<state_dir>/overlays`, places them on a Theater and prepares them, and hands the handler
 `AgentStart::overlays`.
 
+The Station is an AOS consumer, so every harness session it starts (a Mission's Run, a Chief of Staff review,
+a charge's turn, an assistant conversation) gets the spec's session variables in its base environment: `AGENTS_HOST`
+(`ai6`), `AGENTS_HARNESS` and `AGENT` (the harness id: the handler `claude` is `claude-code`, `codex`,
+`antigravity` and `acp` are their own; a handler another provider adds is its provider id), `AGENTS_VENDOR`
+(`anthropic`, `openai` or `google` for those three harnesses; none otherwise), `AGENTS_MODEL` (the route's model, when one
+is chosen) and `AGENTS_PROJECT_ROOT` (the Run's working directory, when it is absolute), set before the overlays are
+applied. The account's three are set once the pool account is leased, so the harness and the commands it
+starts see them, and an overlay's setup does not: `AGENTS_ACCOUNT` (the account's name in its pool),
+`AGENTS_ACCOUNT_KIND` (`subscription` for a harness's own token or login, `api-key` for an Anthropic or OpenAI
+key, `gateway` for a gateway, LiteLLM or Open WebUI account) and `AGENTS_ACCOUNT_PROVIDER` (`anthropic`, `openai` or
+`google`, for a key of that vendor or a harness's own login; none for a gateway). A variable whose value is not known is
+not set and none is empty; one already in the environment (the Agent's, a route's, an overlay's) is kept; a
+route's own login, which has no label a person gave it, sets no account variable. None holds a credential.
+
 ```rust
 pub fn hooks_asked(manifest: &Document, files: &OverlayTree) -> Option<String>;   // [hooks], or a root hook script: a Run through a handler that fires none refuses an overlay that asks
 #[non_exhaustive] pub enum OverlayFrom { Source(Source), Path(PathBuf) }

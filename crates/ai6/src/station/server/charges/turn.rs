@@ -480,6 +480,14 @@ fn open(
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("the charge's directory was not made: {error}"))?;
     let directory = directory.to_string_lossy().into_owned();
+    super::super::session_variables::provide_session(
+        &mut environment,
+        &super::super::session_variables::Session {
+            handler: &handler,
+            model: agent.model.as_deref(),
+            project_root: Some(&directory),
+        },
+    );
     let mut context: Vec<String> = Some(agent.context.clone())
         .filter(|context| !context.trim().is_empty())
         .into_iter()
