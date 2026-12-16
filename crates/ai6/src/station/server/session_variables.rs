@@ -216,6 +216,11 @@ mod tests {
                 ("AGENTS_PROJECT_ROOT", request.working_directory.clone()),
             ])
         );
+        // The recorder's Run stays live; without this its event pump keeps the runtime, and so the
+        // test, from ending.
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     #[test]
