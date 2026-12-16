@@ -2364,14 +2364,18 @@ impl Relay {
             }
             frames.watchers.retain(|_, holders| !holders.is_empty());
             // A stream nothing was offered to for long is forgotten, and what the Registry holds of one
-            // that nothing wrote to is swept whatever this gateway watches.
+            // that nothing wrote to is swept, but for a stream an attachment still watches: its next
+            // sequence number comes from the rows it holds.
             let idle = stale;
             frames
                 .published
                 .retain(|_, held| held.last.elapsed().as_secs_f64() <= idle);
         }
         self.stats.read();
-        if let Err(error) = self.registry.frames_sweep(now - stale) {
+        if let Err(error) = self
+            .registry
+            .frames_sweep(now - stale, crate::run_attach::shared::ATTACH_WATCHES)
+        {
             self.say("sweeping frames", &error);
         }
         self.stats.read();
@@ -2624,13 +2628,12 @@ impl Relay {
 
     /// Opens each of `rows` and gives it to `to`; a row that does not open for its own stream and
     /// sequence number was not written by a gateway holding the key, and is dropped. Attach streams
-    /// are contiguous, so any skipped sequence closes the attachment instead of delivering a hole.
+    /// are contiguous, so a row that is not the next sequence number (a skipped one, or one already
+    /// given, as a stream that restarted its numbers makes) closes the attachment instead of
+    /// delivering a hole or dropping a frame without a word.
     fn deliver_rows(&self, key: &RelayKey, rows: &[FrameRow], to: &mut Subscriber) {
         for row in rows {
             if let FrameSender::Attach(sender) = &mut to.frames {
-                if row.seq <= to.last_seq {
-                    continue;
-                }
                 if row.seq != to.last_seq + 1 {
                     sender.close();
                     return;

@@ -348,7 +348,7 @@ impl GatewayRelayStore for SqlRegistry {
         })
     }
 
-    fn frames_sweep(&self, older_than: f64) -> io::Result<usize> {
+    fn frames_sweep(&self, older_than: f64, spare: &str) -> io::Result<usize> {
         // An old row is found on the index of `at`; with none, nothing is written.
         let old = self.read_one(
             "SELECT 1 FROM ai6_gateway_frames WHERE at < $1 LIMIT 1",
@@ -360,8 +360,9 @@ impl GatewayRelayStore for SqlRegistry {
         self.write(|tx, _| {
             let gone = tx.execute(
                 "DELETE FROM ai6_gateway_frames WHERE stream IN \
-                 (SELECT stream FROM ai6_gateway_frames GROUP BY stream HAVING max(at) < $1)",
-                &[older_than.into()],
+                 (SELECT stream FROM ai6_gateway_frames GROUP BY stream HAVING max(at) < $1) \
+                 AND stream NOT IN (SELECT doc_key FROM ai6_factors WHERE family = $2)",
+                &[older_than.into(), spare.into()],
             )?;
             Ok(usize::try_from(gone).unwrap_or(usize::MAX))
         })

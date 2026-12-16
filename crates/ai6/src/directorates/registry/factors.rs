@@ -129,6 +129,27 @@ impl FileRegistry {
         // A file that is not a document this Registry wrote is not one.
         Ok(serde_json::from_slice::<Stored>(&bytes).ok())
     }
+
+    /// The keys of `family`'s documents, read with no lock (a document is replaced whole): the
+    /// caller may hold the lock already.
+    pub(super) fn factor_keys(&self, family: &str) -> io::Result<Vec<String>> {
+        validate_registry_key(family)?;
+        let entries = match fs::read_dir(self.factors_root(family)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut keys = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if let Some(stored) = self.read_factor(&path)?
+                && self.factor_path(family, &stored.key) == path
+            {
+                keys.push(stored.key);
+            }
+        }
+        Ok(keys)
+    }
 }
 
 impl FactorStore for FileRegistry {

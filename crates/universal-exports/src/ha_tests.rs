@@ -5646,3 +5646,84 @@ async fn ha_attach_viewer_without_charge_converse_is_refused_at_a() {
         assert_eq!(msg["code"], "forbidden", "{name}: {msg}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_an_idle_stream_swept_keeps_its_numbers_and_a_restarted_one_closes_1013() {
+    use ai6::directorates::section_00::hub::RunTarget;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let target = RunTarget::Charge {
+        scope: "operation:G".to_owned(),
+    };
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        let mut socket = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client = attach_receive(&mut socket).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let stream = format!("attach:{client}");
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 1, "{name}");
+        let deliver = |text: &'static str| {
+            let (target, client) = (target.clone(), client.clone());
+            async move {
+                attach_deliver(
+                    b,
+                    "worker",
+                    &target,
+                    vec![attach_frame("event", json!({"kind": "text", "text": text})).to(&client)],
+                )
+                .await
+            }
+        };
+
+        assert_eq!(
+            deliver("one").await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        assert_eq!(
+            attach_receive(&mut socket).await["frame"]["data"]["text"],
+            "one",
+            "{name}"
+        );
+
+        // The stream sits idle past the sweep's cutoff (every row is older than it) while the
+        // person is still attached: the sweep leaves it, and the next frame carries on the numbers.
+        pair.registry
+            .frames_sweep(1.0e15, "gateway-attach-client")
+            .unwrap();
+        assert_eq!(
+            deliver("two").await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        let shown = attach_receive(&mut socket).await;
+        assert_eq!(
+            shown["type"], "frame",
+            "{name}: a swept idle stream lost a frame: {shown}"
+        );
+        assert_eq!(shown["frame"]["data"]["text"], "two", "{name}");
+
+        // Were the numbers to restart anyway (the rows lost some other way), the person is let go
+        // with 1013 and not left with a frame that never arrives.
+        pair.registry.frames_forget(&stream).unwrap();
+        assert_eq!(
+            deliver("three").await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        match attach_receive_raw(&mut socket).await {
+            WsMessage::Close(Some(frame)) => {
+                assert_eq!(u16::from(frame.code), 1013, "{name}: {frame:?}");
+            }
+            other => panic!("{name}: expected close 1013 for a restarted sequence, got {other:?}"),
+        }
+    }
+}

@@ -259,12 +259,14 @@ pub trait GatewayRelayStore {
 
     /// Deletes the frames of every stream whose newest frame was written before `older_than` (Unix
     /// seconds) and returns how many: what a stream that ended without being forgotten leaves.
-    /// Finding none writes nothing.
+    /// A stream with a document in the factor family `spare` is left alone: its reader is still
+    /// there, and a sequence number is never reused on a stream that has one. Finding none to
+    /// delete writes nothing.
     ///
     /// # Errors
     ///
     /// The store's own errors.
-    fn frames_sweep(&self, older_than: f64) -> io::Result<usize>;
+    fn frames_sweep(&self, older_than: f64, spare: &str) -> io::Result<usize>;
 }
 
 /// Builds a batch from a factor document, the next sequence number of the stream, and the store's
@@ -760,16 +762,25 @@ impl GatewayRelayStore for FileRegistry {
         Ok(files.len())
     }
 
-    fn frames_sweep(&self, older_than: f64) -> io::Result<usize> {
+    fn frames_sweep(&self, older_than: f64, spare: &str) -> io::Result<usize> {
         let _lock = self.lock()?;
         let streams = match fs::read_dir(self.relay_root().join("frames")) {
             Ok(streams) => streams,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
             Err(error) => return Err(error),
         };
+        // Read under the directory lock, so a watch recorded before the sweep is spared.
+        let spared: Vec<PathBuf> = self
+            .factor_keys(spare)?
+            .iter()
+            .map(|key| self.frames_dir(key))
+            .collect();
         let mut swept = 0;
         for stream in streams {
             let dir = stream?.path();
+            if spared.contains(&dir) {
+                continue;
+            }
             let mut files: Vec<(u64, u64, PathBuf)> = Vec::new();
             for name in Self::names(&dir)? {
                 let mut parts = name.trim_end_matches(".json").splitn(2, '-');
@@ -821,6 +832,7 @@ mod tests {
         a_piece_of_mail_may_be_as_large_as_the_mail_limit_says_and_no_larger,
         a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again,
         a_sweep_removes_the_streams_nothing_wrote_to_since,
+        a_sweep_spares_a_stream_whose_watch_is_held_so_its_sequence_never_restarts,
         factor_since_answers_only_what_was_written_after,
         frames_append_if_holds_write_lock_until_remove_completes_then_refuses_later_append
     );
@@ -1266,7 +1278,7 @@ mod tests {
     fn a_sweep_removes_the_streams_nothing_wrote_to_since(store: &dyn Store) {
         let registry = store.handle();
         assert_eq!(
-            registry.frames_sweep(1.0e15).unwrap(),
+            registry.frames_sweep(1.0e15, "watch").unwrap(),
             0,
             "nothing to sweep"
         );
@@ -1280,18 +1292,70 @@ mod tests {
             .frames_append("new", &frames(1..3, 2), 10, 100)
             .unwrap();
         assert_eq!(
-            registry.frames_sweep(0.0).unwrap(),
+            registry.frames_sweep(0.0, "watch").unwrap(),
             0,
             "nothing is that old"
         );
         assert_eq!(
-            registry.frames_sweep(middle).unwrap(),
+            registry.frames_sweep(middle, "watch").unwrap(),
             3,
             "the old stream goes"
         );
         assert!(registry.frames_since(&["old"], 0, 10).unwrap().is_empty());
         assert_eq!(registry.frames_since(&["new"], 0, 10).unwrap().len(), 2);
-        assert_eq!(registry.frames_sweep(1.0e15).unwrap(), 2);
+        assert_eq!(registry.frames_sweep(1.0e15, "watch").unwrap(), 2);
+    }
+
+    fn a_sweep_spares_a_stream_whose_watch_is_held_so_its_sequence_never_restarts(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        registry
+            .factor_update("watch", "attach:c1", &mut |_| {
+                Ok(FactorChange::Put("v".to_owned()))
+            })
+            .unwrap();
+        let next = |registry: &Arc<dyn crate::directorates::registry::suite::TestRegistry>,
+                    text: &[u8]| {
+            let mut first = 0;
+            let appended = registry
+                .frames_append_if(
+                    "attach:c1",
+                    ("watch", "attach:c1"),
+                    10,
+                    1024,
+                    &mut |_, seq, _| {
+                        first = seq;
+                        Ok(Some(vec![(seq, text.to_vec())]))
+                    },
+                )
+                .unwrap();
+            assert!(appended);
+            first
+        };
+        assert_eq!(next(&registry, b"one"), 1);
+        assert_eq!(next(&registry, b"two"), 2);
+        registry
+            .frames_append("attach:idle", &frames(1..3, 2), 10, 100)
+            .unwrap();
+        assert_eq!(
+            registry.frames_sweep(1.0e15, "watch").unwrap(),
+            2,
+            "the idle stream goes and the watched one stays"
+        );
+        assert_eq!(
+            registry.frames_since(&["attach:c1"], 0, 10).unwrap().len(),
+            2
+        );
+        assert_eq!(next(&registry, b"three"), 3, "the sequence goes on");
+        registry
+            .factor_update("watch", "attach:c1", &mut |_| Ok(FactorChange::Remove))
+            .unwrap();
+        assert_eq!(
+            registry.frames_sweep(1.0e15, "watch").unwrap(),
+            3,
+            "with its watch gone, a stream nothing wrote to is swept"
+        );
     }
 
     fn factor_since_answers_only_what_was_written_after(store: &dyn Store) {
@@ -1337,7 +1401,9 @@ mod tests {
         let writer = store.handle();
         let remover = store.handle();
         writer
-            .factor_update("watch", "c1", &mut |_| Ok(FactorChange::Put("v".to_owned())))
+            .factor_update("watch", "c1", &mut |_| {
+                Ok(FactorChange::Put("v".to_owned()))
+            })
             .unwrap();
 
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
