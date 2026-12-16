@@ -817,7 +817,9 @@ mod tests {
             let _ = axum::serve(listener, gateway.router()).await;
         });
         let status = reqwest::Client::new()
-            .get(format!("{base}/v1/station/hub/next?station=worker&wait_ms=10"))
+            .get(format!(
+                "{base}/v1/station/hub/next?station=worker&wait_ms=10"
+            ))
             .bearer_auth(crate::controls::tests::STATION_TOKEN)
             .send()
             .await

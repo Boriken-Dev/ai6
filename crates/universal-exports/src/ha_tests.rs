@@ -5115,7 +5115,9 @@ async fn ha_attach_an_expired_but_present_watch_answers_503_and_stopping_renewal
                 b,
                 "worker",
                 &target,
-                vec![attach_frame("event", json!({"kind": "text", "text": "missing"})).to("nobody")],
+                vec![
+                    attach_frame("event", json!({"kind": "text", "text": "missing"})).to("nobody")
+                ],
             )
             .await,
             reqwest::StatusCode::NOT_FOUND,
@@ -5304,9 +5306,11 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
             .unwrap();
 
         // Detach c1 at A while c2 stays attached.
-        s1.send(WsMessage::Text(json!({"type": "detach"}).to_string().into()))
-            .await
-            .unwrap();
+        s1.send(WsMessage::Text(
+            json!({"type": "detach"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
         let left = attach_poll(b, "worker", 5_000).await;
         assert!(
             left.iter()
@@ -5392,7 +5396,10 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
         // Two back-to-back batches of 4 frames trim rows 1..=4 before A polls.
         for range in [1..=4u64, 5..=8u64] {
             let batch: Vec<_> = range
-                .map(|i| attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")})).to(&client))
+                .map(|i| {
+                    attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
+                        .to(&client)
+                })
                 .collect();
             assert_eq!(
                 attach_deliver(b, "worker", &target, batch).await,
@@ -5433,7 +5440,8 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
 
         let batch: Vec<_> = (1..=10u64)
             .map(|i| {
-                attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")})).to(&client)
+                attach_frame("event", json!({"kind": "text", "text": format!("{i:02}")}))
+                    .to(&client)
             })
             .collect();
         assert_eq!(
@@ -5492,7 +5500,10 @@ async fn ha_attach_a_trimmed_gap_closes_with_1013_and_oversized_batch_arrives_wh
             got.push(text[..2].to_owned());
         }
         let want: Vec<String> = (1..=6).map(|i| format!("{i:02}")).collect();
-        assert_eq!(got, want, "{name}: byte-split batch delivered whole in order");
+        assert_eq!(
+            got, want,
+            "{name}: byte-split batch delivered whole in order"
+        );
     }
 }
 

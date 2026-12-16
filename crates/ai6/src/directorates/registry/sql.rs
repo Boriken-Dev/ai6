@@ -1695,9 +1695,13 @@ mod tests {
             let revision = clock_revision(&registry);
             let (calls, _) = registry.tally();
             let appended = registry
-                .frames_append_if("attach:c1", ("watch", "missing"), 10, 1024, &mut |_, _, _| {
-                    Ok(Some(vec![(1, b"x".to_vec())]))
-                })
+                .frames_append_if(
+                    "attach:c1",
+                    ("watch", "missing"),
+                    10,
+                    1024,
+                    &mut |_, _, _| Ok(Some(vec![(1, b"x".to_vec())])),
+                )
                 .unwrap();
             assert!(!appended);
             let (after, _) = registry.tally();
@@ -1710,9 +1714,13 @@ mod tests {
                 })
                 .unwrap();
             let written = registry
-                .frames_append_if("attach:c1", ("watch", "present"), 10, 1024, &mut |_, seq, _| {
-                    Ok(Some(vec![(seq, b"x".to_vec())]))
-                })
+                .frames_append_if(
+                    "attach:c1",
+                    ("watch", "present"),
+                    10,
+                    1024,
+                    &mut |_, seq, _| Ok(Some(vec![(seq, b"x".to_vec())])),
+                )
                 .unwrap();
             assert!(written);
         });

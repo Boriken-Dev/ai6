@@ -720,12 +720,15 @@ mod tests {
             let (hub, stopping): (Arc<dyn RunHub>, _) = (hub.clone(), stopping.clone());
             move || link.take_commands(&hub, &stopping)
         });
-        stub.lock().unwrap().commands.push_back(vec![HubCommand::new(
-            target.clone(),
-            "c1",
-            "alice",
-            HubOp::Attach { after: None },
-        )]);
+        stub.lock()
+            .unwrap()
+            .commands
+            .push_back(vec![HubCommand::new(
+                target.clone(),
+                "c1",
+                "alice",
+                HubOp::Attach { after: None },
+            )]);
         until("c1 attached", || room.attached() == 1).await;
         until("c1 ready", || {
             delivered(&stub, "c1").iter().any(|f| f.kind() == "ready")

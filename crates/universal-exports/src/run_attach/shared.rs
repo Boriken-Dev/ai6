@@ -137,7 +137,11 @@ impl Shared {
         queue: Limit,
     ) -> Result<(), RelayError> {
         self.relay
-            .send_bounded(&post(station), &MailBody::HubCommand { command }, queue.or_max())
+            .send_bounded(
+                &post(station),
+                &MailBody::HubCommand { command },
+                queue.or_max(),
+            )
             .await
             .map(|_| ())
     }
