@@ -2550,7 +2550,10 @@ async fn ha_an_mcp_tools_listing_asked_at_a_is_answered_by_the_station_it_names_
 type Tapped = Vec<(String, String, String)>;
 
 /// Reads each piece of mail for a pairing request or its answer once, as whoever can read the
-/// Registry would, and puts it back for its taker.
+/// Registry would, and puts it back for its taker. A taker that is faster than it takes the
+/// piece first and the read is lost, so a case holds the taker it controls until the piece was
+/// read ([`Tap::saw`]) and gives the one it cannot hold, a gateway's own wait for an answer, a
+/// longer interval than a read takes.
 fn tap(pair: &Pair) -> Tap {
     let seen = Arc::new(std::sync::Mutex::new(Tapped::new()));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2573,12 +2576,11 @@ fn tap(pair: &Pair) -> Tap {
                     continue;
                 }
                 if let Ok(Some(mail)) = registry.mail_take(&head.mail_id) {
-                    kept.lock().unwrap().push((
-                        mail.addressee.clone(),
-                        mail.kind.clone(),
-                        mail.body.clone(),
-                    ));
+                    // Back in its post before the case is told, so its taker finds it.
                     let _ = registry.mail_put(&mail, 100);
+                    kept.lock()
+                        .unwrap()
+                        .push((mail.addressee, mail.kind, mail.body));
                 }
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -2595,6 +2597,28 @@ struct Tap {
 }
 
 impl Tap {
+    /// Waits until it has read `count` pieces of mail of `kind`, and put them back.
+    async fn saw(&self, kind: &str, count: usize) {
+        let started = Instant::now();
+        loop {
+            let read = self
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, seen, _)| seen == kind)
+                .count();
+            if read >= count {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the reader of the mail never read {count} of kind {kind}: read {read}"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// What it saw, once it has stopped.
     async fn finish(self) -> Tapped {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2606,9 +2630,10 @@ impl Tap {
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_a_pairing_invite_and_pin_asked_at_a_are_answered_by_the_station_polling_at_b_and_no_secret_is_in_the_registry()
  {
-    // The asking gateway reads slowly, so what is left for it is there to be looked at.
+    // The asking gateway reads slowly, so the answer left for it is there to be looked at: a
+    // second is far longer than the reader of the mail takes to read a piece.
     let mut limits = test_limits();
-    limits.relay.poll = ai6::Seconds(Duration::from_millis(250));
+    limits.relay.poll = ai6::Seconds(Duration::from_secs(1));
     for pair in pairs(limits).await {
         let name = pair.backing.name();
         known_station(&pair, "x");
@@ -2629,6 +2654,9 @@ async fn ha_a_pairing_invite_and_pin_asked_at_a_are_answered_by_the_station_poll
                     .unwrap()
             })
         };
+        // The Station polls at B only once the request was read in the Registry, so B cannot take
+        // it first.
+        spy.saw("pairing", 1).await;
         let request = polled(
             &pair.b.base,
             "/v1/station/pairing/next?station=x&wait_ms=20000",
@@ -2660,6 +2688,7 @@ async fn ha_a_pairing_invite_and_pin_asked_at_a_are_answered_by_the_station_poll
             "/v1/user/stations/pairing/submit",
             Some(json!({"station_id": "x", "pin": pin})),
         );
+        spy.saw("pairing", 2).await;
         let request = polled(
             &pair.b.base,
             "/v1/station/pairing/next?station=x&wait_ms=20000",
