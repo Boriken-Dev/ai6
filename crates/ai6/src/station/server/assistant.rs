@@ -31,10 +31,9 @@
 //! catalog, each checked against its pin ([`skills`]).
 //!
 //! A Station running elevated (root, or an administrator's elevated token) refuses every job
-//! unless the roster's `assistant.allow_elevated` is set, which is logged as a weakening each
-//! time a harness starts. So does a Station that also runs Missions on its own host, unless
-//! `assistant.allow_beside_local_missions` is set: nothing separates the OS user of her harness,
-//! whose environment holds her tokens, from theirs.
+//! unless the roster's `assistant.allow_elevated` is set, which is reported each time a
+//! harness starts. A Station that also runs Missions on its own host judges
+//! `facts.assistant.beside_local_missions` against the effective policy (refused by default).
 
 mod relay;
 mod skills;
@@ -59,10 +58,10 @@ use super::routes::{self, OnRoute};
 use super::{DaemonState, credentials, medical, station_terminal, unix_now, vetting};
 use crate::bounds::TimeLimit;
 use crate::directorates::m::assistant::{
-    AssistantDeskLimits, AssistantLimits, AssistantSettings, NetworkPolicy, network_weakening,
-    skill_ref,
+    AssistantDeskLimits, AssistantLimits, AssistantSettings, NetworkPolicy, skill_ref,
 };
 use crate::directorates::m::identity::{MissionId, RunId};
+use crate::directorates::m::policies::facts::{NetworkReach, StationFacts};
 use crate::directorates::m::roster::{Agent, RouteRef};
 use crate::directorates::medical::usage::UsageTracker;
 use crate::directorates::q::terminal::TerminalBridge;
@@ -640,12 +639,12 @@ struct Live {
 #[cfg(feature = "cables-mcp")]
 type LeftHeld = Arc<Mutex<BTreeMap<String, Arc<AssistantEndpoint>>>>;
 
-/// Why a Station that also runs Missions on its own host refuses her jobs.
+/// Why a Station that also runs Missions on its own host refuses her jobs when the policy is
+/// unavailable.
 const BESIDE_MISSIONS: &str = "this Station also runs Missions on its own host, as the same OS user \
      as Moneypenny's harness: a command in one can read her tokens from her harness's environment \
-     and act as the person she serves. So she does not run here. Run her on a Station with no local \
-     Theater, or one without the `execution` role, or set assistant.allow_beside_local_missions to \
-     accept that";
+     and act as the person she serves. Run her on a Station with no local Theater, one without \
+     the `execution` role, or configure the effective policy for facts.assistant.beside_local_missions";
 
 /// The Run each conversation last ran, and on which route, by conversation.
 type Known = Arc<Mutex<BTreeMap<String, (String, Option<RouteRef>)>>>;
@@ -813,20 +812,21 @@ impl Desk {
         )
     }
 
-    /// Refuses every job on a Station that also runs Missions on its own host, unless
-    /// `assistant.allow_beside_local_missions` is set.
+    /// Checks `facts.assistant.beside_local_missions` against the Station's effective policy.
     fn check_beside_missions(&self) -> Result<(), String> {
-        if !(self.beside_missions)()
-            || self
-                .state
-                .current()
-                .roster
-                .assistant()
-                .allow_beside_local_missions()
-        {
+        let Some(finding) = self
+            .state
+            .config
+            .effective_policy()
+            .judge_beside_local_missions((self.beside_missions)())
+        else {
             return Ok(());
+        };
+        if finding.response == crate::directorates::m::policies::OnUnmet::Refuse {
+            return Err(format!("{}; {BESIDE_MISSIONS}", finding.refusal_line()));
         }
-        Err(BESIDE_MISSIONS.to_owned())
+        (self.log)(&finding.line());
+        Ok(())
     }
 
     /// Refuses a job naming a repository this Station's own roster does not give: the person's
@@ -1288,9 +1288,13 @@ impl Desk {
         };
         if let Some(pool) = accounts::held(&state, &run_key)
             .and_then(|account| state.station.credentials.catalog()?.pool(&account.pool))
+            && let Ok(findings) = state
+                .config
+                .effective_policy()
+                .judge_pool(pool, Some(&state.station_id))
         {
-            for weakening in pool.weakenings() {
-                notices.push(format!("Risk status: {weakening}"));
+            for finding in findings.found {
+                notices.push(format!("Risk status: {}", finding.line()));
             }
         }
         // A harness that cannot be kept to AI6's tools and the reach does not start her, unless
@@ -1699,12 +1703,18 @@ impl Desk {
     ) -> (Option<String>, Vec<String>) {
         let digest = conversation_digest(&job.conversation_id);
         let mut risks = Vec::new();
-        if let Some(weakening) = network_weakening(
-            "assistant.network",
-            NetworkPolicy::from_reach(&reach.network.policy),
-            &reach.network.allowed_hosts,
-        ) {
-            risks.push(weakening);
+        let reach_policy = NetworkPolicy::from_reach(&reach.network.policy);
+        let network_reach = NetworkReach::of(reach_policy, &reach.network.allowed_hosts);
+        if network_reach != NetworkReach::None {
+            let mut facts = StationFacts::default();
+            facts.assistant.network_reach = network_reach;
+            if let Ok(findings) = self.state.config.effective_policy().judge_facts(&facts) {
+                for finding in findings.found {
+                    if finding.key == "assistant.network_reach" {
+                        risks.push(finding.line());
+                    }
+                }
+            }
         }
         mode.network = reach.network.clone();
         if reach.interpreters.is_empty() {
@@ -3113,12 +3123,6 @@ fn remove_tree(path: &Path, retry: Duration) {
     }
 }
 
-/// Whether this Station runs elevated, asked once for its life; an error counts as elevated.
-fn station_elevated() -> bool {
-    static ELEVATED: OnceLock<bool> = OnceLock::new();
-    *ELEVATED.get_or_init(|| crate::station::elevation::is_elevated().unwrap_or(true))
-}
-
 /// Whether a Mission's harness can run on this Station's own host, as the Station's OS user: it has
 /// the role that takes Missions, and an Operation whose Theater is reached with local access.
 fn runs_local_missions(state: &DaemonState) -> bool {
@@ -3133,29 +3137,21 @@ fn is_shell(name: &str) -> bool {
     matches!(name, "bash" | "sh" | "dash" | "zsh" | "env")
 }
 
-/// Each way the roster's `[assistant]` settings are looser than the default, and this Station
-/// running elevated when they let Moneypenny run on it, as the check-in reports them.
-pub(super) fn weakenings(roster: &crate::directorates::m::roster::Roster) -> Vec<String> {
-    let mut weakened = roster.assistant().weakenings();
-    weakened.extend(roster.assistant().interpreters().iter().filter(|name| is_shell(name))
-        .map(|name| format!("assistant.interpreters includes {name:?}: a shell can launch any program the sandbox allows")));
-    if roster.assistant().allow_elevated() && station_elevated() {
-        weakened.push(
-            "this Station runs elevated, and assistant.allow_elevated lets Moneypenny's harness \
-             run on it"
-                .to_owned(),
-        );
-    }
-    weakened
-}
-
 /// Starts the desk when the Station publishes to Universal Exports; `None` otherwise.
 pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()>>> {
     let Some(publisher) = &state.publisher else {
         return Ok(None);
     };
-    if runs_local_missions(state) && !state.roster.assistant().allow_beside_local_missions() {
-        tracing::info!("{BESIDE_MISSIONS}");
+    if let Some(finding) = state
+        .config
+        .effective_policy()
+        .judge_beside_local_missions(runs_local_missions(state))
+    {
+        if finding.response == crate::directorates::m::policies::OnUnmet::Refuse {
+            tracing::info!("{}", finding.refusal_line());
+        } else {
+            tracing::info!("{}", finding.line());
+        }
     }
     let tables = roster_tables(state);
     let swept = sweep_stale_roots(&std::env::temp_dir(), tables().1.unlocked_stale.0);
@@ -5527,7 +5523,8 @@ auth_token = { secret = "gateway-key" }
         let refused = desk.check_beside_missions().unwrap_err();
         assert!(
             refused.contains("read her tokens")
-                && refused.contains("assistant.allow_beside_local_missions"),
+                && refused.contains("assistant.beside_local_missions")
+                && refused.contains("(install)"),
             "{refused}"
         );
 
@@ -5537,24 +5534,52 @@ auth_token = { secret = "gateway-key" }
             .build();
         assert!(!runs_local_missions(&control), "no Mission is placed here");
 
-        let consent = format!("{AGENTS}[assistant]\nallow_beside_local_missions = true\n");
-        let allowed = on_station(
-            &consent,
-            Ok(false),
-            true,
-            IDLE,
-            Script::Answers,
-            Script::Answers,
+        use crate::directorates::m::config::ConfigProvider as _;
+        let allowed_dir = tempfile::tempdir().unwrap();
+        let allowed_state =
+            crate::station::server::tests::test_state(allowed_dir.path(), "", AGENTS);
+        std::fs::write(
+            allowed_dir.path().join("policies.toml"),
+            "use = \"report\"\n[policy.report]\nfrom = \"default\"\n[policy.report.rules.facts]\n\"assistant.beside_local_missions\" = { expect = \"equal\", value = \"false\", on_unmet = \"report\" }\n",
+        )
+        .unwrap();
+        let snapshot = crate::directorates::m::config::FileProvider::new(allowed_dir.path())
+            .load("")
+            .unwrap();
+        let mut allowed_live = crate::station::server::reload::LiveConfig::new(
+            std::sync::Arc::new(crate::directorates::m::config::FileProvider::new(
+                allowed_dir.path(),
+            )),
+            "",
+            snapshot,
+            std::sync::Arc::new(
+                crate::directorates::m::roster::Roster::read_dir(allowed_dir.path()).unwrap(),
+            ),
+            None,
         );
-        assert!(allowed.desk.check_beside_missions().is_ok());
-        let roster = allowed.desk.state.current().roster.clone();
+        let _ = &mut allowed_live;
+        let allowed_logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let mut allowed_state_with_policy = allowed_state;
+        allowed_state_with_policy.config = std::sync::Arc::new(allowed_live);
+        let logs_sink = allowed_logs.clone();
+        let mut allowed_desk = Desk::new(
+            allowed_state_with_policy,
+            fixture.desk.harness.clone(),
+            Arc::new(|_, _| {}),
+            "https://unused.example/mcp".to_owned(),
+        )
+        .with_beside_missions(true);
+        allowed_desk.log = Arc::new(move |line| logs_sink.lock().unwrap().push(line.to_owned()));
+        assert!(allowed_desk.check_beside_missions().is_ok());
         assert!(
-            weakenings(&roster)
+            allowed_logs
+                .lock()
+                .unwrap()
                 .iter()
-                .any(|line| line.contains("assistant.allow_beside_local_missions")),
-            "the check-in names it as a weakening"
+                .any(|line| line.contains("assistant.beside_local_missions")),
+            "a report rule allows placement and reports it: {:?}",
+            *allowed_logs.lock().unwrap()
         );
-        allowed.desk.close_all();
     }
 
     #[tokio::test]
@@ -5573,6 +5598,65 @@ auth_token = { secret = "gateway-key" }
             .expect("the person is told");
         assert!(rejected.contains("read her tokens"), "{rejected}");
         assert!(fixture.asked.lock().unwrap().starts.is_empty());
+    }
+
+    #[test]
+    fn moneypenny_beside_local_missions_is_refused_by_default_and_reported_under_a_report_rule() {
+        let fixture = fixture(true, IDLE);
+        let desk = Desk::new(
+            fixture.desk.state.clone(),
+            fixture.desk.harness.clone(),
+            Arc::new(|_, _| {}),
+            "https://unused.example/mcp".to_owned(),
+        )
+        .with_beside_missions(true);
+        let refused = desk.check_beside_missions().unwrap_err();
+        assert!(
+            refused.contains("\"default\"")
+                && refused.contains("(install)")
+                && refused.contains("assistant.beside_local_missions"),
+            "default policy refusal must name policy, layer, and rule: {refused}"
+        );
+
+        use crate::directorates::m::config::ConfigProvider as _;
+        let report_dir = tempfile::tempdir().unwrap();
+        let mut state = crate::station::server::tests::test_state(report_dir.path(), "", AGENTS);
+        std::fs::write(
+            report_dir.path().join("policies.toml"),
+            "use = \"report\"\n\
+             [policy.report]\n\
+             from = \"default\"\n\
+             [policy.report.rules.facts]\n\
+             \"assistant.beside_local_missions\" = { expect = \"equal\", value = \"false\", on_unmet = \"report\" }\n",
+        )
+        .unwrap();
+        let provider = crate::directorates::m::config::FileProvider::new(report_dir.path());
+        let snapshot = provider.load("").unwrap();
+        let live = crate::station::server::reload::LiveConfig::new(
+            Arc::new(provider),
+            "",
+            snapshot,
+            Arc::new(crate::directorates::m::roster::Roster::read_dir(report_dir.path()).unwrap()),
+            None,
+        );
+        state.config = Arc::new(live);
+        let logs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let logs_sink = logs.clone();
+        let mut report_desk = Desk::new(
+            state,
+            fixture.desk.harness.clone(),
+            Arc::new(|_, _| {}),
+            "https://unused.example/mcp".to_owned(),
+        )
+        .with_beside_missions(true);
+        report_desk.log = Arc::new(move |line| logs_sink.lock().unwrap().push(line.to_owned()));
+        assert!(report_desk.check_beside_missions().is_ok());
+        let recorded = logs.lock().unwrap();
+        assert!(
+            recorded.iter().any(|line| line.contains("\"report\"")
+                && line.contains("assistant.beside_local_missions")),
+            "expected report finding logged: {recorded:?}"
+        );
     }
 
     #[tokio::test]
@@ -7545,11 +7629,17 @@ event_bytes = 7
             "{risks:?}"
         );
         let roster = fixture.desk.state.current().roster.clone();
+        let facts = StationFacts::of(&roster, None, None, None, true);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
         assert!(
-            weakenings(&roster)
+            findings
+                .found
                 .iter()
-                .any(|line| line.contains("assistant.allow_elevated")),
-            "the check-in names it"
+                .any(|f| f.key == "assistant.runs_elevated_by_allowance"),
+            "the policy names elevated placement: {:?}",
+            findings.places()
         );
         fixture.desk.close_all();
 
@@ -7654,9 +7744,10 @@ event_bytes = 7
             events(&fixture, "c-s")
                 .iter()
                 .any(|event| event.kind == EVENT_NOTICE
-                    && event.text.as_deref().is_some_and(
-                        |line| line.starts_with("Risk status: assistant.network = \"limited\"")
-                    )),
+                    && event
+                        .text
+                        .as_deref()
+                        .is_some_and(|line| line.contains("assistant.network_reach"))),
             "the conversation reports that scripts can reach the configured hosts"
         );
 
@@ -7745,19 +7836,24 @@ event_bytes = 7
         assert!(
             risks
                 .iter()
-                .any(|line| line.starts_with("Risk status: assistant.network = \"open\"")),
+                .any(|line| line.starts_with("Risk status:")
+                    && line.contains("assistant.network_reach")),
             "{risks:?}"
         );
         let roster = loose.desk.state.current().roster.clone();
-        let reported = weakenings(&roster);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(roster.assistant()),
+            )
+            .unwrap();
         assert!(
-            reported
+            findings
+                .found
                 .iter()
-                .any(|line| line.starts_with("assistant.network = \"open\""))
-                && reported
-                    .iter()
-                    .any(|line| line.starts_with("assistant.unsandboxed_scripts = true")),
-            "the check-in names both: {reported:?}"
+                .any(|f| f.key == "unsandboxed_scripts"),
+            "the policy names unsandboxed_scripts: {:?}",
+            findings.places()
         );
         loose.desk.close_all();
     }

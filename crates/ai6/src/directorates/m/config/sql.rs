@@ -858,7 +858,10 @@ mod tests {
             Some("/srv/mp/{person_digest}.git")
         );
         assert!(assistant.shared()["ops"].write());
-        assert_eq!(assistant.weakenings().len(), 2, "{assistant:?}");
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_assistant(assistant)
+            .unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
         assert_eq!(
             other_station
                 .definitions(ConfigRecord::Assistant, &GLOBAL)

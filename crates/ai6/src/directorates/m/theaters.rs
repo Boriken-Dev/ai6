@@ -329,8 +329,22 @@ impl AgentMode {
 
 /// Whether a Run on a Theater must reach its Cable endpoint.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
+)]
 #[serde(rename_all = "kebab-case")]
+#[map(rename_all = "kebab-case")]
 pub enum CableReach {
     /// A way to the endpoint is part of what the Theater must offer: field mode without one
     /// is ruled out, with the reason.
@@ -597,42 +611,6 @@ impl Theater {
         self
     }
 
-    /// The settings looser than their defaults, each in a sentence an operator can act on.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if let TheaterAccess::Ssh(ssh) = &self.access
-            && ssh.trust_on_first_use
-            && ssh.host_key.is_none()
-        {
-            weakened.push(
-                "trust_on_first_use: the SSH host key is accepted at first contact instead of pinned"
-                    .to_owned(),
-            );
-        }
-        if matches!(self.access, TheaterAccess::Local)
-            && let Some(runner) = &self.runner
-        {
-            if let Some(command) = &runner.command {
-                weakened.push(format!(
-                    "runner.command is set to {command:?} (default Station executable)"
-                ));
-            }
-            if let Some(dir) = &runner.state_dir {
-                weakened.push(format!(
-                    "runner.state_dir is set to {dir:?} (default Station state directory)"
-                ));
-            }
-        }
-        if self.cables == CableReach::Optional {
-            weakened.push(
-                "cables = \"optional\": a Run with no way to its Cable endpoint here starts \
-                 without one, so it cannot send or read Cables"
-                    .to_owned(),
-            );
-        }
-        weakened
-    }
-
     /// The non-secret description a Station publishes at check-in. The transport's
     /// capabilities are not known here; the Station adds them.
     pub fn summary(&self) -> TheaterSummary {
@@ -663,7 +641,7 @@ impl Theater {
             workdir: self.workdir.clone(),
             runner: self.runner.is_some(),
             unavailable: None,
-            weakened: self.weakenings(),
+            weakened: Vec::new(),
             requires: self.requires.clone(),
             report: None,
             made_for: None,
@@ -967,6 +945,22 @@ impl Theaters {
         let mut document = guatiao::Map::new();
         document.set("theater", theater);
         Self::from_value(&document.into())
+    }
+
+    /// Reads one `[theater.<id>]` record `value` for policy evaluation.
+    pub(crate) fn from_record_value(
+        id: &str,
+        value: &guatiao::Value,
+    ) -> Result<Theater, TheaterError> {
+        let mut theater = guatiao::Map::new();
+        theater.set(id, value.clone());
+        let mut document = guatiao::Map::new();
+        document.set("theater", theater);
+        let mut theaters = Self::from_value(&document.into())?;
+        theaters
+            .declared
+            .remove(id)
+            .ok_or_else(|| TheaterError(format!("Theater {id:?}: missing record")))
     }
 
     /// The Theaters of a document read into guatiao's value, whatever format it came in: the one
@@ -1297,13 +1291,26 @@ keepalive_max = 9
     }
 
     #[test]
-    fn trust_on_first_use_is_a_reported_weakening_and_a_pin_removes_it() {
+    fn trust_on_first_use_is_reported_and_a_pin_removes_it() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge = |theater: &Theater| {
+            policy
+                .judge_keyed(
+                    "theater",
+                    Some(&theater.id),
+                    None,
+                    &format!("theater:{}", theater.id),
+                    &crate::directorates::m::policies::views::TheaterKeys::of(theater),
+                )
+                .unwrap()
+        };
         let loose = Theater::new(
             "a",
             TheaterAccess::Ssh(SshAccess::new("h").trusting_on_first_use()),
         );
-        assert_eq!(loose.weakenings().len(), 1);
-        assert_eq!(loose.summary().weakened, loose.weakenings());
+        let findings = judge(&loose);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "ssh_trust_on_first_use");
         let pinned = Theater::new(
             "a",
             TheaterAccess::Ssh(
@@ -1312,12 +1319,8 @@ keepalive_max = 9
                     .host_key(format!("sha256:{}", "0".repeat(64))),
             ),
         );
-        assert!(pinned.weakenings().is_empty());
-        assert!(
-            Theater::new("a", TheaterAccess::Local)
-                .weakenings()
-                .is_empty()
-        );
+        assert!(judge(&pinned).is_empty());
+        assert!(judge(&Theater::new("a", TheaterAccess::Local)).is_empty());
     }
 
     #[test]

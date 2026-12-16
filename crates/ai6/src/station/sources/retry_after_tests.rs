@@ -115,10 +115,23 @@ fn a_zero_bound_ignores_what_the_tracker_asks() {
 
     assert!(next_poll_in(&desk) <= Duration::from_secs(60));
     assert_eq!(deferred_in(&board), None);
-    let lines = limits.weakenings();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("retry_after_max"), "{lines:?}");
-    assert!(SourceLimits::default().weakenings().is_empty());
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    assert!(
+        policy
+            .judge_section(
+                "station",
+                &crate::directorates::m::config::StationRuntime::default(),
+            )
+            .unwrap()
+            .is_empty()
+    );
+    let runtime = crate::directorates::m::config::StationRuntime {
+        sources: limits,
+        ..Default::default()
+    };
+    let findings = policy.judge_section("station", &runtime).unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].key, "sources.retry_after_max");
 }
 
 #[test]

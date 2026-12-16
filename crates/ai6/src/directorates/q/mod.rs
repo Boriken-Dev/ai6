@@ -476,18 +476,6 @@ impl SecretDefinition {
             })
     }
 
-    /// Why this secret is looser than it could be, when no Operation is listed: every Operation's
-    /// Runs may be leased it.
-    pub fn operations_weakening(&self) -> Option<String> {
-        self.operations.is_empty().then(|| {
-            format!(
-                "secret {:?} lists no `operations`, so a Run of any Operation may be leased it; \
-                 set `operations` to the Operations that use it",
-                self.name
-            )
-        })
-    }
-
     /// The secret's name in loadouts.
     pub fn name(&self) -> &str {
         &self.name
@@ -522,18 +510,6 @@ impl SecretDefinition {
                     globset::Glob::new(pattern)
                         .is_ok_and(|glob| glob.compile_matcher().is_match(target))
                 }))
-    }
-
-    /// Why this green ink secret is looser than it could be, if it is: any approval of its
-    /// kinds unlocks it whatever its target.
-    pub fn green_ink_weakening(&self) -> Option<String> {
-        (self.green_ink && self.targets.is_empty()).then(|| {
-            format!(
-                "green ink secret {:?} is unlocked by an approval of any target; set `targets` \
-                 to the refs or releases it may act on",
-                self.name
-            )
-        })
     }
 
     /// Where it is read: a provider or instance, its key there, and that provider's fields.
@@ -967,18 +943,14 @@ struct RawAccount {
     logout_command: Vec<String>,
 }
 
-/// What the pool record `definition` of `id` lets Moneypenny reach beyond AI6's tools, one line
-/// each ([`AccountPool::weakenings`]); empty for a record that is not a readable pool.
-pub(crate) fn pool_record_weakenings(
+/// The keys of a stored `pool` record that a policy judges.
+pub(crate) fn pool_policy_keys(
     id: &str,
-    definition: &crate::directorates::m::config::StoredRecord,
-) -> Vec<String> {
-    definition
-        .read::<RawPool>()
-        .ok()
-        .and_then(|raw| raw.into_pool(id.to_owned()).ok())
-        .map(|pool| pool.weakenings())
-        .unwrap_or_default()
+    value: &guatiao::Value,
+) -> Result<crate::directorates::m::policies::views::PoolKeys, String> {
+    let raw = RawPool::from_value(value).map_err(|error| error.to_string())?;
+    let pool = raw.into_pool(id.to_owned())?;
+    Ok(crate::directorates::m::policies::views::PoolKeys::of(&pool))
 }
 
 /// Refuses a pool record one of whose accounts is of a kind that provides no standard the pool's handler accepts, as
@@ -2649,18 +2621,30 @@ region = "eu"
              [pool.p.account.a]\nkind = \"anthropic-api-key\"\n[pool.p.account.a.settings]\nbase_url = \"http://gateway.example\"\n",
         )
         .unwrap();
-        let weakened = allowing.pool("p").unwrap().weakenings();
-        assert!(
-            weakened
-                .iter()
-                .any(|line| line.starts_with("pool.p.allow_inline_credentials")),
-            "{weakened:?}"
+        let allowing_findings =
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_pool(allowing.pool("p").unwrap(), None)
+                .unwrap();
+        assert_eq!(
+            allowing_findings.places(),
+            [("pool:p", "allow_inline_credentials")]
         );
+        let allowing_facts = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&crate::directorates::m::policies::facts::StationFacts::of(
+                &crate::Roster::default(),
+                Some(&allowing),
+                None,
+                None,
+                false,
+            ))
+            .unwrap();
         assert!(
-            weakened
+            allowing_facts
+                .found
                 .iter()
-                .any(|line| line.starts_with("pool.p.account.a.base_url")),
-            "plain http beyond this machine is reported: {weakened:?}"
+                .any(|f| f.key == "pools.plain_http_beyond_loopback"),
+            "{:?}",
+            allowing_facts.places()
         );
         let loopback = LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
@@ -2668,7 +2652,14 @@ region = "eu"
              [pool.p.account.a.settings]\nbase_url = \"http://127.0.0.1:9\"\n",
         )
         .unwrap();
-        assert!(loopback.pool("p").unwrap().weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_pool(loopback.pool("p").unwrap(), None)
+                .unwrap()
+                .is_empty()
+        );
+        let loopback_facts = crate::directorates::m::policies::facts::PoolFacts::of(&loopback);
+        assert!(loopback_facts.plain_http_beyond_loopback.is_empty());
     }
 
     #[test]
@@ -2685,25 +2676,22 @@ region = "eu"
         let plain = pool("").unwrap();
         let plain = plain.pool("p").unwrap();
         assert_eq!(plain.credential_scope_text(), "global", "the default");
-        assert!(
-            plain
-                .weakenings()
-                .iter()
-                .any(|line| line.contains("sealed under scope global's key")
-                    && !line.contains("unsealed")),
-            "{:?}",
-            plain.weakenings()
+        let plain_findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_pool(plain, None)
+            .unwrap();
+        assert_eq!(
+            plain_findings.places(),
+            [("pool:p", "allow_inline_credentials")]
         );
         let narrowed = pool("credential_scope = \"operation:G\"").unwrap();
         let narrowed = narrowed.pool("p").unwrap();
         assert_eq!(narrowed.credential_scope_text(), "operation:G");
-        assert!(
-            narrowed
-                .weakenings()
-                .iter()
-                .any(|line| line.contains("scope operation:G's key")),
-            "{:?}",
-            narrowed.weakenings()
+        assert_eq!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_pool(narrowed, None)
+                .unwrap()
+                .places(),
+            [("pool:p", "allow_inline_credentials")]
         );
         let refused = pool("credential_scope = \"nowhere:x\"")
             .unwrap_err()
@@ -2740,15 +2728,8 @@ green_ink = true
             "another target"
         );
         assert!(!release.unlocked_by("push", "tag v1.4.0"), "another kind");
-        assert!(release.green_ink_weakening().is_none());
-        let anything = catalog.secret("anything");
-        assert!(anything.unlocked_by("push", "origin:refs/heads/main"));
-        assert!(
-            anything
-                .green_ink_weakening()
-                .unwrap()
-                .contains("any target")
-        );
+        let facts = crate::directorates::m::policies::facts::SecretFacts::of(&catalog, None);
+        assert_eq!(facts.green_ink_unlocked_by_any_target, ["anything"]);
     }
 
     #[test]

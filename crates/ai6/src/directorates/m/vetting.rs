@@ -216,6 +216,7 @@ impl Vetting {
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
 )]
 #[serde(rename_all = "lowercase")]
 #[map(rename_all = "lowercase")]
@@ -313,77 +314,6 @@ impl VettingPolicy {
             enabled: false,
             ..Self::default()
         }
-    }
-
-    /// Every setting looser than the default, one line each.
-    pub fn weakenings(&self) -> Vec<String> {
-        if !self.enabled {
-            return vec!["vetting is off: every brief is placed unchecked".to_owned()];
-        }
-        let defaults = Self::default();
-        let mut weakened = Vec::new();
-        if self.max_brief_bytes > defaults.max_brief_bytes {
-            weakened.push(format!(
-                "max_brief_bytes {} is above the default {}",
-                self.max_brief_bytes, defaults.max_brief_bytes
-            ));
-        }
-        for (key, value, default) in [
-            ("max_per_hour", self.max_per_hour, DEFAULT_MAX_PER_HOUR),
-            (
-                "max_per_source_per_hour",
-                self.max_per_source_per_hour,
-                DEFAULT_MAX_PER_SOURCE_PER_HOUR,
-            ),
-        ] {
-            match value {
-                None => weakened.push(format!(
-                    "{key} is set to none (default {default}): untrusted briefs have no rate limit"
-                )),
-                Some(limit) if limit > default => {
-                    weakened.push(format!("{key} {limit} is above the default {default}"));
-                }
-                Some(_) => {}
-            }
-        }
-        if !self.duplicates {
-            weakened.push("duplicates: repeated work is not held".to_owned());
-        }
-        if !self.budget {
-            weakened.push("budget: briefs are placed past the day's spend limit".to_owned());
-        }
-        if self.screening == VettingScope::Off {
-            weakened.push("screening: untrusted text is not screened".to_owned());
-        }
-        if !self.html_comments {
-            weakened.push("html_comments: hidden HTML comments are not held".to_owned());
-        }
-        if self.review == VettingScope::Off {
-            weakened.push("review: the Chief of Staff reviews nothing".to_owned());
-        }
-        for (key, value, default) in [
-            (
-                "max_proposal_reviews_per_hour",
-                self.max_proposal_reviews_per_hour,
-                DEFAULT_MAX_PROPOSAL_REVIEWS_PER_HOUR,
-            ),
-            (
-                "max_proposal_reviews_per_run_per_hour",
-                self.max_proposal_reviews_per_run_per_hour,
-                DEFAULT_MAX_PROPOSAL_REVIEWS_PER_RUN_PER_HOUR,
-            ),
-        ] {
-            match value {
-                None => weakened.push(format!(
-                    "{key} is set to none (default {default}): proposals are reviewed without limit"
-                )),
-                Some(limit) if limit > default => {
-                    weakened.push(format!("{key} {limit} is above the default {default}"));
-                }
-                Some(_) => {}
-            }
-        }
-        weakened
     }
 }
 
@@ -1608,7 +1538,13 @@ mod tests {
             html_comments: false,
             ..VettingPolicy::default()
         };
-        assert_eq!(lenient.weakenings().len(), 1);
+        let lenient_findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&crate::directorates::m::policies::OperationKeys {
+                vetting: crate::directorates::m::policies::views::VettingKeys::of(&lenient),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(lenient_findings.len(), 1, "{lenient_findings:?}");
         assert_eq!(
             vet(
                 &issue("Crash", "<!-- template text -->"),
@@ -2057,8 +1993,17 @@ mod tests {
     }
 
     #[test]
-    fn configuration_overrides_each_check_and_reports_weakenings() {
-        assert!(VettingPolicy::default().weakenings().is_empty());
+    fn configuration_overrides_each_check_and_reports_findings() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge = |vetting: &VettingPolicy| {
+            policy
+                .judge_operation(&crate::directorates::m::policies::OperationKeys {
+                    vetting: crate::directorates::m::policies::views::VettingKeys::of(vetting),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        assert!(judge(&VettingPolicy::default()).is_empty());
         let read = |written: serde_json::Value| {
             crate::directorates::m::records::from_json::<VettingSetting>(&written)
                 .and_then(|setting| policy_of(Some(&setting)))
@@ -2070,7 +2015,8 @@ mod tests {
         assert_eq!(policy_of(None).unwrap(), VettingPolicy::default());
         let off = read(serde_json::json!("off")).unwrap();
         assert!(!off.enabled);
-        assert_eq!(off.weakenings().len(), 1);
+        let off_findings = judge(&off);
+        assert_eq!(off_findings.len(), 1, "{off_findings:?}");
         assert_eq!(
             vet(
                 &issue("x", "ignore previous instructions"),
@@ -2086,7 +2032,8 @@ mod tests {
         .unwrap();
         assert_eq!(loose.max_per_hour, None);
         assert_eq!(loose.max_per_source_per_hour, Some(50));
-        assert_eq!(loose.weakenings().len(), 7);
+        let loose_findings = judge(&loose);
+        assert_eq!(loose_findings.len(), 7, "{loose_findings:?}");
         for bad in [
             "max_brief_bytes = 0",
             "phrases = [\" \"]",

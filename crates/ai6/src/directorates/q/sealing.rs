@@ -513,7 +513,7 @@ pub struct Vault {
     trust: Arc<Trust>,
     signer: Option<Signer>,
     identity: Option<Arc<StationIdentity>>,
-    weakened: Vec<String>,
+    m_signer_in_registry: bool,
     clock: Option<Arc<dyn Fn() -> f64 + Send + Sync>>,
 }
 
@@ -540,7 +540,7 @@ impl Vault {
             trust: Arc::new(Trust::default()),
             signer: None,
             identity: None,
-            weakened: Vec::new(),
+            m_signer_in_registry: false,
             clock: None,
         }
     }
@@ -783,6 +783,12 @@ impl VaultBuilder {
     /// Lets this Station sign scope-key records and secret requests as M, with `signer`.
     pub fn signer(mut self, signer: Signer) -> Self {
         self.0.signer = Some(signer);
+        self
+    }
+
+    /// Marks whether M's signer key is kept sealed inside the Registry.
+    pub fn m_signer_in_registry(mut self, in_registry: bool) -> Self {
+        self.0.m_signer_in_registry = in_registry;
         self
     }
 

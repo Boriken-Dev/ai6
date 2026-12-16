@@ -397,21 +397,6 @@ impl ReviewPolicy {
         Ok(())
     }
 
-    /// Every setting looser than the default, one line each.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.pass_at < 1.0 {
-            weakened.push(format!(
-                "pass_at is set to {} (default 1): less than the whole panel's weight can pass",
-                self.pass_at
-            ));
-        }
-        if self.reviewer_timeout_secs == 0 {
-            weakened.push(format!("reviewer_timeout_secs is set to 0 (default {DEFAULT_REVIEWER_TIMEOUT_SECS}): a reviewer may never answer"));
-        }
-        weakened
-    }
-
     /// What happens without agreement is the same, or stricter: refusing beats everything, and a
     /// person deciding beats an arbiter, who can pass a deadlock without one.
     fn no_agreement_at_least_as_strict_as(&self, base: &Self) -> bool {

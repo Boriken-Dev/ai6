@@ -1134,9 +1134,17 @@ async fn serve(args: ServeArgs) -> ExitCode {
     if let Some(report) = kept.report() {
         eprintln!("ai6: info: {report}");
     }
-    for weakening in kept.weakenings() {
-        eprintln!("ai6: weakened: {weakening}");
+    for warning in kept.weakenings() {
+        eprintln!("ai6: {warning}");
     }
+    let system_policies = match located.system_policies() {
+        Ok(system) => system,
+        Err(error) => {
+            eprintln!("ai6: error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let bootstrap_keys = ai6::directorates::m::policies::BootstrapKeys::of(&located);
     let publisher = match publisher_config(&located) {
         Ok(config) => config,
         Err(error) => {
@@ -1144,7 +1152,6 @@ async fn serve(args: ServeArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let weakenings = located.weakenings();
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
@@ -1153,8 +1160,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .protected_path(&opened.identity_dir)
         .sealing_dir(&opened.identity_dir)
         .protected_path(&opened.config_dir)
-        .bootstrap_weakenings(weakenings)
-        .key_file_weakenings(kept.weakenings())
+        .key_file_notices(kept.weakenings())
         .bootstrap_refusals(bootstrap_refusals(&located))
         .config_poll(located.value.provider.poll())
         .headquarters_lease(opened.lease)
@@ -1172,7 +1178,11 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .config_dir(&opened.config_dir)
         .secrets_dir(&opened.secrets_dir)
         .config_provider(opened.provider)
-        .registry(opened.registry);
+        .registry(opened.registry)
+        .bootstrap_keys(bootstrap_keys);
+    if let Some(system_policies) = system_policies {
+        config = config.system_policies(system_policies);
+    }
     if let Some(profile) = located.value.station.plugins.profile {
         config = config.plugin_profile(profile);
     }
@@ -1193,7 +1203,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     match ai6::serve_with_options(config, shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("ai6: daemon service failed: {error}");
+            eprintln!("ai6: error: {error}");
             ExitCode::FAILURE
         }
     }
@@ -1456,7 +1466,6 @@ fn open_provider(
         let message = format!("the configuration provider at {shown} cannot be opened: {error}");
         OpenFailure::of(message, &error)
     })?;
-    log_sql_settings("configuration provider", location);
     Ok(provider)
 }
 
@@ -1511,7 +1520,6 @@ fn open_registry(
             &error,
         )
     })?;
-    log_sql_settings("Registry", &location);
     Ok(registry)
 }
 
@@ -1608,8 +1616,19 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                     Err(error) => return failed(path, error),
                 }
             }
-            for weakening in pins.weakenings() {
-                log("ai6", SettingsNotice::configured(weakening));
+            let plugin_facts = ai6::directorates::m::policies::facts::StationFacts::of(
+                &ai6::Roster::default(),
+                None,
+                Some(&pins),
+                None,
+                false,
+            );
+            if let Ok(findings) = ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_facts(&plugin_facts)
+            {
+                for finding in findings.found {
+                    eprintln!("ai6: {}", finding.line());
+                }
             }
             if import {
                 return match import_pins(&pins, scope.as_deref().unwrap_or_default(), &bootstrap) {
@@ -3519,13 +3538,6 @@ fn sql_options(
             Ok(options.password(value.as_str()).build())
         }
         None => Ok(options.build()),
-    }
-}
-
-/// Says on standard error what a SQL location gives up against the defaults.
-fn log_sql_settings(what: &str, location: &str) {
-    for weakening in ai6::directorates::registry::sql::weakenings(location) {
-        log("ai6", SettingsNotice::sql(what, location, &weakening));
     }
 }
 

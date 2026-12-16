@@ -52,6 +52,8 @@ mod overlay_tests;
 mod pairing;
 #[cfg(test)]
 mod placement_tests;
+#[cfg(test)]
+mod policies_tests;
 mod preflight;
 mod promotion;
 mod provided;
@@ -142,7 +144,7 @@ use crate::directorates::registry::backend::*;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::cables::{
     CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayBuilder,
-    CableRelayError, CableRelease, CableScope, CableSendRequest, CableTarget, CrossOperation,
+    CableRelayError, CableRelease, CableScope, CableSendRequest, CableTarget,
 };
 use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
@@ -239,17 +241,12 @@ pub struct StationConfig {
     overlay_base: Option<PathBuf>,
     /// What overlays' deliveries keep between Runs.
     overlay_keeper: Arc<crate::station::overlays::Keeper>,
-    /// What the bootstrap file gives up against the defaults, reported at check-in.
-    bootstrap_weakened: Vec<String>,
     /// The private files the Station could not make owner-only at start, reported at check-in.
-    key_files_weakened: Vec<String>,
+    key_file_notices: Vec<String>,
     /// What the bootstrap file holds that this release does not declare, and left out.
     bootstrap_refused: Vec<Degradation>,
     /// The Station's own directories an assistant's interpreters may never read.
     protected_paths: Vec<PathBuf>,
-    /// What the Station TLS policy gives up against the library's default, reported at
-    /// check-in.
-    tls_weakened: Vec<String>,
     /// The pins and profile a runner the Station starts on its own host checks against.
     runner_pins: Option<(crate::PinSet, crate::PluginProfile)>,
     /// The `station` record's tables: what bounds and paces the Station's work.
@@ -317,19 +314,10 @@ impl StationConfigBuilder {
         self
     }
 
-    /// Reports `weakenings`, what the bootstrap file gives up against the defaults
-    /// ([`Located::weakenings`](crate::bootstrap::Located::weakenings)), at every check-in
-    /// under `bootstrap_weakened`.
-    pub fn bootstrap_weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.0.bootstrap_weakened = weakenings;
-        self
-    }
-
-    /// Reports `weakenings`, the private files the Station could not make owner-only at start
-    /// (`station::private_files::Kept::weakenings`), at every check-in under
-    /// `secrets_weakened`.
-    pub fn key_file_weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.0.key_files_weakened = weakenings;
+    /// Reports `notices`, the private files the Station could not make owner-only at start
+    /// (`station::private_files::Kept::weakenings`), at check-in.
+    pub fn key_file_notices(mut self, notices: Vec<String>) -> Self {
+        self.0.key_file_notices = notices;
         self
     }
 
@@ -487,11 +475,9 @@ impl Default for StationConfig {
             sealing_dir: None,
             overlay_base: None,
             overlay_keeper: Arc::default(),
-            bootstrap_weakened: Vec::new(),
-            key_files_weakened: Vec::new(),
+            key_file_notices: Vec::new(),
             bootstrap_refused: Vec::new(),
             protected_paths: Vec::new(),
-            tls_weakened: Vec::new(),
             runner_pins: None,
             limits: Arc::default(),
         }
@@ -512,6 +498,10 @@ pub struct ServeConfig {
     station: StationConfig,
     max_concurrent_missions: usize,
     watchdog: WatchdogConfig,
+    /// System policy limits file read beside bootstrap, reloaded when changed.
+    system_policies: Option<crate::directorates::m::policies::SystemFile>,
+    /// Bootstrap keys judged alongside configuration records when started from CLI.
+    bootstrap_keys: Option<crate::directorates::m::policies::views::BootstrapKeys>,
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     peers: Option<Arc<crate::station::pairing::PeerService>>,
     #[cfg(feature = "publisher")]
@@ -534,6 +524,8 @@ impl ServeConfig {
             station: StationConfig::default(),
             max_concurrent_missions: DEFAULT_MAX_CONCURRENT_MISSIONS,
             watchdog: WatchdogConfig::default(),
+            system_policies: None,
+            bootstrap_keys: None,
             #[cfg(all(feature = "daemon", feature = "station-tls"))]
             peers: None,
             #[cfg(feature = "publisher")]
@@ -632,6 +624,23 @@ impl ServeConfig {
     #[cfg(feature = "publisher")]
     pub fn publisher(mut self, config: PublisherConfig) -> Self {
         self.publisher = Some(config);
+        self
+    }
+
+    /// Sets the system policy limits file read beside the bootstrap file.
+    #[must_use]
+    pub fn system_policies(mut self, system: crate::directorates::m::policies::SystemFile) -> Self {
+        self.system_policies = Some(system);
+        self
+    }
+
+    /// Sets the normalized bootstrap file keys judged with the Station's configuration.
+    #[must_use]
+    pub fn bootstrap_keys(
+        mut self,
+        keys: crate::directorates::m::policies::views::BootstrapKeys,
+    ) -> Self {
+        self.bootstrap_keys = Some(keys);
         self
     }
 }
@@ -953,22 +962,10 @@ where
         ));
     }
     #[cfg(feature = "station-tls")]
-    {
-        let policy = snapshot
-            .settings
-            .tls_policy()
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        config.station.tls_weakened = policy
-            .non_defaults_against(&coqui_peer_tls::Policy::default())
-            .into_iter()
-            .map(|weakening| {
-                format!(
-                    "{} = {} (default {})",
-                    weakening.setting, weakening.value, weakening.default
-                )
-            })
-            .collect();
-    }
+    snapshot
+        .settings
+        .tls_policy()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
         None => {
@@ -1040,21 +1037,6 @@ where
     // Without a key this Station serves everything but logins sealed to it, and says why.
     match logins::open_vault(&sealing_dir, &intake, &station_id) {
         Ok(vault) => {
-            // What the sealing trust gives up is journaled once at start, and named at each check-in.
-            for weakening in vault.weakenings(unix_now()) {
-                let record = AuditRecord {
-                    id: format!("secret-trust-weakened-{}", uuid::Uuid::new_v4().simple()),
-                    actor: station_id.clone(),
-                    action: "secret.trust.weakened".to_owned(),
-                    operation: String::new(),
-                    resource: Some(format!("station:{station_id}")),
-                    target: weakening,
-                    at: unix_now(),
-                };
-                if let Err(error) = intake.record_audit(&record) {
-                    tracing::error!(%error, "audit record secret.trust.weakened was not written");
-                }
-            }
             config.station.credentials.accounts.logins =
                 std::mem::take(&mut config.station.credentials.accounts.logins)
                     .into_builder()
@@ -1062,6 +1044,75 @@ where
                     .build();
         }
         Err(error) => tracing::warn!(%error, "this Station has no sealing key"),
+    }
+    let provider_configs = config.station.limits().providers.clone();
+    let plugins = Arc::new(
+        plugin_policy
+            .scan(&config.plugin_paths)
+            .provider_configs(provider_configs),
+    );
+    plugins::log_scan_details(plugins.scan_summary());
+    for refused in config.station.credentials.check_providers(&plugins) {
+        tracing::info!("{refused}");
+    }
+    let system_policies = config.system_policies.take();
+    let bootstrap_keys = config.bootstrap_keys.take();
+    let (effective_policy, initial_findings) = {
+        let catalog = config.station.credentials.catalog();
+        let sealing = config
+            .station
+            .credentials
+            .accounts
+            .logins
+            .vault()
+            .map_or_else(Default::default, |vault| vault.sealing_facts(unix_now()));
+        let inline_pool_credentials = provided::inline_credential_facts(&plugins, catalog);
+        let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
+        let input = settings_report::StationEvalInput {
+            station_id: &station_id,
+            snapshot: &started,
+            effective_theaters: Some(&config.station.theaters),
+            catalog,
+            secrets_dir: Some(&secrets_dir),
+            elevated,
+            sealing,
+            inline_pool_credentials,
+            bootstrap: bootstrap_keys.as_ref(),
+            plugin_scan: Some(&plugins.scan_summary().policy_keys),
+            system_limits: system_policies
+                .as_ref()
+                .map(crate::directorates::m::policies::SystemFile::limits),
+        };
+        settings_report::evaluate_candidate(&input)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+    };
+    if let Some(first) = initial_findings.refused().next() {
+        for finding in initial_findings.refused() {
+            tracing::error!("{}", finding.refusal_line());
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            first.refusal_line(),
+        ));
+    }
+    settings_report::log_finding_changes(&Default::default(), &initial_findings);
+    for finding in initial_findings
+        .found
+        .iter()
+        .filter(|finding| finding.section == "facts" && finding.key.starts_with("sealing."))
+    {
+        let record = AuditRecord {
+            id: format!("secret-trust-outside-{}", uuid::Uuid::new_v4().simple()),
+            actor: station_id.clone(),
+            action: "secret.trust.outside_policy".to_owned(),
+            operation: String::new(),
+            resource: Some(format!("station:{station_id}")),
+            target: finding.line(),
+            at: unix_now(),
+        };
+        if let Err(error) = intake.record_audit(&record) {
+            tracing::error!(%error, "audit record secret.trust.outside_policy was not written");
+        }
     }
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
@@ -1106,6 +1157,10 @@ where
         )
         .runtime_base(runtime_base)
         .theaters(config.station.theaters.clone(), extra_theaters)
+        .secrets_dir(secrets_dir.clone())
+        .bootstrap_keys(bootstrap_keys)
+        .system_policies(system_policies)
+        .evaluated_policy(effective_policy, initial_findings)
         .build(),
     );
     let missions = Arc::new(Mutex::new(missions));
@@ -1165,16 +1220,6 @@ where
     .and_then(|relay| relay.message_limits(cable_config.message_limits()))
     .map(CableRelayBuilder::build)
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    let provider_configs = config.station.limits().providers.clone();
-    let plugins = Arc::new(
-        plugin_policy
-            .scan(&config.plugin_paths)
-            .provider_configs(provider_configs),
-    );
-    plugins::log_scan_details(plugins.scan_summary());
-    for refused in config.station.credentials.check_providers(&plugins) {
-        tracing::info!("{refused}");
-    }
     let transports = Arc::new(
         Transports::build(&config.station.theaters, &plugins)
             .resources_every(config.station.resources_every)
@@ -3259,34 +3304,14 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.common.labels = labels;
     check_in.common.operations = operations;
     check_in.common.handlers = Some(available_handlers(state));
-    if state.cables.cross_operation() == CrossOperation::StationGrants {
-        check_in.common.cables_weakened = vec!["cross_operation = \"station_grants\"".to_owned()];
-    }
-    check_in.common.tls_weakened = state.station.tls_weakened.clone();
-    if let Some(vault) = state.station.credentials.accounts.logins.vault() {
-        check_in.common.secrets_weakened = vault.weakenings(unix_now());
-    }
-    check_in
-        .common
-        .secrets_weakened
-        .extend(state.station.key_files_weakened.iter().cloned());
-    if let Some(catalog) = state.station.credentials.catalog() {
-        let pools: Vec<&crate::directorates::q::AccountPool> = catalog.pools().collect();
-        check_in
-            .common
-            .secrets_weakened
-            .extend(provided::weakenings(state, &pools));
-    }
-    check_in.common.bootstrap_weakened = state.station.bootstrap_weakened.clone();
-    check_in.common.peers_weakened = state.station.limits().peers.weakenings();
-    check_in.common.issues_weakened = crate::station::issues::weakenings(&state.roster);
-    check_in.common.agents_weakened = agents::handler_weakenings(&state.plugins, &state.roster);
+    check_in.common.peers_weakened = state.config.peers_finding_lines();
     check_in.common.plugins_weakened = state.plugins.scan_summary().weakened.clone();
-    #[cfg(feature = "publisher")]
-    {
-        check_in.common.assistant_weakened = assistant::weakenings(&state.roster);
-    }
     check_in.settings_status = state.config.settings_status().into_iter().collect();
+    check_in.common.settings = Some(
+        state
+            .config
+            .wire_settings(settings_report::runtime_notices(state)),
+    );
     check_in.queue = queue_entries(state);
     check_in.failed_starts = failed_start_entries(state);
     check_in.head_of_station = head_of_station::latest_report(state);
@@ -18158,34 +18183,41 @@ handler = \"mock-recorder\"
             "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\n",
         )
         .unwrap();
-        let own = credentials::CredentialDesk::builder()
-            .catalog(loose.clone())
-            .build();
-        let weakened = own.weakenings();
+        let mut facts = crate::directorates::m::policies::StationFacts::default();
+        facts.secrets = crate::directorates::m::policies::facts::SecretFacts::of(&loose, None);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
         assert!(
-            weakened.iter().any(|line| line.contains("any target")),
-            "{weakened:?}"
+            findings
+                .iter()
+                .any(|f| f.key == "secrets.green_ink_unlocked_by_any_target"),
+            "{findings:?}"
         );
         assert!(
-            weakened
+            findings
                 .iter()
-                .any(|line| line.contains("cannot take the value back")),
-            "{weakened:?}"
+                .any(|f| f.key == "secrets.green_ink_from_station_files"),
+            "{findings:?}"
         );
         let tight = crate::directorates::q::LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
             "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\noperations = [\"G\"]\n",
         )
-        .unwrap();
-        let vault = credentials::CredentialDesk::builder()
-            .catalog(
-                tight
-                    .into_builder()
-                    .default_secret_provider("fake-secrets")
-                    .build(),
-            )
-            .build();
-        assert!(vault.weakenings().is_empty());
+        .unwrap()
+        .into_builder()
+        .default_secret_provider("fake-secrets")
+        .build();
+        let tight_facts = crate::directorates::m::policies::StationFacts {
+            secrets: crate::directorates::m::policies::facts::SecretFacts::of(&tight, None),
+            ..Default::default()
+        };
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_facts(&tight_facts)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[cfg(feature = "cables-mcp")]

@@ -956,57 +956,6 @@ impl UnexRelayLimits {
         Ok(())
     }
 }
-/// The keys of each table that pace work, not bound it: they are not weakenings.
-const PACE: &[&str] = &[
-    "poll_wait",
-    "page",
-    "forget_every",
-    "address_window",
-    "name_window",
-    "attach_token_ttl",
-    "write_lease_ttl",
-    "input_queue",
-    "fanout",
-    "attach_tries",
-    "hello_timeout",
-    "max_wait",
-    "recheck_every",
-    "frame_slack",
-    "socket_buffer_bytes",
-    "audit_page",
-    "attention_items",
-    "attention_history",
-    "attention_reads",
-    "document_board_wait",
-    "station_link_heartbeat",
-    "station_link_heartbeat_misses",
-    "seen_every",
-    "poll",
-    "resync",
-    "presence_every",
-    "presence_ttl",
-    "mail_page",
-    "mail_per_addressee",
-    "frames_flush",
-    "frames_rows",
-    "frames_bytes",
-    "watch_ttl",
-    "hold_ttl",
-    "gap_wait",
-    "catch_up",
-    "sweep_every",
-];
-
-/// One line per bound of `current` looser than its default, its pace keys left out.
-fn looser<T: ToValue + Default>(prefix: &str, current: &T) -> Vec<String> {
-    let (Some(current), Some(default)) = (
-        crate::directorates::m::records::settings_of(current, |key| PACE.contains(&key)),
-        crate::directorates::m::records::settings_of(&T::default(), |_| false),
-    ) else {
-        return Vec::new();
-    };
-    crate::bounds::looser(prefix, &current, &default, &["station_token_min_bytes"])
-}
 
 /// Refuses a zero for each named [`Limit`]: nothing could pass it.
 fn at_least_one(prefix: &str, limits: &[(&str, Limit)]) -> Result<(), String> {
@@ -1200,29 +1149,32 @@ impl UnexLimits {
             )
         })
     }
-
-    /// One line per bound looser than its default; the keys that pace the gateway are left
-    /// out. The Station token's smallest size is looser the smaller it is.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut found = looser("unex.gateway", &self.gateway);
-        found.extend(looser("unex.controls", &self.controls));
-        found.extend(looser("unex.timeline", &self.timeline));
-        found.extend(looser("unex.search", &self.search));
-        found.extend(looser("unex.attach", &self.attach));
-        found.extend(looser("unex.login", &self.login));
-        found.extend(looser("unex.text", &self.text));
-        found.extend(looser("unex.pairing", &self.pairing));
-        found.extend(looser("unex.secret_prompts", &self.secret_prompts));
-        found.extend(looser("unex.relay", &self.relay));
-        found.extend(looser("unex.moved_credentials", &self.moved_credentials));
-        found
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::directorates::m::config::UnexRecord;
+
+    fn unex_findings(limits: &UnexLimits) -> crate::directorates::m::policies::Findings {
+        let record = UnexRecord {
+            gateway: limits.gateway.clone(),
+            controls: limits.controls.clone(),
+            timeline: limits.timeline.clone(),
+            search: limits.search.clone(),
+            attach: limits.attach.clone(),
+            login: limits.login.clone(),
+            text: limits.text.clone(),
+            pairing: limits.pairing.clone(),
+            secret_prompts: limits.secret_prompts.clone(),
+            relay: limits.relay.clone(),
+            moved_credentials: limits.moved_credentials.clone(),
+            ..UnexRecord::default()
+        };
+        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("unex", &record)
+            .unwrap()
+    }
 
     #[test]
     fn a_gateway_request_ceiling_that_differs_from_the_assistants_is_named_and_zero_is_refused() {
@@ -1248,26 +1200,26 @@ mod tests {
     }
 
     #[test]
-    fn the_sweep_of_moved_credentials_is_strict_by_default_and_asking_longer_is_a_weakening() {
+    fn the_sweep_of_moved_credentials_is_strict_by_default_and_asking_longer_is_reported() {
         let strict = UnexLimits::default();
         assert_eq!(strict.moved_credentials.sweep_every, Seconds::new(30));
         assert_eq!(strict.moved_credentials.remove_attempts, Limit::at(5));
-        assert!(strict.weakenings().is_empty());
+        assert!(unex_findings(&strict).is_empty());
         let mut more = UnexLimits::default();
         more.moved_credentials.remove_attempts = Limit::at(50);
+        let findings = unex_findings(&more);
         assert!(
-            more.weakenings()
+            findings
                 .iter()
-                .any(|line| line.contains("unex.moved_credentials.remove_attempts 50")),
-            "{:?}",
-            more.weakenings()
+                .any(|f| f.key == "moved_credentials.remove_attempts"),
+            "{findings:?}"
         );
         let mut never = UnexLimits::default();
         never.moved_credentials.remove_attempts = Limit::UNBOUNDED;
-        assert!(!never.weakenings().is_empty());
+        assert!(!unex_findings(&never).is_empty());
         let mut slower = UnexLimits::default();
         slower.moved_credentials.sweep_every = Seconds::new(600);
-        assert!(slower.weakenings().is_empty(), "the pace is no bound");
+        assert!(unex_findings(&slower).is_empty(), "the pace is no bound");
         let mut none = UnexLimits::default();
         none.moved_credentials.remove_attempts = Limit::at(0);
         assert_eq!(
@@ -1283,8 +1235,8 @@ mod tests {
     }
 
     #[test]
-    fn defaults_have_no_weakening_and_a_looser_bound_is_one() {
-        assert!(UnexLimits::default().weakenings().is_empty());
+    fn defaults_have_no_findings_and_a_higher_bound_is_reported() {
+        assert!(unex_findings(&UnexLimits::default()).is_empty());
         let mut limits = UnexLimits::default();
         limits.gateway.frame_bytes = Limit::UNBOUNDED;
         limits.gateway.station_token_min_bytes = 8;
@@ -1292,39 +1244,22 @@ mod tests {
         limits.controls.poll_wait = Seconds::new(9);
         limits.gateway.session_idle = TimeLimit::secs(7_200);
         limits.gateway.access_token_ttl = Seconds::new(7_200);
-        let found = limits.weakenings();
-        assert_eq!(found.len(), 5, "{found:?}");
-        assert!(
-            found
-                .iter()
-                .any(|line| line.starts_with("unex.gateway.session_idle 7200")),
-            "{found:?}"
-        );
-        assert!(
-            found
-                .iter()
-                .any(|line| line.starts_with("unex.gateway.access_token_ttl 7200")),
-            "{found:?}"
-        );
-        assert!(
-            found
-                .iter()
-                .any(|line| line.starts_with("unex.gateway.frame_bytes none"))
-        );
-        assert!(
-            found
-                .iter()
-                .any(|line| line.contains("station_token_min_bytes 8"))
-        );
-        assert!(
-            found
-                .iter()
-                .any(|line| line.contains("pending_per_station 128"))
-        );
+        let found = unex_findings(&limits);
+        let keys: Vec<&str> = found.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(found.len(), 5, "{keys:?}");
+        for expected in [
+            "gateway.session_idle",
+            "gateway.access_token_ttl",
+            "gateway.frame_bytes",
+            "gateway.station_token_min_bytes",
+            "controls.pending_per_station",
+        ] {
+            assert!(keys.contains(&expected), "{expected}: {keys:?}");
+        }
     }
 
     #[test]
-    fn the_relay_table_has_strict_defaults_no_weakening_and_refuses_what_cannot_work() {
+    fn the_relay_table_has_strict_defaults_no_findings_and_refuses_what_cannot_work() {
         let read = crate::directorates::m::records::from_toml::<UnexRecord>;
         let defaults = UnexRelayLimits::default();
         assert_eq!(
@@ -1332,7 +1267,7 @@ mod tests {
             Seconds(std::time::Duration::from_millis(250))
         );
         assert_eq!(defaults.mail_per_addressee, 256);
-        assert!(UnexLimits::default().weakenings().is_empty());
+        assert!(unex_findings(&UnexLimits::default()).is_empty());
         let limits = read("[relay]\npoll = 0.05\nmail_page = 8\nframes_bytes = 4096\n")
             .unwrap()
             .limits();
@@ -1340,17 +1275,17 @@ mod tests {
         assert_eq!(limits.relay.frames_bytes, 4096);
         assert!(limits.validate().is_ok());
         assert!(
-            limits.weakenings().is_empty(),
-            "pacing and bounding what one gateway holds is no weakening"
+            unex_findings(&limits).is_empty(),
+            "pacing and bounding what one gateway holds reports nothing"
         );
         assert!(read("[relay]\nno_such = 1\n").is_err());
         // Mail waiting longer than the default keeps a sealed bearer in the database longer.
         let longer = read("[relay]\nmail_ttl = 600\n").unwrap().limits();
-        let found = longer.weakenings();
+        let found = unex_findings(&longer);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("unex.relay.mail_ttl 600"), "{found:?}");
+        assert_eq!(found[0].key, "relay.mail_ttl");
         let shorter = read("[relay]\nmail_ttl = 5\n").unwrap().limits();
-        assert!(shorter.weakenings().is_empty());
+        assert!(unex_findings(&shorter).is_empty());
         for (key, table, wanted) in [
             ("mail_page", "mail_page = 0", "relay.mail_page: at least 1"),
             (
@@ -1412,32 +1347,31 @@ mod tests {
         let mut off = UnexLimits::default();
         off.gateway.session_max = TimeLimit::secs(0);
         assert!(off.validate().is_ok(), "no renewal is a choice");
-        assert!(off.weakenings().is_empty(), "and a stricter one");
+        assert!(unex_findings(&off).is_empty(), "and a stricter one");
         let table = read("[gateway]\nsession_cookie = false\n")
             .unwrap()
             .limits();
         assert!(!table.gateway.session_cookie);
         assert!(UnexLimits::default().gateway.session_cookie);
-        assert!(table.weakenings().is_empty(), "memory alone is stricter");
+        assert!(unex_findings(&table).is_empty(), "memory alone is stricter");
     }
 
     #[test]
-    fn a_station_link_needs_a_registry_read_within_a_strict_default_that_longer_loosens() {
+    fn a_station_link_needs_a_registry_read_within_a_strict_default_that_longer_widens() {
         let mut limits = UnexLimits::default();
         assert_eq!(
             limits.gateway.station_link_staleness,
             Seconds::new(3),
             "three times the default recheck"
         );
-        assert!(limits.weakenings().is_empty());
+        assert!(unex_findings(&limits).is_empty());
         limits.gateway.station_link_staleness = Seconds::new(30);
-        let weakened = limits.weakenings().join(
-            "
-",
-        );
+        let findings = unex_findings(&limits);
         assert!(
-            weakened.contains("station_link_staleness"),
-            "longer is looser: {weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "gateway.station_link_staleness"),
+            "longer is outside policy: {findings:?}"
         );
         assert!(limits.validate().is_ok());
         limits.gateway.station_link_staleness = Seconds::new(0);
@@ -1462,23 +1396,27 @@ mod tests {
     }
 
     #[test]
-    fn pairing_limits_keep_strict_defaults_validate_bounds_and_report_weakenings() {
+    fn pairing_limits_keep_strict_defaults_validate_bounds_and_report_findings() {
         let mut limits = UnexLimits::default();
         assert_eq!(limits.pairing.pending_per_station, Limit::at(8));
         assert_eq!(limits.pairing.pending_per_person, Limit::at(4));
         assert_eq!(limits.pairing.wait, Seconds::new(30));
-        assert!(limits.weakenings().is_empty());
+        assert!(unex_findings(&limits).is_empty());
 
         limits.pairing.pending_per_station = Limit::at(16);
         limits.pairing.pending_per_person = Limit::at(12);
-        let weakened = limits.weakenings().join("\n");
+        let findings = unex_findings(&limits);
         assert!(
-            weakened.contains("unex.pairing.pending_per_station 16"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "pairing.pending_per_station"),
+            "{findings:?}"
         );
         assert!(
-            weakened.contains("unex.pairing.pending_per_person 12"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "pairing.pending_per_person"),
+            "{findings:?}"
         );
 
         let mut zero_station = UnexLimits::default();
@@ -1510,26 +1448,30 @@ mod tests {
             Seconds::new(28_800)
         );
         assert_eq!(strict.secret_prompts.nonce_wait, Seconds::new(60));
-        assert!(strict.weakenings().is_empty());
+        assert!(unex_findings(&strict).is_empty());
 
         let longer =
             read("[secret_prompts]\ndevice_certificate_lifetime = 86400\nnonce_wait = 300\n")
                 .unwrap()
                 .limits();
         assert!(longer.validate().is_ok());
-        let weakened = longer.weakenings().join("\n");
+        let findings = unex_findings(&longer);
         assert!(
-            weakened.contains("unex.secret_prompts.device_certificate_lifetime 86400"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "secret_prompts.device_certificate_lifetime"),
+            "{findings:?}"
         );
         assert!(
-            weakened.contains("unex.secret_prompts.nonce_wait 300"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "secret_prompts.nonce_wait"),
+            "{findings:?}"
         );
         let shorter = read("[secret_prompts]\ndevice_certificate_lifetime = 600\n")
             .unwrap()
             .limits();
-        assert!(shorter.weakenings().is_empty(), "shorter is stricter");
+        assert!(unex_findings(&shorter).is_empty(), "shorter is stricter");
         assert!(read("[secret_prompts]\nno_such = 1\n").is_err());
 
         let mut none = UnexLimits::default();
@@ -1581,20 +1523,22 @@ mod tests {
         let read = crate::directorates::m::records::from_toml::<UnexRecord>;
         let strict = UnexLimits::default();
         assert_eq!(strict.secret_prompts.nonces_per_person, Limit::at(8));
-        assert!(strict.weakenings().is_empty());
+        assert!(unex_findings(&strict).is_empty());
         let more = read("[secret_prompts]\nnonces_per_person = 20\n")
             .unwrap()
             .limits();
         assert!(more.validate().is_ok());
-        let weakened = more.weakenings().join("\n");
+        let findings = unex_findings(&more);
         assert!(
-            weakened.contains("unex.secret_prompts.nonces_per_person 20"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "secret_prompts.nonces_per_person"),
+            "{findings:?}"
         );
         let none = read("[secret_prompts]\nnonces_per_person = \"none\"\n")
             .unwrap()
             .limits();
-        assert!(!none.weakenings().is_empty(), "no bound is looser");
+        assert!(!unex_findings(&none).is_empty(), "no bound is reported");
         let mut zero = UnexLimits::default();
         zero.secret_prompts.nonces_per_person = Limit::at(0);
         assert_eq!(
@@ -1615,13 +1559,12 @@ message_bytes = 1048576
         )
         .unwrap()
         .limits();
-        let weakened = more.weakenings().join(
-            "
-",
-        );
+        let findings = unex_findings(&more);
         assert!(
-            weakened.contains("unex.secret_prompts.message_bytes"),
-            "{weakened}"
+            findings
+                .iter()
+                .any(|f| f.key == "secret_prompts.message_bytes"),
+            "{findings:?}"
         );
         let mut zero = UnexLimits::default();
         zero.secret_prompts.message_bytes = Limit::at(0);

@@ -256,6 +256,11 @@ pub async fn join(
     label: &str,
     show: impl FnOnce(&str),
 ) -> Result<Joined, PairFailure> {
+    identity::check_peer_pin(
+        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        &link.inviter,
+    )
+    .map_err(|error| PairFailure(error.to_string()))?;
     let pairing = match link.secret {
         Some(secret) => Pairing::invitation(link.inviter, secret),
         None => Pairing::device(label),
@@ -392,6 +397,11 @@ pub async fn visit(
     successor: Option<&Identity>,
     wait: Duration,
 ) -> Result<Visit, PairFailure> {
+    identity::check_peer_pin(
+        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        wanted,
+    )
+    .map_err(|error| PairFailure(error.to_string()))?;
     let built = identity::client_config_for_peers(identity, store, policy)
         .map_err(|error| PairFailure(error.to_string()))?;
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;

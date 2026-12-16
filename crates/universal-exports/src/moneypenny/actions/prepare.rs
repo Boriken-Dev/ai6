@@ -253,14 +253,21 @@ async fn apply(
         })
         .collect();
     // What the draft already named of her own settings, and what the route adds.
-    let mut weakens: Vec<String> = draft
+    let mut weakens = draft
         .summary
         .split_once(". Weakens: ")
-        .map(|(_, named)| named.split("; ").map(str::to_owned).collect())
+        .map(|(_, named)| named.to_owned())
         .unwrap_or_default();
     for line in dry.weakened {
-        if !weakens.contains(&line) {
-            weakens.push(line);
+        let listed = weakens == line
+            || weakens.starts_with(&format!("{line}; "))
+            || weakens.ends_with(&format!("; {line}"))
+            || weakens.contains(&format!("; {line}; "));
+        if !listed {
+            if !weakens.is_empty() {
+                weakens.push_str("; ");
+            }
+            weakens.push_str(&line);
         }
     }
     draft.summary = format!(
@@ -269,9 +276,7 @@ async fn apply(
         came_to.join("; ")
     );
     if !weakens.is_empty() {
-        draft
-            .summary
-            .push_str(&format!(". Weakens: {}", weakens.join("; ")));
+        draft.summary.push_str(&format!(". Weakens: {weakens}"));
     }
     Ok(())
 }

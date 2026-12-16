@@ -654,15 +654,6 @@ impl CableConfig {
         self.cross_operation
     }
 
-    /// Each setting that gives up a default check, worded for a log line.
-    pub fn weakenings(&self) -> Vec<String> {
-        if self.cross_operation == CrossOperation::StationGrants {
-            vec!["weakening: cables.cross_operation = \"station_grants\"".to_owned()]
-        } else {
-            Vec::new()
-        }
-    }
-
     /// Returns the UTF-8 bytes a Cable's body may have (`body_bytes`, default 16 KiB), the
     /// longest lifetime a sender may ask for (`max_ttl`, default a day) and the lifetime of a
     /// Cable that asks for none (`default_ttl`, default 15 minutes).

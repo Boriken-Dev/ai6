@@ -307,22 +307,23 @@ impl StationIdentity {
 }
 
 impl Vault {
-    /// What this Station's sealing trust gives up now: what it was opened with, and, where
-    /// Stations must be certified, a certificate of its own that does not hold.
-    pub fn weakenings(&self, now: f64) -> Vec<String> {
-        let mut weakenings = self.weakened.clone();
-        if !self.trust.accepts_uncertified_stations()
-            && let Err(why) = self.own_certificate(now)
-        {
-            weakenings.push(format!(
-                "this Station is not certified ({why}): no Station wraps a scope key or seals a \
-                 harness login for it and no gateway seals a secret request to it"
-            ));
-        }
-        weakenings
+    /// Extracts [`SealingFacts`](crate::directorates::m::policies::facts::SealingFacts) from
+    /// this vault's trust, own certificate status at `now`, and whether M's signer is in the
+    /// Registry.
+    pub(crate) fn sealing_facts(
+        &self,
+        now: f64,
+    ) -> crate::directorates::m::policies::facts::SealingFacts {
+        let station_not_certified =
+            !self.trust.accepts_uncertified_stations() && self.own_certificate(now).is_err();
+        crate::directorates::m::policies::facts::SealingFacts::of_trust_and_status(
+            &self.trust,
+            station_not_certified,
+            self.m_signer_in_registry,
+        )
     }
 
-    /// The sealing key `recipient` may be sealed to, as [`certified_key_of`] says; a Station
+    /// What the sealing key `recipient` may be sealed to, as [`certified_key_of`] says; a Station
     /// certificate a Station accepts raises the floor of its subject's serials.
     pub(super) fn certified_key(
         &self,
@@ -582,13 +583,6 @@ impl VaultBuilder {
     /// certificate it finds for it.
     pub fn identity(mut self, identity: StationIdentity) -> Self {
         self.0.identity = Some(Arc::new(identity));
-        self
-    }
-
-    /// Reports `weakenings`, what this Station's sealing trust gives up, with
-    /// [`weakenings`](Self::weakenings).
-    pub fn weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.0.weakened = weakenings;
         self
     }
 }

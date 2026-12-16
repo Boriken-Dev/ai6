@@ -139,26 +139,6 @@ impl SecretRef {
         Self::Provider(SecretSource::new("env", name))
     }
 
-    /// Why this reference is weaker than a file, if it is.
-    pub fn weakening(&self) -> Option<String> {
-        match self {
-            Self::Provider(source) => match source.provider.as_str() {
-                "env" => Some(format!(
-                    "read from the environment variable {}, which every process started from \
-                     this one inherits",
-                    source.key
-                )),
-                "inline" => Some(
-                    "written inline in a configuration file, where it is copied and committed \
-                     with the file; name a file instead"
-                        .to_owned(),
-                ),
-                _ => None,
-            },
-            Self::Named(_) => None,
-        }
-    }
-
     /// A `file` reference resolved against `dir` when its key is relative; other forms unchanged.
     #[must_use]
     pub fn relative_to(self, dir: &Path) -> Self {
@@ -921,54 +901,6 @@ impl Located<Bootstrap> {
             .factor_key_min_bytes
             .unwrap_or(DEFAULT_FACTOR_KEY_MIN_BYTES)
     }
-
-    /// What the file gives up against the defaults for the gateway, worded for a log line: each
-    /// of its secrets read from the environment or written inline, and each `[registry]` or
-    /// `[provider]` limit looser than its default.
-    pub fn unex_weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.value.unex.webtransport {
-            weakened.push("[unex] webtransport is on (default off): the gateway accepts browser links over UDP".to_owned());
-        }
-        for (what, secret) in [
-            ("Station token", self.value.unex.station_token.as_ref()),
-            (
-                "reverse-proxy secret",
-                self.value.unex.proxy_secret.as_ref(),
-            ),
-            (
-                "one-time code sealing key",
-                self.value.unex.factor_key.as_ref(),
-            ),
-            ("provider password", self.value.provider.password.as_ref()),
-            ("Registry password", self.value.registry.password.as_ref()),
-        ] {
-            if let Some(weakening) = secret.and_then(SecretRef::weakening) {
-                weakened.push(format!("the {what} is {weakening}"));
-            }
-        }
-        if self.factor_key_min_bytes() < DEFAULT_FACTOR_KEY_MIN_BYTES {
-            weakened.push(format!(
-                "factor_key_min_bytes {} is looser than the default {DEFAULT_FACTOR_KEY_MIN_BYTES}",
-                self.factor_key_min_bytes()
-            ));
-        }
-        if self.proxy_secret_min_bytes() < DEFAULT_PROXY_SECRET_MIN_BYTES {
-            weakened.push(format!(
-                "proxy_secret_min_bytes {} is looser than the default {DEFAULT_PROXY_SECRET_MIN_BYTES}",
-                self.proxy_secret_min_bytes()
-            ));
-        }
-        weakened.extend(limit_weakenings(&self.value.registry));
-        if self.value.unex.liaison.plain_beyond_loopback == Some(true) {
-            weakened.push(
-                "[unex.liaison] plain_beyond_loopback: the link listener may serve ws:// with no \
-                 TLS beyond loopback"
-                    .to_owned(),
-            );
-        }
-        weakened
-    }
 }
 
 fn provider_location(
@@ -1383,19 +1315,6 @@ impl RegistrySettings {
 /// disk or a busy CI runner must not turn into a refused write.
 pub(crate) const DEFAULT_SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The line for a `[registry] sqlite_busy_timeout` looser than its default.
-fn limit_weakenings(registry: &RegistrySettings) -> Vec<String> {
-    let mut weakened = Vec::new();
-    if registry.sqlite_busy_timeout() > DEFAULT_SQLITE_BUSY_TIMEOUT {
-        weakened.push(format!(
-            "registry.sqlite_busy_timeout {} is looser than the default {}",
-            registry.sqlite_busy_timeout().as_secs_f64(),
-            DEFAULT_SQLITE_BUSY_TIMEOUT.as_secs_f64()
-        ));
-    }
-    weakened
-}
-
 impl PluginSettings {
     fn resolve(&mut self, dir: &Path) {
         for path in &mut self.paths {
@@ -1609,33 +1528,6 @@ impl Located<Bootstrap> {
     pub fn listen(&self) -> SocketAddr {
         self.value.station.listen.unwrap_or(DEFAULT_LISTEN)
     }
-
-    /// What the file gives up against the defaults for a Station and the `ai6` command, worded for
-    /// a log line: each secret that is read from the environment or written inline, and each
-    /// `[registry]` or `[provider]` limit looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        let mut secret = |what: &str, secret: Option<&SecretRef>| {
-            if let Some(weakening) = secret.and_then(SecretRef::weakening) {
-                weakened.push(format!("the {what} is {weakening}"));
-            }
-        };
-        secret("provider password", self.value.provider.password.as_ref());
-        secret("Registry password", self.value.registry.password.as_ref());
-        secret(
-            "Universal Exports token",
-            self.value.unex.station_token.as_ref(),
-        );
-        weakened.extend(limit_weakenings(&self.value.registry));
-        if let Some(path) = &self.value.unex.ca_file {
-            weakened.push(format!(
-                "[unex] ca_file is set to {:?} (default none): its certificates are trusted \
-                 besides the public roots",
-                path
-            ));
-        }
-        weakened
-    }
 }
 
 fn environment(name: &str) -> Option<OsString> {
@@ -1728,7 +1620,10 @@ mod tests {
             .unwrap()
             .relative_to(dir.path());
         assert_eq!(file.read().unwrap().as_str(), "s3cret");
-        assert_eq!(file.weakening(), None);
+        assert_eq!(
+            crate::directorates::m::policies::SecretRefKind::of(Some(&file)),
+            crate::directorates::m::policies::SecretRefKind::File
+        );
         assert_eq!(
             SecretRef::from_value(&file.to_value().unwrap()).unwrap(),
             file
@@ -1736,7 +1631,10 @@ mod tests {
 
         let inline = secret("s = { provider = \"inline\", value = \"hunter2\" }").unwrap();
         assert!(!format!("{inline:?}").contains("hunter2"));
-        assert!(inline.weakening().unwrap().contains("inline"));
+        assert_eq!(
+            crate::directorates::m::policies::SecretRefKind::of(Some(&inline)),
+            crate::directorates::m::policies::SecretRefKind::Inline
+        );
         assert_eq!(inline.read().unwrap().as_str(), "hunter2");
         assert!(
             inline.to_value().is_err(),
@@ -1745,10 +1643,9 @@ mod tests {
 
         let env =
             secret("s = { provider = \"env\", key = \"AI6_TEST_NO_SUCH_VARIABLE\" }").unwrap();
-        assert!(
-            env.weakening()
-                .unwrap()
-                .contains("AI6_TEST_NO_SUCH_VARIABLE")
+        assert_eq!(
+            crate::directorates::m::policies::SecretRefKind::of(Some(&env)),
+            crate::directorates::m::policies::SecretRefKind::Env
         );
         assert_eq!(env.read().unwrap_err().kind(), io::ErrorKind::NotFound);
 
@@ -1790,16 +1687,27 @@ mod tests {
 
     #[test]
     fn browser_webtransport_is_an_explicit_reported_opt_in() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let default = located("[unex]");
         assert!(!default.value.unex.webtransport);
-        assert!(default.unex_weakenings().is_empty());
+        assert!(
+            policy
+                .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                    &default
+                ))
+                .unwrap()
+                .is_empty()
+        );
         let enabled = located("[unex]\nwebtransport = true");
         assert!(enabled.value.unex.webtransport);
         assert!(
-            enabled
-                .unex_weakenings()
+            policy
+                .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                    &enabled
+                ))
+                .unwrap()
                 .iter()
-                .any(|line| line.contains("webtransport is on"))
+                .any(|f| f.key == "webtransport")
         );
     }
 
@@ -1850,7 +1758,7 @@ mod tests {
     }
 
     #[test]
-    fn how_long_a_replacement_waits_is_a_record_setting_and_is_no_weakening() {
+    fn how_long_a_replacement_waits_is_a_record_setting_and_is_not_reported() {
         let record = |value: serde_json::Value| {
             crate::directorates::m::records::from_json::<crate::RegistryRecord>(&value).unwrap()
         };
@@ -1863,7 +1771,10 @@ mod tests {
             set.provider.replace_retry,
             crate::bounds::TimeLimit::secs(9)
         );
-        assert!(set.weakenings().is_empty());
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("registry", &set)
+            .unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]
@@ -1994,33 +1905,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(record.limits.held.results, crate::bounds::Limit::at(100));
-        assert_eq!(
-            record.weakenings(),
-            ["registry.provider.access_policy_bytes none is looser than the default 1048576"]
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("registry", &record)
+            .unwrap();
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.key == "provider.access_policy_bytes"),
+            "{findings:?}"
         );
     }
     #[test]
     fn the_gateway_reads_the_proxy_secret_floor_and_reports_a_lower_one() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let default = located("");
         assert_eq!(default.proxy_secret_min_bytes(), 32);
-        assert!(default.unex_weakenings().is_empty());
+        assert!(
+            policy
+                .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                    &default
+                ))
+                .unwrap()
+                .is_empty()
+        );
         let lowered = located("[unex]\nproxy_secret_min_bytes = 8\n");
         assert_eq!(lowered.proxy_secret_min_bytes(), 8);
-        assert_eq!(
-            lowered.unex_weakenings(),
-            ["proxy_secret_min_bytes 8 is looser than the default 32"]
+        let findings = policy
+            .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                &lowered,
+            ))
+            .unwrap();
+        assert!(
+            findings.iter().any(|f| f.key == "proxy_secret_min_bytes"),
+            "{findings:?}"
         );
     }
 
     #[test]
     fn the_gateway_reads_the_factor_key_floor_and_reports_a_lower_one() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let default = located("");
         assert_eq!(default.factor_key_min_bytes(), 32);
         let lowered = located("[unex]\nfactor_key_min_bytes = 8\n");
         assert_eq!(lowered.factor_key_min_bytes(), 8);
-        assert_eq!(
-            lowered.unex_weakenings(),
-            ["factor_key_min_bytes 8 is looser than the default 32"]
+        let findings = policy
+            .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                &lowered,
+            ))
+            .unwrap();
+        assert!(
+            findings.iter().any(|f| f.key == "factor_key_min_bytes"),
+            "{findings:?}"
         );
     }
 

@@ -412,12 +412,24 @@ async fn a_merged_linked_pull_settles_the_brief_at_once_when_the_instance_skips_
         on_the_timeline[0].detail
     );
     assert_eq!(audited(&state, "mission.already_implemented", &key), 1);
-    let weakened = crate::station::issues::weakenings(&state.roster);
+    let facts = crate::directorates::m::policies::facts::StationFacts::of(
+        &state.roster,
+        None,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(facts.operations.sources_settle_unverified, ["G"]);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap();
     assert!(
-        weakened
+        findings
+            .found
             .iter()
-            .any(|line| line.contains("without a person's verification")),
-        "settling unverified is reported as a weakening: {weakened:?}"
+            .any(|f| f.key == "operations.sources_settle_unverified"),
+        "{:?}",
+        findings.places()
     );
     stop(&state);
 }

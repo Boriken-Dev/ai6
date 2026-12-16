@@ -1277,7 +1277,20 @@ mod tests {
         let registry = FileRegistry::open(other.path());
         let mut weakened = settings(32);
         weakened.redact_issued_secrets = false;
-        assert_eq!(weakened.weakenings().len(), 1);
+        let mut station = crate::directorates::m::config::StationRuntime::default();
+        station.ledger.redact_issued_secrets = false;
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_record(
+                crate::directorates::m::config::ConfigRecord::Station,
+                crate::directorates::m::config::ConfigRecord::SINGLETON_KEY,
+                None,
+                &guatiao::ToValue::to_value(&station).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            findings.places(),
+            [("station", "ledger.redact_issued_secrets")]
+        );
         let mut ledger = opened(&registry, &[secret], &weakened);
         ledger.prompt(Some("run-1"), "use it", 1.0);
         ledger.event(Some("run-1"), &text(&format!("the token is {secret}")), 2.0);

@@ -112,14 +112,6 @@ pub struct AssistantSettings {
     allow_elevated: bool,
     /// Let her run on a Station that also runs Missions on its own host. They run as the same OS
     /// user, so a command in one can read her tokens from her harness's environment and act as
-    /// the person she serves. A weakening.
-    #[schema(
-        title = "Run beside Missions on the Station's own host",
-        section = "reach",
-        advanced
-    )]
-    #[map(default)]
-    allow_beside_local_missions: bool,
     /// The programs her scripts may run.
     #[schema(title = "Script programs", section = "reach")]
     #[map(default = AssistantSettings::default().interpreters)]
@@ -210,7 +202,6 @@ impl Default for AssistantSettings {
             shared: BTreeMap::new(),
             org: None,
             allow_elevated: false,
-            allow_beside_local_missions: false,
             interpreters: vec![DEFAULT_INTERPRETER.to_owned()],
             network: NetworkPolicy::Denied,
             allowed_hosts: Vec::new(),
@@ -440,29 +431,6 @@ impl NetworkPolicy {
             Self::Limited => "limited",
             Self::Open => "open",
         }
-    }
-}
-
-/// The sentence a network policy looser than the default gives, naming `key` (`assistant.network`
-/// or a pool's `pool.<id>.assistant_network`); `None` for `denied`, and for `limited` with no
-/// host, which reaches nothing.
-pub(crate) fn network_weakening(
-    key: &str,
-    policy: NetworkPolicy,
-    allowed_hosts: &[String],
-) -> Option<String> {
-    match policy {
-        NetworkPolicy::Denied => None,
-        NetworkPolicy::Limited if allowed_hosts.is_empty() => None,
-        NetworkPolicy::Limited => Some(format!(
-            "{key} = \"limited\": Moneypenny's web tools and scripts reach the listed hosts, \
-             which do not go through AI6's tools"
-        )),
-        NetworkPolicy::Open => Some(format!(
-            "{key} = \"open\": Moneypenny's web tools and scripts reach every host the Station \
-             reaches, the Station's own machine and its network included but what \
-             assistant.denied_networks names, and she may search the web"
-        )),
     }
 }
 
@@ -998,11 +966,6 @@ impl AssistantSettings {
         self.allow_elevated
     }
 
-    /// Whether a Station that also runs Missions on its own host may run Moneypenny's harness.
-    pub fn allow_beside_local_missions(&self) -> bool {
-        self.allow_beside_local_missions
-    }
-
     /// Refuses a personal repository template that does not name the person exactly once,
     /// inside the repository's path (not its scheme, user or host), or that some person's
     /// identifier would fill in as a shared or the organisation's repository.
@@ -1206,80 +1169,27 @@ impl AssistantSettings {
             .map(|(_, repo)| repo)
     }
 
-    /// The settings looser than their defaults, each in a sentence an operator can act on.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.allow_elevated {
-            weakened.push(
-                "assistant.allow_elevated = true: Moneypenny's harness runs on a Station \
-                 running elevated or as root"
-                    .to_owned(),
-            );
-        }
-        if self.allow_beside_local_missions {
-            weakened.push(
-                "assistant.allow_beside_local_missions = true: Moneypenny's harness runs beside \
-                 Missions on a Station's own host, whose commands can read her tokens as the same \
-                 OS user and act as the person she serves"
-                    .to_owned(),
-            );
-        }
-        for (group, shared) in &self.shared {
-            if shared.write {
-                weakened.push(format!(
-                    "assistant.shared.{group}.write = true: Moneypenny commits a member's \
-                     change to {group:?}'s repository without asking"
-                ));
-            }
-        }
-        if self.org.as_ref().is_some_and(|org| org.write) {
-            weakened.push(
-                "assistant.org.write = true: Moneypenny commits anyone's change to the \
-                 organisation's repository without asking"
-                    .to_owned(),
-            );
-        }
-        weakened.extend(network_weakening(
-            "assistant.network",
-            self.network,
-            &self.allowed_hosts,
-        ));
-        if self.unsandboxed_scripts {
-            weakened.push(
-                "assistant.unsandboxed_scripts = true: on a Station whose harness has no \
-                 sandbox, Moneypenny's scripts run with no file or network limit"
-                    .to_owned(),
-            );
-        }
-        if self.skills_allow_tools {
-            weakened.push(
-                "assistant.skills_allow_tools = true: Moneypenny's skills may grant her tools, \
-                 register hooks and run commands as they load"
-                    .to_owned(),
-            );
-        }
-        weakened.extend(self.limits.weakenings());
-        weakened.extend(self.desk.weakenings());
-        weakened.extend(self.gateway.weakenings());
-        weakened.extend(self.pages().weakenings());
-        weakened.extend(self.own_agent.weakenings());
-        weakened.extend(self.external.weakenings());
-        weakened
-    }
-
-    /// What replacing `current` with these settings loosens or redirects, each in a sentence
-    /// an operator can act on: a weakening `current` does not have, an interpreter, host or
+    /// What replacing `current` with these settings widens or redirects, each in a sentence
+    /// an operator can act on: a policy finding `current` does not have, an interpreter, host or
     /// network policy it does not allow, a personal, shared or organisation repository that
     /// changes, a catalog skill added or with another path or pin, and a group or person
     /// table that is removed or changes a key it set. Empty when nothing does.
     pub fn changes_from(&self, current: &AssistantSettings) -> Vec<String> {
-        let mut changes: Vec<String> = {
-            let before = current.weakenings();
-            self.weakenings()
-                .into_iter()
-                .filter(|weakened| !before.contains(weakened))
-                .collect()
-        };
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let before: Vec<String> = policy
+            .judge_assistant(current)
+            .map(|findings| findings.into_iter().map(|finding| finding.line()).collect())
+            .unwrap_or_default();
+        let mut changes: Vec<String> = policy
+            .judge_assistant(self)
+            .map(|findings| {
+                findings
+                    .into_iter()
+                    .map(|finding| finding.line())
+                    .filter(|line| !before.contains(line))
+                    .collect()
+            })
+            .unwrap_or_default();
         for name in self
             .interpreters
             .iter()
@@ -1411,13 +1321,6 @@ impl AssistantSettingsBuilder {
     /// run Moneypenny's harness; a weakening.
     pub fn allow_elevated(mut self, allow: bool) -> Self {
         self.0.allow_elevated = allow;
-        self
-    }
-
-    /// Lets a Station that also runs Missions on its own host run Moneypenny's harness; a
-    /// weakening: those Missions' commands can read her tokens, as the same OS user.
-    pub fn allow_beside_local_missions(mut self, allow: bool) -> Self {
-        self.0.allow_beside_local_missions = allow;
         self
     }
 
@@ -1558,8 +1461,15 @@ mod tests {
         let settings = AssistantSettings::default();
         assert_eq!(settings.personal_repo_for("007"), Ok(None));
         assert!(!settings.allow_elevated());
-        assert!(!settings.allow_beside_local_missions());
-        assert!(settings.weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+                )
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(settings.shared_for(&["ops".to_owned()]).count(), 0);
     }
 
@@ -1593,7 +1503,15 @@ mod tests {
             assert!(!reach.network.open());
         }
         assert_eq!(RunNetwork::default().policy, "denied");
-        assert!(settings.weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+                )
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1609,26 +1527,25 @@ mod tests {
     }
 
     #[test]
-    fn limited_with_hosts_is_a_weakening() {
+    fn limited_with_hosts_is_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge = |settings: &AssistantSettings| policy.judge_assistant(settings).unwrap();
         let limited: AssistantSettings = crate::directorates::m::records::from_toml(
             "network = \"limited\"\nallowed_hosts = [\"docs.example.com\"]",
         )
         .unwrap();
-        let weakened = limited.weakenings();
-        assert_eq!(weakened.len(), 1, "{weakened:?}");
-        assert!(
-            weakened[0].starts_with("assistant.network = \"limited\": Moneypenny's web tools"),
-            "{weakened:?}"
-        );
-        // Limited with no host reaches nothing, so it gives nothing up.
+        let findings = judge(&limited);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "assistant.network_reach");
+        // Limited with no host reaches nothing, so it is not reported.
         let bare: AssistantSettings =
             crate::directorates::m::records::from_toml("network = \"limited\"").unwrap();
-        assert!(bare.weakenings().is_empty());
+        assert!(judge(&bare).is_empty());
         // Hosts alone, under the default, are not reached.
         let hosts_only: AssistantSettings =
             crate::directorates::m::records::from_toml("allowed_hosts = [\"docs.example.com\"]")
                 .unwrap();
-        assert!(hosts_only.weakenings().is_empty());
+        assert!(judge(&hosts_only).is_empty());
         assert!(hosts_only.reach_for("007", &[]).network.reaches_nothing());
     }
 
@@ -1728,20 +1645,22 @@ mod tests {
     }
 
     #[test]
-    fn an_open_network_and_unsandboxed_scripts_are_weakenings() {
+    fn an_open_network_and_unsandboxed_scripts_are_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge = |settings: &AssistantSettings| policy.judge_assistant(settings).unwrap();
         let loose = AssistantSettings::builder()
             .network(NetworkPolicy::Open, Vec::new())
             .unsandboxed_scripts(true)
             .build();
-        let weakened = loose.weakenings();
-        assert_eq!(weakened.len(), 2, "{weakened:?}");
-        assert!(weakened[0].starts_with("assistant.network = \"open\""));
-        assert!(weakened[1].starts_with("assistant.unsandboxed_scripts = true"));
+        let findings = judge(&loose);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].key, "unsandboxed_scripts");
+        assert_eq!(findings[1].key, "assistant.network_reach");
         let narrowed = AssistantSettings::builder()
             .network(NetworkPolicy::Denied, Vec::new())
             .interpreters(Vec::new())
             .build();
-        assert!(narrowed.weakenings().is_empty());
+        assert!(judge(&narrowed).is_empty());
         assert_eq!(narrowed.validate(), Ok(()));
     }
 
@@ -1882,15 +1801,21 @@ mod tests {
              [group.contractors]\nnetwork = \"denied\"\n",
         )
         .unwrap();
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let next_findings = policy.judge_assistant(&next).unwrap();
         assert!(
-            next.weakenings()
+            next_findings
                 .iter()
-                .all(|weakened| weakened.contains("allow_elevated")
-                    || weakened.starts_with("assistant.network = \"limited\"")),
-            "{:?}",
-            next.weakenings()
+                .all(|f| f.key == "allow_elevated" || f.key == "assistant.network_reach"),
+            "{next_findings:?}"
         );
         let changes = next.changes_from(&current);
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.contains("network_reach")),
+            "{changes:#?}"
+        );
         for expected in [
             "assistant.network loosens from \"denied\" to \"limited\"",
             "assistant.allowed_hosts adds \"docs.example.com\"",
@@ -1906,7 +1831,7 @@ mod tests {
                 "{expected}: {changes:#?}"
             );
         }
-        // A weakening already in force is not news.
+        // A finding already present is not news.
         assert!(
             !changes
                 .iter()
@@ -1917,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_checked_and_weakenings_listed() {
+    fn settings_are_checked_and_findings_listed() {
         let toml = r#"
             personal_repo = "/srv/mp/{person}.git"
             allow_elevated = true
@@ -1931,10 +1856,15 @@ mod tests {
         "#;
         let settings: AssistantSettings = crate::directorates::m::records::from_toml(toml).unwrap();
         assert_eq!(settings.validate(), Ok(()));
-        let weakened = settings.weakenings();
-        assert_eq!(weakened.len(), 2, "{weakened:?}");
-        assert!(weakened[0].contains("assistant.allow_elevated"));
-        assert!(weakened[1].contains("assistant.shared.ops.write"));
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_assistant(&settings)
+            .unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].key, "allow_elevated");
+        assert_eq!(
+            findings[1].key,
+            "assistant.repositories_written_without_asking"
+        );
         let read: Vec<_> = settings
             .shared_for(&["field".to_owned(), "nobody".to_owned()])
             .map(|(name, repo)| (name, repo.repo()))
@@ -1986,7 +1916,7 @@ mod tests {
     }
 
     #[test]
-    fn a_raised_own_agent_bound_is_a_weakening_of_the_record_and_a_zero_is_refused() {
+    fn a_raised_own_agent_bound_is_reported_and_a_zero_is_refused() {
         let settings: AssistantSettings = crate::directorates::m::records::from_toml(
             "[own_agent]\nlinks_per_person = 9\ncode_ttl = 900",
         )
@@ -1996,24 +1926,30 @@ mod tests {
             settings.own_agent().links_per_person,
             crate::bounds::Limit::at(9)
         );
-        let mut lines = settings.weakenings();
-        lines.sort();
-        assert_eq!(
-            lines,
-            [
-                "assistant.own_agent.code_ttl 900.0 is looser than the default 300.0",
-                "assistant.own_agent.links_per_person 9 is looser than the default 4",
-            ]
-        );
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        let mut keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        keys.sort();
+        assert_eq!(keys, ["own_agent.code_ttl", "own_agent.links_per_person"]);
         let default = AssistantSettings::default();
         assert_eq!(
             records::to_json(&default).unwrap().get("own_agent"),
             None,
             "defaults are not written out"
         );
-        assert!(settings.changes_from(&default).contains(
-            &"assistant.own_agent.links_per_person 9 is looser than the default 4".to_owned()
-        ));
+        assert!(
+            settings
+                .changes_from(&default)
+                .iter()
+                .any(|line| line.contains("own_agent.links_per_person")),
+            "{:?}",
+            settings.changes_from(&default)
+        );
         let zero: AssistantSettings =
             crate::directorates::m::records::from_toml("[own_agent]\nlinks_per_person = 0")
                 .unwrap();
@@ -2025,7 +1961,8 @@ mod tests {
     }
 
     #[test]
-    fn an_outside_assistants_limits_are_strict_and_a_raised_one_is_a_weakening() {
+    fn an_outside_assistants_limits_are_strict_and_a_raised_one_is_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let strict = AssistantSettings::default();
         assert_eq!(
             strict.external().session_token_ttl,
@@ -2036,7 +1973,15 @@ mod tests {
             strict.gateway().tool_calls_per_minute,
             "a key gets the gateway's rate"
         );
-        assert!(strict.weakenings().is_empty());
+        assert!(
+            policy
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&strict),
+                )
+                .unwrap()
+                .is_empty()
+        );
         let settings: AssistantSettings = crate::directorates::m::records::from_toml(
             "[external]
 session_token_ttl = 3600
@@ -2047,21 +1992,29 @@ proposal_ttl = 172800",
         )
         .unwrap();
         assert_eq!(settings.validate(), Ok(()));
-        let mut lines = settings.weakenings();
-        lines.sort();
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        let mut keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        keys.sort();
         assert_eq!(
-            lines,
+            keys,
             [
-                "assistant.external.proposal_ttl 172800.0 is looser than the default 86400.0",
-                "assistant.external.proposals 32 is looser than the default 16",
-                "assistant.external.session_token_ttl 3600.0 is looser than the default 900.0",
-                "assistant.external.session_tokens 8 is looser than the default 4",
-                "assistant.external.tool_calls_per_minute 600 is looser than the default 120",
+                "external.proposal_ttl",
+                "external.proposals",
+                "external.session_token_ttl",
+                "external.session_tokens",
+                "external.tool_calls_per_minute",
             ]
         );
+        let mut expected_lines: Vec<String> = findings.iter().map(|f| f.line()).collect();
+        expected_lines.sort();
         let mut changes = settings.changes_from(&strict);
         changes.sort();
-        assert_eq!(lines, changes);
+        assert_eq!(expected_lines, changes);
         for zero in [
             "session_token_ttl = 0",
             "session_tokens = 0",
@@ -2088,7 +2041,7 @@ proposal_ttl = 172800",
     }
 
     #[test]
-    fn looser_limits_are_weakenings_and_unworkable_ones_are_refused() {
+    fn higher_limits_are_reported_and_unworkable_ones_are_refused() {
         let toml = r#"
             [limits]
             message_bytes = 8
@@ -2104,18 +2057,20 @@ proposal_ttl = 172800",
         assert_eq!(settings.validate(), Ok(()));
         assert_eq!(settings.limits().message_bytes, crate::bounds::Limit::at(8));
         assert_eq!(settings.views().svg_id_bytes, Some(16));
-        assert_eq!(
-            settings.weakenings(),
-            [
-                "assistant.desk.live none is looser than the default 4",
-                "assistant.gateway.proposals 100 is looser than the default 32",
-            ]
-        );
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["desk.live", "gateway.proposals"]);
         let default = AssistantSettings::default();
         assert!(
             settings
                 .changes_from(&default)
-                .contains(&"assistant.desk.live none is looser than the default 4".to_owned())
+                .iter()
+                .any(|line| line.contains("desk.live"))
         );
         assert_eq!(
             records::to_json(&default).unwrap().get("desk"),
@@ -2164,7 +2119,16 @@ lives = 1"
             .skill("rust/charts")
             .build();
         assert_eq!(catalog.validate(), Ok(()));
-        assert!(catalog.weakenings().is_empty());
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        assert!(
+            policy
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&catalog),
+                )
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             skill_ref("engineering/charts"),
             Some(("engineering", "charts"))
@@ -2196,7 +2160,16 @@ lives = 1"
         let allowing = AssistantSettings::builder()
             .skills_allow_tools(true)
             .build();
-        assert!(allowing.weakenings()[0].contains("skills_allow_tools"));
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&allowing),
+            )
+            .unwrap();
+        assert!(
+            findings.iter().any(|f| f.key == "skills_allow_tools"),
+            "{findings:?}"
+        );
     }
 
     #[test]

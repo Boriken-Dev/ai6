@@ -142,10 +142,17 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
     let provider = options.open_config(&location).map_err(|error| {
         format!("the configuration provider at {shown} cannot be opened: {error}")
     })?;
-    for weakening in ai6::directorates::registry::sql::weakenings(&location) {
+    let mut sql_keys = ai6::directorates::m::policies::UnexBootstrapKeys::default();
+    sql_keys.provider.sql_tls = ai6::directorates::m::policies::SqlTls::of(Some(&location));
+    for finding in ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_unex_bootstrap(&sql_keys)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|finding| finding.key == "provider.sql_tls")
+    {
         log(
             "universal-exports",
-            SettingsNotice::sql("configuration provider", &location, &weakening),
+            SettingsNotice::sql("configuration provider", &location, &finding.line()),
         );
     }
     Ok(provider)
@@ -177,8 +184,17 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<(), String> {
     let settings = settings(&cli)?;
-    for weakening in settings.located.unex_weakenings() {
-        log("universal-exports", SettingsNotice::bootstrap(&weakening));
+    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
+    for finding in policy
+        .judge_unex_bootstrap(&ai6::directorates::m::policies::UnexBootstrapKeys::of(
+            &settings.located,
+        ))
+        .unwrap_or_default()
+    {
+        log(
+            "universal-exports",
+            SettingsNotice::bootstrap(&finding.line()),
+        );
     }
     let listen = settings.located.unex_listen();
     let tls = own_tls(&settings)?;
@@ -209,8 +225,22 @@ async fn run(cli: Cli) -> Result<(), String> {
         .load_degraded("")
         .map_err(|error| format!("the configuration provider: {error}"))?;
     let record = snapshot.settings.unex.clone();
-    for weakening in record.weakenings() {
-        log("universal-exports", SettingsNotice::bootstrap(&weakening));
+    for finding in policy
+        .judge_section("unex", &record)
+        .unwrap_or_default()
+        .into_iter()
+        .chain(
+            policy
+                .judge_facts(
+                    &ai6::directorates::m::policies::StationFacts::default().with_unex(&record),
+                )
+                .unwrap_or_default(),
+        )
+    {
+        log(
+            "universal-exports",
+            SettingsNotice::bootstrap(&finding.line()),
+        );
     }
     record
         .limits()
@@ -237,16 +267,30 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|error| error.to_string())
         })
         .map_err(|error| format!("shared access-token Registry is unavailable: {error}"))?;
-    for weakening in ai6::directorates::registry::sql::weakenings(&registry_location) {
+    let mut registry_sql_keys = ai6::directorates::m::policies::UnexBootstrapKeys::default();
+    registry_sql_keys.registry.sql_tls =
+        ai6::directorates::m::policies::SqlTls::of(Some(&registry_location));
+    for finding in policy
+        .judge_unex_bootstrap(&registry_sql_keys)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|finding| finding.key == "registry.sql_tls")
+    {
         log(
             "universal-exports",
-            SettingsNotice::sql("Registry", &registry_location, &weakening),
+            SettingsNotice::sql("Registry", &registry_location, &finding.line()),
         );
     }
     // The Registry opens with the defaults and takes the `registry` record, now and at each poll.
     snapshot.settings.registry.apply_to(registry.as_ref());
-    for weakening in snapshot.settings.registry.weakenings() {
-        log("universal-exports", SettingsNotice::configured(weakening));
+    for finding in policy
+        .judge_section("registry", &snapshot.settings.registry)
+        .unwrap_or_default()
+    {
+        log(
+            "universal-exports",
+            SettingsNotice::configured(finding.line()),
+        );
     }
     let followed_registry = registry.clone();
     let host_chiefs = settings.located.value.unex.access.chief.clone();
@@ -329,8 +373,18 @@ async fn run(cli: Cli) -> Result<(), String> {
                         .map(|trust| trust.build())
                 })
                 .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
-            for weakening in trust.weakenings() {
-                log("universal-exports", SettingsNotice::sealing(&weakening));
+            for finding in ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_facts(
+                    &ai6::directorates::m::policies::StationFacts::default().with_sealing(
+                        ai6::directorates::m::policies::SealingFacts::of_trust(&trust),
+                    ),
+                )
+                .unwrap_or_default()
+            {
+                log(
+                    "universal-exports",
+                    SettingsNotice::sealing(&finding.line()),
+                );
             }
             gateway = gateway.secret_trust(trust);
             for warning in gateway.secret_prompt_warnings() {
@@ -902,10 +956,19 @@ async fn follow_policy(
                         kept
                     }
                 };
+                let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
+                let unex_limit_findings =
+                    |limits: &ai6::directorates::m::unex_limits::UnexLimits| {
+                        policy
+                            .judge_unex_limits(limits)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|f| f.line())
+                            .collect::<Vec<_>>()
+                    };
                 if running != unex_limits {
-                    let previous = unex_limits.weakenings();
-                    for line in running
-                        .weakenings()
+                    let previous = unex_limit_findings(&unex_limits);
+                    for line in unex_limit_findings(&running)
                         .into_iter()
                         .filter(|line| !previous.contains(line))
                     {
@@ -918,13 +981,20 @@ async fn follow_policy(
                 if record != limits {
                     record.apply_to(applied.registry.as_ref());
                     eprintln!("universal-exports: Registry limits applied");
-                    let previous = limits.weakenings();
-                    for weakening in record
-                        .weakenings()
+                    let previous: Vec<String> = policy
+                        .judge_section("registry", &limits)
+                        .unwrap_or_default()
                         .into_iter()
+                        .map(|f| f.line())
+                        .collect();
+                    for line in policy
+                        .judge_section("registry", &record)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|f| f.line())
                         .filter(|line| !previous.contains(line))
                     {
-                        log("universal-exports", SettingsNotice::configured(weakening));
+                        log("universal-exports", SettingsNotice::configured(line));
                     }
                     limits = record;
                 }
@@ -1959,26 +2029,33 @@ assistant_agent = \"second\"
     }
 
     #[test]
-    fn an_inline_credential_in_a_provider_config_is_a_weakening() {
+    fn an_inline_credential_in_a_provider_config_is_reported() {
+        let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
         let record: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "directory_config": {"url": "ldaps://dc", "bind_password": "hunter2",
                                  "ca_file": "ca.pem", "password_file": "/run/pw"},
         }))
         .unwrap();
-        let weakenings = record.weakenings();
-        assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(weakenings[0].contains("directory_config.bind_password"));
-        assert!(weakenings[0].contains("secret reference"));
-        assert!(!weakenings[0].contains("hunter2"));
-        // A reference is no weakening, and a field the operator lists is one whatever its name.
+        let facts = ai6::directorates::m::policies::StationFacts::default().with_unex(&record);
+        assert_eq!(
+            facts.unex.inline_credentials,
+            ["directory_config.bind_password"]
+        );
+        let findings = policy.judge_facts(&facts).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "unex.inline_credentials");
+        assert!(!findings[0].line().contains("hunter2"));
+        // A reference is not reported, and a field the operator lists is reported whatever its name.
         let referenced: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "secret_fields": ["pin"],
             "directory_config": {"bind_password": {"provider": "file", "key": "ldap-bind"},
                                  "pin": "1234"},
         }))
         .unwrap();
-        let weakenings = referenced.weakenings();
-        assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(weakenings[0].contains("directory_config.pin"));
+        let facts = ai6::directorates::m::policies::StationFacts::default().with_unex(&referenced);
+        assert_eq!(facts.unex.inline_credentials, ["directory_config.pin"]);
+        let findings = policy.judge_facts(&facts).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "unex.inline_credentials");
     }
 }

@@ -552,13 +552,24 @@ fn a_secret_naming_another_operation_is_refused_at_lease_without_its_value() {
 }
 
 #[test]
-fn a_secret_with_no_operations_list_is_a_reported_weakening() {
+fn a_secret_with_no_operations_list_is_outside_default_policy() {
     let (_, catalog) = scoped_broker(&Vault::default());
-    assert!(catalog.secret("token").operations_weakening().is_none());
-    let open = catalog.secret("open").operations_weakening().unwrap();
+    let facts = crate::directorates::m::policies::facts::SecretFacts::of(&catalog, None);
+    assert_eq!(facts.served_to_every_operation, ["open"]);
+    let station_facts = crate::directorates::m::policies::facts::StationFacts {
+        secrets: facts,
+        ..Default::default()
+    };
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&station_facts)
+        .unwrap();
     assert!(
-        open.contains("\"open\"") && open.contains("operations"),
-        "{open}"
+        findings
+            .found
+            .iter()
+            .any(|f| f.key == "secrets.served_to_every_operation"),
+        "{:?}",
+        findings.places()
     );
     assert!(catalog.secret("open").serves(Some("H"), &[]));
 }

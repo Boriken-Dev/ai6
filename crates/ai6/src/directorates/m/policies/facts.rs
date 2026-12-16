@@ -4,18 +4,31 @@
 //! `default`). Facts that only a moment knows (a job being placed, a charge being written, a peer
 //! being pinned) are judged when that moment comes.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use guatiao::{FromValue, Map, Schema, ToValue, TryAsRef, Value};
+
+use crate::bounds::Seconds;
 use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
+use crate::directorates::m::config::UnexRecord;
 use crate::directorates::m::roster::Roster;
+use crate::directorates::m::source_instance::Reopen;
 use crate::directorates::m::web;
-use crate::directorates::q::LoadoutCatalog;
+#[cfg(feature = "daemon")]
+use crate::directorates::q::plain_http_beyond_loopback;
+#[cfg(feature = "daemon")]
+use crate::directorates::q::sealing::{DEFAULT_DEVICE_LIFETIME_MAX, Trust};
 use crate::directorates::q::secret_kind::{BUILT_IN, REGISTRY_PROVIDER};
+use crate::directorates::q::{AccountKind, AccountPool, LoadoutCatalog};
 use crate::directorates::registry::bona_fides::{PinSet, Require};
+use crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
 
 /// What an assistant's network setting reaches, `limited` with no host reaching nothing.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
+)]
 pub enum NetworkReach {
     /// No host.
     #[default]
@@ -80,10 +93,7 @@ impl SecretFacts {
             let name = definition.name().to_owned();
             let source = definition.source();
             let provider = catalog.provider_of(&source.provider);
-            let reference = crate::bootstrap::SecretRef::Provider(
-                crate::directorates::q::SecretSource::new(provider, source.key.clone()),
-            );
-            if reference.weakening().is_some() {
+            if matches!(provider, "env" | "inline") {
                 facts.from_environment_or_inline.push(name.clone());
             }
             let key = Path::new(&source.key);
@@ -95,10 +105,10 @@ impl SecretFacts {
             {
                 facts.outside_secrets_dir.push(name.clone());
             }
-            if definition.green_ink_weakening().is_some() {
+            if definition.green_ink() && definition.targets().is_empty() {
                 facts.green_ink_unlocked_by_any_target.push(name.clone());
             }
-            if definition.operations_weakening().is_some() {
+            if definition.operations().is_empty() {
                 facts.served_to_every_operation.push(name.clone());
             }
             if definition.green_ink()
@@ -111,7 +121,7 @@ impl SecretFacts {
     }
 }
 
-/// The facts about Moneypenny's settings.
+/// The facts about Moneypenny's settings and placement.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
 pub struct AssistantFacts {
@@ -124,6 +134,8 @@ pub struct AssistantFacts {
     /// The repositories she commits a member's change to without asking: a group's, and
     /// `organisation`.
     pub repositories_written_without_asking: Vec<String>,
+    /// Whether Moneypenny is placed beside local Missions on this Station's own host.
+    pub beside_local_missions: bool,
 }
 
 impl AssistantFacts {
@@ -149,11 +161,13 @@ impl AssistantFacts {
                 .collect(),
             runs_elevated_by_allowance: settings.allow_elevated() && elevated,
             repositories_written_without_asking: written,
+            beside_local_missions: false,
         }
     }
 }
 
-/// The facts about the Operations of the roster. Each list holds Operation codenames, in order.
+/// The facts about the Operations of the roster. Each list holds Operation codenames or
+/// `<operation>.<source>` entries, in order.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
 pub struct OperationFacts {
@@ -163,8 +177,18 @@ pub struct OperationFacts {
     pub web_open: Vec<String>,
     /// Operations that reach the web and leave out an entry of the default `web_denied`.
     pub web_denied_missing: Vec<String>,
+    /// Operations that reach the web and drop a `web_denied` entry their parent holds.
+    pub web_denied_dropped_from_parent: Vec<String>,
     /// Operations whose safe houses publish work on a rewritten base.
     pub rewritten_base_allowed: Vec<String>,
+    /// Operation source instances that name a custom `ca_file` (`<operation>.<source>`).
+    pub sources_ca_file: Vec<String>,
+    /// Operation source instances configured with `reopen = "comment"` (`<operation>.<source>`).
+    pub sources_reopen_comment: Vec<String>,
+    /// Operation source instances that enable comment green-ink decisions (`<operation>.<source>`).
+    pub sources_decisions: Vec<String>,
+    /// Operation source instances that settle unverified preflights (`<operation>.<source>`).
+    pub sources_settle_unverified: Vec<String>,
 }
 
 impl OperationFacts {
@@ -173,6 +197,24 @@ impl OperationFacts {
     pub fn of(roster: &Roster) -> Self {
         let mut facts = Self::default();
         for operation in roster.operations() {
+            if operation.workspace.allow_rewritten_base {
+                facts.rewritten_base_allowed.push(operation.id.clone());
+            }
+            for (name, source) in &operation.sources {
+                let entry = format!("{}.{name}", operation.id);
+                if source.settings.get("ca_file").is_some() {
+                    facts.sources_ca_file.push(entry.clone());
+                }
+                if source.keys.reopen == Reopen::Comment {
+                    facts.sources_reopen_comment.push(entry.clone());
+                }
+                if !source.keys.decisions.approvers.is_empty() {
+                    facts.sources_decisions.push(entry.clone());
+                }
+                if source.keys.preflight.settle_unverified {
+                    facts.sources_settle_unverified.push(entry);
+                }
+            }
             match web::reach(operation.web, &operation.web_hosts) {
                 NetworkPolicy::Denied => continue,
                 NetworkPolicy::Limited => facts.web_limited.push(operation.id.clone()),
@@ -184,14 +226,288 @@ impl OperationFacts {
             {
                 facts.web_denied_missing.push(operation.id.clone());
             }
+            if let Some(parent) = operation
+                .parent
+                .as_deref()
+                .and_then(|id| roster.operation(id).ok())
+                && parent.web_denied.iter().any(|entry| {
+                    !operation.web_denied.iter().any(|kept| kept == entry)
+                        && !web::DEFAULT_WEB_DENIED.contains(&entry.as_str())
+                })
+            {
+                facts
+                    .web_denied_dropped_from_parent
+                    .push(operation.id.clone());
+            }
         }
-        facts.rewritten_base_allowed = roster
-            .operations()
-            .filter(|operation| operation.workspace.allow_rewritten_base)
-            .map(|operation| operation.id.clone())
-            .collect();
         facts
     }
+}
+
+/// The facts about posted Agents' environments.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct AgentFacts {
+    /// Posted Agents whose roster environment overrides the green-ink hook gate program.
+    pub green_ink_gate: Vec<String>,
+}
+
+impl AgentFacts {
+    /// The facts of the roster's Agents.
+    #[must_use]
+    pub fn of(roster: &Roster) -> Self {
+        let mut agents = BTreeSet::new();
+        for operation in roster.operations() {
+            for agent in roster
+                .agents_for_operation(&operation.id)
+                .unwrap_or_default()
+            {
+                if agent.env.contains_key(GATE_PROGRAM_ENV) {
+                    agents.insert(agent.id.clone());
+                }
+            }
+        }
+        Self {
+            green_ink_gate: agents.into_iter().collect(),
+        }
+    }
+}
+
+/// The facts about account pools and their accounts. Each list holds identifiers in order.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct PoolFacts {
+    /// Accounts keeping logins on disk (`<pool>/<account>`).
+    pub login_on_disk: Vec<String>,
+    /// Account endpoints using plain `http` beyond loopback (`<pool>.<account>` or `<pool>.<account>.<standard>`).
+    pub plain_http_beyond_loopback: Vec<String>,
+    /// Provided accounts holding an inline credential in their settings (`<pool>.<account>`).
+    pub inline_credentials: Vec<String>,
+}
+
+impl PoolFacts {
+    /// The static account facts of `catalog`'s pools.
+    #[must_use]
+    pub fn of(catalog: &LoadoutCatalog) -> Self {
+        Self::of_pools(catalog.pools())
+    }
+
+    /// The static account facts of `pools`.
+    #[must_use]
+    pub fn of_pools<'a>(pools: impl IntoIterator<Item = &'a AccountPool>) -> Self {
+        let mut facts = Self::default();
+        for pool in pools {
+            for account in pool.accounts() {
+                let on_disk = match account.kind() {
+                    AccountKind::ConfigDir | AccountKind::CodexAccessToken => true,
+                    AccountKind::HarnessLogin => account.keeps_login_files(),
+                    _ => false,
+                };
+                if on_disk {
+                    facts
+                        .login_on_disk
+                        .push(format!("{}/{}", pool.id(), account.name()));
+                }
+                #[cfg(feature = "daemon")]
+                if let Some(provided) = account.provided() {
+                    if provided.base_url().is_some_and(plain_http_beyond_loopback) {
+                        facts.plain_http_beyond_loopback.push(format!(
+                            "{}.{}",
+                            pool.id(),
+                            account.name()
+                        ));
+                    }
+                    if let Some(table) = provided
+                        .chosen_settings()
+                        .get("by_standard")
+                        .and_then(TryAsRef::<Map>::try_as_ref)
+                    {
+                        for entry in table.iter() {
+                            let Some(address) = TryAsRef::<Map>::try_as_ref(entry.value())
+                                .and_then(|m| m.get("base_url"))
+                                .and_then(TryAsRef::<str>::try_as_ref)
+                            else {
+                                continue;
+                            };
+                            if plain_http_beyond_loopback(address) {
+                                facts.plain_http_beyond_loopback.push(format!(
+                                    "{}.{}.{}",
+                                    pool.id(),
+                                    account.name(),
+                                    entry.key()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        facts
+    }
+}
+
+/// The facts about `unex` provider configurations.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct UnexFacts {
+    /// Inline credential paths in `[unex]` provider configs (e.g. `directory_config.password`).
+    pub inline_credentials: Vec<String>,
+}
+
+impl UnexFacts {
+    /// Walks `unex`'s provider configurations for inline credential keys.
+    #[must_use]
+    pub fn of(unex: &UnexRecord) -> Self {
+        fn inline(path: &str, value: &Value, listed: &[String], found: &mut Vec<String>) {
+            let is_text = |value: &Value| TryAsRef::<str>::try_as_ref(value).is_some();
+            if let Some(entries) = TryAsRef::<Map>::try_as_ref(value) {
+                let text_at = |key: &str| entries.get(key).is_some_and(is_text);
+                let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
+                    || (entries.len() == 1 && text_at("secret"));
+                if reference {
+                    return;
+                }
+                for entry in entries.iter() {
+                    let (key, value) = (entry.key(), entry.value());
+                    let lower = key.to_ascii_lowercase();
+                    let credential = [
+                        "password",
+                        "passphrase",
+                        "secret",
+                        "token",
+                        "apikey",
+                        "api_key",
+                        "private_key",
+                    ]
+                    .iter()
+                    .any(|word| lower.contains(word))
+                        || lower == "key"
+                        || lower.ends_with("_key");
+                    let names_file = lower.ends_with("_file") || lower.ends_with("_path");
+                    let named = listed.iter().any(|name| name == key);
+                    if (credential && !names_file || named) && is_text(value) {
+                        found.push(format!("{path}.{key}"));
+                    }
+                    inline(&format!("{path}.{key}"), value, listed, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        if let Some(config) = unex
+            .sign_in_policy
+            .as_ref()
+            .and_then(|policy| policy.config.as_ref())
+        {
+            inline(
+                "sign_in_policy.config",
+                config.value(),
+                &unex.secret_fields,
+                &mut found,
+            );
+        }
+        for (index, entry) in unex.authenticators.iter().enumerate() {
+            if let Some(config) = &entry.config {
+                inline(
+                    &format!("authenticators[{index}].config"),
+                    config.value(),
+                    &unex.secret_fields,
+                    &mut found,
+                );
+            }
+        }
+        for (name, config) in [
+            ("directory_config", &unex.directory_config),
+            ("authorizer_config", &unex.authorizer_config),
+            ("accounts_config", &unex.accounts_config),
+            ("page_authenticator_config", &unex.page_authenticator_config),
+        ] {
+            if let Some(config) = config {
+                inline(name, config.value(), &unex.secret_fields, &mut found);
+            }
+        }
+        Self {
+            inline_credentials: found,
+        }
+    }
+}
+
+/// The facts about Station sealing trust and identity status.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, coqui_builder::Describe)]
+pub struct SealingFacts {
+    /// Station accepts scope-key records and secret requests unsigned.
+    pub unsigned: bool,
+    /// Station pins no root certificate (`!unsigned && roots.is_empty()`).
+    pub pins_no_root: bool,
+    /// Station accepts revoked certificates until expiry.
+    pub ignore_revocations: bool,
+    /// Longest accepted device certificate lifetime.
+    #[builder(rank = "descending")]
+    pub device_lifetime_max: Seconds,
+    /// Station accepts published sealing keys with no certificate.
+    pub uncertified_stations: bool,
+    /// This Station lacks a valid certificate of its own while requiring certified Stations.
+    pub station_not_certified: bool,
+    /// M's signing key is held in the Registry rather than a local file or HSM.
+    pub m_signer_in_registry: bool,
+}
+
+impl Default for SealingFacts {
+    fn default() -> Self {
+        #[cfg(feature = "daemon")]
+        let device_lifetime_max = DEFAULT_DEVICE_LIFETIME_MAX as u64;
+        #[cfg(not(feature = "daemon"))]
+        let device_lifetime_max = 28_800;
+        Self {
+            unsigned: false,
+            pins_no_root: false,
+            ignore_revocations: false,
+            device_lifetime_max: Seconds::new(device_lifetime_max),
+            uncertified_stations: false,
+            station_not_certified: false,
+            m_signer_in_registry: false,
+        }
+    }
+}
+
+#[cfg(feature = "daemon")]
+impl SealingFacts {
+    /// Extracts sealing facts from `trust` alone.
+    #[must_use]
+    pub fn of_trust(trust: &Trust) -> Self {
+        Self::of_trust_and_status(trust, false, false)
+    }
+
+    /// Extracts sealing facts from `trust` together with Station vault status.
+    #[must_use]
+    pub fn of_trust_and_status(
+        trust: &Trust,
+        station_not_certified: bool,
+        m_signer_in_registry: bool,
+    ) -> Self {
+        let unsigned = trust.accepts_unsigned();
+        Self {
+            unsigned,
+            pins_no_root: !unsigned && trust.roots().is_empty(),
+            ignore_revocations: !unsigned && trust.ignores_revocations(),
+            device_lifetime_max: Seconds::new(trust.device_lifetime_max() as u64),
+            uncertified_stations: trust.accepts_uncertified_stations(),
+            station_not_certified: !trust.accepts_uncertified_stations() && station_not_certified,
+            m_signer_in_registry: !unsigned && m_signer_in_registry,
+        }
+    }
+}
+
+/// The facts about the Universal Exports gateway process.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct GatewayFacts {
+    /// Shared Station bearer token is accepted (explicitly or because no root is pinned).
+    pub shared_station_token_accepted: bool,
+    /// Agent-link per-address limits see only a proxy's address (`!own_tls && !address_header`).
+    pub agent_link_sees_proxy_address: bool,
+    /// `[assistant.pages] public` is enabled with no dedicated `[unex.pages] origin`.
+    pub public_pages_on_api_origin: bool,
 }
 
 /// The facts about the accepted provider libraries. Each list holds library files or publisher
@@ -234,6 +550,60 @@ impl PluginFacts {
     }
 }
 
+/// Moment fact for an Operation charge's keeping Agent.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, coqui_builder::Describe)]
+pub struct ChargeFacts {
+    /// Effective clearance of the Agent keeping an Operation's charge.
+    pub keeper_clearance: String,
+}
+
+impl Default for ChargeFacts {
+    fn default() -> Self {
+        Self {
+            keeper_clearance: "00".to_owned(),
+        }
+    }
+}
+
+/// Moment fact for a Source, account or sign-in address.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct AddressFacts {
+    /// Whether the URL embeds a username or password.
+    pub has_login: bool,
+}
+
+/// Whether `address` carries a userinfo (`user` or `user:pass`) before `@` in its authority.
+#[must_use]
+pub fn url_has_login(address: &str) -> bool {
+    let trimmed = address.trim();
+    if let Some((_, rest)) = trimmed.split_once("://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        return authority.contains('@');
+    }
+    false
+}
+
+/// Moment facts for a Station peer's identity or certificate.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, coqui_builder::Describe)]
+pub struct PeerFacts {
+    /// Digest algorithm used to pin the peer (`sha256`, `sha384`, `sha512`, `sha1`, `md5`).
+    pub pin_digest: String,
+    /// Whether the peer's certificate is within its validity dates.
+    pub certificate_in_dates: bool,
+}
+
+impl Default for PeerFacts {
+    fn default() -> Self {
+        Self {
+            pin_digest: "sha256".to_owned(),
+            certificate_in_dates: true,
+        }
+    }
+}
+
 /// The standing facts of a Station: computed with each configuration, judged as the `facts`
 /// section of the effective policy.
 #[non_exhaustive]
@@ -245,8 +615,24 @@ pub struct StationFacts {
     pub assistant: AssistantFacts,
     /// About the Operations.
     pub operations: OperationFacts,
+    /// About posted Agents.
+    pub agents: AgentFacts,
+    /// About account pools.
+    pub pools: PoolFacts,
+    /// About `[unex]` provider configs.
+    pub unex: UnexFacts,
+    /// About sealing trust.
+    pub sealing: SealingFacts,
+    /// About the Universal Exports gateway process.
+    pub gateway: GatewayFacts,
     /// About the provider libraries.
     pub plugins: PluginFacts,
+    /// Moment fact about an Operation charge's keeping Agent.
+    pub charge: ChargeFacts,
+    /// Moment fact about a Source, account or sign-in URL.
+    pub address: AddressFacts,
+    /// Moment facts about a pinned or connecting peer.
+    pub peer: PeerFacts,
 }
 
 impl StationFacts {
@@ -266,7 +652,43 @@ impl StationFacts {
             }),
             assistant: AssistantFacts::of(roster.assistant(), elevated),
             operations: OperationFacts::of(roster),
+            agents: AgentFacts::of(roster),
+            pools: catalog.map_or_else(PoolFacts::default, PoolFacts::of),
+            unex: UnexFacts::default(),
+            sealing: SealingFacts::default(),
+            gateway: GatewayFacts::default(),
             plugins: PluginFacts::of(pins),
+            charge: ChargeFacts::default(),
+            address: AddressFacts::default(),
+            peer: PeerFacts::default(),
         }
+    }
+
+    /// Sets the `unex` inline-credential facts from `unex`.
+    #[must_use]
+    pub fn with_unex(mut self, unex: &UnexRecord) -> Self {
+        self.unex = UnexFacts::of(unex);
+        self
+    }
+
+    /// Sets the `sealing` facts.
+    #[must_use]
+    pub fn with_sealing(mut self, sealing: SealingFacts) -> Self {
+        self.sealing = sealing;
+        self
+    }
+
+    /// Sets the `gateway` facts.
+    #[must_use]
+    pub fn with_gateway(mut self, gateway: GatewayFacts) -> Self {
+        self.gateway = gateway;
+        self
+    }
+
+    /// Sets the `pools.inline_credentials` list obtained from loaded account providers.
+    #[must_use]
+    pub fn with_inline_pool_credentials(mut self, inline: Vec<String>) -> Self {
+        self.pools.inline_credentials = inline;
+        self
     }
 }

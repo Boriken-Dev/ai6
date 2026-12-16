@@ -1207,9 +1207,12 @@ fn an_arbiter_is_named_exactly_when_the_policy_asks_for_one() {
 }
 
 #[test]
-fn an_arbiter_is_no_weakening_and_a_record_reads_it_as_written() {
+fn an_arbiter_reports_no_findings_and_a_record_reads_it_as_written() {
     let policy = arbitrated(ArbiterSeat::role("chief"));
-    assert!(policy.weakenings().is_empty(), "{:?}", policy.weakenings());
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_review(&crate::directorates::m::policies::ReviewKeys::of(&policy))
+        .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
     let policies = policies_from_records([(
         "arb".to_owned(),
         crate::directorates::m::config::stored::json!({

@@ -224,9 +224,17 @@ fn no_deadline_waits_for_the_poll() {
 }
 
 #[test]
-fn an_unbounded_deadline_is_a_start_up_weakening_and_the_default_is_not() {
-    assert!(SourceLimits::default().weakenings().is_empty());
-    let lines = limits(TimeLimit::UNBOUNDED).weakenings();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("poll_deadline"), "{lines:?}");
+fn an_unbounded_deadline_is_reported_and_the_default_is_not() {
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    let mut runtime = crate::directorates::m::config::StationRuntime::default();
+    assert!(
+        policy
+            .judge_section("station", &runtime)
+            .unwrap()
+            .is_empty()
+    );
+    runtime.sources = limits(TimeLimit::UNBOUNDED);
+    let findings = policy.judge_section("station", &runtime).unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].key, "sources.poll_deadline");
 }

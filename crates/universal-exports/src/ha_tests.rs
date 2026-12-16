@@ -1112,10 +1112,18 @@ async fn ha_relay_mail_past_the_waiting_limit_is_refused() {
 }
 
 #[test]
-fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl_is_a_weakening() {
+fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl_is_reported() {
+    let findings = |limits: &UnexLimits| -> Vec<String> {
+        ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_unex_limits(limits)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.line())
+            .collect()
+    };
     let mut limits = UnexLimits::default();
     assert_eq!(limits.validate(), Ok(()));
-    assert_eq!(limits.weakenings(), Vec::<String>::new());
+    assert_eq!(findings(&limits), Vec::<String>::new());
     limits.relay.mail_page = 0;
     assert_eq!(
         limits.validate(),
@@ -1130,18 +1138,15 @@ fn ha_relay_a_limit_that_leaves_nothing_to_pass_is_refused_and_a_longer_mail_ttl
         limits.validate(),
         Err("relay.frames_bytes: at least 1".to_owned())
     );
-    // Pacing the relay is no weakening; keeping sealed mail in the database longer is.
+    // Pacing the relay reports nothing; keeping sealed mail in the database longer is reported.
     let mut paced = UnexLimits::default();
     paced.relay.poll = ai6::Seconds(Duration::from_secs(5));
     paced.relay.mail_page = 4;
-    assert_eq!(paced.weakenings(), Vec::<String>::new());
+    assert_eq!(findings(&paced), Vec::<String>::new());
     paced.relay.mail_ttl = ai6::Seconds(Duration::from_secs(3_600));
-    let found = paced.weakenings();
+    let found = findings(&paced);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("unex.relay.mail_ttl 3600"),
-        "{found:?}"
-    );
+    assert!(found[0].contains("relay.mail_ttl"), "{found:?}");
 }
 
 #[tokio::test]

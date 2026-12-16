@@ -4431,20 +4431,25 @@ api_key = "sk-inline-canary-7"
             .unwrap()
             .pools()
             .collect();
-        let weakened = super::super::provided::weakenings(&state, &pools);
-        assert!(
-            weakened
-                .iter()
-                .any(|line| line.starts_with("pool.gw.account.inline.inline_credential")),
-            "{weakened:?}"
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let mut facts = crate::directorates::m::policies::StationFacts::default();
+        facts.pools =
+            crate::directorates::m::policies::facts::PoolFacts::of_pools(pools.iter().copied());
+        facts.pools.inline_credentials = super::super::provided::inline_credential_facts(
+            &state.plugins,
+            state.station.credentials.catalog(),
         );
+        let findings = policy.judge_facts(&facts).unwrap();
         assert!(
-            pools[0]
-                .weakenings()
+            findings.iter().any(|f| f.key == "pools.inline_credentials"),
+            "{findings:?}"
+        );
+        let pool_findings = policy.judge_pool(pools[0], None).unwrap();
+        assert!(
+            pool_findings
                 .iter()
-                .any(|line| line.starts_with("pool.gw.allow_inline_credentials")
-                    && line.contains("sealed under scope global's key")),
-            "the record alone shows the setting"
+                .any(|f| f.key == "allow_inline_credentials"),
+            "the record alone shows the setting: {pool_findings:?}"
         );
         let (_, view_notices) =
             super::super::provided::view(&state, pools[0].get("inline").unwrap())
@@ -4486,12 +4491,21 @@ base_url = "http://gateway.example/v1"
             .unwrap()
             .pools()
             .collect();
-        let weakened = super::super::provided::weakenings(&state, &pools);
+        let mut facts = crate::directorates::m::policies::StationFacts::default();
+        facts.pools =
+            crate::directorates::m::policies::facts::PoolFacts::of_pools(pools.iter().copied());
+        facts.pools.inline_credentials = super::super::provided::inline_credential_facts(
+            &state.plugins,
+            state.station.credentials.catalog(),
+        );
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
         assert!(
-            weakened
+            findings
                 .iter()
-                .any(|line| line.starts_with("pool.gw.account.far.base_url")),
-            "{weakened:?}"
+                .any(|f| f.key == "pools.plain_http_beyond_loopback"),
+            "{findings:?}"
         );
     }
 

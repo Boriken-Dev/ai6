@@ -18,9 +18,7 @@ use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::q::outbound::{self, SecretSet};
 use crate::directorates::q::sealing::{ReadGuard, Scope};
-use crate::directorates::q::secret_kind::{
-    BUILT_IN, REGISTRY_PROVIDER, SecretFields, SecretKeeper,
-};
+use crate::directorates::q::secret_kind::{REGISTRY_PROVIDER, SecretFields, SecretKeeper};
 use crate::directorates::q::{
     CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog, SecretBroker, SecretDefinition, SecretLease,
     SecretLeaseRequest,
@@ -100,70 +98,6 @@ impl CredentialDesk {
     /// Issues from `catalog` from now on; leases already issued keep their own terms.
     pub(super) fn set_catalog(&mut self, catalog: Option<Arc<LoadoutCatalog>>) {
         self.catalog = catalog;
-    }
-
-    /// The ways these secrets are looser than they could be: a source every local harness
-    /// inherits or a value written in the configuration, a file outside the Station's secrets
-    /// directory, a green ink secret any target unlocks, and a green ink secret served by a
-    /// built-in provider, whose value revoking a lease cannot take back.
-    pub(crate) fn weakenings(&self) -> Vec<String> {
-        let Some(catalog) = &self.catalog else {
-            return Vec::new();
-        };
-        let mut weakened = Vec::new();
-        for (name, instance) in catalog.secret_providers() {
-            if instance.provider() == "file"
-                && let Some(dir) = instance.settings().get_str("dir")
-                && self
-                    .secrets_dir
-                    .as_deref()
-                    .is_none_or(|own| std::path::Path::new(dir) != own)
-            {
-                weakened.push(format!(
-                    "secret provider {name:?} reads files from {dir}, outside the Station's \
-                     secrets directory"
-                ));
-            }
-        }
-        for definition in catalog.secrets() {
-            let name = definition.name();
-            let source = definition.source();
-            let provider = catalog.provider_of(&source.provider);
-            let reference = crate::bootstrap::SecretRef::Provider(
-                crate::directorates::q::SecretSource::new(provider, source.key.clone()),
-            );
-            if let Some(weakening) = reference.weakening() {
-                weakened.push(format!("secret {name:?} is weakened: {weakening}"));
-            }
-            let key = std::path::Path::new(&source.key);
-            if provider == "file"
-                && (key.is_absolute()
-                    || key
-                        .components()
-                        .any(|part| matches!(part, std::path::Component::ParentDir)))
-            {
-                weakened.push(format!(
-                    "secret {name:?} is read from {}, outside the Station's secrets directory",
-                    source.key
-                ));
-            }
-            if let Some(weakening) = definition.green_ink_weakening() {
-                weakened.push(weakening);
-            }
-            if let Some(weakening) = definition.operations_weakening() {
-                weakened.push(weakening);
-            }
-            if definition.green_ink()
-                && (BUILT_IN.contains(&provider) || provider == REGISTRY_PROVIDER)
-            {
-                weakened.push(format!(
-                    "green ink secret {name:?} is served from the Station's own files, \
-                     environment or configuration, so revoking its lease cannot take the value \
-                     back; use a provider that issues credentials of its own"
-                ));
-            }
-        }
-        weakened
     }
 
     /// Builds each secret provider the catalog names, or keeps the one already built, and says

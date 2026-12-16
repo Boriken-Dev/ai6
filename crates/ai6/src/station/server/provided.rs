@@ -171,6 +171,13 @@ pub(super) fn resolve(
         &settings,
         false,
     )?;
+    let trusted_defaults = is_default_provider(provided.provider_id());
+    let policy = state.config.effective_policy();
+    for address in account_addresses(&info, &settings, trusted_defaults) {
+        policy
+            .judge_address_login(&address)
+            .map_err(|why| format!("account {name}: {why}"))?;
+    }
     let provides = provider
         .provides(AccountRef::new(&name, provided.kind_id()).settings(settings.value().clone()))
         .map_err(|error| format!("account {name}: {}", error.message()))?;
@@ -647,21 +654,21 @@ pub(super) fn view(
     Some((settings, info.notices))
 }
 
-/// Every way the provided accounts of `pools` are looser than the defaults, one line each, as the Station reports it
-/// at check-in: an account that holds a credential written in its record
-/// (`pool.<id>.account.<name>.inline_credential`), and one that sends its credential over plain `http` beyond this
-/// machine (`pool.<id>.account.<name>.base_url`). The first is the Station's to say, since only the provider knows
-/// which of an account's settings is a credential.
-pub(super) fn weakenings(state: &DaemonState, pools: &[&AccountPool]) -> Vec<String> {
+/// Account names (`<pool>.<account>`) holding an inline credential in their provider settings.
+pub(super) fn inline_credential_facts(
+    plugins: &crate::station::plugins::Plugins,
+    catalog: Option<&crate::directorates::q::LoadoutCatalog>,
+) -> Vec<String> {
+    let Some(catalog) = catalog else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
-    for pool in pools {
+    for pool in catalog.pools() {
         for account in pool.accounts() {
             let Some(provided) = account.provided() else {
                 continue;
             };
-            found.extend(account.weakening(pool.id()));
-            found.extend(account.by_standard_weakenings(pool.id()));
-            let Ok(provider) = state.plugins.account_provider(provided.provider_id(), None) else {
+            let Ok(provider) = plugins.account_provider(provided.provider_id(), None) else {
                 continue;
             };
             let Some(info) = provider
@@ -676,11 +683,7 @@ pub(super) fn weakenings(state: &DaemonState, pools: &[&AccountPool]) -> Vec<Str
                 .iter()
                 .any(|key| provided.chosen_settings().contains_key(key))
             {
-                found.push(format!(
-                    "pool.{}.account.{}.inline_credential holds a credential written in the record, stored unsealed in the configuration store and in its backups",
-                    pool.id(),
-                    account.name()
-                ));
+                found.push(format!("{}.{}", pool.id(), account.name()));
             }
         }
     }

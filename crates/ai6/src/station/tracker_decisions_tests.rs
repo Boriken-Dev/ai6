@@ -291,14 +291,33 @@ fn with_no_approvers_listed_a_command_is_an_ordinary_comment() {
 }
 
 #[test]
-fn listing_approvers_is_reported_as_a_weakening() {
+fn listing_approvers_is_outside_default_policy() {
     let world = World::new(LISTED);
-    let found = super::issues::weakenings(&world.roster);
-    assert!(
-        found
-            .iter()
-            .any(|line| line.contains("source \"gh\"") && line.contains("decide green ink")),
-        "{found:?}"
+    let facts = crate::directorates::m::policies::facts::StationFacts::of(
+        &world.roster,
+        None,
+        None,
+        None,
+        false,
     );
-    assert!(super::issues::weakenings(&World::new("").roster).is_empty());
+    assert_eq!(facts.operations.sources_decisions, ["G"]);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap();
+    assert!(
+        findings
+            .found
+            .iter()
+            .any(|f| f.key == "operations.sources_decisions"),
+        "{:?}",
+        findings.places()
+    );
+    let default_facts = crate::directorates::m::policies::facts::StationFacts::of(
+        &World::new("").roster,
+        None,
+        None,
+        None,
+        false,
+    );
+    assert!(default_facts.operations.sources_decisions.is_empty());
 }

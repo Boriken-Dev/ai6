@@ -256,7 +256,6 @@ fn full_example(record: ConfigRecord) -> Value {
             "shared": {"ops": {"repo": "/srv/ops.git", "write": true}},
             "org": {"repo": "/srv/org.git", "write": false},
             "allow_elevated": true,
-            "allow_beside_local_missions": true,
             "interpreters": ["python3"],
             "network": "limited",
             "allowed_hosts": ["a.example"],
@@ -1021,12 +1020,12 @@ fn stored_records_keep_their_values_nulls_and_lifted_bounds() {
     assert_eq!(unex.gateway.frame_bytes, crate::Limit::UNBOUNDED);
     assert_eq!(unex.gateway.session_max, crate::TimeLimit::UNBOUNDED);
     assert_eq!(unex.provider_config_depth, crate::Limit::UNBOUNDED);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_section("unex", unex)
+        .unwrap();
     assert!(
-        unex.weakenings()
-            .iter()
-            .any(|line| line.starts_with("unex.gateway.frame_bytes none")),
-        "{:?}",
-        unex.weakenings()
+        findings.iter().any(|f| f.key == "gateway.frame_bytes"),
+        "{findings:?}"
     );
 }
 
@@ -1133,18 +1132,19 @@ fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules()
 }
 
 #[test]
-fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_weakening() {
+fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_fact() {
     let record: crate::UnexRecord = crate::directorates::m::records::from_json(serde_json::json!({
         "sign_in_policy": {"provider": "other", "config": {"token": "hunter2"}}
     }))
     .unwrap();
+    let mut facts = crate::directorates::m::policies::StationFacts::default();
+    facts.unex = crate::directorates::m::policies::facts::UnexFacts::of(&record);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap();
     assert!(
-        record
-            .weakenings()
-            .iter()
-            .any(|line| line.contains("sign_in_policy.config.token")),
-        "{:?}",
-        record.weakenings()
+        findings.iter().any(|f| f.key == "unex.inline_credentials"),
+        "{findings:?}"
     );
 }
 

@@ -13,7 +13,6 @@
 use std::collections::BTreeMap;
 
 use guatiao::{FromValue, Schema, ToValue};
-use serde::Serialize;
 
 use crate::bounds::{Limit, Seconds, TimeLimit};
 
@@ -193,23 +192,6 @@ impl StationLimits {
             return Err("station.peers.rotate_check: seconds past 0".to_owned());
         }
         Ok(())
-    }
-
-    /// One line per setting looser than its default across the Station's tables.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        self.approvals
-            .weakenings()
-            .into_iter()
-            .chain(self.api.weakenings())
-            .chain(self.ledger.weakenings())
-            .chain(self.secrets.weakenings())
-            .chain(self.accounts.weakenings())
-            .chain(self.secret_prompts.weakenings())
-            .chain(self.peers.weakenings())
-            .chain(self.recovery.weakenings())
-            .chain(self.sources.weakenings())
-            .collect()
     }
 }
 
@@ -592,30 +574,6 @@ pub struct SourceLimits {
     pub retry_after_max: Seconds,
 }
 
-impl SourceLimits {
-    /// One line per setting looser than its default.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if self.poll_deadline.get().is_none() {
-            lines.push(
-                "station.sources.poll_deadline = none: one poll that never returns holds the \
-                 desk and stalls every Source until the Station restarts"
-                    .to_owned(),
-            );
-        }
-        if self.retry_after_max.0.is_zero() {
-            lines.push(
-                "station.sources.retry_after_max = 0: a Source is polled again at its normal \
-                 interval whatever wait its tracker asked for, so a rate-limited tracker is hit \
-                 again while it is still refusing"
-                    .to_owned(),
-            );
-        }
-        lines
-    }
-}
-
 impl Default for SourceLimits {
     fn default() -> Self {
         Self {
@@ -703,21 +661,6 @@ pub struct RecoveryLimits {
     #[schema(title = "Tries to check a re-attached Run's gate")]
     #[map(default = RecoveryLimits::default().gate_check_tries)]
     pub gate_check_tries: u32,
-}
-
-impl RecoveryLimits {
-    /// One line per setting looser than its default.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if self.gate_check_tries == 0 {
-            lines.push(
-                "station.recovery.gate_check_tries = 0: a Run re-attached to is continued without                  checking that its gate (green ink and approvals) answers"
-                    .to_owned(),
-            );
-        }
-        lines
-    }
 }
 
 impl Default for RecoveryLimits {
@@ -1011,79 +954,6 @@ pub enum FetchOrigins {
     Any,
 }
 
-impl AccountLimits {
-    /// One line per setting looser than its default.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let default = Self::default();
-        let mut lines = Vec::new();
-        if self.host_fetch_origins == FetchOrigins::Any {
-            lines.push(
-                "station.accounts.host_fetch_origins = any: an account provider written in a script may send the account's credential to any address the Station can reach but link-local and cloud metadata ones"
-                    .to_owned(),
-            );
-        }
-        for (path, now, was, effect) in [
-            (
-                "station.accounts.host_secret_lookups",
-                self.host_secret_lookups,
-                default.host_secret_lookups,
-                "a provider call may ask for more secrets",
-            ),
-            (
-                "station.accounts.host_fetches",
-                self.host_fetches,
-                default.host_fetches,
-                "a provider call may make more requests",
-            ),
-            (
-                "station.accounts.host_refusals_audited",
-                self.host_refusals_audited,
-                default.host_refusals_audited,
-                "more of a provider call's refused lookups are audited one by one",
-            ),
-        ] {
-            lines.extend(looser_limit(path, now, was, effect));
-        }
-        if let Some(line) = looser_limit(
-            "station.accounts.host_fetch_bytes",
-            self.host_fetch_bytes,
-            default.host_fetch_bytes,
-            "an account provider written in a script may send and read more through the Station's egress",
-        ) {
-            lines.push(line);
-        }
-        let longer = match (
-            self.host_fetch_timeout.get(),
-            default.host_fetch_timeout.get(),
-        ) {
-            (None, Some(_)) => Some("none".to_owned()),
-            (Some(set), Some(bound)) if set > bound => Some(format!("{}", set.as_secs_f64())),
-            _ => None,
-        };
-        if let Some(value) = longer {
-            lines.push(format!(
-                "station.accounts.host_fetch_timeout {value} is looser than the default {}: an account provider written in a script may hold a request open longer",
-                default.host_fetch_timeout.as_secs_f64()
-            ));
-        }
-        lines
-    }
-}
-
-/// The line for a count or size `limit` that is looser than `default`, or `None`.
-fn looser_limit(path: &str, limit: Limit, default: Limit, effect: &str) -> Option<String> {
-    let bound = default.get()?;
-    let value = match limit.get() {
-        None => "none".to_owned(),
-        Some(set) if set > bound => set.to_string(),
-        Some(_) => return None,
-    };
-    Some(format!(
-        "{path} {value} is looser than the default {bound}: {effect}"
-    ))
-}
-
 impl Default for AccountLimits {
     fn default() -> Self {
         Self {
@@ -1153,21 +1023,6 @@ impl Default for ApprovalLimits {
             checked_steps: Limit::at(64),
             validate_targets: true,
         }
-    }
-}
-
-impl ApprovalLimits {
-    /// One line per setting looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.validate_targets {
-            lines.push(
-                "station.approvals.validate_targets = false: a green ink request is filed for \
-                 any target, even one that names no pull request, ref or issue"
-                    .to_owned(),
-            );
-        }
-        lines
     }
 }
 
@@ -1433,49 +1288,6 @@ impl OverlayLimits {
             .tree_bytes(bound(self.bytes))
             .file_bytes(bound(self.file_bytes))
     }
-
-    /// One line per setting looser than its default: a larger limit, and `unpinned`.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = crate::bounds::looser(
-            "station.overlays",
-            &OverlayBounds::of(self),
-            &OverlayBounds::of(&Self::default()),
-            &[],
-        );
-        if self.unpinned {
-            lines.push(
-                "station.overlays.unpinned = true: an overlay with no pin is issued, its files                  unchecked"
-                    .to_owned(),
-            );
-        }
-        lines
-    }
-}
-
-/// The bounds of [`OverlayLimits`] that [`crate::bounds::looser`] compares; no bound is `null`.
-#[derive(Serialize)]
-struct OverlayBounds {
-    manifest_bytes: Option<u64>,
-    manifest_depth: Option<u64>,
-    files: Option<u64>,
-    bytes: Option<u64>,
-    file_bytes: Option<u64>,
-    context_bytes: Option<u64>,
-    output_bytes: Option<u64>,
-}
-
-impl OverlayBounds {
-    fn of(limits: &OverlayLimits) -> Self {
-        Self {
-            manifest_bytes: limits.manifest_bytes.get(),
-            manifest_depth: limits.manifest_depth.get(),
-            files: limits.files.get(),
-            bytes: limits.bytes.get(),
-            file_bytes: limits.file_bytes.get(),
-            context_bytes: limits.context_bytes.get(),
-            output_bytes: limits.output_bytes.get(),
-        }
-    }
 }
 
 /// `[provision]`.
@@ -1539,23 +1351,6 @@ pub struct SecretLimits {
     pub redact_retained: bool,
 }
 
-impl SecretLimits {
-    /// One line per setting looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.redact_retained {
-            lines.push(
-                concat!(
-                    "station.secrets.redact_retained = false: a credential a Run was given is ",
-                    "kept as the Run said it in a charge's logbook, a Mission's reason and its reports"
-                )
-                .to_owned(),
-            );
-        }
-        lines
-    }
-}
-
 impl Default for SecretLimits {
     fn default() -> Self {
         Self {
@@ -1616,26 +1411,6 @@ impl Default for SecretPromptLimits {
     }
 }
 
-/// The bounds of [`SecretPromptLimits`] that [`crate::bounds::looser`] compares.
-#[derive(Serialize)]
-struct SecretPromptBounds<'a> {
-    presence: &'a Seconds,
-    longest_wait: &'a Seconds,
-    message_bytes: &'a Limit,
-    pending_per_run: &'a Limit,
-}
-
-impl<'a> SecretPromptBounds<'a> {
-    fn of(limits: &'a SecretPromptLimits) -> Self {
-        Self {
-            presence: &limits.presence,
-            longest_wait: &limits.longest_wait,
-            message_bytes: &limits.message_bytes,
-            pending_per_run: &limits.pending_per_run,
-        }
-    }
-}
-
 impl SecretPromptLimits {
     /// Checks what cannot work: a wait or a pace of 0, or a bound of 0.
     ///
@@ -1667,18 +1442,6 @@ impl SecretPromptLimits {
             }
         }
         Ok(())
-    }
-
-    /// One line per bound looser than its default.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let default = Self::default();
-        crate::bounds::looser(
-            "station.secret_prompts",
-            &SecretPromptBounds::of(self),
-            &SecretPromptBounds::of(&default),
-            &[],
-        )
     }
 }
 
@@ -1877,21 +1640,6 @@ impl Default for ApiLimits {
             refused_body_drain_bytes: Limit::at(64 * KIB),
             audit_reads: true,
         }
-    }
-}
-
-impl ApiLimits {
-    /// One line per setting looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.audit_reads {
-            lines.push(
-                "station.api.audit_reads = false: reads of Mission data through the Station API \
-                 are not written to the audit log"
-                    .to_owned(),
-            );
-        }
-        lines
     }
 }
 
@@ -2152,21 +1900,6 @@ impl Default for LedgerSettings {
     }
 }
 
-impl LedgerSettings {
-    /// One line per setting looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.redact_issued_secrets {
-            lines.push(
-                "station.ledger.redact_issued_secrets = false: a Run ledger keeps the values of \
-                 the secrets the Station issued to the Run, for whoever can read the ledger"
-                    .to_owned(),
-            );
-        }
-        lines
-    }
-}
-
 /// `[placement]`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -2384,30 +2117,6 @@ pub struct PeerLimits {
     pub switch_without_peers: bool,
 }
 
-/// The bounds of [`PeerLimits`] that [`crate::bounds::looser`] compares.
-#[derive(Serialize)]
-struct PeerBounds<'a> {
-    pin_attempts: u32,
-    pin_ttl: &'a TimeLimit,
-    device_ttl: &'a TimeLimit,
-    invitation_uses: &'a Limit,
-    invitation_ttl: &'a TimeLimit,
-    retire_after: &'a Seconds,
-}
-
-impl<'a> PeerBounds<'a> {
-    fn of(limits: &'a PeerLimits) -> Self {
-        Self {
-            pin_attempts: limits.pin_attempts,
-            pin_ttl: &limits.pin_ttl,
-            device_ttl: &limits.device_ttl,
-            invitation_uses: &limits.invitation_uses,
-            invitation_ttl: &limits.invitation_ttl,
-            retire_after: &limits.retire_after,
-        }
-    }
-}
-
 impl Default for PeerLimits {
     fn default() -> Self {
         Self {
@@ -2469,36 +2178,6 @@ impl PeerLimits {
         }
         Ok(())
     }
-
-    /// What these settings give up against the defaults, worded for a log line and confirmation.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.switch_without_peers {
-            weakened.push(
-                "station.peers.switch_without_peers = true: this Station switches to its successor \
-                 certificate while a peer it has no address for has not been handed it, and that peer \
-                 refuses this Station until an operator pairs it again"
-                    .to_owned(),
-            );
-        }
-        if self.pin {
-            weakened.push(
-                "station.peers.pin = true: enables both Station-shown and joiner-shown PINs; a \
-                 Station that reaches the listener and learns or shows a PIN joins, with its \
-                 tries as the only guard"
-                    .to_owned(),
-            );
-        }
-        let default = Self::default();
-        weakened.extend(crate::bounds::looser(
-            "station.peers",
-            &PeerBounds::of(self),
-            &PeerBounds::of(&default),
-            &[],
-        ));
-        weakened
-    }
 }
 
 #[cfg(test)]
@@ -2509,6 +2188,12 @@ mod tests {
 
     fn read(text: &str) -> Result<StationLimits, String> {
         from_toml::<StationRuntime>(text).map(|record| record.limits())
+    }
+
+    fn station_findings(runtime: &StationRuntime) -> crate::directorates::m::policies::Findings {
+        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("station", runtime)
+            .unwrap()
     }
 
     #[test]
@@ -2568,7 +2253,7 @@ mod tests {
     }
 
     #[test]
-    fn peer_limits_keep_strict_defaults_validate_bounds_and_report_weakenings() {
+    fn peer_limits_keep_strict_defaults_validate_bounds_and_report_findings() {
         let strict = PeerLimits::default();
         assert!(strict.invitation && strict.device && !strict.pin);
         assert_eq!(strict.pin_ttl, TimeLimit::secs(600));
@@ -2583,22 +2268,20 @@ mod tests {
         assert_eq!(strict.retire_after, Seconds::new(7 * 86_400));
         assert!(!strict.require_approval);
         assert!(!strict.switch_without_peers);
-        assert!(strict.weakenings().is_empty());
+        assert!(station_findings(&StationRuntime::default()).is_empty());
 
         // A shorter window and an earlier renewal are stricter; a longer window is reported.
-        let stricter_rotation = read(
+        let stricter_rotation: StationRuntime = from_toml(
             "[peers]\nretire_after = 3600\nrotate_margin = 5184000\nrequire_approval = true\n",
         )
         .unwrap();
-        stricter_rotation.validate().unwrap();
-        assert!(stricter_rotation.peers.weakenings().is_empty());
-        let long_window = read("[peers]\nretire_after = 1209600\n").unwrap();
+        stricter_rotation.limits().validate().unwrap();
+        assert!(station_findings(&stricter_rotation).is_empty());
+        let long_window: StationRuntime = from_toml("[peers]\nretire_after = 1209600\n").unwrap();
+        let long_findings = station_findings(&long_window);
         assert!(
-            long_window
-                .peers
-                .weakenings()
-                .join("\n")
-                .contains("station.peers.retire_after 1209600")
+            long_findings.iter().any(|f| f.key == "peers.retire_after"),
+            "{long_findings:?}"
         );
         assert!(
             read("[peers]\nrotate_check = 0\n")
@@ -2608,30 +2291,31 @@ mod tests {
                 .contains("peers.rotate_check")
         );
 
-        let loose = read(
+        let loose: StationRuntime = from_toml(
             "[peers]\npin = true\npin_attempts = 5\npin_ttl = \"none\"\n\
              device_ttl = 86400\ninvitation_uses = 4\ninvitation_ttl = 172800\n\
              max_connections = 64\nhandshake_timeout = 3\n",
         )
         .unwrap();
-        loose.validate().unwrap();
-        let weakened = loose.peers.weakenings().join("\n");
+        loose.limits().validate().unwrap();
+        let findings = station_findings(&loose);
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
         for expected in [
-            "station.peers.pin = true",
-            "joiner-shown PINs",
-            "station.peers.pin_attempts 5",
-            "station.peers.pin_ttl none",
-            "station.peers.device_ttl 86400",
-            "station.peers.invitation_uses 4",
-            "station.peers.invitation_ttl 172800",
+            "peers.pin",
+            "peers.pin_attempts",
+            "peers.pin_ttl",
+            "peers.device_ttl",
+            "peers.invitation_uses",
+            "peers.invitation_ttl",
         ] {
-            assert!(weakened.contains(expected), "{expected}: {weakened}");
+            assert!(keys.contains(&expected), "{expected}: {keys:?}");
         }
 
-        // Turning modes off is stricter and not a weakening.
-        let stricter = read("[peers]\ninvitation = false\ndevice = false\n").unwrap();
-        stricter.validate().unwrap();
-        assert!(stricter.peers.weakenings().is_empty());
+        // Turning modes off is stricter and not reported.
+        let stricter: StationRuntime =
+            from_toml("[peers]\ninvitation = false\ndevice = false\n").unwrap();
+        stricter.limits().validate().unwrap();
+        assert!(station_findings(&stricter).is_empty());
 
         for (bad, key) in [
             ("[peers]\npin_attempts = 0\n", "peers.pin_attempts"),
@@ -2651,63 +2335,75 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_and_peer_weakening_lines_keep_their_recorded_form() {
-        let overlays = OverlayLimits {
-            manifest_bytes: Limit::UNBOUNDED,
-            manifest_depth: Limit::at(1000),
-            files: Limit::at(10_000_000),
-            bytes: Limit::UNBOUNDED,
-            file_bytes: Limit::at(1 << 40),
-            context_bytes: Limit::at(1 << 30),
-            output_bytes: Limit::UNBOUNDED,
-            unpinned: true,
-            ..OverlayLimits::default()
+    fn the_overlay_and_peer_findings_report_each_key_under_default_policy() {
+        let runtime = StationRuntime {
+            overlays: OverlayLimits {
+                manifest_bytes: Limit::UNBOUNDED,
+                manifest_depth: Limit::at(1000),
+                files: Limit::at(10_000_000),
+                bytes: Limit::UNBOUNDED,
+                file_bytes: Limit::at(1 << 40),
+                context_bytes: Limit::at(1 << 30),
+                output_bytes: Limit::UNBOUNDED,
+                unpinned: true,
+                ..OverlayLimits::default()
+            },
+            peers: PeerLimits {
+                pin: true,
+                switch_without_peers: true,
+                pin_attempts: 9,
+                pin_ttl: TimeLimit::UNBOUNDED,
+                device_ttl: TimeLimit::secs(999_999),
+                invitation_uses: Limit::at(50),
+                invitation_ttl: TimeLimit::UNBOUNDED,
+                retire_after: Seconds::new(99 * 86_400),
+                ..PeerLimits::default()
+            },
+            ..StationRuntime::default()
         };
-        let peers = PeerLimits {
-            pin: true,
-            switch_without_peers: true,
-            pin_attempts: 9,
-            pin_ttl: TimeLimit::UNBOUNDED,
-            device_ttl: TimeLimit::secs(999_999),
-            invitation_uses: Limit::at(50),
-            invitation_ttl: TimeLimit::UNBOUNDED,
-            retire_after: Seconds::new(99 * 86_400),
-            ..PeerLimits::default()
-        };
-        let text = format!(
-            "{}\n--\n{}\n--\n{:?}\n--\n{:?}\n",
-            overlays.weakenings().join("\n"),
-            peers.weakenings().join("\n"),
-            OverlayLimits::default().weakenings(),
-            PeerLimits::default().weakenings(),
-        );
-        crate::golden::check("station_limits_weakenings.txt", &text);
+        let findings = station_findings(&runtime);
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        for expected in [
+            "overlays.manifest_bytes",
+            "overlays.manifest_depth",
+            "overlays.files",
+            "overlays.bytes",
+            "overlays.file_bytes",
+            "overlays.context_bytes",
+            "overlays.output_bytes",
+            "overlays.unpinned",
+            "peers.pin",
+            "peers.switch_without_peers",
+            "peers.pin_attempts",
+            "peers.pin_ttl",
+            "peers.device_ttl",
+            "peers.invitation_uses",
+            "peers.invitation_ttl",
+            "peers.retire_after",
+        ] {
+            assert!(keys.contains(&expected), "{expected}: {keys:?}");
+        }
+        assert!(station_findings(&StationRuntime::default()).is_empty());
     }
 }
 
 #[cfg(test)]
 mod recovery_limit_tests {
-    use super::*;
-
     #[test]
-    fn skipping_the_gate_check_after_a_re_attach_is_a_reported_weakening() {
-        assert!(RecoveryLimits::default().weakenings().is_empty());
-        let skipped = RecoveryLimits {
-            gate_check_tries: 0,
-            ..RecoveryLimits::default()
-        };
-        let lines = skipped.weakenings();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("station.recovery.gate_check_tries = 0"));
-        let station = StationLimits {
-            recovery: skipped,
-            ..StationLimits::default()
-        };
-        assert_eq!(
-            station.weakenings(),
-            lines,
-            "the Station's report carries it"
+    fn skipping_the_gate_check_after_a_re_attach_is_reported() {
+        let default = crate::directorates::m::config::StationRuntime::default();
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        assert!(
+            policy
+                .judge_section("station", &default)
+                .unwrap()
+                .is_empty()
         );
+        let mut skipped = default;
+        skipped.recovery.gate_check_tries = 0;
+        let findings = policy.judge_section("station", &skipped).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "recovery.gate_check_tries");
     }
 }
 
@@ -2725,41 +2421,52 @@ mod secret_prompt_limit_tests {
         assert_eq!(limits.longest_wait, Seconds::new(180));
         assert_eq!(limits.message_bytes, Limit::at(80 * KIB));
         assert_eq!(limits.pending_per_run, Limit::at(8));
-        assert!(limits.weakenings().is_empty());
-        assert!(StationLimits::default().weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_section(
+                    "station",
+                    &crate::directorates::m::config::StationRuntime::default(),
+                )
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
-    fn a_looser_bound_is_a_weakening_and_a_pace_is_not() {
-        let paced = SecretPromptLimits {
-            poll: Seconds::new(30),
-            ..SecretPromptLimits::default()
+    fn a_higher_bound_is_reported_and_a_pace_is_not() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let mut paced = crate::directorates::m::config::StationRuntime::default();
+        paced.secret_prompts.poll = Seconds::new(30);
+        assert!(policy.judge_section("station", &paced).unwrap().is_empty());
+        let loose = crate::directorates::m::config::StationRuntime {
+            secret_prompts: SecretPromptLimits {
+                presence: Seconds::new(600),
+                longest_wait: Seconds::new(230),
+                message_bytes: Limit::UNBOUNDED,
+                pending_per_run: Limit::at(64),
+                ..SecretPromptLimits::default()
+            },
+            ..Default::default()
         };
-        assert!(paced.weakenings().is_empty());
-        let loose = SecretPromptLimits {
-            presence: Seconds::new(600),
-            longest_wait: Seconds::new(230),
-            message_bytes: Limit::UNBOUNDED,
-            pending_per_run: Limit::at(64),
-            ..SecretPromptLimits::default()
-        };
-        let lines = loose.weakenings().join("\n");
+        let findings = policy.judge_section("station", &loose).unwrap();
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
         for key in [
             "presence",
             "longest_wait",
             "message_bytes",
             "pending_per_run",
         ] {
-            assert!(
-                lines.contains(&format!("station.secret_prompts.{key}")),
-                "{key}: {lines}"
-            );
+            let expected = format!("secret_prompts.{key}");
+            assert!(keys.contains(&expected.as_str()), "{key}: {keys:?}");
         }
-        let stricter = SecretPromptLimits {
-            presence: Seconds::new(10),
-            ..SecretPromptLimits::default()
-        };
-        assert!(stricter.weakenings().is_empty());
+        let mut stricter = crate::directorates::m::config::StationRuntime::default();
+        stricter.secret_prompts.presence = Seconds::new(10);
+        assert!(
+            policy
+                .judge_section("station", &stricter)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2820,45 +2527,49 @@ mod account_fetch_limit_tests {
         let defaults = AccountLimits::default();
         assert_eq!(defaults.host_fetch_bytes, Limit::at(MIB));
         assert_eq!(defaults.host_fetch_timeout, TimeLimit::secs(30));
-        assert!(defaults.weakenings().is_empty());
-        assert!(StationLimits::default().weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_section(
+                    "station",
+                    &crate::directorates::m::config::StationRuntime::default(),
+                )
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
-    fn a_looser_fetch_limit_is_a_reported_weakening_and_a_tighter_one_is_not() {
-        let mut limits = AccountLimits {
-            host_fetch_bytes: Limit::at(2 * MIB),
-            host_fetch_timeout: TimeLimit::UNBOUNDED,
-            ..AccountLimits::default()
+    fn a_higher_fetch_limit_is_reported_and_a_tighter_one_is_not() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let mut runtime = crate::directorates::m::config::StationRuntime {
+            accounts: AccountLimits {
+                host_fetch_bytes: Limit::at(2 * MIB),
+                host_fetch_timeout: TimeLimit::UNBOUNDED,
+                ..AccountLimits::default()
+            },
+            ..Default::default()
         };
-        let lines = limits.weakenings();
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        let findings = policy.judge_section("station", &runtime).unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].key, "accounts.host_fetch_bytes");
+        assert_eq!(findings[1].key, "accounts.host_fetch_timeout");
+        runtime.accounts.host_fetch_bytes = Limit::at(1);
+        runtime.accounts.host_fetch_timeout = TimeLimit::secs(1);
         assert!(
-            lines[0].starts_with(
-                "station.accounts.host_fetch_bytes 2097152 is looser than the default 1048576"
-            ),
-            "{lines:?}"
+            policy
+                .judge_section("station", &runtime)
+                .unwrap()
+                .is_empty()
         );
-        assert!(
-            lines[1].starts_with(
-                "station.accounts.host_fetch_timeout none is looser than the default 30"
-            ),
-            "{lines:?}"
-        );
-        limits.host_fetch_bytes = Limit::at(1);
-        limits.host_fetch_timeout = TimeLimit::secs(1);
-        assert!(limits.weakenings().is_empty());
-        limits.host_fetch_bytes = Limit::UNBOUNDED;
-        assert!(limits.weakenings()[0].contains("none is looser"));
-        let station = StationLimits {
-            accounts: limits,
-            ..StationLimits::default()
-        };
-        assert_eq!(station.weakenings().len(), 1, "reported with the Station's");
+        runtime.accounts.host_fetch_bytes = Limit::UNBOUNDED;
+        let findings = policy.judge_section("station", &runtime).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "accounts.host_fetch_bytes");
     }
 
     #[test]
     fn the_calls_caps_and_the_origins_are_strict_by_default_and_looser_ones_are_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let defaults = AccountLimits::default();
         assert_eq!(defaults.host_fetch_origins, FetchOrigins::Account);
         assert_eq!(
@@ -2869,42 +2580,32 @@ mod account_fetch_limit_tests {
             ),
             (Limit::at(8), Limit::at(16), Limit::at(4))
         );
-        let loose = AccountLimits {
-            host_fetch_origins: FetchOrigins::Any,
-            host_secret_lookups: Limit::at(9),
-            host_fetches: Limit::UNBOUNDED,
-            host_refusals_audited: Limit::at(5),
-            ..AccountLimits::default()
+        let loose = crate::directorates::m::config::StationRuntime {
+            accounts: AccountLimits {
+                host_fetch_origins: FetchOrigins::Any,
+                host_secret_lookups: Limit::at(9),
+                host_fetches: Limit::UNBOUNDED,
+                host_refusals_audited: Limit::at(5),
+                ..AccountLimits::default()
+            },
+            ..Default::default()
         };
-        let lines = loose.weakenings();
-        assert_eq!(lines.len(), 4, "{lines:?}");
-        assert!(
-            lines[0].starts_with("station.accounts.host_fetch_origins = any"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[1]
-                .starts_with("station.accounts.host_secret_lookups 9 is looser than the default 8"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[2]
-                .starts_with("station.accounts.host_fetches none is looser than the default 16"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[3].starts_with(
-                "station.accounts.host_refusals_audited 5 is looser than the default 4"
-            ),
-            "{lines:?}"
-        );
-        let tight = AccountLimits {
-            host_secret_lookups: Limit::at(0),
-            host_fetches: Limit::at(1),
-            host_refusals_audited: Limit::at(0),
-            ..AccountLimits::default()
+        let findings = policy.judge_section("station", &loose).unwrap();
+        assert_eq!(findings.len(), 4, "{findings:?}");
+        assert_eq!(findings[0].key, "accounts.host_fetch_origins");
+        assert_eq!(findings[1].key, "accounts.host_fetches");
+        assert_eq!(findings[2].key, "accounts.host_refusals_audited");
+        assert_eq!(findings[3].key, "accounts.host_secret_lookups");
+        let tight = crate::directorates::m::config::StationRuntime {
+            accounts: AccountLimits {
+                host_secret_lookups: Limit::at(0),
+                host_fetches: Limit::at(1),
+                host_refusals_audited: Limit::at(0),
+                ..AccountLimits::default()
+            },
+            ..Default::default()
         };
-        assert!(tight.weakenings().is_empty());
+        assert!(policy.judge_section("station", &tight).unwrap().is_empty());
     }
 
     #[test]

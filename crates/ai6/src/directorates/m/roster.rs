@@ -997,6 +997,7 @@ pub struct Roster {
     settings: RosterSettings,
     reviews: BTreeMap<String, ReviewPolicy>,
     charges: BTreeMap<String, Charge>,
+    policies: crate::directorates::m::policies::PoliciesRecord,
 }
 
 /// How deep an Operation may sit in the tree of Operations by default: 64 levels, a root
@@ -1147,41 +1148,6 @@ impl RosterSettings {
         }
         Ok(())
     }
-
-    /// Each value looser than its default, worded for a log line.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self
-            .max_operation_depth
-            .get()
-            .is_none_or(|depth| depth > DEFAULT_MAX_OPERATION_DEPTH as u64)
-        {
-            weakened.push(format!(
-                "roster.max_operation_depth {} is looser than the default \
-                 {DEFAULT_MAX_OPERATION_DEPTH}",
-                self.max_operation_depth
-            ));
-        }
-        if self
-            .max_compartment_rules
-            .get()
-            .is_none_or(|rules| rules > DEFAULT_MAX_COMPARTMENT_RULES as u64)
-        {
-            weakened.push(format!(
-                "roster.max_compartment_rules {} is looser than the default \
-                 {DEFAULT_MAX_COMPARTMENT_RULES}",
-                self.max_compartment_rules
-            ));
-        }
-        if self.model_check.every.0 > ModelCheckSettings::default().every.0 {
-            weakened.push(format!(
-                "roster.model_check.every {} is looser than the default \
-                 {DEFAULT_MODEL_CHECK_EVERY}",
-                self.model_check.every.0.as_secs_f64()
-            ));
-        }
-        weakened
-    }
 }
 
 /// Configuration could not be read or resolved.
@@ -1262,6 +1228,7 @@ pub struct RosterBuilder {
     settings: RosterSettings,
     reviews: BTreeMap<String, ReviewPolicy>,
     charges: Vec<Charge>,
+    policies: crate::directorates::m::policies::PoliciesRecord,
 }
 
 impl RosterBuilder {
@@ -1286,6 +1253,12 @@ impl RosterBuilder {
     /// Adds a review policy; [`RosterBuilder::build`] checks it and what names it.
     pub fn review(mut self, name: impl Into<String>, policy: ReviewPolicy) -> Self {
         self.reviews.insert(name.into(), policy);
+        self
+    }
+
+    /// Sets the `policies` record used when judging charge clearance rules.
+    pub fn policies(mut self, policies: crate::directorates::m::policies::PoliciesRecord) -> Self {
+        self.policies = policies;
         self
     }
 
@@ -1357,6 +1330,7 @@ impl RosterBuilder {
             .into_iter()
             .map(|charge| (charge.scope.to_string(), charge))
             .collect();
+        roster.policies = self.policies;
         roster.check_charges()?;
         Ok(roster)
     }
@@ -1466,14 +1440,20 @@ impl Roster {
                     "charge {scope:?}: its triage Agent {triage:?} is not on the roster"
                 )));
             }
-            // An Operation's charge is its 00 Agent in charge: it decides whether the Operation's
-            // Missions are done.
-            if charge.scope.operation().is_some() && entry.clearance() != "00" {
-                return Err(error(format!(
-                    "charge {scope:?}: its Agent {agent:?} holds clearance {:?}, and an Operation's \
-                     charge is kept by an Agent that holds 00",
-                    entry.clearance()
-                )));
+            // An Operation's charge keeper is judged against `facts.charge.keeper_clearance`.
+            if charge.scope.operation().is_some() {
+                let effective = crate::directorates::m::policies::PolicyLayers::new(
+                    crate::directorates::m::policies::Install::shipped()
+                        .map_err(|e| error(format!("policies: {e}")))?
+                        .clone(),
+                    None,
+                    self.policies.clone(),
+                )
+                .and_then(|layers| layers.effective())
+                .map_err(|e| error(format!("policies: {e}")))?;
+                effective
+                    .judge_charge_keeper(&scope.to_string(), agent, entry.clearance())
+                    .map_err(error)?;
             }
             if let Some(operation) = charge.settings.cable_operation(&charge.scope)
                 && self.operation(operation).is_err()
@@ -2791,6 +2771,21 @@ impl OperationDefinition {
     }
 }
 
+/// The keys of a stored `operation` record that a policy judges (`issues`, `green_ink`, `harness`, `vetting`).
+pub(crate) fn operation_policy_keys(
+    value: &guatiao::Value,
+) -> Result<crate::directorates::m::policies::views::OperationKeys, String> {
+    let def = OperationDefinition::from_value(value).map_err(|error| error.to_string())?;
+    let green_ink = def.green_ink.resolve()?;
+    let vetting = policy_of(def.vetting.as_ref())?;
+    Ok(crate::directorates::m::policies::views::OperationKeys {
+        issues: def.issues,
+        green_ink: crate::directorates::m::policies::views::GreenInkKeys::of(&green_ink),
+        harness: crate::directorates::m::policies::views::HarnessKeys::of(&def.harness),
+        vetting: crate::directorates::m::policies::views::VettingKeys::of(&vetting),
+    })
+}
+
 impl Operation {
     /// The web policy its Missions' Runs start from, before a brief narrows it: `web`, with
     /// `web_hosts` when it is `limited`, and `web_denied`.
@@ -2804,67 +2799,6 @@ impl Operation {
             denied: self.web_denied.clone(),
             locked: false,
         }
-    }
-
-    /// Each of its workspace settings looser than the default, worded for a log line.
-    pub fn workspace_weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.workspace.allow_rewritten_base {
-            weakened.push(
-                "workspace.settings.allow_rewritten_base is set to true (default false): its safe \
-                 houses publish work whose base branch was rewritten since the Mission began, or \
-                 whose history no longer descends from its base"
-                    .to_owned(),
-            );
-        }
-        weakened
-    }
-
-    /// Each value of its web settings looser than the default, and each `web_denied` entry its
-    /// `parent` has that it leaves out, worded for a log line.
-    pub fn web_weakenings(&self, parent: Option<&Operation>) -> Vec<String> {
-        let mut weakened = Vec::new();
-        match web::reach(self.web, &self.web_hosts) {
-            NetworkPolicy::Denied => {}
-            NetworkPolicy::Limited => weakened.push(format!(
-                "web = \"limited\": its Missions' WebFetch reaches {} from the Station, outside \
-                 the Theater",
-                self.web_hosts.join(", ")
-            )),
-            NetworkPolicy::Open => weakened.push(
-                "web = \"open\": its Missions' WebFetch and WebSearch reach any host the Station \
-                 reaches, less web_denied"
-                    .to_owned(),
-            ),
-        }
-        if self.web != NetworkPolicy::Denied {
-            let kept = |entry: &str| self.web_denied.iter().any(|kept| kept == entry);
-            let default = web::DEFAULT_WEB_DENIED
-                .iter()
-                .filter(|entry| !kept(entry))
-                .copied()
-                .collect::<Vec<_>>();
-            if !default.is_empty() {
-                weakened.push(format!(
-                    "web_denied no longer names {}: its Missions' web tools may reach them",
-                    default.join(", ")
-                ));
-            }
-            let dropped = parent
-                .into_iter()
-                .flat_map(|parent| &parent.web_denied)
-                .filter(|entry| !kept(entry) && !default.contains(&entry.as_str()))
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            if !dropped.is_empty() {
-                weakened.push(format!(
-                    "web_denied leaves out {}, which its parent Operation denies: its Missions' \
-                     web tools may reach them",
-                    dropped.join(", ")
-                ));
-            }
-        }
-        weakened
     }
 
     /// An Operation with every setting at the default a configuration file gives it: no
@@ -3297,10 +3231,12 @@ pub(crate) struct RosterDefinitions {
     pub(crate) reviews: Vec<(String, StoredRecord)>,
     /// `[charge.<scope>]` tables.
     pub(crate) charges: Vec<(String, StoredRecord)>,
-    /// The `[assistant]` table; `None` is the default settings.
+    /// `[assistant]` table; `None` is the default settings.
     pub(crate) assistant: Option<StoredRecord>,
     /// The `[roster]` table; `None` is the default settings.
     pub(crate) settings: Option<StoredRecord>,
+    /// The parsed `policies` record for charge clearance judgement.
+    pub(crate) policies: crate::directorates::m::policies::PoliciesRecord,
 }
 
 /// The roster of `definitions`, built into typed records and checked by
@@ -3323,6 +3259,7 @@ pub(crate) fn roster_from_definitions(
         charges,
         assistant,
         settings,
+        policies,
     } = definitions;
     let invalid = |what: &str, id: &str, reason: &dyn fmt::Display| {
         error(format!("{source}: {what} {id:?}: {reason}"))
@@ -3395,6 +3332,7 @@ pub(crate) fn roster_from_definitions(
     roster
         .check_reviews()
         .map_err(|reason| error(format!("{source}: {reason}")))?;
+    roster.policies = policies;
     roster.charges =
         charges_from_records(charges).map_err(|reason| error(format!("{source}: {reason}")))?;
     roster
@@ -3903,7 +3841,7 @@ effort = "low"
     }
 
     #[test]
-    fn a_route_names_a_model_check_and_the_interval_is_a_roster_setting_that_weakens_above_60() {
+    fn a_route_names_a_model_check_and_the_interval_is_a_roster_setting_reported_above_60() {
         let agent = routed_roster(
             "[agent.007]\n[[agent.007.route]]\nhandler = \"claude\"\nmodel_check = \"readiness\"\n\
              [[agent.007.route]]\nhandler = \"codex\"\n",
@@ -3925,24 +3863,28 @@ effort = "low"
             "a check that is not one of the three is refused"
         );
 
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let settings = RosterSettings::default();
         assert_eq!(
             settings.model_check.every.0.as_secs(),
             DEFAULT_MODEL_CHECK_EVERY
         );
-        assert!(settings.weakenings().is_empty());
-        let mut looser = settings.clone();
-        looser.model_check.every = Seconds::new(0);
         assert!(
-            looser.weakenings().is_empty(),
-            "0 asks most, and is not looser"
+            policy
+                .judge_section("roster", &settings)
+                .unwrap()
+                .is_empty()
         );
-        looser.model_check.every = Seconds::new(61);
-        let weakened = looser.weakenings();
-        assert_eq!(weakened.len(), 1, "{weakened:?}");
+        let mut longer = settings.clone();
+        longer.model_check.every = Seconds::new(0);
         assert!(
-            weakened[0].starts_with("roster.model_check.every 61 is looser than the default 60")
+            policy.judge_section("roster", &longer).unwrap().is_empty(),
+            "0 asks most, and is not reported"
         );
+        longer.model_check.every = Seconds::new(61);
+        let findings = policy.judge_section("roster", &longer).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "model_check.every");
     }
 
     #[test]
@@ -4714,26 +4656,28 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
-    fn work_on_a_rewritten_base_is_refused_unless_an_operation_allows_it_and_that_is_a_weakening() {
+    fn work_on_a_rewritten_base_is_refused_unless_an_operation_allows_it_and_that_is_reported() {
         let directory = TestDirectory::new();
         directory.write(
             "operations.toml",
             "[operation.A]\n[operation.B]\nworkspace = { settings = { allow_rewritten_base = true } }\n",
         );
         let roster = Roster::read_dir(&directory.0).unwrap();
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let strict = roster.operation("A").unwrap();
         assert!(!strict.workspace.allow_rewritten_base);
-        assert!(strict.workspace_weakenings().is_empty());
         let relaxed = roster.operation("B").unwrap();
         assert!(relaxed.workspace.allow_rewritten_base);
-        let told = relaxed.workspace_weakenings();
-        assert_eq!(told.len(), 1, "{told:?}");
-        assert!(
-            told[0].starts_with(
-                "workspace.settings.allow_rewritten_base is set to true (default false)"
-            ),
-            "{told:?}"
-        );
+        let facts = crate::directorates::m::policies::StationFacts {
+            operations: crate::directorates::m::policies::facts::OperationFacts::of(&roster),
+            ..Default::default()
+        };
+        let findings = policy.judge_facts(&facts).unwrap();
+        let rewritten = findings
+            .iter()
+            .find(|f| f.key == "operations.rewritten_base_allowed")
+            .unwrap();
+        assert_eq!(rewritten.value, "[String(B)]", "{findings:?}");
     }
 
     #[test]
@@ -4998,7 +4942,12 @@ sources = {{ jira = \"GUA\" }}\n",
         let denied = roster.operation("D").unwrap();
         assert_eq!(denied.web, NetworkPolicy::Denied);
         assert!(denied.web_network().reaches_nothing());
-        assert!(denied.web_weakenings(None).is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_operation(&crate::directorates::m::policies::OperationKeys::of(denied))
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             denied.web_denied,
             ["loopback", "link-local", "metadata", "private"]
@@ -5020,27 +4969,37 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
-    fn web_other_than_denied_is_reported_and_so_is_a_weaker_deny_list() {
+    fn web_other_than_denied_is_reported_and_so_is_a_narrower_deny_list() {
         let roster = read_operations(
             "[operation.L]\nweb = \"limited\"\nweb_hosts = [\"docs.example.com\"]\n[operation.E]\nweb = \"limited\"\n\
              [operation.O]\nweb = \"open\"\nweb_denied = [\"metadata\"]\n",
         )
         .unwrap();
-        let limited = roster.operation("L").unwrap().web_weakenings(None);
-        assert_eq!(limited.len(), 1);
-        assert!(limited[0].starts_with("web = \"limited\""), "{limited:?}");
-        assert!(
-            roster
-                .operation("E")
-                .unwrap()
-                .web_weakenings(None)
-                .is_empty(),
-            "limited with no host reaches nothing"
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let facts = crate::directorates::m::policies::StationFacts {
+            operations: crate::directorates::m::policies::facts::OperationFacts::of(&roster),
+            ..Default::default()
+        };
+        let fact_findings = policy.judge_facts(&facts).unwrap();
+        let limited = fact_findings
+            .iter()
+            .find(|f| f.key == "operations.web_limited")
+            .unwrap();
+        assert_eq!(
+            limited.value, "[String(L)]",
+            "E reaches nothing: {limited:?}"
         );
-        let open = roster.operation("O").unwrap().web_weakenings(None);
-        assert_eq!(open.len(), 2, "{open:?}");
-        assert!(open[0].starts_with("web = \"open\""));
-        assert!(open[1].contains("loopback, link-local"), "{open:?}");
+        let open = fact_findings
+            .iter()
+            .find(|f| f.key == "operations.web_open")
+            .unwrap();
+        assert_eq!(open.value, "[String(O)]", "{open:?}");
+        assert!(
+            fact_findings
+                .iter()
+                .any(|f| f.key == "operations.web_denied_missing"),
+            "{fact_findings:?}"
+        );
     }
 
     #[test]
@@ -5128,16 +5087,17 @@ sources = {{ jira = \"GUA\" }}\n",
              [operation.C]\nparent = \"P\"\nweb_denied = [\"loopback\", \"link-local\", \"metadata\", \"private\"]\n",
         )
         .unwrap();
-        let child = roster.operation("C").unwrap();
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let facts = crate::directorates::m::policies::StationFacts {
+            operations: crate::directorates::m::policies::facts::OperationFacts::of(&roster),
+            ..Default::default()
+        };
+        let fact_findings = policy.judge_facts(&facts).unwrap();
         assert!(
-            child.web_weakenings(None).len() == 1,
-            "only the host line without the parent"
-        );
-        let against = child.web_weakenings(roster.operation("P").ok());
-        assert_eq!(against.len(), 2, "{against:?}");
-        assert!(
-            against[1].contains("10.9.0.0/16") && against[1].contains("parent"),
-            "{against:?}"
+            fact_findings
+                .iter()
+                .any(|f| f.key == "operations.web_denied_dropped_from_parent"),
+            "{fact_findings:?}"
         );
     }
 
@@ -5257,7 +5217,14 @@ sources = {{ jira = \"GUA\" }}\n",
         let roster = Roster::read_dir(&directory.0).unwrap();
         let strict = &roster.operation("A").unwrap().green_ink;
         assert_eq!(strict.requirement("00", &push), Requirement::GreenInk);
-        assert!(strict.weakenings().is_empty());
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_operation(&crate::directorates::m::policies::OperationKeys::of(
+                    roster.operation("A").unwrap()
+                ))
+                .unwrap()
+                .is_empty()
+        );
         let licensed = &roster.operation("B").unwrap().green_ink;
         assert_eq!(licensed.requirement("00", &push), Requirement::NotRequired);
         assert_eq!(licensed.requirement("field", &push), Requirement::GreenInk);
@@ -5417,10 +5384,11 @@ sources = {{ jira = \"GUA\" }}\n",
         assert!(built(chain(65), Some(DEFAULT_MAX_OPERATION_DEPTH)).is_err());
         let unbounded = built(chain(65), None).unwrap();
         assert_eq!(unbounded.lineage("L65").len(), 64);
-        assert_eq!(
-            unbounded.settings().weakenings(),
-            ["roster.max_operation_depth none is looser than the default 64"]
-        );
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("roster", unbounded.settings())
+            .unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "max_operation_depth");
         assert!(built(chain(1), Some(0)).is_err(), "zero levels is nonsense");
 
         let file = |depth: &str| {

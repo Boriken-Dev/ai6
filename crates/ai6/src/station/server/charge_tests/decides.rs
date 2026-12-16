@@ -795,10 +795,21 @@ fn a_charge_agent_without_00_is_refused_at_configuration() {
             refused.contains("operation:G")
                 && refused.contains("chief")
                 && refused.contains(clearance)
-                && refused.contains("holds 00"),
+                && refused.contains("holds 00")
+                && refused.contains("charge.keeper_clearance")
+                && refused.contains("(install)"),
             "{clearance}: {refused}"
         );
     }
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "field");
+    std::fs::write(
+        root.path().join("policies.toml"),
+        "use = \"field-charge\"\n[policy.field-charge]\nfrom = \"default\"\n[policy.field-charge.rules.facts]\n\"charge.keeper_clearance\" = { expect = \"one_of\", values = [\"field\", \"00\"], on_unmet = \"refuse\" }\n",
+    )
+    .unwrap();
+    let roster_custom = crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap();
+    assert_eq!(roster_custom.charges().len(), 2);
     let root = tempfile::tempdir().unwrap();
     write(root.path(), "00");
     let roster = crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap();

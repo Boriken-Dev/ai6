@@ -221,6 +221,74 @@ pub struct CheckIn {
     )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub secrets_weakened: Vec<String>,
+    /// What judging the Station's configuration against its effective policy found, plus runtime
+    /// notices.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
+    pub settings: Option<SettingsStatus>,
+}
+
+/// One rule from a policy layer, as a finding carries it.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
+pub struct RuleView {
+    /// Expectation kind (`equal`, `at_least`, `at_most`, `within`, `one_of`, `subset_of`,
+    /// `items_equal`, `required`, `absent`, `arms`, `any`).
+    pub expect: String,
+    /// Comparison value text for scalar or range rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Allowed or expected items for list rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = Vec::is_empty)]
+    pub values: Vec<String>,
+}
+
+/// One setting outside the Station's effective policy.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
+pub struct SettingFinding {
+    /// Effective policy name (`default`, `open`, or a named policy).
+    pub policy: String,
+    /// Policy layer that supplied the rule (`install`, `system`, or `record`).
+    pub layer: String,
+    /// Section name (`station`, `operation:G`, `facts`, `provider:agent/claude`, ...).
+    pub section: String,
+    /// Key path inside the section.
+    pub key: String,
+    /// Display string of the judged value, masking secrets as `Type(***)`.
+    pub value: String,
+    /// Rule that was unmet.
+    pub rule: RuleView,
+    /// Optional rule note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Machine reason in snake_case (`differs`, `below_rank`, ...).
+    pub reason: String,
+    /// Configured action (`report` or `refuse`).
+    pub response: String,
+}
+
+/// What judging a Station's settings produced, plus runtime notices.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
+pub struct SettingsStatus {
+    /// Effective policy name (`default`, `open`, or a named policy).
+    pub policy: String,
+    /// Every finding outside the effective policy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = Vec::is_empty)]
+    pub findings: Vec<SettingFinding>,
+    /// Runtime notices (unreadable files, non-default runtime states, permission warnings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = Vec::is_empty)]
+    pub notices: Vec<String>,
 }
 
 fn read_key<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -257,6 +325,7 @@ impl CheckIn {
         "assistant_weakened",
         "cables_weakened",
         "secrets_weakened",
+        "settings",
     ];
 }
 

@@ -453,20 +453,6 @@ impl Compartment {
         self.limits.validate().map_err(|reason| invalid(&reason))
     }
 
-    /// Each limit looser than its default: unbounded where the default bounds it, or larger.
-    /// Actions, covers and read-ins are grants, as Cable grants are, and never weakenings.
-    pub fn weakenings(&self) -> Vec<String> {
-        let current = serde_json::to_value(LimitsWords::of(&self.limits)).unwrap_or_default();
-        let default = serde_json::to_value(LimitsWords::of(&CompartmentLimits::default()))
-            .unwrap_or_default();
-        crate::bounds::looser(
-            &format!("compartment {}: limits", self.id),
-            &current,
-            &default,
-            &[],
-        )
-    }
-
     /// The record a configuration provider stores.
     pub fn to_definition(&self) -> StoredRecord {
         let cover_entry = |cover: &CompartmentCover| {
@@ -565,27 +551,6 @@ impl Compartment {
         };
         compartment.validate()?;
         Ok(compartment)
-    }
-}
-
-/// [`CompartmentLimits`] as the numbers [`crate::bounds::looser`] compares: a lifted bound is
-/// `null`.
-#[derive(serde::Serialize)]
-struct LimitsWords {
-    max_fanout: Option<u64>,
-    rate: Option<f64>,
-    burst: Option<u64>,
-    max_product_bytes: Option<u64>,
-}
-
-impl LimitsWords {
-    fn of(limits: &CompartmentLimits) -> Self {
-        Self {
-            max_fanout: limits.max_fanout.get(),
-            rate: limits.rate.get(),
-            burst: limits.burst.get(),
-            max_product_bytes: limits.max_product_bytes.get(),
-        }
     }
 }
 
@@ -755,11 +720,6 @@ impl Compartments {
     /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
-    }
-
-    /// Each compartment's [`weakenings`](Compartment::weakenings).
-    pub fn weakenings(&self) -> Vec<String> {
-        self.iter().flat_map(Compartment::weakenings).collect()
     }
 
     /// Compiles every compartment against `roster`. An Operation a compartment names must

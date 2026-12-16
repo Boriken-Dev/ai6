@@ -802,9 +802,11 @@ async fn the_list_shows_only_what_the_person_may_read() {
         .map(|item| item["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["KESTREL"]);
-    assert_eq!(
-        listed[0]["weakenings"][0],
-        "compartment KESTREL: limits.max_fanout none is looser than the default 100"
+    assert!(
+        listed[0]["weakenings"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("KESTREL") && line.contains("limits.max_fanout")),
+        "{listed}"
     );
     let refused = fixture
         .request(

@@ -144,7 +144,7 @@ pub(crate) fn open_vault(
     let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
     let prompt = Arc::new(PromptKey::open_or_create(&dir.join(PROMPT_KEY_FILE))?);
     let (marks, trust_file, trust) = open_marks_and_trust(dir)?;
-    let mut weakenings = trust.weakenings();
+    let mut m_signer_in_registry = false;
     let signs = !trust.accepts_unsigned();
     let now = unix_seconds();
     let mut vault = Vault::builder(registry.clone(), station, key)
@@ -163,12 +163,7 @@ pub(crate) fn open_vault(
             None => {
                 let opened = vault.open_m_signer().map_err(std::io::Error::other)?;
                 if opened.is_some() {
-                    weakenings.push(
-                        "M's signing key is held in the Registry, sealed to the \
-                         Headquarters-eligible Stations: any of them can sign, and a vault or HSM \
-                         would not have that weakness"
-                            .to_owned(),
-                    );
+                    m_signer_in_registry = true;
                 }
                 (opened, EpochStore::Registry)
             }
@@ -186,7 +181,10 @@ pub(crate) fn open_vault(
         // What others seal to is the certificate in the Registry: one left here goes there.
         drop(vault.publish_own_certificate(now));
     }
-    let vault = vault.into_builder().weakenings(weakenings).build();
+    let vault = vault
+        .into_builder()
+        .m_signer_in_registry(m_signer_in_registry)
+        .build();
     // Values an earlier build sealed to each Station separately move under the `global` scope
     // key; a value this Station cannot open stays for one that can.
     match vault.migrate_legacy(unix_seconds()) {

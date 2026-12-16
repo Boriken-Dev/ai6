@@ -57,19 +57,23 @@ fn refusing(kind: RuleKind, value: &str) -> PolicyRule {
 }
 
 /// Each case changes a Station's settings and names the keys the producers of the old lists
-/// reported for it: what the old list said (`StationRuntime::weakenings`), as `(table.key)` of each line.
-type Case = (&'static str, fn(&mut StationRuntime));
+/// Golden `(table.key)` list each case of [`StationRuntime`] produces under `default`.
+type Case = (
+    &'static str,
+    &'static [&'static str],
+    fn(&mut StationRuntime),
+);
 
 #[allow(clippy::too_many_lines)]
 fn cases() -> Vec<Case> {
     vec![
-        ("nothing changed", |_| {}),
-        ("a limit at its default", |s| {
+        ("nothing changed", &[], |_| {}),
+        ("a limit at its default", &[], |s| {
             s.accounts.host_secret_lookups = Limit::at(8);
             s.peers.pin_attempts = 1;
             s.peers.retire_after = Seconds::new(7 * 24 * 3600);
         }),
-        ("a limit smaller than its default", |s| {
+        ("a limit smaller than its default", &[], |s| {
             s.accounts.host_fetches = Limit::at(0);
             s.accounts.host_fetch_timeout = TimeLimit::secs(1);
             s.secret_prompts.presence = Seconds::new(1);
@@ -78,125 +82,180 @@ fn cases() -> Vec<Case> {
         }),
         (
             "a deadline longer than its default, which was never listed",
+            &[],
             |s| {
                 s.sources.poll_deadline = TimeLimit::secs(3600);
             },
         ),
-        ("validate_targets off", |s| {
-            s.approvals.validate_targets = false
+        (
+            "validate_targets off",
+            &["approvals.validate_targets"],
+            |s| s.approvals.validate_targets = false,
+        ),
+        ("audit_reads off", &["api.audit_reads"], |s| {
+            s.api.audit_reads = false
         }),
-        ("audit_reads off", |s| s.api.audit_reads = false),
-        ("redact_issued_secrets off", |s| {
-            s.ledger.redact_issued_secrets = false
+        (
+            "redact_issued_secrets off",
+            &["ledger.redact_issued_secrets"],
+            |s| s.ledger.redact_issued_secrets = false,
+        ),
+        ("redact_retained off", &["secrets.redact_retained"], |s| {
+            s.secrets.redact_retained = false
         }),
-        ("redact_retained off", |s| s.secrets.redact_retained = false),
-        ("host_fetch_origins any", |s| {
-            s.accounts.host_fetch_origins = FetchOrigins::Any
-        }),
-        ("host_secret_lookups larger", |s| {
-            s.accounts.host_secret_lookups = Limit::at(9)
-        }),
-        ("host_secret_lookups lifted", |s| {
-            s.accounts.host_secret_lookups = Limit::UNBOUNDED
-        }),
-        ("host_fetches larger", |s| {
+        (
+            "host_fetch_origins any",
+            &["accounts.host_fetch_origins"],
+            |s| s.accounts.host_fetch_origins = FetchOrigins::Any,
+        ),
+        (
+            "host_secret_lookups larger",
+            &["accounts.host_secret_lookups"],
+            |s| s.accounts.host_secret_lookups = Limit::at(9),
+        ),
+        (
+            "host_secret_lookups lifted",
+            &["accounts.host_secret_lookups"],
+            |s| s.accounts.host_secret_lookups = Limit::UNBOUNDED,
+        ),
+        ("host_fetches larger", &["accounts.host_fetches"], |s| {
             s.accounts.host_fetches = Limit::at(17)
         }),
-        ("host_refusals_audited lifted", |s| {
-            s.accounts.host_refusals_audited = Limit::UNBOUNDED
-        }),
-        ("host_fetch_bytes larger", |s| {
-            s.accounts.host_fetch_bytes = Limit::at(1024 * 1024 + 1)
-        }),
-        ("host_fetch_timeout longer", |s| {
-            s.accounts.host_fetch_timeout = TimeLimit::secs(31)
-        }),
-        ("host_fetch_timeout lifted", |s| {
-            s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED
-        }),
-        ("presence longer", |s| {
+        (
+            "host_refusals_audited lifted",
+            &["accounts.host_refusals_audited"],
+            |s| s.accounts.host_refusals_audited = Limit::UNBOUNDED,
+        ),
+        (
+            "host_fetch_bytes larger",
+            &["accounts.host_fetch_bytes"],
+            |s| s.accounts.host_fetch_bytes = Limit::at(1024 * 1024 + 1),
+        ),
+        (
+            "host_fetch_timeout longer",
+            &["accounts.host_fetch_timeout"],
+            |s| s.accounts.host_fetch_timeout = TimeLimit::secs(31),
+        ),
+        (
+            "host_fetch_timeout lifted",
+            &["accounts.host_fetch_timeout"],
+            |s| s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED,
+        ),
+        ("presence longer", &["secret_prompts.presence"], |s| {
             s.secret_prompts.presence = Seconds::new(61)
         }),
-        ("longest_wait longer", |s| {
-            s.secret_prompts.longest_wait = Seconds::new(181)
+        (
+            "longest_wait longer",
+            &["secret_prompts.longest_wait"],
+            |s| s.secret_prompts.longest_wait = Seconds::new(181),
+        ),
+        (
+            "message_bytes lifted",
+            &["secret_prompts.message_bytes"],
+            |s| s.secret_prompts.message_bytes = Limit::UNBOUNDED,
+        ),
+        (
+            "pending_per_run larger",
+            &["secret_prompts.pending_per_run"],
+            |s| s.secret_prompts.pending_per_run = Limit::at(9),
+        ),
+        (
+            "switch_without_peers on",
+            &["peers.switch_without_peers"],
+            |s| s.peers.switch_without_peers = true,
+        ),
+        ("pin on", &["peers.pin"], |s| s.peers.pin = true),
+        ("pin_attempts larger", &["peers.pin_attempts"], |s| {
+            s.peers.pin_attempts = 2
         }),
-        ("message_bytes lifted", |s| {
-            s.secret_prompts.message_bytes = Limit::UNBOUNDED
+        ("pin_ttl lifted", &["peers.pin_ttl"], |s| {
+            s.peers.pin_ttl = TimeLimit::UNBOUNDED
         }),
-        ("pending_per_run larger", |s| {
-            s.secret_prompts.pending_per_run = Limit::at(9)
+        ("pin_ttl longer", &["peers.pin_ttl"], |s| {
+            s.peers.pin_ttl = TimeLimit::secs(601)
         }),
-        ("switch_without_peers on", |s| {
-            s.peers.switch_without_peers = true
-        }),
-        ("pin on", |s| s.peers.pin = true),
-        ("pin_attempts larger", |s| s.peers.pin_attempts = 2),
-        ("pin_ttl lifted", |s| s.peers.pin_ttl = TimeLimit::UNBOUNDED),
-        ("pin_ttl longer", |s| s.peers.pin_ttl = TimeLimit::secs(601)),
-        ("device_ttl longer", |s| {
+        ("device_ttl longer", &["peers.device_ttl"], |s| {
             s.peers.device_ttl = TimeLimit::secs(3600)
         }),
-        ("invitation_uses larger", |s| {
+        ("invitation_uses larger", &["peers.invitation_uses"], |s| {
             s.peers.invitation_uses = Limit::at(2)
         }),
-        ("invitation_uses lifted", |s| {
+        ("invitation_uses lifted", &["peers.invitation_uses"], |s| {
             s.peers.invitation_uses = Limit::UNBOUNDED
         }),
-        ("invitation_ttl longer", |s| {
+        ("invitation_ttl longer", &["peers.invitation_ttl"], |s| {
             s.peers.invitation_ttl = TimeLimit::secs(48 * 3600)
         }),
-        ("retire_after longer", |s| {
+        ("retire_after longer", &["peers.retire_after"], |s| {
             s.peers.retire_after = Seconds::new(8 * 24 * 3600)
         }),
-        ("gate_check_tries 0", |s| s.recovery.gate_check_tries = 0),
-        ("poll_deadline lifted", |s| {
+        ("gate_check_tries 0", &["recovery.gate_check_tries"], |s| {
+            s.recovery.gate_check_tries = 0
+        }),
+        ("poll_deadline lifted", &["sources.poll_deadline"], |s| {
             s.sources.poll_deadline = TimeLimit::UNBOUNDED
         }),
-        ("retry_after_max 0", |s| {
+        ("retry_after_max 0", &["sources.retry_after_max"], |s| {
             s.sources.retry_after_max = Seconds::new(0)
         }),
-        ("everything at once", |s| {
-            s.approvals.validate_targets = false;
-            s.api.audit_reads = false;
-            s.ledger.redact_issued_secrets = false;
-            s.secrets.redact_retained = false;
-            s.accounts.host_fetch_origins = FetchOrigins::Any;
-            s.accounts.host_secret_lookups = Limit::UNBOUNDED;
-            s.accounts.host_fetches = Limit::UNBOUNDED;
-            s.accounts.host_refusals_audited = Limit::UNBOUNDED;
-            s.accounts.host_fetch_bytes = Limit::UNBOUNDED;
-            s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED;
-            s.secret_prompts.presence = Seconds::new(3600);
-            s.secret_prompts.longest_wait = Seconds::new(3600);
-            s.secret_prompts.message_bytes = Limit::UNBOUNDED;
-            s.secret_prompts.pending_per_run = Limit::UNBOUNDED;
-            s.peers.switch_without_peers = true;
-            s.peers.pin = true;
-            s.peers.pin_attempts = 9;
-            s.peers.pin_ttl = TimeLimit::UNBOUNDED;
-            s.peers.device_ttl = TimeLimit::UNBOUNDED;
-            s.peers.invitation_uses = Limit::UNBOUNDED;
-            s.peers.invitation_ttl = TimeLimit::UNBOUNDED;
-            s.peers.retire_after = Seconds::new(365 * 24 * 3600);
-            s.recovery.gate_check_tries = 0;
-            s.sources.poll_deadline = TimeLimit::UNBOUNDED;
-            s.sources.retry_after_max = Seconds::new(0);
-        }),
+        (
+            "everything at once",
+            &[
+                "accounts.host_fetch_bytes",
+                "accounts.host_fetch_origins",
+                "accounts.host_fetch_timeout",
+                "accounts.host_fetches",
+                "accounts.host_refusals_audited",
+                "accounts.host_secret_lookups",
+                "api.audit_reads",
+                "approvals.validate_targets",
+                "ledger.redact_issued_secrets",
+                "peers.device_ttl",
+                "peers.invitation_ttl",
+                "peers.invitation_uses",
+                "peers.pin",
+                "peers.pin_attempts",
+                "peers.pin_ttl",
+                "peers.retire_after",
+                "peers.switch_without_peers",
+                "recovery.gate_check_tries",
+                "secret_prompts.longest_wait",
+                "secret_prompts.message_bytes",
+                "secret_prompts.pending_per_run",
+                "secret_prompts.presence",
+                "secrets.redact_retained",
+                "sources.poll_deadline",
+                "sources.retry_after_max",
+            ],
+            |s| {
+                s.approvals.validate_targets = false;
+                s.api.audit_reads = false;
+                s.ledger.redact_issued_secrets = false;
+                s.secrets.redact_retained = false;
+                s.accounts.host_fetch_origins = FetchOrigins::Any;
+                s.accounts.host_secret_lookups = Limit::UNBOUNDED;
+                s.accounts.host_fetches = Limit::UNBOUNDED;
+                s.accounts.host_refusals_audited = Limit::UNBOUNDED;
+                s.accounts.host_fetch_bytes = Limit::UNBOUNDED;
+                s.accounts.host_fetch_timeout = TimeLimit::UNBOUNDED;
+                s.secret_prompts.presence = Seconds::new(3600);
+                s.secret_prompts.longest_wait = Seconds::new(3600);
+                s.secret_prompts.message_bytes = Limit::UNBOUNDED;
+                s.secret_prompts.pending_per_run = Limit::UNBOUNDED;
+                s.peers.switch_without_peers = true;
+                s.peers.pin = true;
+                s.peers.pin_attempts = 9;
+                s.peers.pin_ttl = TimeLimit::UNBOUNDED;
+                s.peers.device_ttl = TimeLimit::UNBOUNDED;
+                s.peers.invitation_uses = Limit::UNBOUNDED;
+                s.peers.invitation_ttl = TimeLimit::UNBOUNDED;
+                s.peers.retire_after = Seconds::new(365 * 24 * 3600);
+                s.recovery.gate_check_tries = 0;
+                s.sources.poll_deadline = TimeLimit::UNBOUNDED;
+                s.sources.retry_after_max = Seconds::new(0);
+            },
+        ),
     ]
-}
-
-/// The place each line of the old list names, `table.key`, in sorted order.
-fn old_places(station: &StationRuntime) -> Vec<String> {
-    let mut places: Vec<String> = station
-        .weakenings()
-        .iter()
-        .map(|line| {
-            let first = line.split_whitespace().next().unwrap_or_default();
-            first.strip_prefix("station.").unwrap_or(first).to_owned()
-        })
-        .collect();
-    places.sort();
-    places
 }
 
 fn new_places(findings: &Findings) -> Vec<String> {
@@ -235,7 +294,7 @@ fn shipped_policies_bind_to_every_section() {
     // Every rule of every section names a key its section's type describes, and carries a note.
     let mut sections = 0;
     for name in effective.section_names() {
-        let family = name.split([':', '@']).next().unwrap();
+        let family = section_key(name);
         let described = description_of(family)
             .unwrap_or_else(|| panic!("the section {name} has no description"));
         let section = effective.section(family, None, None);
@@ -260,6 +319,16 @@ fn shipped_policies_bind_to_every_section() {
         "assistant",
         "compartment",
         "review",
+        "operation",
+        "pool",
+        "theater",
+        "bootstrap",
+        "unex_bootstrap",
+        "plugin_scan",
+        "provider:agent/acp",
+        "provider:agent/antigravity",
+        "provider:agent/claude",
+        "provider:agent/codex",
         "facts",
     ] {
         assert!(
@@ -267,7 +336,7 @@ fn shipped_policies_bind_to_every_section() {
             "{family} has rules"
         );
     }
-    assert!(sections >= 10, "{sections}");
+    assert!(sections >= 20, "{sections}");
 }
 
 #[test]
@@ -305,12 +374,11 @@ fn a_rule_the_type_of_its_section_cannot_hold_is_refused() {
 #[test]
 fn default_reports_what_the_producers_listed() {
     let policy = layers(PoliciesRecord::default()).effective().unwrap();
-    for (what, change) in cases() {
+    for (what, expected, change) in cases() {
         let mut station = StationRuntime::default();
         change(&mut station);
-        let old = old_places(&station);
         let new = new_places(&judge(&policy, &station));
-        assert_eq!(new, old, "{what}: (new | old)");
+        assert_eq!(new, expected, "{what}: (new | golden)");
     }
     let defaults = judge(&policy, &StationRuntime::default());
     assert!(
@@ -328,6 +396,7 @@ fn default_reports_what_the_producers_listed() {
     producers::sweep_all(&judges);
     producers::explicit_cases(&judges);
     producers::operation_cases(&judges);
+    producers::remaining_cases(&judges);
     #[cfg(feature = "station-tls")]
     producers::tls_cases(&judges);
 }
@@ -362,7 +431,7 @@ fn open_reports_nothing() {
     let effective = layers.effective().unwrap();
     assert_eq!(effective.name(), "open");
     assert_eq!(effective.section_names().count(), 0, "open holds no rules");
-    for (what, change) in cases() {
+    for (what, _, change) in cases() {
         let mut station = StationRuntime::default();
         change(&mut station);
         assert!(judge(&effective, &station).is_empty(), "{what}");

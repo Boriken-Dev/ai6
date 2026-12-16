@@ -1734,9 +1734,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            loose
-                .summary
-                .contains("Weakens: assistant.allow_elevated = true"),
+            loose.summary.contains("allow_elevated"),
             "{}",
             loose.summary
         );

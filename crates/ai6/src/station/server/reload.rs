@@ -20,6 +20,10 @@ use crate::directorates::m::config::{
     ConfigProvider, ConfigRecord, ConfigRevision, ConfigSnapshot, ConfigStatus,
 };
 use crate::directorates::m::placement::Degradation;
+use crate::directorates::m::policies::views::BootstrapKeys;
+use crate::directorates::m::policies::{
+    EffectivePolicy, Findings, Install, PolicyLayers, SystemFile,
+};
 use crate::directorates::m::reports::{self, ReportSettings};
 use crate::directorates::m::roster::{Roster, RosterError, RosterErrorKind};
 use crate::directorates::m::theaters::{Theater, Theaters};
@@ -58,6 +62,10 @@ pub(super) struct LiveConfig {
     peers: std::sync::OnceLock<Arc<crate::station::pairing::PeerService>>,
     /// The Station whose view of the provider it reads.
     station: String,
+    /// Where the Station reads its own secrets.
+    secrets_dir: Option<std::path::PathBuf>,
+    /// Bootstrap keys judged alongside records when started from CLI.
+    bootstrap_keys: Option<BootstrapKeys>,
     /// What the Station started with, to tell which restart-only families changed since.
     started: Option<ConfigSnapshot>,
     live: Mutex<Live>,
@@ -83,25 +91,30 @@ struct Live {
     cache: crate::directorates::m::cache::CacheRecord,
     /// The Theaters the Station declares now; `None` when they were set in code.
     theaters: Option<Theaters>,
-    /// The weakenings of the Station TLS policy it follows now, once a record has changed them.
-    tls_weakened: Option<Vec<String>>,
     /// The `cables` record the Station's relay follows now.
     cables: crate::directorates::registry::cables::CableConfig,
     /// The last failure to read the configuration, logged once.
     unavailable: Option<String>,
     settings_status: BTreeSet<crate::station::settings_status::SettingsNotice>,
+    /// The effective policy judging this Station's configuration and moment facts.
+    effective_policy: Option<Arc<EffectivePolicy>>,
+    /// The system limits file read beside bootstrap, reloaded when changed.
+    system_policies: Option<SystemFile>,
+    /// Latest policy findings for this Station's active configuration.
+    policy_findings: Findings,
+    /// Latest accepted snapshot, kept for re-judgement when only `system_policies` changes.
+    current_snapshot: Option<ConfigSnapshot>,
 }
 
 impl LiveConfig {
-    pub(super) fn registry_and_cable_weakenings(&self) -> Vec<String> {
-        let live = self.lock();
-        live.registry
-            .weakenings()
-            .into_iter()
-            .chain(live.cables.weakenings())
-            .collect()
+    /// Returns the Station's effective policy, falling back to the shipped `default` policy
+    /// when this `LiveConfig` was not seeded from a snapshot.
+    pub(crate) fn effective_policy(&self) -> Arc<EffectivePolicy> {
+        self.lock()
+            .effective_policy
+            .clone()
+            .unwrap_or_else(|| Arc::new(EffectivePolicy::shipped_default().clone()))
     }
-
     pub(super) fn update_settings_status(
         &self,
         current: BTreeSet<crate::station::settings_status::SettingsNotice>,
@@ -133,6 +146,17 @@ impl LiveConfig {
         let started_station = started.settings.station.clone();
         let started_cables = started.settings.cables.clone();
         let started_unreadable = started.refused.clone();
+        let effective_policy = PolicyLayers::new(
+            Install::shipped()
+                .expect("shipped install policy parses")
+                .clone(),
+            None,
+            started.settings.policies.clone(),
+        )
+        .and_then(|layers| layers.effective())
+        .ok()
+        .map(Arc::new);
+        let current_snapshot = Some(started.clone());
         Self {
             source: Some(source),
             base: None,
@@ -141,6 +165,8 @@ impl LiveConfig {
             #[cfg(all(feature = "daemon", feature = "station-tls"))]
             peers: std::sync::OnceLock::new(),
             station: station.to_owned(),
+            secrets_dir: None,
+            bootstrap_keys: None,
             started: Some(started),
             live: Mutex::new(Live {
                 roster: Some(roster),
@@ -151,9 +177,35 @@ impl LiveConfig {
                 cables: started_cables,
                 registry,
                 cache: started_cache,
+                effective_policy,
+                current_snapshot,
                 ..Live::default()
             }),
         }
+    }
+
+    /// Builds the DipTel `CheckIn.settings` report from the latest policy findings and `notices`.
+    pub(super) fn wire_settings(
+        &self,
+        notices: Vec<String>,
+    ) -> ai6_diptel::station::SettingsStatus {
+        let live = self.lock();
+        let policy = live
+            .effective_policy
+            .as_deref()
+            .map_or("default", EffectivePolicy::name);
+        live.policy_findings.to_wire(policy, notices)
+    }
+
+    /// The lines of the latest `station` `peers.*` policy findings, for check-in compatibility.
+    pub(super) fn peers_finding_lines(&self) -> Vec<String> {
+        self.lock()
+            .policy_findings
+            .found
+            .iter()
+            .filter(|finding| finding.section == "station" && finding.key.starts_with("peers."))
+            .map(crate::directorates::m::policies::SettingFinding::line)
+            .collect()
     }
 
     /// Has a changed `[api]` table reach the API\x27s check of a refused request.
@@ -325,6 +377,34 @@ impl LiveConfigBuilder {
         self.0.lock().catalog = Some(Some(Arc::new(catalog)));
         self
     }
+
+    /// Configures the directory used for `SecretFacts::of` on revisions.
+    pub(super) fn secrets_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.0.secrets_dir = Some(dir);
+        self
+    }
+
+    /// Sets the Station's bootstrap keys judged with each configuration.
+    pub(super) fn bootstrap_keys(mut self, keys: Option<BootstrapKeys>) -> Self {
+        self.0.bootstrap_keys = keys;
+        self
+    }
+
+    /// Sets the system policy limits file reloaded alongside configuration polls.
+    pub(super) fn system_policies(self, system: Option<SystemFile>) -> Self {
+        self.0.lock().system_policies = system;
+        self
+    }
+
+    /// Stores the initial evaluated policy and findings from startup.
+    pub(super) fn evaluated_policy(self, effective: EffectivePolicy, findings: Findings) -> Self {
+        {
+            let mut live = self.0.lock();
+            live.effective_policy = Some(Arc::new(effective));
+            live.policy_findings = findings;
+        }
+        self
+    }
 }
 
 impl DaemonState {
@@ -340,10 +420,6 @@ impl DaemonState {
         }
         if let Some(theaters) = &live.theaters {
             state.station.theaters = theaters.clone();
-        }
-        #[cfg(feature = "station-tls")]
-        if let Some(weakened) = &live.tls_weakened {
-            state.station.tls_weakened = weakened.clone();
         }
         if let Some(applied) = &live.applied {
             state.station.roles = applied.station.roles.clone();
@@ -472,6 +548,11 @@ fn log_compartment_refusals(state: &DaemonState) {
 }
 
 /// Whether a new revision was applied, and whether the loadouts changed with it.
+#[cfg(test)]
+pub(super) fn poll_for_test(state: &DaemonState) -> bool {
+    poll_provider(state).0
+}
+
 fn poll_provider(state: &DaemonState) -> (bool, bool) {
     let Some(source) = &state.config.source else {
         return (false, false);
@@ -484,10 +565,19 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             return (false, false);
         }
     };
+    let mut candidate_system = state.config.lock().system_policies.clone();
+    let system_changed = match candidate_system.as_mut().map(SystemFile::reload_if_changed) {
+        Some(Ok(changed)) => changed,
+        Some(Err(error)) => {
+            unavailable(state, &error.to_string());
+            false
+        }
+        None => false,
+    };
     {
         let mut live = state.config.lock();
         live.unavailable = None;
-        if live.revision == Some(revision) {
+        if live.revision == Some(revision) && !system_changed {
             if live.refused.take().is_some() {
                 tracing::info!(
                     "the configuration source is back at the revision this Station runs"
@@ -495,12 +585,48 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             }
             return (false, false);
         }
-        if live
-            .refused
-            .as_ref()
-            .is_some_and(|(refused, _)| *refused == revision)
+        if !system_changed
+            && live
+                .refused
+                .as_ref()
+                .is_some_and(|(refused, _)| *refused == revision)
         {
             return (false, false);
+        }
+    }
+    if state.config.lock().revision == Some(revision) && system_changed {
+        let current_snapshot = state.config.lock().current_snapshot.clone();
+        if let Some(snapshot) = current_snapshot {
+            let theaters = merged_theaters(state, &snapshot).ok().flatten();
+            let catalog_override = (snapshot.settings.loadouts != LoadoutCatalog::default())
+                .then_some(&snapshot.settings.loadouts);
+            let catalog = catalog_override.or_else(|| state.station.credentials.catalog());
+            let evaluated = evaluate_revision(
+                state,
+                &snapshot,
+                theaters.as_ref(),
+                catalog,
+                candidate_system.as_ref(),
+            );
+            match evaluated {
+                Ok((effective, findings)) => {
+                    if let Some(refused) = findings.refused().next() {
+                        let _ = refused_revision(state, revision, &refused.refusal_line());
+                        return (false, false);
+                    }
+                    let mut live = state.config.lock();
+                    super::settings_report::log_finding_changes(&live.policy_findings, &findings);
+                    live.system_policies = candidate_system;
+                    live.effective_policy = Some(Arc::new(effective));
+                    live.policy_findings = findings;
+                    live.refused = None;
+                    return (true, false);
+                }
+                Err(reason) => {
+                    let _ = refused_revision(state, revision, &reason);
+                    return (false, false);
+                }
+            }
         }
     }
     match source.load(station) {
@@ -513,10 +639,31 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 Ok(theaters) => theaters,
                 Err(reason) => return refused_revision(state, revision, &reason),
             };
-            restart_families(state, &snapshot);
             let loadouts = (snapshot.settings.loadouts != LoadoutCatalog::default())
                 .then(|| Arc::new(snapshot.settings.loadouts.clone()));
+            let catalog = loadouts
+                .as_deref()
+                .or_else(|| state.station.credentials.catalog());
+            let (effective_policy, policy_findings) = match evaluate_revision(
+                state,
+                &snapshot,
+                theaters.as_ref(),
+                catalog,
+                candidate_system.as_ref(),
+            ) {
+                Ok(evaluated) => evaluated,
+                Err(reason) => return refused_revision(state, revision, &reason),
+            };
+            if let Some(refused) = policy_findings.refused().next() {
+                return refused_revision(state, revision, &refused.refusal_line());
+            }
+            restart_families(state, &snapshot);
             let mut live = state.config.lock();
+            super::settings_report::log_finding_changes(&live.policy_findings, &policy_findings);
+            live.system_policies = candidate_system;
+            live.effective_policy = Some(Arc::new(effective_policy));
+            live.policy_findings = policy_findings;
+            live.current_snapshot = Some(snapshot.clone());
             let loadouts_changed =
                 live.catalog.is_some() && live.catalog.as_ref() != Some(&loadouts);
             if live.catalog.is_some() {
@@ -583,6 +730,40 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
         }
         Err(error) => refused_revision(state, revision, &error.to_string()),
     }
+}
+
+fn evaluate_revision(
+    state: &DaemonState,
+    snapshot: &ConfigSnapshot,
+    effective_theaters: Option<&Theaters>,
+    catalog: Option<&LoadoutCatalog>,
+    system: Option<&SystemFile>,
+) -> Result<(EffectivePolicy, Findings), String> {
+    let sealing = state
+        .station
+        .credentials
+        .accounts
+        .logins
+        .vault()
+        .map_or_else(Default::default, |vault| {
+            vault.sealing_facts(super::unix_now())
+        });
+    let inline_pool_credentials = super::provided::inline_credential_facts(&state.plugins, catalog);
+    let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
+    let input = super::settings_report::StationEvalInput {
+        station_id: state.config.station.as_str(),
+        snapshot,
+        effective_theaters,
+        catalog,
+        secrets_dir: state.config.secrets_dir.as_deref(),
+        elevated,
+        sealing,
+        inline_pool_credentials,
+        bootstrap: state.config.bootstrap_keys.as_ref(),
+        plugin_scan: Some(&state.plugins.scan_summary().policy_keys),
+        system_limits: system.map(SystemFile::limits),
+    };
+    super::settings_report::evaluate_candidate(&input)
 }
 
 /// Records that `revision` was refused for `reason`, logs and audits it, and reports that nothing
@@ -679,37 +860,11 @@ fn apply_theaters(state: &DaemonState, live: &mut Live, theaters: Option<Theater
 /// Makes the Station report, and warn of, the TLS policy it now follows. A connection made after
 /// the change is checked against the new policy; none already open is touched.
 fn apply_tls(
-    state: &DaemonState,
-    live: &mut Live,
-    settings: &crate::directorates::m::config::Settings,
+    _state: &DaemonState,
+    _live: &mut Live,
+    _settings: &crate::directorates::m::config::Settings,
 ) {
-    #[cfg(feature = "station-tls")]
-    {
-        let Ok(policy) = settings.tls_policy() else {
-            return;
-        };
-        let weakened: Vec<String> = policy
-            .non_defaults_against(&coqui_peer_tls::Policy::default())
-            .into_iter()
-            .map(|weakening| {
-                format!(
-                    "{} = {} (default {})",
-                    weakening.setting, weakening.value, weakening.default
-                )
-            })
-            .collect();
-        let running = live
-            .tls_weakened
-            .as_ref()
-            .unwrap_or(&state.station.tls_weakened);
-        if *running == weakened {
-            return;
-        }
-        tracing::info!("Station TLS policy applied");
-        live.tls_weakened = Some(weakened);
-    }
-    #[cfg(not(feature = "station-tls"))]
-    let _ = (state, live, settings);
+    tracing::info!("Station TLS policy applied");
 }
 
 /// Makes the Station's peer listener follow `[peers]` of the `station` record when it changes,
@@ -1708,7 +1863,14 @@ queue = 3
         .unwrap();
         poll(&state);
         assert!(!state.config.limits().api.audit_reads);
-        assert_eq!(state.config.limits().api.weakenings().len(), 1);
+        assert!(
+            state
+                .config
+                .wire_settings(Vec::new())
+                .findings
+                .iter()
+                .any(|f| f.section == "station" && f.key == "api.audit_reads")
+        );
         assert_eq!(
             get("/internal/missions/mission-1".into()).await.unwrap(),
             200
@@ -1807,18 +1969,38 @@ queue = 3
             Arc::new(FileProvider::new(root.path())),
             false,
         );
-        assert!(state.current().station.tls_weakened.is_empty());
+        assert!(
+            !state
+                .config
+                .wire_settings(Vec::new())
+                .findings
+                .iter()
+                .any(|f| f.section == "tls")
+        );
         let tls = root.path().join("tls.toml");
         fs::write(&tls, "tls_versions = [\"1.3\"]\n").unwrap();
         poll(&state);
-        let weakened = state.current().station.tls_weakened;
-        assert_eq!(weakened.len(), 1, "{weakened:?}");
-        assert!(weakened[0].starts_with("tls_versions"), "{weakened:?}");
+        let tls_findings: Vec<_> = state
+            .config
+            .wire_settings(Vec::new())
+            .findings
+            .into_iter()
+            .filter(|f| f.section == "tls")
+            .collect();
+        assert_eq!(tls_findings.len(), 1, "{tls_findings:?}");
+        assert_eq!(tls_findings[0].key, "tls_versions");
         assert!(state.config.status().needs_restart.is_empty());
 
         fs::remove_file(&tls).unwrap();
         poll(&state);
-        assert!(state.current().station.tls_weakened.is_empty());
+        assert!(
+            !state
+                .config
+                .wire_settings(Vec::new())
+                .findings
+                .iter()
+                .any(|f| f.section == "tls")
+        );
     }
 
     #[test]
@@ -1906,13 +2088,12 @@ queue = 3
         assert_eq!(options.device_ttl, Some(Duration::from_secs(1200)));
         assert_eq!(peers.limits().max_connections, 8);
         assert!(
-            !state
-                .current()
-                .station
-                .limits()
-                .peers
-                .weakenings()
-                .is_empty()
+            state
+                .config
+                .wire_settings(Vec::new())
+                .findings
+                .iter()
+                .any(|f| f.section == "station" && f.key.starts_with("peers."))
         );
         assert!(state.config.status().needs_restart.is_empty());
 

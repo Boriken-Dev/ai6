@@ -249,16 +249,31 @@ fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_weak
     assert_eq!(recipients(&delivered), ["c1"]);
     let written = log.lock().unwrap().clone();
     assert_eq!(written[0].crossing.as_ref().unwrap().compartment, None);
+    let cfg = CableConfig::from_text(
+        crate::bootstrap::format::Format::Toml,
+        "cross_operation = \"station_grants\"\n",
+    )
+    .unwrap();
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
     assert_eq!(
-        CableConfig::from_text(
-            crate::bootstrap::format::Format::Toml,
-            "cross_operation = \"station_grants\"\n"
-        )
-        .unwrap()
-        .weakenings(),
-        ["weakening: cables.cross_operation = \"station_grants\""]
+        policy
+            .judge_section(
+                "cables",
+                &crate::directorates::m::policies::views::CableKeys::of(&cfg),
+            )
+            .unwrap()
+            .places(),
+        [("cables", "cross_operation")]
     );
-    assert!(CableConfig::default().weakenings().is_empty());
+    assert!(
+        policy
+            .judge_section(
+                "cables",
+                &crate::directorates::m::policies::views::CableKeys::of(&CableConfig::default()),
+            )
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

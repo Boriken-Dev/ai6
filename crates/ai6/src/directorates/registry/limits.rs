@@ -177,32 +177,6 @@ pub struct RegistryLimits {
     pub charges: super::charges::ChargeLimits,
 }
 
-impl RegistryLimits {
-    /// One line per limit looser than its default, for the bootstrap file's weakenings.
-    pub fn weakenings(&self) -> Vec<String> {
-        let (Some(current), Some(default)) = (
-            crate::directorates::m::records::settings_of(self, |_| false),
-            crate::directorates::m::records::settings_of(&Self::default(), |_| false),
-        ) else {
-            return Vec::new();
-        };
-        let mut lines = crate::bounds::looser("registry.limits", &current, &default, &[]);
-        // Its default depends on the window, so there is no number for the walk to compare.
-        if self
-            .sleepers
-            .catch_up
-            .is_some_and(|bound| bound.get().is_none())
-        {
-            lines.push(
-                "registry.limits.sleepers.catch_up none is looser than the default, a window's \
-                 own period"
-                    .to_owned(),
-            );
-        }
-        lines
-    }
-}
-
 /// `[registry.limits.accounts]`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -1660,39 +1634,57 @@ mod tests {
     }
 
     #[test]
-    fn catch_up_reads_a_bound_or_none_and_none_is_named() {
+    fn catch_up_reads_a_bound_or_none_and_none_is_outside_default_policy() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let unset: RegistryLimits = crate::directorates::m::records::from_toml("").unwrap();
         assert_eq!(unset.sleepers.catch_up, None);
-        assert!(unset.weakenings().is_empty());
+        let record_with = |limits: RegistryLimits| crate::directorates::m::config::RegistryRecord {
+            limits,
+            ..Default::default()
+        };
+        assert!(
+            policy
+                .judge_section("registry", &record_with(unset))
+                .unwrap()
+                .is_empty()
+        );
         let bound: RegistryLimits =
             crate::directorates::m::records::from_toml("[sleepers]\ncatch_up = 3600\n").unwrap();
         assert_eq!(bound.sleepers.catch_up, Some(TimeLimit::secs(3600)));
-        assert!(bound.weakenings().is_empty(), "{:?}", bound.weakenings());
+        assert!(
+            policy
+                .judge_section("registry", &record_with(bound))
+                .unwrap()
+                .is_empty()
+        );
         let none: RegistryLimits =
             crate::directorates::m::records::from_toml("[sleepers]\ncatch_up = \"none\"\n")
                 .unwrap();
         assert_eq!(none.sleepers.catch_up, Some(TimeLimit::UNBOUNDED));
+        let findings = policy
+            .judge_section("registry", &record_with(none))
+            .unwrap();
         assert_eq!(
-            none.weakenings(),
-            [
-                "registry.limits.sleepers.catch_up none is looser than the default, a window's own \
-              period"
-            ]
+            findings.places(),
+            [("registry", "limits.sleepers.catch_up")]
         );
     }
 
     #[test]
-    fn a_table_reads_partially_and_names_what_it_loosens() {
+    fn a_table_reads_partially_and_findings_name_changed_limits() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let limits: RegistryLimits = crate::directorates::m::records::from_toml(
             "[runs]\nrecords = \"none\"\n[files]\nlock_wait = 5\n",
         )
         .unwrap();
         assert_eq!(limits.runs.records, Limit::UNBOUNDED);
         assert_eq!(limits.runs.id_bytes, Limit::at(128));
-        assert_eq!(
-            limits.weakenings(),
-            ["registry.limits.runs.records none is looser than the default 100000"]
-        );
+        let record = crate::directorates::m::config::RegistryRecord {
+            limits,
+            ..Default::default()
+        };
+        let findings = policy.judge_section("registry", &record).unwrap();
+        assert_eq!(findings.places(), [("registry", "limits.runs.records")]);
         assert!(
             crate::directorates::m::records::from_toml::<RegistryLimits>("[runs]\nrecordz = 1\n")
                 .is_err()

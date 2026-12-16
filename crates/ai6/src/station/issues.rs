@@ -14,6 +14,7 @@ use crate::directorates::m::cover::Disclosure;
 use crate::directorates::m::issues::{IssuePolicy, IssueUpdates, compose_status};
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::roster::Roster;
+use crate::directorates::m::source_instance::StatusWords;
 use crate::directorates::registry::approvals::{ApprovalStatus, Decision};
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::mission_issues::{
@@ -27,7 +28,7 @@ use crate::directorates::registry::tracker::{
     IssueSpec, Tracker, TrackerLink, TrackerPost, TrackerUpdate,
 };
 use crate::station::limits::SourceLimits;
-use crate::station::sources::{Reopen, SourceSetup, StatusWords, instance_comments, source_setups};
+use crate::station::sources::{Reopen, SourceSetup, instance_comments, source_setups};
 use crate::station::tracker_decisions;
 use crate::wire::issues::UpdatePayload;
 use crate::wire::{Items, OpaqueJson, Soft};
@@ -181,71 +182,6 @@ pub(crate) fn queue_report(
         .map_err(|error| error.to_string())?;
     audit(registry, "queued", &stored, now);
     Ok(())
-}
-
-/// Every issue setting of every Operation looser than `strict`.
-pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
-    roster
-        .operations()
-        .flat_map(|operation| {
-            let issues = operation
-                .issues
-                .weakenings()
-                .into_iter()
-                .map(|line| format!("Operation {:?} issues is weakened: {line}", operation.id));
-            let trusted = operation.sources.iter().filter_map(|(name, source)| {
-                let file = serde_json::to_string(&guatiao_serde::Serializable::from(
-                    source.settings.get("ca_file")?,
-                ))
-                .ok()?;
-                Some(format!(
-                    "Operation {:?} source {name:?}: ca_file is set to {file} (default none): its certificates are trusted besides the public roots",
-                    operation.id
-                ))
-            });
-            let reopened = setups_of(operation)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|setup| setup.reopen == Reopen::Comment)
-                .map(|setup| {
-                    format!(
-                        "Operation {:?} source {:?} reopens a settled item on a comment, so \
-                         anyone the tracker lets answer for it can start its work again",
-                        operation.id, setup.name
-                    )
-                });
-            let deciding = setups_of(operation)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|setup| setup.decisions.enabled())
-                .map(|setup| {
-                    format!(
-                        "Operation {:?} source {:?} lets {} listed account(s) decide green ink by a \
-                         comment on a linked item, so anyone who signs in to the tracker as one \
-                         can approve a step",
-                        operation.id,
-                        setup.name,
-                        setup.decisions.approvers.len()
-                    )
-                });
-            let unverified = setups_of(operation)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|setup| setup.preflight.settle_unverified)
-                .map(|setup| {
-                    format!(
-                        "Operation {:?} source {:?} settles a brief its tracker proves already                          implemented without a person's verification (default: verified)",
-                        operation.id, setup.name
-                    )
-                });
-            issues
-                .chain(trusted)
-                .chain(reopened)
-                .chain(deciding)
-                .chain(unverified)
-                .collect::<Vec<_>>()
-        })
-        .collect()
 }
 
 /// Records, metadata only, what happened to an entry: an audit record and a timeline event.

@@ -650,53 +650,6 @@ impl PinSet {
         self.libraries.iter().try_for_each(LibraryPin::validate)
     }
 
-    /// Every way this set is weaker than a SHA-256 pin on each library: SHA-1 pins, one line
-    /// for each publisher whose signature alone is enough, and one for each script library
-    /// allowed to reach other providers. Such an entry admits any file that
-    /// key signed for its name, an older vulnerable build included, for as long as the entry
-    /// stands, and also with a pin beside it unless it says `require = "both"`.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened: Vec<String> = self
-            .libraries
-            .iter()
-            .filter_map(|library| {
-                let pin = library.pin?;
-                (pin.digest() == coqui_peer::Digest::Sha1)
-                    .then(|| format!("library {} is pinned by SHA-1 ({pin})", library.file))
-            })
-            .collect();
-        let mut alone = std::collections::BTreeMap::new();
-        for library in &self.libraries {
-            if let (Some(publisher), Require::Either) = (library.publisher, library.require) {
-                *alone.entry(publisher.to_string()).or_insert(0_usize) += 1;
-            }
-        }
-        weakened.extend(self.libraries.iter().filter_map(|library| {
-            let mut reach: Vec<&str> = library.reach.iter().map(String::as_str).collect();
-            reach.sort_unstable();
-            reach.dedup();
-            (!reach.is_empty()).then(|| {
-                let secrets = if reach.contains(&"ai6_secret") {
-                    ", secrets among them"
-                } else {
-                    ""
-                };
-                format!(
-                    "library {} may reach the providers of {} through its host{secrets}",
-                    library.file,
-                    reach.join(", ")
-                )
-            })
-        }));
-        weakened.extend(alone.into_iter().map(|(publisher, count)| {
-            let libraries = if count == 1 { "library" } else { "libraries" };
-            format!(
-                "publisher {publisher} alone admits {count} {libraries}: anything it signed loads, older builds included"
-            )
-        }));
-        weakened
-    }
-
     /// The publisher key among those this set names whose signature `signature` is for the
     /// library `file` with SHA-256 `sha256`; `None` when it carries none that verifies. A
     /// signature does not say who made it, so only keys already named here can be recognised.
@@ -1080,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn a_script_library_allowed_to_reach_other_providers_is_a_weakening() {
+    fn a_script_library_allowed_to_reach_other_providers_is_reported() {
         let pins = read_toml(&format!(
             "[[library]]
 file = \"plain.guatiao\"
@@ -1099,24 +1052,20 @@ reach = [\"ai6_secret\", \"ai6_source\"]
             "2".repeat(64),
         ))
         .unwrap();
-        let lines = pins.weakenings();
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let keys = crate::station::plugins::PluginPolicy::new(Some(pins)).scan_keys();
+        let findings = policy.judge_plugin_scan(&keys).unwrap();
         assert!(
-            lines.iter().any(|line| line.contains("reads.guatiao")
-                && line.contains("ai6_source")
-                && !line.contains("secrets")),
-            "{lines:?}"
+            findings.iter().any(|f| f.key == "reaches_other_providers"),
+            "{findings:?}"
         );
-        assert!(
-            lines.iter().any(|line| line.contains("keeps.guatiao")
-                && line.contains("ai6_secret")
-                && line.contains("secrets among them")),
-            "{lines:?}"
-        );
-        assert!(
-            lines.iter().all(|line| !line.contains("plain.guatiao")),
-            "a library with no reach weakens nothing"
-        );
+        let plain = read_toml(&format!(
+            "[[library]]\nfile = \"plain.guatiao\"\npin = \"sha256:{}\"\n",
+            "0".repeat(64)
+        ))
+        .unwrap();
+        let plain_keys = crate::station::plugins::PluginPolicy::new(Some(plain)).scan_keys();
+        assert!(policy.judge_plugin_scan(&plain_keys).unwrap().is_empty());
     }
 
     #[test]
@@ -1133,13 +1082,14 @@ reach = [\"ai6_secret\", \"ai6_source\"]
         assert_eq!(pins.libraries.len(), 3);
         assert_eq!(pins.libraries[1].publisher.unwrap().to_string(), key);
         assert_eq!(pins.libraries[2].require, Require::Both);
-        assert_eq!(
-            pins.weakenings()
-                .iter()
-                .filter(|line| line.contains("SHA-1"))
-                .count(),
-            1,
-            "a SHA-1 pin is reported"
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let findings = policy
+            .judge_plugin_scan(&crate::station::plugins::PluginPolicy::new(Some(pins)).scan_keys())
+            .unwrap();
+        assert!(findings.iter().any(|f| f.key == "sha1_pin"), "{findings:?}");
+        assert!(
+            findings.iter().any(|f| f.key == "publisher_signature_only"),
+            "{findings:?}"
         );
 
         for refused in [
@@ -1155,7 +1105,8 @@ reach = [\"ai6_secret\", \"ai6_source\"]
     }
 
     #[test]
-    fn a_publisher_whose_signature_alone_is_enough_is_a_weakening_and_both_is_not() {
+    fn a_publisher_whose_signature_alone_is_enough_is_reported_and_both_is_not() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let pin = library_pin(b"bytes");
         let key = PublisherKey::from_bytes([1; 32]);
         let other = PublisherKey::from_bytes([2; 32]);
@@ -1164,30 +1115,52 @@ reach = [\"ai6_secret\", \"ai6_source\"]
             .library(LibraryPin::signed_by("a.so", key))
             .library(LibraryPin::signed_by("b.so", key))
             .library(LibraryPin::signed_by("c.so", other));
-        assert_eq!(
-            alone.weakenings(),
-            [
-                format!(
-                    "publisher {key} alone admits 2 libraries: anything it signed loads, older builds included"
-                ),
-                format!(
-                    "publisher {other} alone admits 1 library: anything it signed loads, older builds included"
-                ),
-            ]
+        let alone_findings = policy
+            .judge_plugin_scan(&crate::station::plugins::PluginPolicy::new(Some(alone)).scan_keys())
+            .unwrap();
+        assert!(
+            alone_findings
+                .iter()
+                .any(|f| f.key == "publisher_signature_only"),
+            "{alone_findings:?}"
         );
 
         // Beside a pin, the signature alone still loads a file the pin would refuse.
         let either = PinSet::new().library(LibraryPin::digest("a.so", pin).publisher(key));
-        assert_eq!(either.weakenings().len(), 1, "{:?}", either.weakenings());
+        let either_findings = policy
+            .judge_plugin_scan(
+                &crate::station::plugins::PluginPolicy::new(Some(either)).scan_keys(),
+            )
+            .unwrap();
+        assert!(
+            either_findings
+                .iter()
+                .any(|f| f.key == "publisher_signature_only"),
+            "{either_findings:?}"
+        );
 
         let both = PinSet::new().library(
             LibraryPin::digest("a.so", pin)
                 .publisher(key)
                 .requiring_both(),
         );
-        assert_eq!(both.weakenings(), Vec::<String>::new());
+        assert!(
+            policy
+                .judge_plugin_scan(
+                    &crate::station::plugins::PluginPolicy::new(Some(both)).scan_keys(),
+                )
+                .unwrap()
+                .is_empty()
+        );
         let digest = PinSet::new().library(LibraryPin::digest("a.so", pin));
-        assert_eq!(digest.weakenings(), Vec::<String>::new());
+        assert!(
+            policy
+                .judge_plugin_scan(
+                    &crate::station::plugins::PluginPolicy::new(Some(digest)).scan_keys(),
+                )
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

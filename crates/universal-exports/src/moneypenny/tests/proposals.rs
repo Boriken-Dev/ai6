@@ -156,9 +156,7 @@ fn an_apply_names_what_it_loosens_of_her_own_settings_as_a_roster_edit_does() {
         .draft(&loose, "p", Some(&ai6::AssistantSettings::default()))
         .unwrap();
     assert!(
-        draft
-            .summary
-            .contains("Weakens: assistant.allow_elevated = true"),
+        draft.summary.contains("allow_elevated"),
         "{}",
         draft.summary
     );
@@ -273,11 +271,13 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
     assert_eq!(
         loosened,
         "Apply 1 roster records at once (assistant/settings: created). Weakens: \
-         assistant.allow_elevated = true: Moneypenny's harness runs on a Station running \
-         elevated or as root"
+         outside policy \"default\": assistant allow_elevated is bool(true); \"default\" expects \
+         equal false (Moneypenny's harness runs on a Station running elevated or as root)"
     );
     assert!(
-        loosened.contains("Weakens: assistant.allow_elevated = true"),
+        loosened.contains(
+            "Weakens: outside policy \"default\": assistant allow_elevated is bool(true)"
+        ),
         "{loosened}"
     );
     assert_eq!(

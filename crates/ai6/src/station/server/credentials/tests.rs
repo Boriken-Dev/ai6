@@ -215,8 +215,13 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
     ] {
         assert!(!shown.contains(PLANTED), "{shown}");
     }
-    for line in desk.weakenings() {
-        assert!(!line.contains(PLANTED), "{line}");
+    let mut facts = crate::directorates::m::policies::StationFacts::default();
+    facts.secrets = crate::directorates::m::policies::facts::SecretFacts::of(&catalog, None);
+    for finding in crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap()
+    {
+        assert!(!finding.line().contains(PLANTED), "{}", finding.line());
     }
 }
 
@@ -360,7 +365,13 @@ fn a_run_is_leased_only_the_secrets_its_operation_lists_and_no_os_variable_outsi
     // every Operation's, and says so as a weakening.
     assert!(gh.serves(Some("G"), &[]) && gh.serves(Some("G2"), &lineage(&["G"])));
     assert!(!gh.serves(Some("H"), &[]) && !gh.serves(None, &[]));
-    assert!(shared.serves(Some("H"), &[]) && shared.operations_weakening().is_some());
+    let facts = crate::directorates::m::policies::facts::SecretFacts::of(&catalog, None);
+    assert!(
+        shared.serves(Some("H"), &[])
+            && facts
+                .served_to_every_operation
+                .contains(&"shared".to_owned())
+    );
     // What the loadout adds is what the Operation names: never the union of every Operation's.
     assert_eq!(loadout.env_in(Some("G"), &[])["TARGET"], "g");
     assert_eq!(loadout.env_in(Some("H"), &[])["TARGET"], "h");
@@ -400,24 +411,40 @@ fn a_run_result_reason_holding_a_leased_value_is_masked_when_filed() {
 }
 
 #[test]
-fn with_redact_retained_false_the_value_is_kept_and_the_startup_log_names_the_weakening() {
+fn with_redact_retained_false_the_value_is_kept_and_outside_default_policy() {
     let root = tempfile::tempdir().unwrap();
     let mut state = crate::station::server::tests::test_state(root.path(), "", "");
     let environment =
         std::collections::BTreeMap::from([("DEPLOY_TOKEN".to_owned(), PLANTED.to_owned())]);
     super::remember_masks(&state, "mission-1", None, &environment);
-    let defaults = crate::station::limits::SecretLimits::default();
-    assert!(defaults.redact_retained && defaults.weakenings().is_empty());
+    let mut station = crate::directorates::m::config::StationRuntime::default();
+    assert!(station.limits().secrets.redact_retained);
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    assert!(
+        policy
+            .judge_record(
+                crate::directorates::m::config::ConfigRecord::Station,
+                crate::directorates::m::config::ConfigRecord::SINGLETON_KEY,
+                None,
+                &guatiao::ToValue::to_value(&station).unwrap(),
+            )
+            .unwrap()
+            .is_empty()
+    );
     let mut limits = state.station.limits().clone();
     limits.secrets.redact_retained = false;
     state.station = state.station.clone().into_builder().limits(limits).build();
     assert_eq!(super::mask(&state, "mission-1", PLANTED), PLANTED);
-    let weakened = state.station.limits().secrets.weakenings();
-    assert_eq!(weakened.len(), 1);
-    assert!(
-        weakened[0].contains("redact_retained = false"),
-        "{weakened:?}"
-    );
+    station.secrets.redact_retained = false;
+    let findings = policy
+        .judge_record(
+            crate::directorates::m::config::ConfigRecord::Station,
+            crate::directorates::m::config::ConfigRecord::SINGLETON_KEY,
+            None,
+            &guatiao::ToValue::to_value(&station).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(findings.places(), [("station", "secrets.redact_retained")]);
 }
 
 #[test]

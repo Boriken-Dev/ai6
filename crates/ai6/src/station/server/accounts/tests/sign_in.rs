@@ -277,10 +277,18 @@ fn what_a_litellm_sign_in_made_is_read_for_usage_and_models_and_never_shown() {
     for secret in ["sk-issued-1", "refresh-1"] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
-    let weakened = super::super::super::provided::weakenings(&state, &[pool]);
+    let mut facts = crate::directorates::m::policies::StationFacts::default();
+    facts.pools = crate::directorates::m::policies::facts::PoolFacts::of_pools([pool]);
+    facts.pools.inline_credentials = super::super::super::provided::inline_credential_facts(
+        &state.plugins,
+        state.station.credentials.catalog(),
+    );
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap();
     assert!(
-        weakened.is_empty(),
-        "a sealed sign-in on a loopback address weakens nothing: {weakened:?}"
+        findings.is_empty(),
+        "a sealed sign-in on a loopback address reports nothing: {findings:?}"
     );
 }
 

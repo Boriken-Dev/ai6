@@ -67,31 +67,6 @@ impl Default for BundleLimits {
     }
 }
 
-impl BundleLimits {
-    /// One line for each limit raised above its default.
-    pub(super) fn weakenings(&self) -> Vec<String> {
-        let default = Self::default();
-        let mut lines = Vec::new();
-        let mut raised = |name: &str, now: u64, was: u64| {
-            if now > was {
-                lines.push(format!(
-                    "script library limit {name} is raised to {now} (default {was})"
-                ));
-            }
-        };
-        raised(
-            "manifest_bytes",
-            self.manifest_bytes,
-            default.manifest_bytes,
-        );
-        raised("total_bytes", self.total_bytes, default.total_bytes);
-        raised("files", self.files.into(), default.files.into());
-        raised("depth", self.depth.into(), default.depth.into());
-        raised("paths", self.paths.into(), default.paths.into());
-        lines
-    }
-}
-
 /// Whether `name` is a manifest's file name: `X.guatiao`, `X.guatiao.N` or `X.guatiao.N.M`.
 pub(super) fn is_manifest_name(name: &str) -> bool {
     let parts: Vec<&str> = name.split('.').collect();
@@ -830,6 +805,11 @@ pub(super) fn check_scripts(
                 );
             }
             (_, PinCheck::Unpinned) => {
+                if pins.libraries.is_empty() {
+                    summary.policy_keys.unpinned_without_pin_set = true;
+                } else {
+                    summary.policy_keys.unpinned_with_pin_set = true;
+                }
                 summary.weakened.push(format!(
                     "library {} is not pinned ({digest}) and loads because the plugin profile is {}",
                     script.file,
@@ -847,6 +827,7 @@ pub(super) fn check_scripts(
                 });
             }
             (_, PinCheck::Refused(why)) => {
+                summary.policy_keys.pin_mismatch = true;
                 summary.weakened.push(format!(
                     "library {} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
                     script.file,
@@ -1055,6 +1036,7 @@ pub(super) fn serve_with(
         if let Some(weakening) = weakening
             && !summary.weakened.contains(&weakening)
         {
+            summary.policy_keys.shared_interpreter_reach_widened = true;
             summary.weakened.push(weakening);
         }
         let mut config = settings
@@ -1125,6 +1107,11 @@ pub(super) fn serve_with(
             }
         };
         for difference in differing {
+            match difference.key().as_str() {
+                "paths" => summary.policy_keys.source_paths = true,
+                "home" => summary.policy_keys.source_home = true,
+                _ => summary.policy_keys.source_other_setting = true,
+            }
             let shown = |value: &Option<guatiao::Value>| {
                 value
                     .as_ref()
@@ -1334,6 +1321,7 @@ pub(super) fn unchecked(
             summary.refused.push(format!("{shown}: {why}"));
         } else if script.kinds.iter().any(|kind| is_script_kind(kind)) {
             if let Some(why) = unsandboxed_accounts(&script, &shown) {
+                summary.policy_keys.unsandboxed_account_provider = true;
                 summary.weakened.push(why);
             }
             accepted.push(Accepted {

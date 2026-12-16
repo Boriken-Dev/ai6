@@ -342,13 +342,18 @@ pub(crate) fn loosened(
             None => after.push((key.clone(), definition.clone())),
         }
     }
-    let before = ai6::directorates::m::config::record_weakenings(record, &current);
-    Ok(
-        ai6::directorates::m::config::record_weakenings(record, &after)
-            .into_iter()
-            .filter(|line| !before.contains(line))
-            .collect(),
-    )
+    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
+    let before: Vec<String> = policy
+        .judge_stored_records(record, &current)
+        .into_iter()
+        .map(|finding| finding.line())
+        .collect();
+    Ok(policy
+        .judge_stored_records(record, &after)
+        .into_iter()
+        .map(|finding| finding.line())
+        .filter(|line| !before.contains(line))
+        .collect())
 }
 
 fn checked_key(key: &str, bytes: ai6::Limit) -> Result<(), ApiError> {
@@ -462,12 +467,15 @@ pub(crate) async fn records(
                     definition
                         .read::<AssistantSettings>()
                         .map(|settings| {
-                            settings
-                                .weakenings()
+                            ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+                                .judge_assistant(&settings)
+                                .unwrap_or_default()
                                 .into_iter()
-                                .map(|line| {
-                                    ai6::station::settings_status::SettingsNotice::assistant(&line)
-                                        .text
+                                .map(|finding| {
+                                    ai6::station::settings_status::SettingsNotice::assistant(
+                                        &finding.line(),
+                                    )
+                                    .text
                                 })
                                 .collect()
                         })
@@ -1000,8 +1008,12 @@ pub(crate) async fn put_record(
         // record's network, and is edited with the pools' own action: what it newly gives up is
         // told as a weakening and audited with the person who set it.
         if record == ConfigRecord::Pool {
-            let lines = |records: &[(String, StoredRecord)]| {
-                ai6::directorates::m::config::record_weakenings(record, records)
+            let lines = |records: &[(String, StoredRecord)]| -> Vec<String> {
+                ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+                    .judge_stored_records(record, records)
+                    .into_iter()
+                    .map(|finding| finding.line())
+                    .collect()
             };
             let before = held_pool
                 .clone()
@@ -2580,10 +2592,7 @@ mod tests {
         let weakened = loose["weakened"].as_array().unwrap();
         assert_eq!(weakened.len(), 4, "{loose}");
         assert!(
-            weakened[0]
-                .as_str()
-                .unwrap()
-                .contains("assistant.allow_elevated"),
+            weakened[0].as_str().unwrap().contains("allow_elevated"),
             "{loose}"
         );
         // The same record again changes nothing in force, so nothing is reported.
@@ -3361,7 +3370,7 @@ mod tests {
             held["weakened"][0]
                 .as_str()
                 .unwrap()
-                .contains("assistant.allow_elevated")
+                .contains("allow_elevated")
         );
         assert_eq!(station.revision("").unwrap(), before);
         assert!(audits(&served, "roster.update").is_empty());
@@ -3744,10 +3753,10 @@ mod tests {
         let weakened = held["weakened"].as_array().unwrap();
         let text = serde_json::to_string(weakened).unwrap();
         for expected in [
-            "station.peers.pin",
-            "station.peers.pin_attempts",
-            "station.peers.pin_ttl",
-            "station.peers.device_ttl",
+            "peers.pin",
+            "peers.pin_attempts",
+            "peers.pin_ttl",
+            "peers.device_ttl",
         ] {
             assert!(text.contains(expected), "{expected}: {held}");
         }
@@ -3848,7 +3857,7 @@ mod tests {
             lines[0]
                 .as_str()
                 .unwrap()
-                .starts_with("pool.team.assistant_network = \"open\""),
+                .contains("pool:team assistant_network"),
             "{opened}"
         );
         let updates = audits(&served, "roster.update");
@@ -3856,11 +3865,10 @@ mod tests {
         let last = updates
             .iter()
             .find(|row| row.target.contains("weakened:"))
-            .expect("the audit row of the weakening");
+            .expect("the audit row of the finding");
         assert!(last.actor.contains("operator-007"), "{}", last.actor);
         assert!(
-            last.target
-                .contains("weakened: pool.team.assistant_network"),
+            last.target.contains("pool:team assistant_network"),
             "{}",
             last.target
         );

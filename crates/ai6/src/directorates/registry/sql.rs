@@ -19,8 +19,7 @@
 //! (`verify-full`, the default: TLS with the server's certificate checked against the
 //! platform's roots, or only `sslrootcert=PATH` when given; `require`: TLS without checking
 //! the certificate; `disable`: no TLS). A password not in the location comes from
-//! [`SqlOptionsBuilder::password`]. [`weakenings`] names what a location gives up; [`redact`]
-//! hides its password for messages.
+//! [`SqlOptionsBuilder::password`]. [`redact`] hides its password for messages.
 
 mod accounts;
 mod agent_links;
@@ -318,7 +317,7 @@ pub(crate) fn tls_mode(location: &str) -> io::Result<TlsMode> {
     Ok(mode)
 }
 
-fn is_postgres(location: &str) -> bool {
+pub(crate) fn is_postgres(location: &str) -> bool {
     location.starts_with("postgres://") || location.starts_with("postgresql://")
 }
 
@@ -352,33 +351,6 @@ pub fn redact(location: &str) -> String {
         None => tail.to_owned(),
     };
     format!("{scheme}://{authority}{tail}")
-}
-
-/// What `location` gives up against the defaults, worded for a log line: a connection that
-/// is not encrypted or whose server is not verified, and a password that a process listing
-/// shows. Empty for a directory, a SQLite file, or a PostgreSQL location at the defaults.
-pub fn weakenings(location: &str) -> Vec<String> {
-    if !is_postgres(location) {
-        return Vec::new();
-    }
-    let mut weaker = Vec::new();
-    match tls_mode(location) {
-        Ok(TlsMode::Disable) => {
-            weaker.push("the PostgreSQL connection is not encrypted (sslmode=disable)".to_owned())
-        }
-        Ok(TlsMode::Require) => weaker.push(
-            "the PostgreSQL server's certificate is not verified (sslmode=require)".to_owned(),
-        ),
-        Ok(TlsMode::VerifyFull) | Err(_) => {}
-    }
-    if redact(location) != location {
-        weaker.push(
-            "the PostgreSQL password is in the location, where a process listing shows it; \
-             name a password secret in the bootstrap file instead"
-                .to_owned(),
-        );
-    }
-    weaker
 }
 
 /// A schema of its own on a PostgreSQL test server, dropped with this value: what a test of
@@ -580,7 +552,8 @@ mod tests {
     use crate::directorates::registry::suite;
 
     #[test]
-    fn a_password_never_reaches_a_message_and_weakenings_are_named() {
+    fn a_password_never_reaches_a_message_and_sql_tls_is_classified() {
+        use crate::directorates::m::policies::views::SqlTls;
         assert_eq!(
             redact("postgres://ai6:s3cret@db.internal:5432/ai6?sslmode=require&password=two"),
             "postgres://ai6:***@db.internal:5432/ai6?sslmode=require&password=***"
@@ -590,16 +563,28 @@ mod tests {
             redact("sqlite:C:/state/registry.db"),
             "sqlite:C:/state/registry.db"
         );
-        assert!(weakenings("postgres://ai6@db/ai6").is_empty());
-        assert!(
-            weakenings("postgres://ai6@db/ai6?sslmode=verify-full&sslrootcert=ca.pem").is_empty()
+        assert_eq!(
+            SqlTls::of(Some("postgres://ai6@db/ai6")),
+            SqlTls::NoneOrVerified
         );
-        assert!(weakenings("sqlite:registry.db").is_empty());
-        let named = weakenings("postgres://ai6:pw@db/ai6?sslmode=disable");
-        assert_eq!(named.len(), 2, "{named:?}");
-        assert!(named[0].contains("not encrypted"));
-        assert!(named[1].contains("password"));
-        assert!(weakenings("postgres://ai6@db/ai6?sslmode=require")[0].contains("not verified"));
+        assert_eq!(
+            SqlTls::of(Some(
+                "postgres://ai6@db/ai6?sslmode=verify-full&sslrootcert=ca.pem"
+            )),
+            SqlTls::NoneOrVerified
+        );
+        assert_eq!(
+            SqlTls::of(Some("sqlite:registry.db")),
+            SqlTls::NoneOrVerified
+        );
+        assert_eq!(
+            SqlTls::of(Some("postgres://ai6:pw@db/ai6?sslmode=disable")),
+            SqlTls::Disable
+        );
+        assert_eq!(
+            SqlTls::of(Some("postgres://ai6@db/ai6?sslmode=require")),
+            SqlTls::Require
+        );
         assert_eq!(
             tls_mode("postgres://ai6@db/ai6?sslmode=prefer")
                 .unwrap_err()

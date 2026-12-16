@@ -11,7 +11,6 @@ use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 
 use crate::bounds::{Limit, Seconds, TimeLimit};
-use crate::directorates::m::records;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -761,20 +760,6 @@ impl Default for AssistantPageLimits {
 }
 
 impl AssistantPageLimits {
-    /// One line when `network` is looser than the default, which lets a page's script send
-    /// what its feeds read to any host.
-    pub fn weakenings(&self) -> Vec<String> {
-        if self.network.rank() < Self::default().network.rank() {
-            vec![format!(
-                "assistant.pages.network = \"{}\": a page's script may send what its feeds \
-                 read, as the person who opens it, to any host",
-                self.network.as_str()
-            )]
-        } else {
-            Vec::new()
-        }
-    }
-
     /// Checks what cannot work: a lifetime, a wait or a sweep of zero, a quota of zero.
     ///
     /// # Errors
@@ -1013,15 +998,7 @@ impl AssistantOwnAgentLimits {
             ],
         )
     }
-
-    /// One line per bound looser than its default; `idle_ping`, which paces the link, is left
-    /// out.
-    pub fn weakenings(&self) -> Vec<String> {
-        looser("assistant.own_agent", self, OWN_AGENT_PACE, &[])
-    }
 }
-
-const OWN_AGENT_PACE: &[&str] = &["idle_ping", "refusal_window"];
 
 /// `[assistant.external]`: how an assistant outside AI6 uses the person's MCP endpoint
 /// (`/v1/mcp`). Every default is strict; an operator may raise each, and a raised bound is
@@ -1097,49 +1074,6 @@ impl AssistantExternalLimits {
             ],
         )
     }
-
-    /// One line per bound looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        looser("assistant.external", self, &[], &[])
-    }
-}
-
-/// The keys of each table that pace work rather than bound it: never a weakening.
-const DESK_PACE: &[&str] = &[
-    "token_margin",
-    "job_wait",
-    "call_margin",
-    "job_retry",
-    "report_attempts",
-    "report_retry",
-    "close_wait",
-    "limit_fallback",
-    "remove_retry",
-    "unlocked_stale",
-    "page_upload_timeout",
-];
-const GATEWAY_PACE: &[&str] = &[
-    "token_reuse_margin",
-    "sweep_every",
-    "shared_base_wait",
-    "log_prune_every",
-    "log_flush_timeout",
-];
-
-/// One line per bound of `current` looser than its default, its pace keys left out.
-fn looser<T: ToValue + Default>(
-    prefix: &str,
-    current: &T,
-    pace: &[&str],
-    smaller_is_looser: &[&str],
-) -> Vec<String> {
-    let (Some(current), Some(default)) = (
-        records::settings_of(current, |key| pace.contains(&key)),
-        records::settings_of(&T::default(), |_| false),
-    ) else {
-        return Vec::new();
-    };
-    crate::bounds::looser(prefix, &current, &default, smaller_is_looser)
 }
 
 /// Refuses a zero for each named [`Limit`]: nothing could pass it.
@@ -1166,11 +1100,6 @@ impl AssistantLimits {
             ],
         )
     }
-
-    /// One line per bound looser than its default.
-    pub fn weakenings(&self) -> Vec<String> {
-        looser("assistant.limits", self, &[], &[])
-    }
 }
 
 impl AssistantDeskLimits {
@@ -1184,11 +1113,6 @@ impl AssistantDeskLimits {
             return Err("assistant.desk.report_attempts: at least 1".to_owned());
         }
         at_least_one("assistant.desk", &[("job_bytes", self.job_bytes)])
-    }
-
-    /// One line per bound looser than its default; the keys that pace the desk are left out.
-    pub fn weakenings(&self) -> Vec<String> {
-        looser("assistant.desk", self, DESK_PACE, &[])
     }
 }
 
@@ -1221,12 +1145,6 @@ impl AssistantGatewayLimits {
             ],
         )
     }
-
-    /// One line per bound looser than its default; the keys that pace the gateway are left
-    /// out.
-    pub fn weakenings(&self) -> Vec<String> {
-        looser("assistant.gateway", self, GATEWAY_PACE, &[])
-    }
 }
 
 #[cfg(test)]
@@ -1248,15 +1166,29 @@ mod tests {
 
     #[test]
     fn page_limits_default_to_their_own_files_validate_and_report_only_an_open_network() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge_pages = |pages: AssistantPageLimits| {
+            let settings = crate::directorates::m::assistant::AssistantSettings {
+                pages,
+                ..Default::default()
+            };
+            policy
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+                )
+                .unwrap()
+        };
         let pages = AssistantPageLimits::default();
         assert!(pages.validate().is_ok());
         assert!(pages.scripts && pages.feeds && pages.frame && pages.sharing);
         assert_eq!(pages.network, PageNetwork::Own);
-        assert!(pages.weakenings().is_empty());
+        assert!(judge_pages(pages).is_empty());
         let open: AssistantPageLimits =
             crate::directorates::m::records::from_toml("network = \"open\"").unwrap();
-        assert_eq!(open.weakenings().len(), 1, "{:?}", open.weakenings());
-        assert!(open.weakenings()[0].starts_with("assistant.pages.network = \"open\""));
+        let open_findings = judge_pages(open);
+        assert_eq!(open_findings.len(), 1, "{open_findings:?}");
+        assert_eq!(open_findings[0].key, "pages.network");
         let set: AssistantPageLimits = crate::directorates::m::records::from_toml(
             "max_pages = 500
 network = \"own\"
@@ -1265,12 +1197,12 @@ default_ttl = 3600",
         )
         .unwrap();
         assert_eq!(set.network, PageNetwork::Own);
-        assert!(
-            set.weakenings().is_empty(),
-            "a quota or a tighter profile is no weakening"
-        );
         assert!(!set.scripts);
         assert_eq!(set.max_pages.get(), Some(500));
+        assert!(
+            judge_pages(set).is_empty(),
+            "a quota or a tighter profile reports nothing"
+        );
         assert!(
             crate::directorates::m::records::from_toml::<AssistantPageLimits>("nonsense = 1")
                 .is_err(),
@@ -1299,31 +1231,47 @@ default_ttl = 3600",
     }
 
     #[test]
-    fn defaults_have_no_weakening_and_a_wider_bound_is_one() {
-        assert!(AssistantLimits::default().weakenings().is_empty());
-        assert!(AssistantDeskLimits::default().weakenings().is_empty());
-        assert!(AssistantGatewayLimits::default().weakenings().is_empty());
+    fn defaults_have_no_findings_and_a_wider_bound_is_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let judge = |settings: &crate::directorates::m::assistant::AssistantSettings| {
+            policy
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(settings),
+                )
+                .unwrap()
+        };
+        assert!(judge(&crate::directorates::m::assistant::AssistantSettings::default()).is_empty());
         let desk: AssistantDeskLimits = crate::directorates::m::records::from_toml(
             "live = \"none\"\njob_retry = 9\nreport_attempts = 9",
         )
         .unwrap();
-        assert_eq!(
-            desk.weakenings(),
-            ["assistant.desk.live none is looser than the default 4"]
-        );
+        let settings = crate::directorates::m::assistant::AssistantSettings {
+            desk,
+            ..Default::default()
+        };
+        let desk_findings = judge(&settings);
+        assert_eq!(desk_findings.len(), 1, "{desk_findings:?}");
+        assert_eq!(desk_findings[0].key, "desk.live");
         let limits: AssistantLimits =
             crate::directorates::m::records::from_toml("personal_walk = 20000").unwrap();
-        assert_eq!(
-            limits.weakenings(),
-            ["assistant.limits.personal_walk 20000 is looser than the default 10000"]
-        );
+        let settings = crate::directorates::m::assistant::AssistantSettings {
+            limits,
+            ..Default::default()
+        };
+        let limits_findings = judge(&settings);
+        assert_eq!(limits_findings.len(), 1, "{limits_findings:?}");
+        assert_eq!(limits_findings[0].key, "limits.personal_walk");
         let gateway: AssistantGatewayLimits =
             crate::directorates::m::records::from_toml("token_ttl = 7200\nsweep_every = 5")
                 .unwrap();
-        assert_eq!(
-            gateway.weakenings(),
-            ["assistant.gateway.token_ttl 7200.0 is looser than the default 3600.0"]
-        );
+        let settings = crate::directorates::m::assistant::AssistantSettings {
+            gateway,
+            ..Default::default()
+        };
+        let gateway_findings = judge(&settings);
+        assert_eq!(gateway_findings.len(), 1, "{gateway_findings:?}");
+        assert_eq!(gateway_findings[0].key, "gateway.token_ttl");
     }
 
     #[test]
@@ -1367,21 +1315,38 @@ default_ttl = 3600",
         assert_eq!(strict.token_ttl, Seconds::new(900));
         assert_eq!(strict.card_input_bytes.get(), Some(2048));
         assert_eq!(strict.validate(), Ok(()));
-        assert!(strict.weakenings().is_empty());
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let mut settings = crate::directorates::m::assistant::AssistantSettings::default();
+        assert!(
+            policy
+                .judge_section(
+                    "assistant",
+                    &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+                )
+                .unwrap()
+                .is_empty()
+        );
         let raised: AssistantOwnAgentLimits = from_toml(
             "code_ttl = 3600\nlinks_per_person = 9\nframe_bytes = \"none\"\nidle_ping = 300",
         )
         .unwrap();
-        let mut lines = raised.weakenings();
-        lines.sort();
+        settings.own_agent = raised;
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        let mut keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        keys.sort();
         assert_eq!(
-            lines,
+            keys,
             [
-                "assistant.own_agent.code_ttl 3600.0 is looser than the default 300.0",
-                "assistant.own_agent.frame_bytes none is looser than the default 1048576",
-                "assistant.own_agent.links_per_person 9 is looser than the default 4",
+                "own_agent.code_ttl",
+                "own_agent.frame_bytes",
+                "own_agent.links_per_person",
             ],
-            "idle_ping paces the link and is no weakening"
+            "idle_ping paces the link and is not reported"
         );
         assert!(from_toml::<AssistantOwnAgentLimits>("codes = 1").is_err());
         for key in [

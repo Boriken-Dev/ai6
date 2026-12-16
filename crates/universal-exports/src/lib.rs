@@ -3370,16 +3370,15 @@ async fn board(
 /// What the settings report says of the gateway itself: the choices its record makes that the
 /// defaults do not, and the ceiling of `/v1/mcp` when it differs from the assistant settings.
 fn gateway_settings(gateway: &Gateway) -> Vec<ai6::station::settings_status::SettingsNotice> {
-    gateway
-        .config
-        .unex()
-        .weakenings()
+    let unex = gateway.config.unex();
+    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
+    policy
+        .judge_unex_limits(&unex)
+        .unwrap_or_default()
         .into_iter()
+        .map(|finding| finding.line())
         .chain(gateway.assistant().and_then(|assistant| {
-            gateway
-                .config
-                .unex()
-                .mcp_ceiling_differs(assistant.config().tool_calls_per_minute())
+            unex.mcp_ceiling_differs(assistant.config().tool_calls_per_minute())
         }))
         .map(ai6::station::settings_status::SettingsNotice::configured)
         .chain(

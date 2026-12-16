@@ -325,7 +325,7 @@ async fn each_command_changes_and_shows_a_compartment() {
     assert!(shown.contains("min_clearance\tfield\n"), "{shown}");
     assert!(shown.contains("limit\tmax_fanout\t\"none\"\n"), "{shown}");
     assert!(
-        shown.contains("weakening\tcompartment KESTREL: limits.max_fanout"),
+        shown.contains("compartment:KESTREL limits.max_fanout"),
         "{shown}"
     );
     assert!(

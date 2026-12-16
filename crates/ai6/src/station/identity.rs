@@ -48,6 +48,8 @@ pub enum StationIdentityError {
     Peers(coqui_peer::Error),
     /// A builder was not given an input it needs; the text names them.
     Incomplete(String),
+    /// The effective policy refused a peer pin or certificate.
+    Policy(String),
 }
 
 impl fmt::Display for StationIdentityError {
@@ -56,6 +58,7 @@ impl fmt::Display for StationIdentityError {
             Self::Tls(error) => error.fmt(formatter),
             Self::Peers(error) => error.fmt(formatter),
             Self::Incomplete(inputs) => formatter.write_str(inputs),
+            Self::Policy(why) => formatter.write_str(why),
         }
     }
 }
@@ -65,7 +68,7 @@ impl std::error::Error for StationIdentityError {
         match self {
             Self::Tls(error) => Some(error),
             Self::Peers(error) => Some(error),
-            Self::Incomplete(_) => None,
+            Self::Incomplete(_) | Self::Policy(_) => None,
         }
     }
 }
@@ -362,6 +365,23 @@ impl PeerAddresses {
     }
 }
 
+/// Checks `peer`'s digest algorithm against `policy` (`facts.peer.pin_digest`).
+pub(crate) fn check_peer_pin(
+    policy: &crate::directorates::m::policies::EffectivePolicy,
+    peer: &PeerId,
+) -> Result<(), StationIdentityError> {
+    let digest = match peer.digest() {
+        Digest::Sha256 => "sha256",
+        Digest::Sha1 => "sha1",
+        Digest::Md5 => "md5",
+        _ => "sha256",
+    };
+    policy
+        .judge_peer(digest, true)
+        .map(|_| ())
+        .map_err(StationIdentityError::Policy)
+}
+
 /// The client side of a Station connection: presents `identity` and accepts only the Station
 /// whose certificate has the fingerprint `server`.
 ///
@@ -374,6 +394,10 @@ pub fn client_config(
     server: &PeerId,
     policy: &Policy,
 ) -> Result<Built<ClientConfig>, StationIdentityError> {
+    check_peer_pin(
+        crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        server,
+    )?;
     let trust = Trust::Pinned(Pins::fixed([*server]));
     Ok(ClientBuilder::new()
         .server(trust)

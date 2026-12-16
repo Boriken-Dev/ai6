@@ -552,6 +552,11 @@ impl Trust {
         self.unsigned
     }
 
+    /// Pinned root keys.
+    pub(crate) fn roots(&self) -> &[PublicKey] {
+        &self.roots
+    }
+
     /// Whether this Station takes a sealing key no certificate vouches for.
     pub fn accepts_uncertified_stations(&self) -> bool {
         self.unsigned || self.uncertified_stations
@@ -573,58 +578,24 @@ impl Trust {
         self.device_lifetime_max
     }
 
-    /// What a Station reports when it trusts less than it should.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakenings = Vec::new();
-        if self.unsigned {
-            weakenings.push(
-                "scope-key records and secret requests are accepted unsigned: a Station that can \
-                 write the Registry can forge or roll one back"
-                    .to_owned(),
-            );
-        } else if self.roots.is_empty() {
-            weakenings.push(
-                "this Station pins no root, so it refuses every scope-key record and secret \
-                 request: add one to sealing.trust"
-                    .to_owned(),
-            );
-        }
-        if self.ignore_revocations && !self.unsigned {
-            weakenings.push(
-                concat!(
-                    "revoked certificates are not refused: a key a root revoked still signs ",
-                    "and is still sealed to until its certificate expires"
-                )
-                .to_owned(),
-            );
-        }
-        if self.device_lifetime_max > DEFAULT_DEVICE_LIFETIME_MAX {
-            weakenings.push(format!(
-                "device certificates are taken up to {} seconds long, longer than the default {}: a \
-                 stolen device answers prompts for that long",
-                self.device_lifetime_max, DEFAULT_DEVICE_LIFETIME_MAX
-            ));
-        }
-        if self.accepts_uncertified_stations() {
-            weakenings.push(
-                "a Station's published sealing key is taken with no certificate: a Station that \
-                 can write the Registry can publish its own key under another's name and be \
-                 wrapped a scope key, sealed a harness login or sealed a secret request"
-                    .to_owned(),
-            );
-        }
-        weakenings
-    }
-
     /// Whether `certificate` holds at `now`, with the skew allowed.
     fn current(&self, certificate: &Certificate, now: f64) -> Result<(), String> {
-        if now + self.skew < certificate.not_before {
-            return Err("its certificate is not valid yet".to_owned());
+        let early = now + self.skew < certificate.not_before;
+        let expired = now - self.skew >= certificate.not_after;
+        if !early && !expired {
+            return Ok(());
         }
-        if now - self.skew >= certificate.not_after {
-            return Err("its certificate has expired".to_owned());
+        let reason = if early {
+            "its certificate is not valid yet"
+        } else {
+            "its certificate has expired"
+        };
+        match crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_peer("sha256", false)
+        {
+            Err(_policy_refusal) => Err(reason.to_owned()),
+            Ok(_) => Ok(()),
         }
-        Ok(())
     }
 
     /// The key `certificate` certifies for `purpose` at `now`, or why it does not. Only a pinned

@@ -416,11 +416,8 @@ fn a_grant_to_an_uncertified_station_is_refused_and_a_pin_still_checks() {
         .into_builder()
         .uncertified_stations()
         .build();
-    assert!(
-        weak.weakenings()
-            .iter()
-            .any(|why| why.contains("no certificate"))
-    );
+    let facts = crate::directorates::m::policies::facts::SealingFacts::of_trust(&weak);
+    assert!(facts.uncertified_stations);
 }
 
 /// M certifies Stations when the root certified M for station-sealing, and for nothing more.
@@ -821,11 +818,8 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
         .identity(StationIdentity::new(answers.clone(), Some(local.clone())))
         .clock(|| NOW)
         .build();
-    let missing = vault.weakenings(NOW);
-    assert!(
-        missing.iter().any(|why| why.contains("not certified")),
-        "{missing:?}"
-    );
+    let missing = vault.sealing_facts(NOW);
+    assert!(missing.station_not_certified, "{missing:?}");
     // A certificate for another sealing key is not this Station's.
     let (other, _) = bare(&registry, "d2", authority.trust());
     let mut wrong = certificate_for(&other, &answers, &authority.root, None, false);
@@ -847,7 +841,7 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
         station_certificate(registry.as_ref(), "d").unwrap(),
         Some(right)
     );
-    assert!(vault.weakenings(NOW).is_empty());
+    assert!(!vault.sealing_facts(NOW).station_not_certified);
 }
 
 #[test]

@@ -64,7 +64,19 @@ pub(super) fn answer(
     request: &PairingRequest,
 ) -> PairingAnswer {
     let peer_limits = &state.station.limits().peers;
-    let peers_weakened = peer_limits.weakenings();
+    let peers_weakened: Vec<String> = {
+        let station = crate::directorates::m::config::StationRuntime {
+            peers: peer_limits.clone(),
+            ..Default::default()
+        };
+        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("station", &station)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|finding| finding.key.starts_with("peers."))
+            .map(|finding| finding.line())
+            .collect()
+    };
     #[cfg(feature = "station-tls")]
     let service = peers.as_ref();
     #[cfg(not(feature = "station-tls"))]

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use super::harness_accounts;
 use super::pool_pick;
-use crate::directorates::m::assistant::{NetworkPolicy, network_weakening};
+use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::assistant::host_pattern;
 use crate::provider_settings::ChosenSettings;
 
@@ -340,6 +340,7 @@ impl ProvidedAccount {
 
 /// Whether `url` is plain `http` to an address that is not this machine's: what a credential sent there crosses in
 /// the clear.
+#[cfg(any(feature = "daemon", test))]
 pub(crate) fn plain_http_beyond_loopback(url: &str) -> bool {
     let url = url.trim();
     let Some(rest) = url
@@ -670,69 +671,6 @@ impl Account {
         harness_accounts::variable(self.kind)
             .or_else(|| harness_accounts::directory_variable(self.kind, handler))
     }
-
-    /// The addresses a provided account's `by_standard` table gives a standard that are plain `http` to an address that is
-    /// not this machine's, one line each: the credential is sent there as it is to the account's own `base_url`.
-    pub fn by_standard_weakenings(&self, pool: &str) -> Vec<String> {
-        let name = &self.name;
-        let Some(table) = self
-            .provided
-            .as_ref()
-            .and_then(|provided| provided.settings.get("by_standard"))
-            .and_then(guatiao::TryAsRef::<guatiao::Map>::try_as_ref)
-        else {
-            return Vec::new();
-        };
-        table
-            .iter()
-            .filter_map(|entry| {
-                let address = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(entry.value())?
-                    .get("base_url")
-                    .and_then(guatiao::TryAsRef::<str>::try_as_ref)?;
-                plain_http_beyond_loopback(address).then(|| {
-                    format!(
-                        "pool.{pool}.account.{name}.by_standard.{}.base_url sends the account's credential over plain http to an address that is not this machine's",
-                        entry.key()
-                    )
-                })
-            })
-            .collect()
-    }
-
-    /// Why this account is looser than an environment credential, if it is: a login kept on
-    /// disk, or one written there for the Mission.
-    pub fn weakening(&self, pool: &str) -> Option<String> {
-        let name = &self.name;
-        match self.kind {
-            AccountKind::ConfigDir => Some(format!(
-                "account {pool}/{name} hands the harness a login kept on disk in {}, which \
-                 every process of its user can read",
-                self.dir
-                    .as_deref()
-                    .map_or_else(|| "?".to_owned(), |dir| dir.display().to_string())
-            )),
-            AccountKind::CodexAccessToken => Some(format!(
-                "account {pool}/{name} is logged in to a CODEX_HOME on the Station's disk for \
-                 the Mission's life, since Codex reads its login only from there"
-            )),
-            AccountKind::HarnessLogin if self.keeps_login_files() => Some(format!(
-                "account {pool}/{name}'s login is written under a home of each Run's own, \
-                 which that Run's commands can read"
-            )),
-            AccountKind::Provided => self
-                .provided
-                .as_ref()
-                .and_then(ProvidedAccount::base_url)
-                .filter(|url| plain_http_beyond_loopback(url))
-                .map(|_| {
-                    format!(
-                        "pool.{pool}.account.{name}.base_url sends the account's credential over plain http \
-                         to an address that is not this machine's"
-                    )
-                }),
-            _ => None,
-        }
-    }
 }
 
 /// A pool of accounts for one AgentHandler: `[pool.<id>]`.
@@ -829,44 +767,6 @@ impl AccountPool {
     /// The hosts a `limited` [`AccountPool::assistant_network_policy`] reaches.
     pub fn assistant_hosts(&self) -> &[String] {
         &self.assistant_allowed_hosts
-    }
-
-    /// Each way the pool lets Moneypenny reach more than AI6's tools, and each way its accounts are looser than
-    /// the defaults that the record alone shows, one line each: inline credentials allowed
-    /// (`pool.<id>.allow_inline_credentials`) and an address that is plain `http` beyond this machine
-    /// (`pool.<id>.account.<name>.base_url`). Which accounts hold an inline credential is the Station's to say: it
-    /// knows each kind's credentials.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut found: Vec<String> = self
-            .assistant_network
-            .and_then(|policy| {
-                network_weakening(
-                    &format!("pool.{}.assistant_network", self.id),
-                    policy,
-                    &self.assistant_allowed_hosts,
-                )
-            })
-            .into_iter()
-            .collect();
-        if self.inline_credentials {
-            found.push(format!(
-                "pool.{}.allow_inline_credentials lets a person write an account's credential in the record; the gateway moves it into a Registry secret sealed under scope {}'s key",
-                self.id,
-                self.credential_scope_text()
-            ));
-        }
-        found.extend(
-            self.accounts
-                .values()
-                .filter(|account| account.kind == AccountKind::Provided)
-                .flat_map(|account| {
-                    account
-                        .weakening(&self.id)
-                        .into_iter()
-                        .chain(account.by_standard_weakenings(&self.id))
-                }),
-        );
-        found
     }
 
     /// Serves only an Agent or route that names the pool, so a pool of one source is not drawn
@@ -1397,26 +1297,32 @@ mod tests {
     }
 
     #[test]
-    fn a_pools_looser_limit_is_a_weakening() {
-        assert!(pool("team", "claude").weakenings().is_empty());
+    fn a_pools_looser_limit_is_outside_default_policy() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        assert!(
+            policy
+                .judge_pool(&pool("team", "claude"), None)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(pool("team", "claude").assistant_network_policy(), None);
         let denied = pool("team", "claude").assistant_network(Some(NetworkPolicy::Denied), [""; 0]);
-        assert!(denied.weakenings().is_empty());
+        assert!(policy.judge_pool(&denied, None).unwrap().is_empty());
         // Limited with no host reaches nothing.
         let bare = pool("team", "claude").assistant_network(Some(NetworkPolicy::Limited), [""; 0]);
-        assert!(bare.weakenings().is_empty());
+        assert!(policy.judge_pool(&bare, None).unwrap().is_empty());
         let limited = pool("team", "claude")
             .assistant_network(Some(NetworkPolicy::Limited), ["docs.example.com"]);
         limited.validate().unwrap();
-        let lines = limited.weakenings();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0]
-                .starts_with("pool.team.assistant_network = \"limited\": Moneypenny's web tools"),
-            "{lines:?}"
+        assert_eq!(
+            policy.judge_pool(&limited, None).unwrap().places(),
+            [("pool:team", "assistant_network")]
         );
         let open = pool("team", "claude").assistant_network(Some(NetworkPolicy::Open), [""; 0]);
-        assert!(open.weakenings()[0].starts_with("pool.team.assistant_network = \"open\""));
+        assert_eq!(
+            policy.judge_pool(&open, None).unwrap().places(),
+            [("pool:team", "assistant_network")]
+        );
         let bad =
             pool("team", "claude").assistant_network(Some(NetworkPolicy::Limited), ["not a host"]);
         assert!(
@@ -1481,20 +1387,21 @@ mod tests {
             Account::new("a", AccountKind::ConfigDir).secret_name(),
             None
         );
-        assert!(
-            Account::new("a", AccountKind::ConfigDir)
-                .weakening("p")
-                .is_some()
+        let disk_p =
+            AccountPool::new("p", "claude").account(Account::new("a", AccountKind::ConfigDir));
+        let disk_c = AccountPool::new("c", "codex")
+            .account(Account::new("b", AccountKind::CodexAccessToken));
+        assert_eq!(
+            crate::directorates::m::policies::facts::PoolFacts::of_pools([&disk_p, &disk_c])
+                .login_on_disk,
+            ["p/a", "c/b"]
         );
+        let clean = AccountPool::new("p", "claude")
+            .account(Account::new("a", AccountKind::ClaudeOauthToken));
         assert!(
-            Account::new("a", AccountKind::CodexAccessToken)
-                .weakening("p")
-                .is_some()
-        );
-        assert!(
-            Account::new("a", AccountKind::ClaudeOauthToken)
-                .weakening("p")
-                .is_none()
+            crate::directorates::m::policies::facts::PoolFacts::of_pools([&clean])
+                .login_on_disk
+                .is_empty()
         );
     }
 
@@ -1515,13 +1422,9 @@ mod tests {
             "g",
             ProvidedAccount::new("api_gateway_accounts", "api-gateway").settings(by_standard),
         );
-        assert!(account.weakening("p").is_none(), "its own address is https");
-        assert_eq!(
-            account.by_standard_weakenings("p"),
-            [
-                "pool.p.account.g.by_standard.anthropic-api.base_url sends the account's credential over plain http to an address that is not this machine's"
-            ]
-        );
+        let pool = AccountPool::new("p", "claude").account(account);
+        let facts = crate::directorates::m::policies::facts::PoolFacts::of_pools([&pool]);
+        assert_eq!(facts.plain_http_beyond_loopback, ["p.g.anthropic-api"]);
     }
 
     #[test]
@@ -1857,12 +1760,16 @@ mod tests {
         assert!(login.keeps_login_files());
         assert_eq!(login.variable("acp"), None);
         assert_eq!(login.secret_name(), None);
-        assert!(login.weakening("grok").is_some());
         assert!(
             AccountPool::new("grok", "acp")
                 .account(login.clone())
                 .validate()
                 .is_ok()
+        );
+        let grok = AccountPool::new("grok", "acp").account(login.clone());
+        assert_eq!(
+            crate::directorates::m::policies::facts::PoolFacts::of_pools([&grok]).login_on_disk,
+            ["grok/free"]
         );
         for (bad, expected) in [
             (login.clone().files(["../auth.json"]), "inside a home"),

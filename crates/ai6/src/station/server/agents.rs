@@ -15,7 +15,6 @@ use crate::directorates::registry::agent_records::{AgentOutcome, AgentOutcomeRep
 use crate::directorates::registry::approvals::{ApprovalStatus, Decision, EXPIRY_SIGNER};
 use crate::directorates::registry::clearance::ClearanceGrant;
 use crate::directorates::registry::timeline::TimelineEvent;
-use crate::station::plugins::Plugins;
 
 /// The highest-priority Agent posted to `operation` for `role` and `tags` whose handler is
 /// among `handlers` (any when `None`), passing over quarantined and retired Agents and those
@@ -501,73 +500,6 @@ pub(super) fn clearances(
 }
 
 /// Logs each Agent whose retirement is due or near at `now`.
-/// Each way an Agent's `handler_settings` are looser than its handler's default, as the handler
-/// says. An Agent whose handler this Station cannot build is left out: a field runner hosting that
-/// handler logs the same lines at each launch, and starting a Run reports settings that do
-/// not read.
-pub(super) fn handler_weakenings(plugins: &Plugins, roster: &Roster) -> Vec<String> {
-    let mut weakened = Vec::new();
-    for id in roster.agent_ids() {
-        let Ok(agent) = roster.agent(None, id) else {
-            continue;
-        };
-        for route in agent.route_list() {
-            if route.handler_settings.is_empty() {
-                continue;
-            }
-            let Ok(handler) =
-                plugins.handler_from_settings(&route.handler, &route.handler_settings)
-            else {
-                continue;
-            };
-            for line in handler.weakenings().unwrap_or_default() {
-                weakened.push(format!("Agent {id:?} is weakened: {line}"));
-            }
-        }
-    }
-    weakened
-}
-
-/// Reports handler settings that widen reach, including failures to obtain a report.
-pub(super) fn handler_notices(
-    plugins: &Plugins,
-    roster: &Roster,
-) -> Vec<crate::station::settings_status::SettingsNotice> {
-    use crate::station::settings_status::SettingsNotice;
-    let mut notices = Vec::new();
-    for id in roster.agent_ids() {
-        let Ok(agent) = roster.agent(None, id) else {
-            continue;
-        };
-        for route in agent.route_list() {
-            if route.handler_settings.is_empty() {
-                continue;
-            }
-            let scope = format!("Agent {id:?} handler {:?}", route.handler);
-            match plugins.handler_from_settings(&route.handler, &route.handler_settings) {
-                Ok(handler) => match handler.weakenings() {
-                    Ok(lines) => notices.extend(
-                        lines
-                            .iter()
-                            .map(|line| SettingsNotice::handler(line).in_context(&scope)),
-                    ),
-                    Err(error) => notices.push(
-                        SettingsNotice::fallback(format!("settings report unavailable: {error}"))
-                            .in_context(&scope),
-                    ),
-                },
-                Err(reason) => notices.push(
-                    SettingsNotice::fallback(format!(
-                        "cannot apply handler settings here: {reason}"
-                    ))
-                    .in_context(&scope),
-                ),
-            }
-        }
-    }
-    notices
-}
-
 pub(super) fn log_retirements(roster: &Roster, now: i64) {
     for notice in retirements(roster, now) {
         tracing::info!(
@@ -729,7 +661,6 @@ mod tests {
 
     use super::super::tests::test_state;
     use super::super::{Clock, apply_event_state, resolve_brief_assignment};
-    use super::handler_weakenings;
     use crate::MissionId;
     use crate::directorates::m::mission::{LaunchManifest, MissionState, RunHold};
     use crate::directorates::registry::runs::NewRun;
@@ -742,16 +673,24 @@ mod tests {
     const RETIRING: &str = "[role.case-officer]\npurpose = \"Run a Mission.\"\npolicy = \"Report back.\"\n[agent.007]\nhandler = \"mock-agent\"\nroles = [\"case-officer\"]\nclearance = \"00\"\npriority = 10\nretire_on = \"2027-01-31\"\non_retire = \"retired\"\n[agent.008]\nhandler = \"mock-agent\"\nroles = [\"case-officer\"]\nclearance = \"field\"\npriority = 5\nretire_on = \"2027-01-31\"\n";
 
     #[test]
-    fn an_agents_handler_settings_are_reported_as_its_handlers_weakenings() {
+    fn an_agents_handler_settings_are_judged_against_policy() {
         let root = tempfile::tempdir().unwrap();
         let state = test_state(
             root.path(),
             "",
-            "[agent.007]\nhandler = \"mock-denied\"\n             [agent.007.handler_settings]\nallowed_tools = [\"WebFetch\"]\n             [agent.008]\nhandler = \"mock-denied\"\n             [agent.009]\nhandler = \"not-on-this-station\"\n             [agent.009.handler_settings]\nallowed_tools = [\"WebFetch\"]\n",
+            "[agent.007]\nhandler = \"claude\"\n\
+             [agent.007.handler_settings]\nallowed_tools = [\"WebFetch\"]\n\
+             [agent.008]\nhandler = \"claude\"\n",
         );
+        let agent = state.roster.agent(None, "007").unwrap();
+        let routes = agent.route_list();
+        let settings = routes[0].handler_settings.value();
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_handler_settings("claude", settings)
+            .unwrap();
         assert_eq!(
-            handler_weakenings(&state.plugins, &state.roster),
-            ["Agent \"007\" is weakened: allowed_tools = [\"WebFetch\"]"]
+            findings.places(),
+            [("provider:agent/claude", "allowed_tools")]
         );
     }
 

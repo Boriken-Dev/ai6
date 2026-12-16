@@ -4,8 +4,10 @@
 //! the type comes from that value, so every format, the forms and the wire read one shape. A
 //! refusal names the key, never the value.
 
+#[cfg(feature = "daemon")]
+use guatiao::ToValue;
 use guatiao::schema::SchemaDoc;
-use guatiao::{FromValue, Map, ToValue, TryAsMut};
+use guatiao::{FromValue, Map, TryAsMut};
 use guatiao_intake::{Screen, check};
 use guatiao_serde::{SerdeValue, Serializable, from_serde};
 use serde::Serialize;
@@ -71,6 +73,7 @@ pub(crate) fn to_json<T: ToValue>(value: &T) -> Option<serde_json::Value> {
 
 /// `value` as the settings [`crate::bounds::looser`] compares: the record as it is written, less
 /// the keys `skip` names.
+#[cfg(feature = "daemon")]
 pub(crate) fn settings_of<T: ToValue>(
     value: &T,
     skip: impl Fn(&str) -> bool,

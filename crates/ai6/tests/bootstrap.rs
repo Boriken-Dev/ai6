@@ -138,7 +138,12 @@ fn relative_paths_are_beside_the_file_and_defaults_follow_it() {
             dir.path().join("db-password").to_string_lossy()
         ))
     );
-    assert!(located.weakenings().is_empty());
+    assert!(
+        ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_bootstrap(&ai6::directorates::m::policies::BootstrapKeys::of(&located))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -159,7 +164,7 @@ fn a_sql_provider_is_the_registry_unless_one_is_named() {
 }
 
 #[test]
-fn an_inline_or_environment_secret_is_reported_as_a_weakening() {
+fn an_inline_or_environment_secret_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(
         dir.path(),
@@ -168,10 +173,12 @@ fn an_inline_or_environment_secret_is_reported_as_a_weakening() {
          [unex]\nurl = \"https://unex.example\"\nstation_token = { provider = \"env\", key = \"UNEX_TOKEN\" }\n",
     );
     let located = Bootstrap::find(Some(&path)).unwrap();
-    let weakenings = located.weakenings();
-    assert_eq!(weakenings.len(), 2, "{weakenings:?}");
-    assert!(weakenings[0].contains("provider password") && weakenings[0].contains("inline"));
-    assert!(weakenings[1].contains("UNEX_TOKEN"));
+    let findings = ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_bootstrap(&ai6::directorates::m::policies::BootstrapKeys::of(&located))
+        .unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert_eq!(findings[0].key, "provider.password");
+    assert_eq!(findings[1].key, "unex.station_token");
     assert!(
         !format!("{located:?}").contains("hunter2"),
         "a value is never shown"
@@ -234,7 +241,7 @@ fn a_station_whose_file_holds_registry_limits_does_not_start() {
 }
 
 #[test]
-fn a_weaker_sqlite_wait_is_reported_as_a_weakening() {
+fn a_longer_sqlite_wait_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(
         dir.path(),
@@ -242,10 +249,11 @@ fn a_weaker_sqlite_wait_is_reported_as_a_weakening() {
         "[registry]\nsqlite_busy_timeout = 60\n",
     );
     let located = Bootstrap::find(Some(&path)).unwrap();
-    assert_eq!(
-        located.weakenings(),
-        ["registry.sqlite_busy_timeout 60 is looser than the default 30"]
-    );
+    let findings = ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_bootstrap(&ai6::directorates::m::policies::BootstrapKeys::of(&located))
+        .unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].key, "registry.sqlite_busy_timeout");
 }
 
 #[test]
@@ -301,7 +309,7 @@ fn ca_pem() -> String {
 }
 
 #[test]
-fn a_ca_file_gives_each_certificate_and_is_a_weakening_only_when_set() {
+fn a_ca_file_gives_each_certificate_and_is_reported_only_when_set() {
     let dir = tempfile::tempdir().unwrap();
     let two = format!("# the chain\n{}{}", ca_pem(), ca_pem());
     let chain = write(dir.path(), "chain.pem", &two);
@@ -309,6 +317,7 @@ fn a_ca_file_gives_each_certificate_and_is_a_weakening_only_when_set() {
     assert_eq!(certificates.len(), 2);
     assert_ne!(certificates[0], certificates[1]);
 
+    let policy = ai6::directorates::m::policies::EffectivePolicy::shipped_default();
     let path = write(
         dir.path(),
         "ai6.cfg",
@@ -316,10 +325,12 @@ fn a_ca_file_gives_each_certificate_and_is_a_weakening_only_when_set() {
     );
     let located = Bootstrap::find(Some(&path)).unwrap();
     assert_eq!(located.value.unex.ca_file.as_deref(), Some(chain.as_path()));
+    let findings = policy
+        .judge_bootstrap(&ai6::directorates::m::policies::BootstrapKeys::of(&located))
+        .unwrap();
     assert!(
-        located.weakenings().iter().any(|w| w.contains("ca_file")),
-        "{:?}",
-        located.weakenings()
+        findings.iter().any(|w| w.key == "unex.ca_file"),
+        "{findings:?}"
     );
 
     let path = write(
@@ -327,9 +338,12 @@ fn a_ca_file_gives_each_certificate_and_is_a_weakening_only_when_set() {
         "plain.cfg",
         "[unex]\nurl = \"https://unex.example\"\n",
     );
-    assert_eq!(
-        Bootstrap::find(Some(&path)).unwrap().weakenings(),
-        Vec::<String>::new()
+    let plain = Bootstrap::find(Some(&path)).unwrap();
+    assert!(
+        policy
+            .judge_bootstrap(&ai6::directorates::m::policies::BootstrapKeys::of(&plain))
+            .unwrap()
+            .is_empty()
     );
 }
 

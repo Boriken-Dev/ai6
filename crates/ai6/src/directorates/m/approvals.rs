@@ -374,7 +374,15 @@ pub enum GreenInkPreset {
 /// How an Operation coalesces repeated green ink requests.
 #[non_exhaustive]
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
 )]
 #[map(rename_all = "lowercase")]
 pub enum GreenInkCoalesce {
@@ -578,43 +586,9 @@ impl GreenInkPolicy {
         self.check_issue_links
     }
 
-    /// The settings looser than the `strict` default, each in a sentence an operator can act
-    /// on.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.coalesce == GreenInkCoalesce::Step {
-            weakened
-                .push(r#"coalesce is set to "step" (default "incident"): one Mission can file several open requests"#.to_owned());
-        }
-        if !self.pause_lane {
-            weakened.push(
-                "pause_lane = false: a Mission may be run again while a decision is open"
-                    .to_owned(),
-            );
-        }
-        if !self.check_issue_links {
-            weakened.push(
-                "check_issue_links = false (default true): an issue-close, issue-assign or \
-                 issue-comment request may name an issue the Mission is not linked to"
-                    .to_owned(),
-            );
-        }
-        if self.requesters.contains("desk") {
-            weakened.push(format!(r#"requesters is set to {:?} (default ["field", "00"]): desk Agents may ask for green ink"#, self.requesters));
-        }
-        for (clearance, kinds) in &self.unattended {
-            for kind in kinds {
-                weakened.push(format!(
-                    "unattended.{clearance} permits {kind} (default none): {clearance} Agents may act without green ink"
-                ));
-            }
-        }
-        for pattern in DEFAULT_PROTECTED {
-            if !self.protected.iter().any(|listed| listed == pattern) {
-                weakened.push(format!("protected is set to {:?} (default {DEFAULT_PROTECTED:?}): a push to {pattern} needs no green ink", self.protected));
-            }
-        }
-        weakened
+    /// Kinds permitted without green ink, by clearance.
+    pub(crate) fn unattended(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.unattended
     }
 }
 
@@ -884,7 +858,16 @@ mod tests {
             Requirement::Refused,
             "a kind the Operation does not govern"
         );
-        assert!(policy.weakenings().is_empty());
+        let op = crate::directorates::m::policies::OperationKeys {
+            green_ink: crate::directorates::m::policies::views::GreenInkKeys::of(&policy),
+            ..Default::default()
+        };
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_operation(&op)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -923,7 +906,26 @@ mod tests {
             policy.requirement("field", &scope("push", "main")),
             Requirement::GreenInk
         );
-        assert_eq!(policy.weakenings().len(), 3, "push, merge and issue-close");
+        let op = crate::directorates::m::policies::OperationKeys {
+            green_ink: crate::directorates::m::policies::views::GreenInkKeys::of(&policy),
+            ..Default::default()
+        };
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&op)
+            .unwrap();
+        assert_eq!(
+            findings.len(),
+            1,
+            "unattended push, merge and issue-close: {findings:?}"
+        );
+        assert_eq!(findings[0].key, "green_ink.unattended");
+        for step in ["00.push", "00.merge", "00.issue-close"] {
+            assert!(
+                findings[0].value.contains(step),
+                "{step} in {:?}",
+                findings[0]
+            );
+        }
     }
 
     #[test]
@@ -956,7 +958,14 @@ mod tests {
             Requirement::NotRequired
         );
         assert_eq!(policy.request_ttl(), Duration::from_secs(600));
-        assert!(policy.weakenings().len() >= 5);
+        let op = crate::directorates::m::policies::OperationKeys {
+            green_ink: crate::directorates::m::policies::views::GreenInkKeys::of(&policy),
+            ..Default::default()
+        };
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&op)
+            .unwrap();
+        assert_eq!(findings.len(), 3, "{findings:?}");
 
         for bad in [
             "kinds = [\"Deploy\"]",

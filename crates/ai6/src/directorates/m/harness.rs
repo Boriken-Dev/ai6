@@ -59,6 +59,7 @@ const PROJECT_MCP_FILES: [&str; 3] = [
     guatiao::ToValue,
     guatiao::FromValue,
     guatiao::Schema,
+    coqui_builder::Describe,
 )]
 #[serde(rename_all = "lowercase")]
 #[map(rename_all = "lowercase")]
@@ -174,24 +175,6 @@ impl HarnessPolicy {
             );
         }
         Ok(())
-    }
-
-    /// Every way this policy is looser than the default: `load`, and a SHA-1 pin.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.project_settings == ProjectSettings::Load {
-            weakened.push(
-                "harness.project_settings = \"load\": a harness loads the hooks, skills and MCP \
-                 servers its working directory carries"
-                    .to_owned(),
-            );
-        }
-        if let Some(pin) = self.pin.filter(|pin| pin.digest() == Digest::Sha1) {
-            weakened.push(format!(
-                "harness.pin is set to {pin} (default none): its digest is SHA-1"
-            ));
-        }
-        weakened
     }
 
     /// What a harness working in `root` may load. Under `pinned` it reads the manifest within
@@ -758,7 +741,8 @@ mod tests {
     }
 
     #[test]
-    fn ignore_is_the_default_and_load_and_sha1_are_weakenings() {
+    fn ignore_is_the_default_and_load_and_sha1_are_reported() {
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let root = checkout();
         assert_eq!(
             HarnessPolicy::default().project_settings,
@@ -769,10 +753,27 @@ mod tests {
                 .decide(root.path(), &HarnessLimits::default())
                 .load
         );
-        assert!(HarnessPolicy::default().weakenings().is_empty());
+        assert!(
+            policy
+                .judge_operation(&crate::directorates::m::policies::OperationKeys {
+                    harness: crate::directorates::m::policies::views::HarnessKeys::of(
+                        &HarnessPolicy::default(),
+                    ),
+                    ..Default::default()
+                })
+                .unwrap()
+                .is_empty()
+        );
         let load = HarnessPolicy::with(ProjectSettings::Load);
         assert!(load.decide(root.path(), &HarnessLimits::default()).load);
-        assert_eq!(load.weakenings().len(), 1);
+        let load_findings = policy
+            .judge_operation(&crate::directorates::m::policies::OperationKeys {
+                harness: crate::directorates::m::policies::views::HarnessKeys::of(&load),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(load_findings.len(), 1, "{load_findings:?}");
+        assert_eq!(load_findings[0].key, "harness.project_settings");
         assert!(
             HarnessPolicy::with(ProjectSettings::Pinned)
                 .validate()
@@ -785,7 +786,14 @@ mod tests {
             sha1.decide(root.path(), &HarnessLimits::default()).load,
             "a SHA-1 pin still pins"
         );
-        assert!(sha1.weakenings()[0].contains("SHA-1"));
+        let sha1_findings = policy
+            .judge_operation(&crate::directorates::m::policies::OperationKeys {
+                harness: crate::directorates::m::policies::views::HarnessKeys::of(&sha1),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(sha1_findings.len(), 1, "{sha1_findings:?}");
+        assert_eq!(sha1_findings[0].key, "harness.pin_digest");
     }
 
     #[test]

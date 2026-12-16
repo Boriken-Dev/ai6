@@ -198,3 +198,197 @@ fn each_plugin_fact_names_the_libraries() {
         ["plugins.reaches_other_providers", "plugins.sha1_pinned"]
     );
 }
+
+#[test]
+fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
+    use crate::directorates::m::config::{StoredRecord, UnexRecord};
+    use crate::directorates::q::sealing::{DEFAULT_DEVICE_LIFETIME_MAX, Trust};
+    use crate::directorates::q::{Account, AccountKind, AccountPool, ProvidedAccount};
+
+    // Operation parent web_denied drop & source setup facts + Agent green ink gate env.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.P]\nweb = \"open\"\nweb_denied = [\"loopback\", \"link-local\", \"metadata\", \"private\", \"internal.example\"]\n\
+         [operation.C]\nparent = \"P\"\nweb = \"open\"\nweb_denied = [\"loopback\", \"link-local\", \"metadata\", \"private\"]\n\
+         workspace = { settings = { allow_rewritten_base = true } }\n\
+         [operation.C.sources.gh]\nreopen = \"comment\"\nca_file = \"ca.pem\"\n\
+         decisions = { approvers = [\"alice\"] }\npreflight = { settle_unverified = true }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("agents.toml"),
+        "[agent.007]\nhandler = \"claude\"\n[agent.007.env]\nAI6_GREEN_INK_GATE = \"/bin/custom-gate\"\n",
+    )
+    .unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
+    let facts = StationFacts::of(&roster, None, None, None, false);
+    assert_eq!(facts.operations.web_denied_dropped_from_parent, ["C"]);
+    assert_eq!(facts.operations.sources_ca_file, ["C.gh"]);
+    assert_eq!(facts.operations.sources_reopen_comment, ["C.gh"]);
+    assert_eq!(facts.operations.sources_decisions, ["C.gh"]);
+    assert_eq!(facts.operations.sources_settle_unverified, ["C.gh"]);
+    assert_eq!(facts.agents.green_ink_gate, ["007"]);
+
+    // Pools facts: login on disk, plain http beyond loopback, inline credentials.
+    let mut http_settings = crate::provider_settings::ChosenSettings::new();
+    http_settings.insert("base_url", "http://10.0.0.5:8080");
+    let pool = AccountPool::new("team", "claude")
+        .account(Account::new("disk", AccountKind::ConfigDir).dir("/tmp/cfg"))
+        .account(Account::from_provider(
+            "http",
+            ProvidedAccount::new("coqui-acp-anthropic", "api-key").settings(http_settings),
+        ));
+    let pfacts = PoolFacts::of_pools([&pool]);
+    assert_eq!(pfacts.login_on_disk, ["team/disk"]);
+    assert_eq!(pfacts.plain_http_beyond_loopback, ["team.http"]);
+
+    // Unex inline credentials.
+    let unex = StoredRecord::from_serde(&serde_json::json!({
+        "directory_config": { "api_token": "raw-secret" }
+    }))
+    .unwrap()
+    .read::<UnexRecord>()
+    .unwrap();
+    let ufacts = UnexFacts::of(&unex);
+    assert_eq!(ufacts.inline_credentials, ["directory_config.api_token"]);
+
+    // Sealing facts.
+    let trust = Trust::unsigned()
+        .into_builder()
+        .device_lifetime_max(DEFAULT_DEVICE_LIFETIME_MAX + 60.0)
+        .build();
+    let sfacts = SealingFacts::of_trust_and_status(&trust, true, true);
+    let station = StationFacts {
+        sealing: sfacts,
+        gateway: GatewayFacts {
+            shared_station_token_accepted: true,
+            agent_link_sees_proxy_address: true,
+            public_pages_on_api_origin: true,
+        },
+        pools: PoolFacts {
+            inline_credentials: vec!["team.http".to_owned()],
+            ..pfacts
+        },
+        unex: ufacts,
+        ..facts
+    };
+    let k = keys(&station);
+    for expected in [
+        "agents.green_ink_gate",
+        "gateway.agent_link_sees_proxy_address",
+        "gateway.public_pages_on_api_origin",
+        "gateway.shared_station_token_accepted",
+        "operations.sources_ca_file",
+        "operations.sources_decisions",
+        "operations.sources_reopen_comment",
+        "operations.sources_settle_unverified",
+        "operations.web_denied_dropped_from_parent",
+        "pools.inline_credentials",
+        "pools.login_on_disk",
+        "pools.plain_http_beyond_loopback",
+        "sealing.device_lifetime_max",
+        "sealing.uncertified_stations",
+        "sealing.unsigned",
+        "unex.inline_credentials",
+    ] {
+        assert!(
+            k.contains(&expected.to_owned()),
+            "missing {expected} in {k:?}"
+        );
+    }
+}
+
+#[test]
+fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
+    let (default, open) = judges();
+
+    // beside_local_missions
+    let finding = default.judge_beside_local_missions(true).unwrap();
+    assert_eq!(finding.response, OnUnmet::Refuse);
+    let refused = finding.refusal_line();
+    assert!(
+        refused.contains("\"default\"")
+            && refused.contains("(install)")
+            && refused.contains("assistant.beside_local_missions"),
+        "{refused}"
+    );
+    assert!(open.judge_beside_local_missions(true).is_none());
+
+    // Report override allows placement and reports it.
+    let mut record = PoliciesRecord {
+        using: "report-beside".to_owned(),
+        ..PoliciesRecord::default()
+    };
+    let mut custom = PolicyRecord {
+        base: Some("default".to_owned()),
+        ..PolicyRecord::default()
+    };
+    custom.rules.insert(
+        "facts".to_owned(),
+        BTreeMap::from([(
+            "assistant.beside_local_missions".to_owned(),
+            PolicyRule {
+                value: Some("false".to_owned()),
+                on_unmet: Some(OnUnmet::Report),
+                ..PolicyRule::new(RuleKind::Equal)
+            },
+        )]),
+    );
+    record.policy.insert("report-beside".to_owned(), custom);
+    let report_policy = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
+        .unwrap()
+        .effective()
+        .unwrap();
+    let reported = report_policy.judge_beside_local_missions(true).unwrap();
+    assert_eq!(reported.response, OnUnmet::Report);
+    assert_eq!(reported.layer, "record");
+
+    // charge.keeper_clearance
+    let charge_err = default
+        .judge_charge_keeper("operation:G", "chief", "field")
+        .unwrap_err();
+    assert!(
+        charge_err.contains("\"default\"")
+            && charge_err.contains("(install)")
+            && charge_err.contains("charge.keeper_clearance"),
+        "{charge_err}"
+    );
+    assert!(
+        default
+            .judge_charge_keeper("operation:G", "chief", "00")
+            .unwrap()
+            .is_none()
+    );
+
+    // address.has_login
+    let addr_err = default
+        .judge_address_login("https://user:pass@example.test/api")
+        .unwrap_err();
+    assert!(
+        addr_err.contains("\"default\"")
+            && addr_err.contains("(install)")
+            && addr_err.contains("address.has_login"),
+        "{addr_err}"
+    );
+    assert!(
+        default
+            .judge_address_login("https://example.test/api")
+            .unwrap()
+            .is_none()
+    );
+
+    // peer.pin_digest and peer.certificate_in_dates
+    let md5_err = default.judge_peer("md5", true).unwrap_err();
+    assert!(
+        md5_err.contains("peer.pin_digest") && md5_err.contains("(install)"),
+        "{md5_err}"
+    );
+    assert!(default.judge_peer("sha1", true).unwrap().is_empty());
+    assert!(default.judge_peer("sha256", true).unwrap().is_empty());
+    let cert_err = default.judge_peer("sha256", false).unwrap_err();
+    assert!(
+        cert_err.contains("peer.certificate_in_dates") && cert_err.contains("(install)"),
+        "{cert_err}"
+    );
+}

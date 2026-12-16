@@ -29,8 +29,11 @@ use guatiao::{FromValue, Schema, ToValue, Value};
 use guatiao_builder::ValueView;
 
 use crate::bootstrap::format::{self, Format};
-use crate::directorates::m::config::{ConfigRecord, RegistryRecord, StationRuntime, UnexRecord};
+use crate::directorates::m::config::{
+    ConfigRecord, ConfigSnapshot, RegistryRecord, StationRuntime, UnexRecord,
+};
 use crate::directorates::m::roster::RosterSettings;
+use crate::directorates::m::theaters::Theaters;
 
 /// The shipped policy a record uses until it says otherwise.
 pub const DEFAULT_POLICY: &str = "default";
@@ -55,6 +58,17 @@ pub enum OnUnmet {
     /// The value is not applied, or the process does not start.
     #[map(rename = "refuse")]
     Refuse,
+}
+
+impl OnUnmet {
+    /// Wire name of this response.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Report => "report",
+            Self::Refuse => "refuse",
+        }
+    }
 }
 
 /// What a rule expects of a key, as coqui-builder's [`Expect`] names it.
@@ -564,15 +578,30 @@ fn names_a_section(section: &str) -> bool {
     ConfigRecord::from_name(family).is_some_and(|record| record != ConfigRecord::Policies)
 }
 
+/// Which description and builder type backs `section`: `provider:<kind>/<id>` keeps its full
+/// identifier; any family section strips `:key` and `@station`.
+fn section_key(section: &str) -> &str {
+    let without_station = section.split('@').next().unwrap_or_default();
+    if without_station.starts_with("provider:") {
+        without_station
+    } else {
+        without_station.split(':').next().unwrap_or_default()
+    }
+}
+
 /// The sections AI6 describes: a family's stored record is read whole, as it would run, and
 /// judged through the description of its type. A section not listed here is accepted by name in a
 /// policy and judged by nothing yet.
 macro_rules! described_sections {
-    ($($(#[$meta:meta])* $name:literal => $ty:ty),* $(,)?) => {
+    (
+        direct: { $($(#[$meta:meta])* $name:literal => $ty:ty),* $(,)? }
+        custom: { $($cname:literal => $cty:ty => $reader:expr),* $(,)? }
+    ) => {
         /// The description of the type the stored record of `family` is read as, where there is one.
         fn description_of(family: &str) -> Option<coqui_builder::Description> {
             match family {
                 $($(#[$meta])* $name => Some(<$ty as Describe>::description()),)*
+                $($cname => Some(<$cty as Describe>::description()),)*
                 _ => None,
             }
         }
@@ -583,17 +612,23 @@ macro_rules! described_sections {
                 $($(#[$meta])* $name => Some(
                     profile.bind::<$ty>().map_err(|error| error.to_string()),
                 ),)*
+                $($cname => Some(
+                    profile.bind::<$cty>().map_err(|error| error.to_string()),
+                ),)*
                 _ => None,
             }
         }
 
-        /// The record `value` of `family` read with its defaults, as it would run, and written
-        /// back as a value that holds every key; `None` when AI6 describes no such type.
+        /// The record `value` of `family` (keyed by `key`) read with its defaults, as it would
+        /// run, and written back as a value that holds every key; `None` when AI6 describes no
+        /// such type.
         fn read_whole(
             family: &str,
+            key: &str,
             value: &Value,
         ) -> Option<Result<(coqui_builder::Description, Value), String>> {
             match family {
+                $($cname => Some($reader(key, value)),)*
                 $($(#[$meta])* $name => Some(whole::<$ty>(value)),)*
                 _ => None,
             }
@@ -602,18 +637,68 @@ macro_rules! described_sections {
 }
 
 described_sections! {
-    "station" => StationRuntime,
-    "unex" => UnexRecord,
-    "registry" => RegistryRecord,
-    "roster" => RosterSettings,
-    "cables" => views::CableKeys,
-    "assistant" => views::AssistantKeys,
-    "compartment" => views::CompartmentKeys,
-    "review" => views::ReviewKeys,
-    "operation" => views::OperationKeys,
-    "facts" => facts::StationFacts,
-    #[cfg(feature = "station-tls")]
-    "tls" => coqui_peer_tls::Policy,
+    direct: {
+        "station" => StationRuntime,
+        "unex" => UnexRecord,
+        "registry" => RegistryRecord,
+        "roster" => RosterSettings,
+        "cables" => views::CableKeys,
+        "assistant" => views::AssistantKeys,
+        "compartment" => views::CompartmentKeys,
+        "review" => views::ReviewKeys,
+        "bootstrap" => views::BootstrapKeys,
+        "unex_bootstrap" => views::UnexBootstrapKeys,
+        "plugin_scan" => views::PluginScanKeys,
+        "provider:agent/acp" => views::AcpSettingsKeys,
+        "provider:agent/codex" => views::CodexSettingsKeys,
+        "facts" => facts::StationFacts,
+        #[cfg(feature = "station-tls")]
+        "tls" => coqui_peer_tls::Policy,
+    }
+    custom: {
+        "operation" => views::OperationKeys => |_key, value| read_operation_keys(value),
+        "pool" => views::PoolKeys => read_pool_keys,
+        "theater" => views::TheaterKeys => read_theater_keys,
+        "provider:agent/antigravity" => views::AntigravitySettingsKeys => |_key, value| read_antigravity_keys(value),
+        "provider:agent/claude" => views::ClaudeSettingsKeys => |_key, value| read_claude_keys(value),
+    }
+}
+
+fn describe_built<T>(built: T) -> Result<(coqui_builder::Description, Value), String>
+where
+    T: Describe + coqui_builder::Inspect,
+{
+    let written = guatiao_builder::to_value(&built).map_err(|error| error.to_string())?;
+    Ok((T::description(), written))
+}
+
+fn read_operation_keys(value: &Value) -> Result<(coqui_builder::Description, Value), String> {
+    let built = crate::directorates::m::roster::operation_policy_keys(value)?;
+    describe_built(built)
+}
+
+fn read_pool_keys(key: &str, value: &Value) -> Result<(coqui_builder::Description, Value), String> {
+    let built = crate::directorates::q::pool_policy_keys(key, value)?;
+    describe_built(built)
+}
+
+fn read_theater_keys(
+    key: &str,
+    value: &Value,
+) -> Result<(coqui_builder::Description, Value), String> {
+    let theater = crate::directorates::m::theaters::Theaters::from_record_value(key, value)
+        .map_err(|error| error.to_string())?;
+    describe_built(views::TheaterKeys::of(&theater))
+}
+
+fn read_antigravity_keys(value: &Value) -> Result<(coqui_builder::Description, Value), String> {
+    let built = views::AntigravitySettingsKeys::from_value(value)?;
+    describe_built(built)
+}
+
+fn read_claude_keys(value: &Value) -> Result<(coqui_builder::Description, Value), String> {
+    let built = views::ClaudeSettingsKeys::from_value(value)?;
+    describe_built(built)
 }
 
 /// `value` read as a `T` with its defaults filled in and written back with every key it
@@ -623,13 +708,12 @@ where
     T: Describe + coqui_builder::Inspect,
 {
     let built: T = guatiao_builder::from_value(value).map_err(|error| error.to_string())?;
-    let written = guatiao_builder::to_value(&built).map_err(|error| error.to_string())?;
-    Ok((T::description(), written))
+    describe_built(built)
 }
 
 /// `profile` bound to the type of `section`, where there is one.
 fn bind(section: &str, profile: &Profile) -> Result<(), String> {
-    let family = section.split([':', '@']).next().unwrap_or_default();
+    let family = section_key(section);
     let Some(description) = description_of(family) else {
         return Ok(());
     };
@@ -1031,6 +1115,10 @@ impl EffectivePolicy {
             {
                 merged = merged.over(section);
             }
+        } else if let Some(station) = station
+            && let Some(section) = self.sections.get(&format!("{family}@{station}"))
+        {
+            merged = merged.over(section);
         }
         merged
     }
@@ -1084,7 +1172,7 @@ impl EffectivePolicy {
         };
         // The record read with its defaults, as it would run, and written back as a value that
         // holds every key.
-        match read_whole(family.name(), value) {
+        match read_whole(family.name(), key, value) {
             Some(read) => {
                 let (description, whole) = read?;
                 Ok(self.judge_with(&label, &section, &description, &whole))
@@ -1093,23 +1181,504 @@ impl EffectivePolicy {
         }
     }
 
+    /// Any fixed or described section (`bootstrap`, `unex_bootstrap`, `plugin_scan`, `facts`, ...)
+    /// judged against this policy.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the subject does not serialize.
+    pub fn judge_section<T>(&self, section_name: &str, subject: &T) -> Result<Findings, String>
+    where
+        T: Describe + coqui_builder::Inspect,
+    {
+        self.judge_keyed(section_name, None, None, section_name, subject)
+    }
+
+    /// Evaluates `subject` against the section resolved for `(family, key, station)` and labels
+    /// any finding with `label`.
+    pub(crate) fn judge_keyed<T>(
+        &self,
+        family: &str,
+        key: Option<&str>,
+        station: Option<&str>,
+        label: &str,
+        subject: &T,
+    ) -> Result<Findings, String>
+    where
+        T: Describe + coqui_builder::Inspect,
+    {
+        let section = self.section(family, key, station);
+        if section.profile.is_empty() {
+            return Ok(Findings::default());
+        }
+        let value = guatiao_builder::to_value(subject).map_err(|error| error.to_string())?;
+        Ok(self.judge_with(label, &section, &T::description(), &value))
+    }
+
+    /// Judges all described configuration records and Agent `handler_settings` in `snapshot` for
+    /// `station`.
+    ///
+    /// When `effective_theaters` is supplied (merging code-defined `extra_theaters`), it is judged
+    /// instead of `snapshot.settings.theaters`.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when a section fails to serialize or read against its schema.
+    pub fn judge_snapshot(
+        &self,
+        snapshot: &ConfigSnapshot,
+        station: Option<&str>,
+        effective_theaters: Option<&Theaters>,
+    ) -> Result<Findings, String> {
+        let mut found = Vec::new();
+        let mut extend = |findings: Findings| found.extend(findings.found);
+
+        extend(self.judge_keyed(
+            "station",
+            None,
+            station,
+            "station",
+            &snapshot.settings.station,
+        )?);
+        extend(self.judge_keyed("unex", None, station, "unex", &snapshot.settings.unex)?);
+        extend(self.judge_keyed(
+            "registry",
+            None,
+            station,
+            "registry",
+            &snapshot.settings.registry,
+        )?);
+        extend(self.judge_keyed(
+            "roster",
+            None,
+            station,
+            "roster",
+            snapshot.roster.settings(),
+        )?);
+        extend(self.judge_keyed(
+            "cables",
+            None,
+            station,
+            "cables",
+            &views::CableKeys::of(&snapshot.settings.cables),
+        )?);
+        extend(self.judge_keyed(
+            "assistant",
+            None,
+            station,
+            "assistant",
+            &views::AssistantKeys::of(snapshot.roster.assistant()),
+        )?);
+        #[cfg(feature = "station-tls")]
+        {
+            let tls = snapshot.settings.tls.clone().unwrap_or_default();
+            extend(self.judge_keyed("tls", None, station, "tls", &tls)?);
+        }
+        for compartment in snapshot.settings.compartments.iter() {
+            let label = format!("compartment:{}", compartment.id);
+            extend(self.judge_keyed(
+                "compartment",
+                Some(&compartment.id),
+                station,
+                &label,
+                &views::CompartmentKeys::of(compartment),
+            )?);
+        }
+        for (name, review) in snapshot.roster.reviews() {
+            let label = format!("review:{name}");
+            extend(self.judge_keyed(
+                "review",
+                Some(name),
+                station,
+                &label,
+                &views::ReviewKeys::of(review),
+            )?);
+        }
+        for pool in snapshot.settings.loadouts.pools() {
+            let label = format!("pool:{}", pool.id());
+            extend(self.judge_keyed(
+                "pool",
+                Some(pool.id()),
+                station,
+                &label,
+                &views::PoolKeys::of(pool),
+            )?);
+        }
+        let theaters = effective_theaters.unwrap_or(&snapshot.settings.theaters);
+        for theater in theaters.reachable() {
+            let label = format!("theater:{}", theater.id);
+            extend(self.judge_keyed(
+                "theater",
+                Some(&theater.id),
+                station,
+                &label,
+                &views::TheaterKeys::of(&theater),
+            )?);
+        }
+        for operation in snapshot.roster.operations() {
+            let label = format!("operation:{}", operation.id);
+            extend(self.judge_keyed(
+                "operation",
+                Some(&operation.id),
+                station,
+                &label,
+                &views::OperationKeys::of(operation),
+            )?);
+        }
+        for id in snapshot.roster.agent_ids() {
+            let Ok(agent) = snapshot.roster.agent(None, id) else {
+                continue;
+            };
+            for route in agent.route_list() {
+                if route.handler_settings.is_empty() {
+                    continue;
+                }
+                extend(
+                    self.judge_handler_settings(&route.handler, route.handler_settings.value())?,
+                );
+            }
+        }
+        Ok(Findings { found })
+    }
+
+    /// An Agent route's `handler_settings` judged against `provider:agent/<handler>`.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the settings do not read.
+    pub fn judge_handler_settings(&self, handler: &str, value: &Value) -> Result<Findings, String> {
+        let label = format!("provider:agent/{handler}");
+        let section = self.section(&label, None, None);
+        if section.profile.is_empty() {
+            return Ok(Findings::default());
+        }
+        match read_whole(&label, handler, value) {
+            Some(read) => {
+                let (description, whole) = read?;
+                Ok(self.judge_with(&label, &section, &description, &whole))
+            }
+            None => Ok(Findings::default()),
+        }
+    }
+
+    /// Judges a resolved account pool against its `pool:<id>` policy section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the pool keys fail to serialize.
+    pub fn judge_pool(
+        &self,
+        pool: &crate::directorates::q::AccountPool,
+        station: Option<&str>,
+    ) -> Result<Findings, String> {
+        let label = format!("pool:{}", pool.id());
+        self.judge_keyed(
+            "pool",
+            Some(pool.id()),
+            station,
+            &label,
+            &views::PoolKeys::of(pool),
+        )
+    }
+
+    /// The Station's bootstrap file keys judged against the `bootstrap` section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the keys do not serialize.
+    pub fn judge_bootstrap(&self, bootstrap: &views::BootstrapKeys) -> Result<Findings, String> {
+        self.judge_section("bootstrap", bootstrap)
+    }
+
+    /// The gateway's bootstrap file keys judged against the `unex_bootstrap` section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the keys do not serialize.
+    pub fn judge_unex_bootstrap(
+        &self,
+        bootstrap: &views::UnexBootstrapKeys,
+    ) -> Result<Findings, String> {
+        self.judge_section("unex_bootstrap", bootstrap)
+    }
+
+    /// A plugin scan item judged against the `plugin_scan` section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the item does not serialize.
+    pub fn judge_plugin_scan(&self, scan: &views::PluginScanKeys) -> Result<Findings, String> {
+        self.judge_section("plugin_scan", scan)
+    }
+
+    /// The shipped `default` policy with no system file and default `policies` record.
+    #[must_use]
+    pub fn shipped_default() -> &'static Self {
+        static SHIPPED_DEFAULT_POLICY: OnceLock<EffectivePolicy> = OnceLock::new();
+        SHIPPED_DEFAULT_POLICY.get_or_init(|| {
+            PolicyLayers::fresh()
+                .expect("shipped install policy parses")
+                .effective()
+                .expect("shipped default policy compiles")
+        })
+    }
+
     /// The standing facts of a Station judged against the `facts` section.
     ///
     /// # Errors
     ///
     /// A sentence when the facts do not write as a value.
     pub fn judge_facts(&self, facts: &facts::StationFacts) -> Result<Findings, String> {
-        let section = self.section("facts", None, None);
-        if section.profile.is_empty() {
-            return Ok(Findings::default());
+        self.judge_section("facts", facts)
+    }
+
+    /// Judges stored records of `record` against this effective policy.
+    #[must_use]
+    pub fn judge_stored_records(
+        &self,
+        record: crate::directorates::m::config::ConfigRecord,
+        records: &[(String, crate::directorates::m::config::StoredRecord)],
+    ) -> Findings {
+        use crate::directorates::m::config::{
+            ConfigRecord, StationRuntime, UnexRecord, cable_config,
+        };
+        let mut out = Findings::default();
+        let first = records.first().map(|(_, definition)| definition);
+        match record {
+            ConfigRecord::Cables => {
+                if let Some(cables) = first.and_then(|definition| cable_config(definition).ok())
+                    && let Ok(findings) =
+                        self.judge_section("cables", &views::CableKeys::of(&cables))
+                {
+                    out.found.extend(findings.found);
+                }
+            }
+            ConfigRecord::Plugin => {
+                #[cfg(feature = "daemon")]
+                if let Ok(pins) = crate::directorates::m::config::pin_set(records.iter().cloned()) {
+                    let scan = crate::station::plugins::PluginPolicy::new(Some(pins)).scan_keys();
+                    if let Ok(findings) = self.judge_plugin_scan(&scan) {
+                        out.found.extend(findings.found);
+                    }
+                }
+            }
+            ConfigRecord::Unex => {
+                if let Some(unex) =
+                    first.and_then(|definition| definition.read::<UnexRecord>().ok())
+                {
+                    if let Ok(findings) = self.judge_section("unex", &unex) {
+                        out.found.extend(findings.found);
+                    }
+                    let facts = facts::StationFacts::default().with_unex(&unex);
+                    if let Ok(findings) = self.judge_facts(&facts) {
+                        out.found.extend(findings.found);
+                    }
+                }
+            }
+            ConfigRecord::Station => {
+                if let Some(station) =
+                    first.and_then(|definition| definition.read::<StationRuntime>().ok())
+                    && let Ok(findings) = self.judge_section("station", &station)
+                {
+                    out.found.extend(findings.found);
+                }
+            }
+            #[cfg(feature = "station-tls")]
+            ConfigRecord::Tls => {
+                use crate::directorates::m::config::TlsPolicy;
+                if let Some(policy) = first
+                    .and_then(|definition| definition.read::<TlsPolicy>().ok())
+                    .map(TlsPolicy::into_inner)
+                    && let Ok(findings) = self.judge_section("tls", &policy)
+                {
+                    out.found.extend(findings.found);
+                }
+            }
+            ConfigRecord::Pool => {
+                for (key, definition) in records {
+                    if let Ok(keys) =
+                        crate::directorates::q::pool_policy_keys(key, definition.value())
+                        && let Ok(findings) =
+                            self.judge_keyed("pool", Some(key), None, &format!("pool:{key}"), &keys)
+                    {
+                        out.found.extend(findings.found);
+                    }
+                }
+            }
+            _ => {}
         }
-        let value = guatiao_builder::to_value(facts).map_err(|error| error.to_string())?;
-        Ok(self.judge_with(
-            "facts",
-            &section,
-            &<facts::StationFacts as Describe>::description(),
-            &value,
-        ))
+        out
+    }
+
+    /// Judges an [`AssistantSettings`] record against the `assistant` policy section and its
+    /// static `facts.assistant.*` rules.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the assistant settings fail to serialize.
+    pub fn judge_assistant(
+        &self,
+        assistant: &crate::directorates::m::assistant::AssistantSettings,
+    ) -> Result<Findings, String> {
+        let mut findings = self.judge_section("assistant", &views::AssistantKeys::of(assistant))?;
+        let mut facts = facts::StationFacts::default();
+        facts.assistant = facts::AssistantFacts::of(assistant, false);
+        findings.found.extend(
+            self.judge_facts(&facts)?
+                .found
+                .into_iter()
+                .filter(|finding| finding.key.starts_with("assistant.")),
+        );
+        Ok(findings)
+    }
+
+    /// Judges [`UnexLimits`] against the `unex` policy section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the limits fail to serialize.
+    pub fn judge_unex_limits(
+        &self,
+        limits: &crate::directorates::m::unex_limits::UnexLimits,
+    ) -> Result<Findings, String> {
+        let record = crate::directorates::m::config::UnexRecord {
+            gateway: limits.gateway.clone(),
+            controls: limits.controls.clone(),
+            timeline: limits.timeline.clone(),
+            search: limits.search.clone(),
+            attach: limits.attach.clone(),
+            login: limits.login.clone(),
+            text: limits.text.clone(),
+            pairing: limits.pairing.clone(),
+            secret_prompts: limits.secret_prompts.clone(),
+            relay: limits.relay.clone(),
+            moved_credentials: limits.moved_credentials.clone(),
+            ..Default::default()
+        };
+        self.judge_section("unex", &record)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn judge_operation(&self, keys: &views::OperationKeys) -> Result<Findings, String> {
+        self.judge_section("operation", keys)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn judge_compartment(
+        &self,
+        keys: &views::CompartmentKeys,
+    ) -> Result<Findings, String> {
+        self.judge_section("compartment", keys)
+    }
+
+    /// Judges a [`Compartment`] against its `compartment:<id>` policy section.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the compartment keys fail to serialize.
+    pub fn judge_compartment_record(
+        &self,
+        compartment: &crate::directorates::m::compartments::Compartment,
+    ) -> Result<Findings, String> {
+        let label = format!("compartment:{}", compartment.id);
+        self.judge_keyed(
+            "compartment",
+            Some(&compartment.id),
+            None,
+            &label,
+            &views::CompartmentKeys::of(compartment),
+        )
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn judge_review(&self, keys: &views::ReviewKeys) -> Result<Findings, String> {
+        self.judge_section("review", keys)
+    }
+
+    fn judge_moment(&self, key: &str, facts: &facts::StationFacts) -> Option<SettingFinding> {
+        self.judge_facts(facts)
+            .ok()?
+            .found
+            .into_iter()
+            .find(|finding| finding.key == key)
+    }
+
+    /// Moment check: Moneypenny placed beside local Missions (`facts.assistant.beside_local_missions`).
+    #[must_use]
+    pub fn judge_beside_local_missions(&self, beside: bool) -> Option<SettingFinding> {
+        if !beside {
+            return None;
+        }
+        let mut facts = facts::StationFacts::default();
+        facts.assistant.beside_local_missions = true;
+        self.judge_moment("assistant.beside_local_missions", &facts)
+    }
+
+    /// Moment check: clearance of the Agent keeping an Operation's charge (`facts.charge.keeper_clearance`).
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_charge_keeper(
+        &self,
+        scope: &str,
+        agent: &str,
+        clearance: &str,
+    ) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.charge.keeper_clearance = clearance.to_owned();
+        match self.judge_moment("charge.keeper_clearance", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(format!(
+                "charge {scope:?}: its Agent {agent:?}: {}",
+                finding.refusal_line()
+            )),
+            other => Ok(other),
+        }
+    }
+
+    /// Moment check: whether a Source, account or sign-in URL embeds a login (`facts.address.has_login`).
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_address_login(&self, url: &str) -> Result<Option<SettingFinding>, String> {
+        if !facts::url_has_login(url) {
+            return Ok(None);
+        }
+        let mut facts = facts::StationFacts::default();
+        facts.address.has_login = true;
+        match self.judge_moment("address.has_login", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
+    /// Moment check: peer pin digest algorithm and certificate date validity (`facts.peer.*`).
+    ///
+    /// # Errors
+    ///
+    /// The first refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_peer(
+        &self,
+        pin_digest: &str,
+        certificate_in_dates: bool,
+    ) -> Result<Vec<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.peer = facts::PeerFacts {
+            pin_digest: pin_digest.to_owned(),
+            certificate_in_dates,
+        };
+        let found = self.judge_facts(&facts)?;
+        let mut reports = Vec::new();
+        for finding in found.found {
+            if finding.key == "peer.pin_digest" || finding.key == "peer.certificate_in_dates" {
+                if finding.response == OnUnmet::Refuse {
+                    return Err(finding.refusal_line());
+                }
+                reports.push(finding);
+            }
+        }
+        Ok(reports)
     }
 
     fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
@@ -1226,8 +1795,7 @@ pub struct SettingFinding {
 }
 
 impl SettingFinding {
-    /// The finding as a sentence, built from the data and never parsed back.
-    pub fn line(&self) -> String {
+    fn expected_and_note(&self) -> (String, String) {
         let expected = match (&self.rule.value, self.rule.values.is_empty()) {
             (Some(value), _) => format!("{} {value}", self.rule.expect),
             (None, false) => format!("{} {}", self.rule.expect, self.rule.values.join(", ")),
@@ -1238,10 +1806,45 @@ impl SettingFinding {
             .as_deref()
             .map(|note| format!(" ({note})"))
             .unwrap_or_default();
+        (expected, note)
+    }
+
+    /// The finding as a sentence, built from the data and never parsed back.
+    pub fn line(&self) -> String {
+        let (expected, note) = self.expected_and_note();
         format!(
             "outside policy {:?}: {} {} is {}; {:?} expects {expected}{note}",
             self.policy, self.section, self.key, self.value, self.policy
         )
+    }
+
+    /// Refusal sentence naming the policy, layer, section, key and rule.
+    pub fn refusal_line(&self) -> String {
+        let (expected, note) = self.expected_and_note();
+        format!(
+            "refused by policy {:?} ({}): {} {} is {}; {:?} expects {expected}{note}",
+            self.policy, self.layer, self.section, self.key, self.value, self.policy
+        )
+    }
+
+    /// Converts this finding into its DipTel wire representation.
+    #[must_use]
+    pub fn to_wire(&self) -> ai6_diptel::station::SettingFinding {
+        ai6_diptel::station::SettingFinding {
+            policy: self.policy.clone(),
+            layer: self.layer.clone(),
+            section: self.section.clone(),
+            key: self.key.clone(),
+            value: self.value.clone(),
+            rule: ai6_diptel::station::RuleView {
+                expect: self.rule.expect.clone(),
+                value: self.rule.value.clone(),
+                values: self.rule.values.clone(),
+            },
+            note: self.note.clone(),
+            reason: self.reason.clone(),
+            response: self.response.as_str().to_owned(),
+        }
     }
 }
 
@@ -1253,6 +1856,19 @@ pub struct Findings {
 }
 
 impl Findings {
+    /// Builds the DipTel `CheckIn.settings` payload for `policy` with `notices`.
+    #[must_use]
+    pub fn to_wire(
+        &self,
+        policy: &str,
+        notices: Vec<String>,
+    ) -> ai6_diptel::station::SettingsStatus {
+        ai6_diptel::station::SettingsStatus {
+            policy: policy.to_owned(),
+            findings: self.found.iter().map(SettingFinding::to_wire).collect(),
+            notices,
+        }
+    }
     /// The findings whose rule refuses.
     pub fn refused(&self) -> impl Iterator<Item = &SettingFinding> {
         self.found
@@ -1265,6 +1881,16 @@ impl Findings {
         self.found.is_empty()
     }
 
+    /// Number of findings.
+    pub fn len(&self) -> usize {
+        self.found.len()
+    }
+
+    /// Iterates over the findings in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, SettingFinding> {
+        self.found.iter()
+    }
+
     /// The `(section, key)` of each finding, in order.
     pub fn places(&self) -> Vec<(&str, &str)> {
         self.found
@@ -1274,13 +1900,46 @@ impl Findings {
     }
 }
 
+impl IntoIterator for Findings {
+    type Item = SettingFinding;
+    type IntoIter = std::vec::IntoIter<SettingFinding>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.found.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Findings {
+    type Item = &'a SettingFinding;
+    type IntoIter = std::slice::Iter<'a, SettingFinding>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.found.iter()
+    }
+}
+
+impl std::ops::Index<usize> for Findings {
+    type Output = SettingFinding;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.found[index]
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod producers;
 
-mod views;
+pub use facts::{SealingFacts, StationFacts};
+pub use views::{
+    BootstrapKeys, PluginScanBundleLimits, PluginScanKeys, SecretRefKind, SqlTls, UnexBootstrapKeys,
+};
+#[cfg(test)]
+pub(crate) use views::{OperationKeys, ReviewKeys};
+
+pub(crate) mod views;
 
 pub mod facts;
 

@@ -446,11 +446,18 @@ fn base32_round_trips_every_length() {
 }
 
 #[test]
-fn the_settings_are_strict_by_default_and_every_weakening_is_reported() {
+fn the_settings_are_strict_by_default_and_every_deviation_is_reported() {
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
     let strict = PeerLimits::default();
     let options = pairing_options(&strict).unwrap();
     assert!(options.invitation && options.device && !options.pin && !options.pin_shown);
-    assert!(strict.weakenings().is_empty());
+    let default_runtime = crate::directorates::m::config::StationRuntime::default();
+    assert!(
+        policy
+            .judge_section("station", &default_runtime)
+            .unwrap()
+            .is_empty()
+    );
 
     let loose = PeerLimits {
         pin: true,
@@ -459,14 +466,19 @@ fn the_settings_are_strict_by_default_and_every_weakening_is_reported() {
         device_ttl: TimeLimit::secs(86_400),
         ..PeerLimits::default()
     };
-    let weakened = loose.weakenings().join("\n");
+    let loose_runtime = crate::directorates::m::config::StationRuntime {
+        peers: loose.clone(),
+        ..Default::default()
+    };
+    let findings = policy.judge_section("station", &loose_runtime).unwrap();
+    let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
     for expected in [
-        "pin = true",
-        "pin_attempts 5",
-        "pin_ttl none",
-        "device_ttl 86400",
+        "peers.pin",
+        "peers.pin_attempts",
+        "peers.pin_ttl",
+        "peers.device_ttl",
     ] {
-        assert!(weakened.contains(expected), "{expected}: {weakened}");
+        assert!(keys.contains(&expected), "{expected}: {keys:?}");
     }
     assert!(pairing_options(&loose).unwrap().pin);
     assert!(
@@ -476,14 +488,14 @@ fn the_settings_are_strict_by_default_and_every_weakening_is_reported() {
         })
         .is_err()
     );
-    // Turning a mode off is stricter and not a weakening.
+    // Turning a mode off is stricter and not reported.
+    let mut stricter = crate::directorates::m::config::StationRuntime::default();
+    stricter.peers.invitation = false;
     assert!(
-        PeerLimits {
-            invitation: false,
-            ..PeerLimits::default()
-        }
-        .weakenings()
-        .is_empty()
+        policy
+            .judge_section("station", &stricter)
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -1120,11 +1132,16 @@ async fn a_peer_with_no_address_holds_the_switch_until_the_operator_lets_it_go_a
 
     let mut released = due_now();
     released.switch_without_peers = true;
+    let runtime = crate::directorates::m::config::StationRuntime {
+        peers: released.clone(),
+        ..Default::default()
+    };
     assert!(
-        released
-            .weakenings()
-            .join("\n")
-            .contains("switch_without_peers")
+        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("station", &runtime)
+            .unwrap()
+            .iter()
+            .any(|f| f.key == "peers.switch_without_peers")
     );
     a.service.apply(&released).unwrap();
     let step = a.service.rotate_publishing(&publish).await.unwrap();

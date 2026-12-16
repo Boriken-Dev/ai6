@@ -492,20 +492,6 @@ impl Default for ConfigLimits {
     }
 }
 
-impl ConfigLimits {
-    /// One line per limit looser than its default, for the bootstrap file's weakenings.
-    pub fn weakenings(&self) -> Vec<String> {
-        // It paces a write and bounds nothing a person sends.
-        let (Some(current), Some(default)) = (
-            records::settings_of(self, |key| key == "replace_retry"),
-            records::settings_of(&Self::default(), |_| false),
-        ) else {
-            return Vec::new();
-        };
-        crate::bounds::looser("registry.provider", &current, &default, &[])
-    }
-}
-
 /// The Registry's limits and the configuration provider's, the `registry` record.
 ///
 /// A Registry opens with the defaults and applies this record at each poll; a lower limit
@@ -536,13 +522,6 @@ pub struct RegistryRecord {
 }
 
 impl RegistryRecord {
-    /// One line per limit looser than its default, for the log when a record is applied.
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = self.limits.weakenings();
-        weakened.extend(self.provider.weakenings());
-        weakened
-    }
-
     /// Gives `registry` these limits for every operation that starts after this call.
     pub fn apply_to(&self, registry: &dyn crate::directorates::registry::backend::Limited) {
         registry.set_limits(self.limits.clone());
@@ -965,12 +944,6 @@ impl StationRuntime {
         }
     }
 
-    /// One line per setting looser than its default, worded for a log line and confirmation.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        self.limits().weakenings()
-    }
-
     /// Whether a key a running Station cannot change differs from `other`'s: the `[publisher]` queues, which are
     /// allocated when the Station starts, and the provider libraries' configuration.
     pub fn restart_only_differs(&self, other: &Self) -> bool {
@@ -1331,103 +1304,6 @@ impl UnexRecord {
         running.gateway.compartment_audit = latest.gateway.compartment_audit;
         running.gateway.mcp_requests_per_minute = latest.gateway.mcp_requests_per_minute;
         running
-    }
-
-    /// Each value in a provider configuration whose key names a credential (`password`,
-    /// `secret`, `token`, `key`) and that is written inline rather than as a file, worded for a
-    /// log line.
-    pub fn weakenings(&self) -> Vec<String> {
-        fn inline(path: &str, value: &Value, listed: &[String], found: &mut Vec<String>) {
-            let is_text = |value: &Value| TryAsRef::<str>::try_as_ref(value).is_some();
-            if let Some(entries) = TryAsRef::<Map>::try_as_ref(value) {
-                // A secret reference names where a credential is; it is no credential itself.
-                let text_at = |key: &str| entries.get(key).is_some_and(is_text);
-                let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
-                    || (entries.len() == 1 && text_at("secret"));
-                if reference {
-                    return;
-                }
-                for entry in entries.iter() {
-                    let (key, value) = (entry.key(), entry.value());
-                    let lower = key.to_ascii_lowercase();
-                    let credential = [
-                        "password",
-                        "passphrase",
-                        "secret",
-                        "token",
-                        "apikey",
-                        "api_key",
-                        "private_key",
-                    ]
-                    .iter()
-                    .any(|word| lower.contains(word))
-                        || lower == "key"
-                        || lower.ends_with("_key");
-                    let names_file = lower.ends_with("_file") || lower.ends_with("_path");
-                    let named = listed.iter().any(|name| name == key);
-                    if (credential && !names_file || named) && is_text(value) {
-                        found.push(format!(
-                            "unex.{path}.{key} is a credential written inline in the shared \
-                             configuration; write a secret reference instead, \n                             `{{ provider = \"file\", key = \"...\" }}`"
-                        ));
-                    }
-                    inline(&format!("{path}.{key}"), value, listed, found);
-                }
-            }
-        }
-        let mut found = Vec::new();
-        if let Some(config) = self
-            .sign_in_policy
-            .as_ref()
-            .and_then(|policy| policy.config.as_ref())
-        {
-            inline(
-                "sign_in_policy.config",
-                config.value(),
-                &self.secret_fields,
-                &mut found,
-            );
-        }
-        for (index, entry) in self.authenticators.iter().enumerate() {
-            if let Some(config) = &entry.config {
-                inline(
-                    &format!("authenticators[{index}].config"),
-                    config.value(),
-                    &self.secret_fields,
-                    &mut found,
-                );
-            }
-        }
-        if self.key_ttl == Some(0.0) {
-            found.push(
-                "unex.key_ttl is set to 0 (default 90 days): personal API keys last until revoked"
-                    .to_owned(),
-            );
-        }
-        for (name, config) in [
-            ("directory_config", &self.directory_config),
-            ("authorizer_config", &self.authorizer_config),
-            ("accounts_config", &self.accounts_config),
-            ("page_authenticator_config", &self.page_authenticator_config),
-        ] {
-            if let Some(config) = config {
-                inline(name, config.value(), &self.secret_fields, &mut found);
-            }
-        }
-        found.extend(self.limits().weakenings());
-        if self.provider_config_depth.get().is_none() {
-            found.push(format!(
-                "unex.provider_config_depth none is looser than the default {}",
-                Self::default_provider_config_depth()
-            ));
-        } else if self.provider_config_depth.get() > Self::default_provider_config_depth().get() {
-            found.push(format!(
-                "unex.provider_config_depth {} is looser than the default {}",
-                self.provider_config_depth,
-                Self::default_provider_config_depth()
-            ));
-        }
-        found
     }
 
     /// The six limit tables together.
@@ -2061,55 +1937,6 @@ pub const TRUST_ROOT: [ConfigRecord; 5] = [
     ConfigRecord::Station,
 ];
 
-/// What `records` of a [`TRUST_ROOT`] family give up against the built-in defaults, one line
-/// each, worded for a person; for the pool family, the reach a pool gives Moneypenny's runs
-/// (which a person who edits pools may set without holding `config.manage` on `config:assistant`).
-/// Empty for any other family, and for records the family does not accept (the provider refuses
-/// those when they are stored).
-pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)]) -> Vec<String> {
-    let first = records.first().map(|(_, definition)| definition);
-    match record {
-        ConfigRecord::Cables => first
-            .and_then(|definition| cable_config(definition).ok())
-            .map(|cables| cables.weakenings())
-            .unwrap_or_default(),
-        ConfigRecord::Plugin => pin_set(records.iter().cloned())
-            .map(|pins| pins.weakenings())
-            .unwrap_or_default(),
-        ConfigRecord::Unex => first
-            .and_then(|definition| definition.read::<UnexRecord>().ok())
-            .map(|unex| unex.weakenings())
-            .unwrap_or_default(),
-        ConfigRecord::Station => first
-            .and_then(|definition| definition.read::<StationRuntime>().ok())
-            .map(|station| station.weakenings())
-            .unwrap_or_default(),
-        #[cfg(feature = "station-tls")]
-        ConfigRecord::Tls => first
-            .and_then(|definition| definition.read::<TlsPolicy>().ok())
-            .map(|policy| {
-                policy
-                    .non_defaults_against(&coqui_peer_tls::Policy::default())
-                    .into_iter()
-                    .map(|weakening| {
-                        format!(
-                            "tls.{} = {} (default {})",
-                            weakening.setting, weakening.value, weakening.default
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        ConfigRecord::Pool => records
-            .iter()
-            .flat_map(|(key, definition)| {
-                crate::directorates::q::pool_record_weakenings(key, definition)
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The records of the configuration document `text` of a file named `path`
 /// ([`document_records`]): its extension and first line choose the format, unless `format`
 /// names one. A document named for a whole-file family's file (`access.toml`) with no table of
@@ -2462,6 +2289,15 @@ pub(crate) fn assemble(
         .into_iter()
         .next()
         .map(|(_, definition)| definition);
+    let policies = match family(ConfigRecord::Policies).into_iter().next() {
+        Some((_, definition)) => definition
+            .read::<crate::directorates::m::policies::PoliciesRecord>()
+            .map_err(|reason| error(format!("{source}: policies: {reason}")))?,
+        None => crate::directorates::m::policies::PoliciesRecord::default(),
+    };
+    crate::directorates::m::policies::PolicyLayers::fresh()
+        .and_then(|layers| layers.check_record(&policies))
+        .map_err(|reason| error(format!("{source}: policies: {reason}")))?;
     let mut roster = roster_from_definitions(
         RosterDefinitions {
             operations: family(ConfigRecord::Operation),
@@ -2472,6 +2308,7 @@ pub(crate) fn assemble(
             charges: family(ConfigRecord::Charge),
             assistant,
             settings,
+            policies: policies.clone(),
         },
         covers,
         source,
@@ -2570,15 +2407,6 @@ pub(crate) fn assemble(
             .map_err(|reason| error(format!("{source}: cache: {reason}")))?,
         None => crate::directorates::m::cache::CacheRecord::default(),
     };
-    let policies = match family(ConfigRecord::Policies).into_iter().next() {
-        Some((_, definition)) => definition
-            .read::<crate::directorates::m::policies::PoliciesRecord>()
-            .map_err(|reason| error(format!("{source}: policies: {reason}")))?,
-        None => crate::directorates::m::policies::PoliciesRecord::default(),
-    };
-    crate::directorates::m::policies::PolicyLayers::fresh()
-        .and_then(|layers| layers.check_record(&policies))
-        .map_err(|reason| error(format!("{source}: policies: {reason}")))?;
     let unex = match family(ConfigRecord::Unex).into_iter().next() {
         Some((_, definition)) => definition
             .read::<UnexRecord>()
@@ -2634,7 +2462,9 @@ pub(crate) fn cable_config(definition: &StoredRecord) -> Result<CableConfig, Str
     Ok(cables)
 }
 
-fn pin_set(records: impl IntoIterator<Item = (String, StoredRecord)>) -> Result<PinSet, String> {
+pub(crate) fn pin_set(
+    records: impl IntoIterator<Item = (String, StoredRecord)>,
+) -> Result<PinSet, String> {
     let mut library = List::new();
     for (key, definition) in records {
         library.push(definition.with("file", key.as_str()).value().clone());

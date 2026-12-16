@@ -111,7 +111,6 @@ impl SettingsNotice {
         if let Some((name, value)) = setting.split_once(" = ") {
             if [
                 "assistant.allow_elevated",
-                "assistant.allow_beside_local_missions",
                 "assistant.unsandboxed_scripts",
                 "assistant.network",
             ]

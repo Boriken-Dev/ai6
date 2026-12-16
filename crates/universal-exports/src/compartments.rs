@@ -303,7 +303,7 @@ fn view_of(
             .get("limits")
             .and_then(|limits| StoredRecord::from_value(limits).ok())
             .and_then(|limits| StoredLimits::of(&limits)),
-        weakenings: compartment.weakenings(),
+        weakenings: compartment_findings(compartment),
         covers: compartment
             .covers
             .iter()
@@ -480,7 +480,7 @@ async fn change(
         Ok(Ok(next)) => {
             write_audit(gateway, person, &id, audit_action, &audit_target).await?;
             Ok(Json(CompartmentSaved {
-                weakenings: next.weakenings(),
+                weakenings: compartment_findings(&next),
                 id: next.id,
             })
             .into_response())
@@ -810,6 +810,15 @@ pub(crate) fn in_compartment(
         CoverTarget::Operation(covered) => covered == operation,
         _ => false,
     })
+}
+
+fn compartment_findings(compartment: &Compartment) -> Vec<String> {
+    ai6::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_compartment_record(compartment)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|finding| finding.line())
+        .collect()
 }
 
 #[cfg(all(test, feature = "cli"))]

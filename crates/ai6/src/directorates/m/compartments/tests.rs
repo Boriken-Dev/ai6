@@ -448,28 +448,33 @@ fn past_ten_thousand_rules_is_refused_by_default_and_accepted_with_none() {
 }
 
 #[test]
-fn weakenings_name_each_limit_looser_than_its_default() {
+fn policy_findings_name_each_limit_outside_its_default() {
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
     let plain = kestrel().cover(operation("Q"));
-    assert!(plain.weakenings().is_empty());
+    let plain_keys = crate::directorates::m::policies::views::CompartmentKeys::of(&plain);
+    assert!(policy.judge_compartment(&plain_keys).unwrap().is_empty());
     let limits = CompartmentLimits {
         max_fanout: Limit::UNBOUNDED,
         rate: Rate::at(20.0),
         burst: Limit::at(10),
         ..CompartmentLimits::default()
     };
-    let weakened = plain.limits(limits).weakenings();
-    assert_eq!(weakened.len(), 2, "{weakened:?}");
+    let widened = plain.limits(limits);
+    let findings = policy
+        .judge_compartment(&crate::directorates::m::policies::views::CompartmentKeys::of(&widened))
+        .unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(
-        weakened.iter().any(|line| line.contains("max_fanout")),
-        "{weakened:?}"
+        findings.iter().any(|f| f.key == "limits.max_fanout"),
+        "{findings:?}"
     );
     assert!(
-        weakened.iter().any(|line| line.contains("rate")),
-        "{weakened:?}"
+        findings.iter().any(|f| f.key == "limits.rate"),
+        "{findings:?}"
     );
     assert!(
-        !weakened.iter().any(|line| line.contains("burst")),
-        "{weakened:?}"
+        !findings.iter().any(|f| f.key == "limits.burst"),
+        "{findings:?}"
     );
 }
 

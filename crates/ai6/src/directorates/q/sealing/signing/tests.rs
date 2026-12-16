@@ -211,10 +211,31 @@ fn an_unsigned_record_is_refused_by_a_station_that_pins_a_root() {
         none.scope_key_info(&op()),
         Err(VaultError::Unsigned(_))
     ));
-    assert!(none.trust().weakenings()[0].contains("pins no root"));
-    assert!(Trust::unsigned().weakenings()[0].contains("accepted unsigned"));
-    assert!(Trust::unsigned().weakenings()[1].contains("no certificate"));
-    assert!(authority.trust().weakenings().is_empty());
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    let judge_trust = |trust: &Trust| {
+        let facts = crate::directorates::m::policies::StationFacts {
+            sealing: crate::directorates::m::policies::SealingFacts::of_trust(trust),
+            ..Default::default()
+        };
+        policy.judge_facts(&facts).unwrap()
+    };
+    assert!(
+        judge_trust(none.trust())
+            .iter()
+            .any(|f| f.key == "sealing.pins_no_root")
+    );
+    let unsigned_findings = judge_trust(&Trust::unsigned());
+    assert!(
+        unsigned_findings
+            .iter()
+            .any(|f| f.key == "sealing.unsigned")
+    );
+    assert!(
+        unsigned_findings
+            .iter()
+            .any(|f| f.key == "sealing.uncertified_stations")
+    );
+    assert!(judge_trust(&authority.trust()).is_empty());
 }
 
 /// A Station outside the scope forges a rotation, unsigned or signed by
@@ -801,7 +822,15 @@ fn a_revoked_station_certificate_is_no_longer_sealed_to_and_the_station_says_so(
         NOW,
     )
     .unwrap();
-    assert!(c.weakenings(NOW).is_empty());
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    let judge_vault = |vault: &Vault| {
+        let facts = crate::directorates::m::policies::StationFacts {
+            sealing: vault.sealing_facts(NOW),
+            ..Default::default()
+        };
+        policy.judge_facts(&facts).unwrap()
+    };
+    assert!(judge_vault(&c).is_empty());
     revoke(&registry, &authority, "station:c", 1);
     let refused = ask(
         registry.as_ref(),
@@ -817,9 +846,14 @@ fn a_revoked_station_certificate_is_no_longer_sealed_to_and_the_station_says_so(
         matches!(&refused, VaultError::Uncertified(_, why) if why.contains("revoked")),
         "{refused}"
     );
-    // c reads its own certificate as revoked, and reports it.
-    let said = c.weakenings(NOW).join("\n");
-    assert!(said.contains("revoked"), "{said}");
+    // c reads its own certificate as revoked and not certified, and reports it.
+    let findings = judge_vault(&c);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.key == "sealing.station_not_certified"),
+        "{findings:?}"
+    );
     // The grant to a revoked Station is refused as well.
     let refused = a
         .grant_station(&op(), &Recipient::named("c"), NOW)
@@ -925,13 +959,23 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
         .into_builder()
         .revocations_ignored()
         .build();
-    assert!(weak.weakenings().iter().any(|w| w.contains("revoked")));
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    let judge_trust = |trust: &Trust| {
+        let facts = crate::directorates::m::policies::StationFacts {
+            sealing: crate::directorates::m::policies::SealingFacts::of_trust(trust),
+            ..Default::default()
+        };
+        policy.judge_facts(&facts).unwrap()
+    };
     assert!(
-        authority
-            .trust()
-            .weakenings()
+        judge_trust(&weak)
             .iter()
-            .all(|w| !w.contains("revoked"))
+            .any(|f| f.key == "sealing.ignore_revocations")
+    );
+    assert!(
+        judge_trust(&authority.trust())
+            .iter()
+            .all(|f| f.key != "sealing.ignore_revocations")
     );
     let lenient = Vault::builder(registry.clone(), "b", b.key.clone())
         .trust(weak)
@@ -2210,12 +2254,19 @@ fn a_device_certificate_longer_than_the_maximum_is_refused_and_the_maximum_is_a_
     let key = Arc::new(SigningKey::generate());
     let signer = gateway_window(&authority, &key, 1, (NOW - 100.0, NOW + 10.0 * DAY));
     let trust = authority.trust();
+    let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+    let judge_trust = |trust: &Trust| {
+        let facts = crate::directorates::m::policies::StationFacts {
+            sealing: crate::directorates::m::policies::SealingFacts::of_trust(trust),
+            ..Default::default()
+        };
+        policy.judge_facts(&facts).unwrap()
+    };
     assert_eq!(trust.device_lifetime_max(), 28_800.0);
     assert!(
-        trust
-            .weakenings()
+        judge_trust(&trust)
             .iter()
-            .all(|line| !line.contains("device"))
+            .all(|f| f.key != "sealing.device_lifetime_max")
     );
     let from = NOW - 100.0;
     // The default and the clock skew on top hold; a second more does not.
@@ -2230,22 +2281,21 @@ fn a_device_certificate_longer_than_the_maximum_is_refused_and_the_maximum_is_a_
         .device_lifetime_max(86_400.0)
         .build();
     assert!(verify_device(&lax, &Marks::in_memory(), &long, NOW).is_ok());
+    let lax_findings = judge_trust(&lax);
     assert!(
-        lax.weakenings()
+        lax_findings
             .iter()
-            .any(|line| line.contains("device certificates") && line.contains("86400")),
-        "{:?}",
-        lax.weakenings()
+            .any(|f| f.key == "sealing.device_lifetime_max"),
+        "{lax_findings:?}"
     );
     let strict = Trust::builder(vec![authority.root.public_key()])
         .device_lifetime_max(600.0)
         .build();
     assert!(verify_device(&strict, &Marks::in_memory(), &fits, NOW).is_err());
     assert!(
-        strict
-            .weakenings()
+        judge_trust(&strict)
             .iter()
-            .all(|line| !line.contains("device"))
+            .all(|f| f.key != "sealing.device_lifetime_max")
     );
 }
 

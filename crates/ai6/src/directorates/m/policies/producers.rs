@@ -1,15 +1,15 @@
-//! The old lists of loosened settings against the shipped policies: every line a producer
-//! printed is a finding of `default`, and `open` reports nothing.
+//! Golden expectations of findings against the shipped policies: every expected `(section, key)`
+//! is a finding of `default`, and `open` reports nothing.
 //!
 //! A family is driven through every key its description ranks: the key is moved one step past its
-//! default (and, where a bound can be lifted, lifted), the old producer is asked what it listed,
-//! and the `(section, key)` of its lines must be the findings of `default` one to one.
+//! default (and, where a bound can be lifted, lifted), and the `(section, key)` of the policy
+//! findings must match the expected set one to one.
 
 use std::time::Duration;
 
 use coqui_builder::describe::Rank;
 use coqui_builder::{Describe, Description, Leaf};
-use guatiao::{FromValue, Map, ToValue, TryAsRef, Value};
+use guatiao::{Map, ToValue, TryAsRef, Value};
 
 use super::*;
 use crate::bounds::{Limit, Rate, Seconds, TimeLimit};
@@ -140,15 +140,6 @@ pub(super) fn looser(item: &Ranked) -> Vec<Value> {
     values
 }
 
-/// The key an old line names: its first word, less the family's name and a dot.
-pub(super) fn strip(prefix: &str, line: &str) -> String {
-    let first = line.split_whitespace().next().unwrap_or_default();
-    first
-        .strip_prefix(&format!("{prefix}."))
-        .unwrap_or(first)
-        .to_owned()
-}
-
 /// What `default` reports of the stored record `value` of `family` at `key`, as sorted keys.
 pub(super) fn found(
     policy: &EffectivePolicy,
@@ -184,43 +175,36 @@ pub(super) struct Judges<'a> {
     pub open: &'a EffectivePolicy,
 }
 
-/// One family of the table: the stored record at its defaults, the old producer's lines for a
-/// stored record, and the key each line names. `V` is the type its section is described by.
+/// One family of the golden table: the stored record at its defaults, and the keys its rules
+/// cover. `V` is the type its section is described by.
 pub(super) struct Family<V> {
     pub record: ConfigRecord,
     pub key: &'static str,
     pub base: fn() -> Value,
-    pub old: fn(&Value) -> Vec<String>,
-    pub old_key: fn(&str) -> String,
-    /// Keys the type ranks that the producer never listed.
+    /// Keys the type ranks that are intentionally not rule-reported.
     pub unlisted: &'static [&'static str],
     pub view: std::marker::PhantomData<V>,
 }
 
 impl<V: Describe> Family<V> {
-    /// What the old producer listed of `moved` and what `default` finds there, as keys.
-    pub fn both(&self, policy: &Judges, moved: &Value) -> (Vec<String>, Vec<String>) {
-        let mut old: Vec<String> = (self.old)(moved)
-            .iter()
-            .map(|line| (self.old_key)(line))
-            .collect();
-        old.sort();
+    /// What `default` finds for `moved` (while `open` reports nothing), as sorted keys.
+    pub fn judge_default(&self, policy: &Judges, moved: &Value) -> Vec<String> {
         let open = policy
             .open
             .judge_record(self.record, self.key, None, moved)
             .unwrap();
         assert!(open.is_empty(), "open reports nothing: {:?}", open.found);
-        (found(policy.default, self.record, self.key, moved), old)
+        found(policy.default, self.record, self.key, moved)
     }
 
     /// Moves every ranked key past its default, one at a time, and holds `default`'s findings
-    /// to the producer's lines; the defaults give none.
+    /// to that key alone; the defaults give none.
     pub fn sweep(&self, policy: &Judges) {
         let defaults = (self.base)();
-        let (new, old) = self.both(policy, &defaults);
+        let new = self.judge_default(policy, &defaults);
         assert_eq!(
-            (new, old),
-            (vec![], vec![]),
+            new,
+            Vec::<String>::new(),
             "{}: defaults give none",
             self.record
         );
@@ -232,16 +216,12 @@ impl<V: Describe> Family<V> {
             let path: Vec<&str> = item.path.split('.').collect();
             for new in looser(&item) {
                 let moved = with(&defaults, &path, &new);
-                let (found, old) = self.both(policy, &moved);
+                let found = self.judge_default(policy, &moved);
                 assert_eq!(
-                    found, old,
-                    "{}.{} moved: (new | old)",
-                    self.record, item.path
-                );
-                assert_eq!(
-                    old,
+                    found,
                     vec![item.path.clone()],
-                    "{} is listed alone",
+                    "{}.{} moved",
+                    self.record,
                     item.path
                 );
                 checked += 1;
@@ -250,14 +230,13 @@ impl<V: Describe> Family<V> {
         assert!(checked > 0, "{} has ranked keys", self.record);
     }
 
-    /// A case that sets `path` to `new` and names the keys the producer listed for it.
+    /// A case that sets `path` to `new` and checks the golden `keys`.
     pub fn case(&self, policy: &Judges, path: &[&str], new: &Value, keys: &[&str]) {
         let moved = with(&(self.base)(), path, new);
-        let (found, old) = self.both(policy, &moved);
+        let found = self.judge_default(policy, &moved);
         let mut keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
         keys.sort();
-        assert_eq!(old, keys, "{} {path:?}: the producer", self.record);
-        assert_eq!(found, old, "{} {path:?}: (new | old)", self.record);
+        assert_eq!(found, keys, "{} {path:?}", self.record);
     }
 }
 
@@ -338,10 +317,6 @@ fn print_the_rules() {
     }
 }
 
-fn read<T: FromValue>(value: &Value) -> T {
-    T::from_value(value).expect("a record that reads")
-}
-
 fn text(text: &str) -> Value {
     text.to_value().unwrap()
 }
@@ -353,15 +328,13 @@ pub(super) fn sweep_all(policy: &Judges) {
 
     use crate::directorates::m::assistant::AssistantSettings;
     use crate::directorates::m::compartments::Compartment;
-    use crate::directorates::m::config::{RegistryRecord, StoredRecord, UnexRecord};
+    use crate::directorates::m::config::{RegistryRecord, UnexRecord};
     use crate::directorates::m::roster::RosterSettings;
 
     Family::<UnexRecord> {
         record: ConfigRecord::Unex,
         key: ConfigRecord::SINGLETON_KEY,
         base: || UnexRecord::default().to_value().unwrap(),
-        old: |value| read::<UnexRecord>(value).weakenings(),
-        old_key: |line| strip("unex", line),
         unlisted: &[],
         view: PhantomData,
     }
@@ -370,8 +343,6 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Registry,
         key: ConfigRecord::SINGLETON_KEY,
         base: || RegistryRecord::default().to_value().unwrap(),
-        old: |value| read::<RegistryRecord>(value).weakenings(),
-        old_key: |line| strip("registry", line),
         // It paces a write and bounds nothing a person sends.
         unlisted: &["provider.replace_retry"],
         view: PhantomData,
@@ -381,8 +352,6 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Roster,
         key: ConfigRecord::SINGLETON_KEY,
         base: || RosterSettings::default().to_value().unwrap(),
-        old: |value| read::<RosterSettings>(value).weakenings(),
-        old_key: |line| strip("roster", line),
         unlisted: &["usage.keep"],
         view: PhantomData,
     }
@@ -391,8 +360,6 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Assistant,
         key: ConfigRecord::SINGLETON_KEY,
         base: || AssistantSettings::default().to_value().unwrap(),
-        old: |value| read::<AssistantSettings>(value).weakenings(),
-        old_key: |line| strip("assistant", line),
         unlisted: &[],
         view: PhantomData,
     }
@@ -406,15 +373,6 @@ pub(super) fn sweep_all(policy: &Judges) {
                 .actions
                 .insert(crate::directorates::m::compartments::CompartmentAction::MissionStatus);
             compartment.to_definition().value().clone()
-        },
-        old: |value| {
-            Compartment::from_definition("c1", &StoredRecord::from_value(value).unwrap())
-                .unwrap()
-                .weakenings()
-        },
-        old_key: |line| {
-            let after = line.split_once(": ").map_or(line, |(_, rest)| rest);
-            strip("", after)
         },
         unlisted: &[],
         view: PhantomData,
@@ -506,7 +464,6 @@ pub(super) fn explicit_cases(policy: &Judges) {
     use crate::directorates::m::assistant::AssistantSettings;
     use crate::directorates::m::config::{RegistryRecord, UnexRecord};
     use crate::directorates::m::review::ReviewPolicy;
-    use crate::directorates::registry::cables::CableConfig;
 
     let settings = ConfigRecord::SINGLETON_KEY;
 
@@ -514,8 +471,6 @@ pub(super) fn explicit_cases(policy: &Judges) {
         record: ConfigRecord::Cables,
         key: settings,
         base: || Map::new().into(),
-        old: |value| read::<CableConfig>(value).weakenings(),
-        old_key: |line| strip("cables", line.split_whitespace().nth(1).unwrap_or_default()),
         unlisted: &[],
         view: PhantomData,
     };
@@ -531,14 +486,11 @@ pub(super) fn explicit_cases(policy: &Judges) {
         record: ConfigRecord::Assistant,
         key: settings,
         base: || AssistantSettings::default().to_value().unwrap(),
-        old: |value| read::<AssistantSettings>(value).weakenings(),
-        old_key: |line| strip("assistant", line),
         unlisted: &[],
         view: PhantomData,
     };
     for key in [
         "allow_elevated",
-        "allow_beside_local_missions",
         "unsandboxed_scripts",
         "skills_allow_tools",
     ] {
@@ -558,8 +510,6 @@ pub(super) fn explicit_cases(policy: &Judges) {
         record: ConfigRecord::Unex,
         key: settings,
         base: || UnexRecord::default().to_value().unwrap(),
-        old: |value| read::<UnexRecord>(value).weakenings(),
-        old_key: |line| strip("unex", line),
         unlisted: &[],
         view: PhantomData,
     };
@@ -575,8 +525,6 @@ pub(super) fn explicit_cases(policy: &Judges) {
         record: ConfigRecord::Registry,
         key: settings,
         base: || RegistryRecord::default().to_value().unwrap(),
-        old: |value| read::<RegistryRecord>(value).weakenings(),
-        old_key: |line| strip("registry", line),
         unlisted: &[],
         view: PhantomData,
     };
@@ -598,8 +546,6 @@ pub(super) fn explicit_cases(policy: &Judges) {
         record: ConfigRecord::Review,
         key: "r1",
         base: || ReviewPolicy::new(Vec::new()).to_value().unwrap(),
-        old: |value| read::<ReviewPolicy>(value).weakenings(),
-        old_key: |line| strip("review", line),
         unlisted: &[],
         view: PhantomData,
     };
@@ -636,24 +582,17 @@ pub(super) fn tls_cases(policy: &Judges) {
         policy
             .non_defaults()
             .iter()
-            .map(|difference| format!("{} differs", difference.setting))
+            .map(|difference| difference.setting.to_owned())
             .collect()
     }
     let tls = Family::<Policy> {
         record: ConfigRecord::Tls,
         key: ConfigRecord::SINGLETON_KEY,
         base: || value_of(&Policy::default()),
-        old: lines,
-        old_key: |line| strip("", line),
         unlisted: &[],
         view: std::marker::PhantomData,
     };
-    let (found, old) = tls.both(policy, &(tls.base)());
-    assert_eq!(
-        (found, old),
-        (vec![], vec![]),
-        "the default policy gives none"
-    );
+    assert!(tls.judge_default(policy, &(tls.base)()).is_empty());
     let cases: Vec<(&str, Policy)> = vec![
         ("modern", Policy::modern()),
         ("legacy", Policy::legacy()),
@@ -697,13 +636,15 @@ pub(super) fn tls_cases(policy: &Judges) {
         }),
     ];
     for (what, moved) in cases {
-        let (found, old) = tls.both(policy, &value_of(&moved));
-        assert!(!old.is_empty(), "{what}: the producer lists it");
-        assert_eq!(found, old, "{what}: (new | old)");
+        let mut expected = lines(&value_of(&moved));
+        expected.sort();
+        let found = tls.judge_default(policy, &value_of(&moved));
+        assert!(!expected.is_empty(), "{what}: golden non-empty");
+        assert_eq!(found, expected, "{what}: (new | golden)");
     }
 }
 
-/// The `operation` family: the `issues` table of a stored Operation.
+/// The `operation` family: the `issues`, `green_ink`, `harness` and `vetting` settings of a stored Operation.
 fn operation() -> Family<super::views::OperationKeys> {
     use crate::directorates::m::issues::IssuePolicy;
     Family {
@@ -714,19 +655,23 @@ fn operation() -> Family<super::views::OperationKeys> {
             operation.set("issues", IssuePolicy::default().to_value().unwrap());
             operation.into()
         },
-        old: |value| {
-            let operation = TryAsRef::<Map>::try_as_ref(value).unwrap();
-            read::<IssuePolicy>(operation.get("issues").unwrap()).weakenings()
-        },
-        old_key: |line| strip("", line),
-        unlisted: &[],
+        unlisted: &[
+            "vetting.max_brief_bytes",
+            "vetting.max_per_hour",
+            "vetting.max_per_source_per_hour",
+            "vetting.max_proposal_reviews_per_hour",
+            "vetting.max_proposal_reviews_per_run_per_hour",
+        ],
         view: std::marker::PhantomData,
     }
 }
 
-/// The words of an Operation's issue policy.
+/// The `issues` rules (over the `operation` record), plus `green_ink`, `harness` and `vetting`.
+#[allow(clippy::too_many_lines)]
 pub(super) fn operation_cases(policy: &Judges) {
-    let operation = operation();
+    use crate::bootstrap::format::{Format, parse_as};
+
+    let ops = operation();
     for (key, loose, strict) in [
         ("preset", "licensed", "strict"),
         ("on_secret", "redact", "refuse"),
@@ -734,9 +679,397 @@ pub(super) fn operation_cases(policy: &Judges) {
         ("create", "direct", "propose"),
     ] {
         let place = format!("issues.{key}");
-        operation.case(policy, &["issues", key], &text(loose), &[&place]);
-        operation.case(policy, &["issues", key], &text(strict), &[]);
+        ops.case(policy, &["issues", key], &text(loose), &[&place]);
+        ops.case(policy, &["issues", key], &text(strict), &[]);
     }
     // `off` writes nothing, so it was never listed.
-    operation.case(policy, &["issues", "create"], &text("off"), &[]);
+    ops.case(policy, &["issues", "create"], &text("off"), &[]);
+
+    // `green_ink`, `harness`, `vetting` on `[operation.G]`.
+    let check_op = |toml: &str, expected: &[&str]| {
+        let full = format!("[operation.G]\n{toml}");
+        let doc = parse_as(Format::Toml, &full).expect("valid op toml");
+        let map = TryAsRef::<Map>::try_as_ref(&doc).unwrap();
+        let op_val = TryAsRef::<Map>::try_as_ref(map.get("operation").unwrap())
+            .unwrap()
+            .get("G")
+            .unwrap();
+        let mut new_keys: Vec<String> = policy
+            .default
+            .judge_record(ConfigRecord::Operation, "G", None, op_val)
+            .unwrap()
+            .found
+            .into_iter()
+            .map(|f| f.key)
+            .collect();
+        new_keys.sort();
+        let mut expected_sorted: Vec<&str> = expected.to_vec();
+        expected_sorted.sort();
+        assert_eq!(new_keys, expected_sorted, "policy keys for:\n{toml}");
+        assert!(
+            policy
+                .open
+                .judge_record(ConfigRecord::Operation, "G", None, op_val)
+                .unwrap()
+                .is_empty()
+        );
+    };
+
+    let sha1 = format!("sha1:{}", "11".repeat(20));
+    let sha256 = format!("sha256:{}", "22".repeat(32));
+    check_op("", &[]);
+    check_op(
+        "green_ink = { coalesce = \"step\", pause_lane = false, check_issue_links = false, requesters = [\"desk\", \"field\", \"00\"], unattended = { field = [\"push\"] }, protected = [\"refs/heads/main\"] }",
+        &[
+            "green_ink.coalesce",
+            "green_ink.pause_lane",
+            "green_ink.check_issue_links",
+            "green_ink.requesters",
+            "green_ink.unattended",
+            "green_ink.protected_missing",
+        ],
+    );
+    check_op(
+        "green_ink = { preset = \"licensed\" }",
+        &["green_ink.unattended"],
+    );
+    check_op(
+        "harness = { project_settings = \"load\" }",
+        &["harness.project_settings"],
+    );
+    check_op(
+        &format!("harness = {{ project_settings = \"pinned\", pin = \"{sha1}\" }}"),
+        &["harness.pin_digest"],
+    );
+    check_op(
+        &format!("harness = {{ project_settings = \"pinned\", pin = \"{sha256}\" }}"),
+        &[],
+    );
+    check_op("vetting = \"off\"", &["vetting.enabled"]);
+    check_op(
+        "vetting = { max_brief_bytes = 65537, max_per_hour = 21, max_per_source_per_hour = 11, duplicates = false, budget = false, screening = \"off\", html_comments = false, review = \"off\", max_proposal_reviews_per_hour = 21, max_proposal_reviews_per_run_per_hour = 6 }",
+        &[
+            "vetting.max_brief_bytes",
+            "vetting.max_per_hour",
+            "vetting.max_per_source_per_hour",
+            "vetting.duplicates",
+            "vetting.budget",
+            "vetting.screening",
+            "vetting.html_comments",
+            "vetting.review",
+            "vetting.max_proposal_reviews_per_hour",
+            "vetting.max_proposal_reviews_per_run_per_hour",
+        ],
+    );
+    check_op(
+        "vetting = { max_per_hour = 0, max_per_source_per_hour = 0, max_proposal_reviews_per_hour = 0, max_proposal_reviews_per_run_per_hour = 0 }",
+        &[
+            "vetting.max_per_hour",
+            "vetting.max_per_source_per_hour",
+            "vetting.max_proposal_reviews_per_hour",
+            "vetting.max_proposal_reviews_per_run_per_hour",
+        ],
+    );
+    check_op(
+        "vetting = { screening = \"all\", review = \"all\", max_brief_bytes = 1024 }",
+        &[],
+    );
+}
+
+/// All remaining sections from Part 2: `pool`, `theater`, `bootstrap`, `unex_bootstrap`,
+/// `plugin_scan`, and `provider:agent/*`.
+#[allow(clippy::too_many_lines)]
+pub(super) fn remaining_cases(policy: &Judges) {
+    use crate::bootstrap::format::{Format, parse_as};
+
+    // `pool`: inline_credentials & assistant_network.
+    let pool_family = Family::<super::views::PoolKeys> {
+        record: ConfigRecord::Pool,
+        key: "p",
+        base: || {
+            let mut acct = Map::new();
+            acct.set("kind", "claude-oauth-token");
+            let mut accounts = Map::new();
+            accounts.set("a", acct);
+            let mut m = Map::new();
+            m.set("handler", "claude");
+            m.set("account", accounts);
+            m.into()
+        },
+        unlisted: &[],
+        view: std::marker::PhantomData,
+    };
+    pool_family.case(
+        policy,
+        &["allow_inline_credentials"],
+        &flag(true),
+        &["allow_inline_credentials"],
+    );
+    pool_family.case(policy, &["allow_inline_credentials"], &flag(false), &[]);
+    pool_family.case(
+        policy,
+        &["assistant_network"],
+        &text("open"),
+        &["assistant_network"],
+    );
+    pool_family.case(policy, &["assistant_network"], &text("denied"), &[]);
+    {
+        let mut lim = with(
+            &(pool_family.base)(),
+            &["assistant_network"],
+            &text("limited"),
+        );
+        assert!(
+            policy
+                .default
+                .judge_record(ConfigRecord::Pool, "p", None, &lim)
+                .unwrap()
+                .is_empty()
+        );
+        let hosts: Value = vec!["api.example.test".to_owned()].to_value().unwrap();
+        lim = with(&lim, &["assistant_allowed_hosts"], &hosts);
+        assert_eq!(
+            policy
+                .default
+                .judge_record(ConfigRecord::Pool, "p", None, &lim)
+                .unwrap()
+                .places(),
+            [("pool:p", "assistant_network")]
+        );
+    }
+
+    // `theater`: ssh_trust_on_first_use, local_runner_command, local_runner_state_dir, cables.
+    let check_theater = |id: &str, toml: &str, expected: &[&str]| {
+        let doc = parse_as(Format::Toml, toml).expect("valid theater toml");
+        let mut new_keys: Vec<String> = policy
+            .default
+            .judge_record(ConfigRecord::Theater, id, None, &doc)
+            .unwrap()
+            .found
+            .into_iter()
+            .map(|f| f.key)
+            .collect();
+        new_keys.sort();
+        let mut exp: Vec<&str> = expected.to_vec();
+        exp.sort();
+        assert_eq!(new_keys, exp, "policy theater keys:\n{toml}");
+        assert!(
+            policy
+                .open
+                .judge_record(ConfigRecord::Theater, id, None, &doc)
+                .unwrap()
+                .is_empty()
+        );
+    };
+    check_theater("local", "access = \"local\"", &[]);
+    check_theater(
+        "local",
+        "access = \"local\"\nrunner = { command = \"/bin/r\", state_dir = \"/tmp/s\" }\ncables = \"optional\"",
+        &["local_runner_command", "local_runner_state_dir", "cables"],
+    );
+    check_theater(
+        "box",
+        "access = { ssh = { host = \"b\", user = \"u\", trust_on_first_use = true } }\nrunner = { command = \"/bin/r\", state_dir = \"/tmp/s\" }",
+        &["ssh_trust_on_first_use"],
+    );
+    check_theater(
+        "box",
+        &format!(
+            "access = {{ ssh = {{ host = \"b\", user = \"u\", host_key = \"sha256:{}\", trust_on_first_use = true }} }}",
+            "ab".repeat(32)
+        ),
+        &[],
+    );
+
+    // `bootstrap` and `unex_bootstrap` golden `(section, key)` expectations.
+    let check_bootstrap =
+        |cfg: &str, expected_station: &[(&str, &str)], expected_unex: &[(&str, &str)]| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ai6.cfg");
+            std::fs::write(&path, cfg).unwrap();
+            let located = crate::bootstrap::Bootstrap::find_in(&crate::bootstrap::SearchPath::new(
+                crate::bootstrap::FILE_NAME,
+                crate::bootstrap::CONFIG_ENV,
+                Some(&path),
+            ))
+            .unwrap();
+
+            let found_station = policy
+                .default
+                .judge_bootstrap(&crate::directorates::m::policies::BootstrapKeys::of(
+                    &located,
+                ))
+                .unwrap();
+            assert_eq!(
+                found_station.places(),
+                expected_station,
+                "bootstrap mismatch for:\n{cfg}"
+            );
+            assert!(
+                policy
+                    .open
+                    .judge_bootstrap(&crate::directorates::m::policies::BootstrapKeys::of(
+                        &located
+                    ))
+                    .unwrap()
+                    .is_empty()
+            );
+
+            let found_unex = policy
+                .default
+                .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                    &located,
+                ))
+                .unwrap();
+            assert_eq!(
+                found_unex.places(),
+                expected_unex,
+                "unex_bootstrap mismatch for:\n{cfg}"
+            );
+            assert!(
+                policy
+                    .open
+                    .judge_unex_bootstrap(&crate::directorates::m::policies::UnexBootstrapKeys::of(
+                        &located
+                    ))
+                    .unwrap()
+                    .is_empty()
+            );
+        };
+    check_bootstrap("", &[], &[]);
+    check_bootstrap(
+        "[provider]\npassword = { provider = \"env\", key = \"PROV_PW\" }\nlocation = \"postgres://u:secret@db.example.test/ai6?sslmode=disable\"\n\
+         [registry]\npassword = { provider = \"inline\", value = \"pw\" }\nsqlite_busy_timeout = 60\nlocation = \"postgres://u@db2.example.test/ai6?sslmode=require\"\n\
+         [unex]\nstation_token = { provider = \"env\", key = \"TOK\" }\nproxy_secret = { provider = \"env\", key = \"PS\" }\nfactor_key = { provider = \"env\", key = \"FK\" }\nca_file = \"ca.pem\"\nwebtransport = true\nfactor_key_min_bytes = 16\nproxy_secret_min_bytes = 16\n\
+         [unex.liaison]\nplain_beyond_loopback = true\n",
+        &[
+            ("bootstrap", "provider.password"),
+            ("bootstrap", "provider.sql_password_in_url"),
+            ("bootstrap", "provider.sql_tls"),
+            ("bootstrap", "registry.password"),
+            ("bootstrap", "registry.sql_tls"),
+            ("bootstrap", "registry.sqlite_busy_timeout"),
+            ("bootstrap", "unex.ca_file"),
+            ("bootstrap", "unex.station_token"),
+        ],
+        &[
+            ("unex_bootstrap", "provider.password"),
+            ("unex_bootstrap", "provider.sql_password_in_url"),
+            ("unex_bootstrap", "provider.sql_tls"),
+            ("unex_bootstrap", "registry.password"),
+            ("unex_bootstrap", "registry.sql_tls"),
+            ("unex_bootstrap", "registry.sqlite_busy_timeout"),
+            ("unex_bootstrap", "unex.factor_key"),
+            ("unex_bootstrap", "unex.factor_key_min_bytes"),
+            ("unex_bootstrap", "unex.liaison.plain_beyond_loopback"),
+            ("unex_bootstrap", "unex.proxy_secret"),
+            ("unex_bootstrap", "unex.proxy_secret_min_bytes"),
+            ("unex_bootstrap", "unex.station_token"),
+            ("unex_bootstrap", "unex.webtransport"),
+        ],
+    );
+
+    // `plugin_scan`: BundleLimits defaults + raised limits.
+    {
+        let scan_default = crate::directorates::m::policies::PluginScanKeys::default();
+        assert!(
+            policy
+                .default
+                .judge_plugin_scan(&scan_default)
+                .unwrap()
+                .is_empty()
+        );
+        let mut raised = scan_default;
+        raised.profile_off = true;
+        raised.unpinned_with_pin_set = true;
+        raised.pin_mismatch = true;
+        raised.md5_pin = true;
+        raised.sha1_pin = true;
+        raised.bundle_limits.manifest_bytes += 1;
+        raised.bundle_limits.paths += 1;
+        let found = policy.default.judge_plugin_scan(&raised).unwrap();
+        assert_eq!(
+            found.places(),
+            [
+                ("plugin_scan", "bundle_limits.manifest_bytes"),
+                ("plugin_scan", "bundle_limits.paths"),
+                ("plugin_scan", "md5_pin"),
+                ("plugin_scan", "pin_mismatch"),
+                ("plugin_scan", "profile_off"),
+                ("plugin_scan", "sha1_pin"),
+                ("plugin_scan", "unpinned_with_pin_set"),
+            ]
+        );
+        assert_eq!(found.refused().count(), 3);
+        assert!(policy.open.judge_plugin_scan(&raised).unwrap().is_empty());
+    }
+
+    // `provider:agent/*`.
+    let acp_val = parse_as(
+        Format::Toml,
+        "unconfined_desk = true\nclient_tools = true\n",
+    )
+    .unwrap();
+    assert_eq!(
+        policy
+            .default
+            .judge_handler_settings("acp", &acp_val)
+            .unwrap()
+            .places(),
+        [
+            ("provider:agent/acp", "client_tools"),
+            ("provider:agent/acp", "unconfined_desk"),
+        ]
+    );
+    let agy_val = parse_as(
+        Format::Toml,
+        "allowed_tools = [\"read_file\", \"command(git)\", \"search_web\"]\ndenied_tools = [\"search_web\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        policy
+            .default
+            .judge_handler_settings("antigravity", &agy_val)
+            .unwrap()
+            .places(),
+        [("provider:agent/antigravity", "allowed_tools")]
+    );
+    let claude_safe = parse_as(
+        Format::Toml,
+        "allowed_tools = [\"Read\", \"Edit(/**)\", \"WebSearch\"]\ndenied_tools = [\"WebSearch\"]\n",
+    )
+    .unwrap();
+    assert!(
+        policy
+            .default
+            .judge_handler_settings("claude", &claude_safe)
+            .unwrap()
+            .is_empty()
+    );
+    let claude_loose = parse_as(
+        Format::Toml,
+        "allowed_tools = [\"Bash(git:*)\"]\nhook_plugin = true\n",
+    )
+    .unwrap();
+    assert_eq!(
+        policy
+            .default
+            .judge_handler_settings("claude", &claude_loose)
+            .unwrap()
+            .places(),
+        [
+            ("provider:agent/claude", "allowed_tools"),
+            ("provider:agent/claude", "hook_plugin"),
+        ]
+    );
+    let codex_val = parse_as(Format::Toml, "allowed_tools = [\"functions.exec\"]\n").unwrap();
+    let codex_found = policy
+        .default
+        .judge_handler_settings("codex", &codex_val)
+        .unwrap();
+    assert_eq!(
+        codex_found.places(),
+        [("provider:agent/codex", "allowed_tools")]
+    );
+    assert_eq!(codex_found.refused().count(), 1);
 }

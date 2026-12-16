@@ -330,103 +330,6 @@ impl IssuePolicy {
         }
         Ok(())
     }
-
-    /// One line per setting looser than the default, for the Station to print and publish.
-    pub fn weakenings(&self) -> Vec<String> {
-        let strict = Self::default();
-        let mut lines = Vec::new();
-        let mut note = |key: &str, value: &str, default: &str| {
-            lines.push(format!(
-                "issues.{key} {value} is looser than the default {default}"
-            ));
-        };
-        for (key, value, default) in [
-            ("max_body_bytes", self.max_body_bytes, strict.max_body_bytes),
-            ("posts_per_hour", self.posts_per_hour, strict.posts_per_hour),
-            ("post_burst", self.post_burst, strict.post_burst),
-            (
-                "posts_per_mission",
-                self.posts_per_mission,
-                strict.posts_per_mission,
-            ),
-            (
-                "operation_posts_per_hour",
-                self.operation_posts_per_hour,
-                strict.operation_posts_per_hour,
-            ),
-            (
-                "tracker_posts_per_hour",
-                self.tracker_posts_per_hour,
-                strict.tracker_posts_per_hour,
-            ),
-            ("max_created", self.max_created, strict.max_created),
-            (
-                "max_created_per_day",
-                self.max_created_per_day,
-                strict.max_created_per_day,
-            ),
-            (
-                "max_split_depth",
-                self.max_split_depth,
-                strict.max_split_depth,
-            ),
-            (
-                "max_split_children",
-                self.max_split_children,
-                strict.max_split_children,
-            ),
-        ] {
-            let looser = match (value.get(), default.get()) {
-                (None, Some(_)) => true,
-                (Some(value), Some(default)) => value > default,
-                _ => false,
-            };
-            if looser {
-                note(key, &value.to_string(), &default.to_string());
-            }
-        }
-        if self.status_interval_secs < strict.status_interval_secs {
-            note(
-                "status_interval_secs",
-                &self.status_interval_secs.to_string(),
-                &strict.status_interval_secs.to_string(),
-            );
-        }
-        if self.duplicate_window_secs < strict.duplicate_window_secs {
-            note(
-                "duplicate_window_secs",
-                &self.duplicate_window_secs.to_string(),
-                &strict.duplicate_window_secs.to_string(),
-            );
-        }
-        if self.creation_approval_secs > strict.creation_approval_secs {
-            note(
-                "creation_approval_secs",
-                &self.creation_approval_secs.to_string(),
-                &strict.creation_approval_secs.to_string(),
-            );
-        }
-        if self.reply_ttl_secs > strict.reply_ttl_secs {
-            note(
-                "reply_ttl_secs",
-                &self.reply_ttl_secs.to_string(),
-                &strict.reply_ttl_secs.to_string(),
-            );
-        }
-        if self.preset == IssuePreset::Licensed {
-            note("preset", "licensed", "strict");
-        }
-        if self.on_secret == OnSecret::Redact {
-            note("on_secret", "redact", "refuse");
-        }
-        if self.links == LinkHosts::Any {
-            note("links", "any", "tracker");
-        }
-        if self.create == IssueCreate::Direct {
-            note("create", "direct", "propose");
-        }
-        lines
-    }
 }
 
 /// Whether `label` would start work: it looks like a ready label, or one of `instances` (what each
@@ -621,32 +524,48 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_strict_and_weakens_nothing() {
+    fn the_default_is_strict_and_reports_nothing() {
         let policy = resolve("").unwrap();
         assert_eq!(policy, IssuePolicy::default());
-        assert!(policy.weakenings().is_empty());
+        let op = crate::directorates::m::policies::OperationKeys {
+            issues: policy.clone(),
+            ..Default::default()
+        };
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_operation(&op)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(policy.updates, IssueUpdates::Milestones);
         assert_eq!(policy.posts_per_mission.get(), Some(40));
         assert_eq!(policy.reply_ttl_secs, 259_200);
     }
 
     #[test]
-    fn looser_values_are_each_a_weakening_line() {
+    fn wider_values_are_each_reported() {
         let policy = resolve(
             "preset = \"licensed\"\nposts_per_hour = 60\nmax_created = \"none\"\n\
              on_secret = \"redact\"\nlinks = \"any\"\ncreate = \"direct\"\nupdates = \"all\"",
         )
         .unwrap();
-        let lines = policy.weakenings().join("\n");
+        let op = crate::directorates::m::policies::OperationKeys {
+            issues: policy.clone(),
+            ..Default::default()
+        };
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&op)
+            .unwrap();
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
         for expected in [
-            "issues.posts_per_hour 60 is looser than the default 6",
-            "issues.max_created none is looser than the default 10",
-            "issues.preset licensed is looser than the default strict",
-            "issues.on_secret redact is looser than the default refuse",
-            "issues.links any is looser than the default tracker",
-            "issues.create direct is looser than the default propose",
+            "issues.posts_per_hour",
+            "issues.max_created",
+            "issues.preset",
+            "issues.on_secret",
+            "issues.links",
+            "issues.create",
         ] {
-            assert!(lines.contains(expected), "{expected} in {lines}");
+            assert!(keys.contains(&expected), "{expected} in {keys:?}");
         }
         assert!(policy.closes_without_ink("00"));
         assert!(!policy.closes_without_ink("field"));
@@ -679,7 +598,16 @@ mod tests {
         assert_eq!(publisher.role, "publisher");
         assert_eq!(publisher.tone, "Concise");
         assert_eq!(publisher.formatting, "");
-        assert!(policy.weakenings().is_empty());
+        let op = crate::directorates::m::policies::OperationKeys {
+            issues: policy.clone(),
+            ..Default::default()
+        };
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_operation(&op)
+                .unwrap()
+                .is_empty()
+        );
 
         let err = resolve("publisher = { role = \"  \" }").unwrap_err();
         assert!(err.contains("publisher.role"), "{err}");

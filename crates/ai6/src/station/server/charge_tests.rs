@@ -541,7 +541,7 @@ fn station_with(
             BTreeMap::new(),
         )
         .residents(move |target| cable_residents(&resident_roster, &resident_site, target))
-        .cross_operation(CrossOperation::StationGrants)
+        .cross_operation(crate::directorates::registry::cables::CrossOperation::StationGrants)
         .durable_audit(|_| Ok(()))
         .build(),
     );

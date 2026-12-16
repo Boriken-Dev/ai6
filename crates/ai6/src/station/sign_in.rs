@@ -220,6 +220,11 @@ pub fn sign_in(
     for (key, value) in inputs {
         asked.insert(key, value.as_str());
     }
+    if let Some(address) = asked.get_str("base_url") {
+        crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_address_login(address)
+            .map_err(SignInError::Refused)?;
+    }
     if let Some(address) = asked.get_str("base_url")
         && crate::directorates::q::plain_http_beyond_loopback(address)
         && !allow_plain_http

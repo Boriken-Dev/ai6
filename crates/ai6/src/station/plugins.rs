@@ -101,6 +101,9 @@ pub struct PluginScanSummary {
     /// a person may set for a source, and the form to ask for it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_settings: Vec<SourceSettingsEntry>,
+    /// Policy-evaluable summary keys for this scan.
+    #[serde(skip)]
+    pub(crate) policy_keys: crate::directorates::m::policies::views::PluginScanKeys,
 }
 
 /// The settings a script source file declares (`guatiao_source_settings`), as a Station reports
@@ -389,12 +392,7 @@ impl Plugins {
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
             profile: policy.profile.as_str().to_owned(),
-            weakened: policy
-                .pins
-                .weakenings()
-                .into_iter()
-                .chain(policy.bundle_limits.weakenings())
-                .collect(),
+            policy_keys: plugin_scan_keys(policy),
             ..PluginScanSummary::default()
         };
         let judge = Arc::new(Judge::new(policy.profile, policy.pins.clone()));
@@ -1134,11 +1132,23 @@ impl Plugins {
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
     ) -> Result<Value, PluginBuildError> {
-        self.checked(provider, Ok(settings.value().clone()))
+        let value = self
+            .checked(provider, Ok(settings.value().clone()))
             .map_err(|reason| PluginBuildError::InvalidConfiguration {
                 provider: provider.to_owned(),
                 reason,
-            })
+            })?;
+        for key in ["api_url", "site"] {
+            if let Some(url) = settings.get_str(key) {
+                crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                    .judge_address_login(url)
+                    .map_err(|reason| PluginBuildError::InvalidConfiguration {
+                        provider: provider.to_owned(),
+                        reason,
+                    })?;
+            }
+        }
+        Ok(value)
     }
 
     /// Constructs a Theater provider from its ID and a template's settings.
@@ -1262,6 +1272,45 @@ pub fn log_scan(summary: &PluginScanSummary) {
 pub(super) fn log_scan_details(summary: &PluginScanSummary) {
     for refused in &summary.refused {
         tracing::info!("plugin not loaded: {refused}");
+    }
+}
+
+impl PluginPolicy {
+    /// Policy-facing keys of this plugin policy's settings.
+    #[must_use]
+    pub(crate) fn scan_keys(&self) -> crate::directorates::m::policies::views::PluginScanKeys {
+        plugin_scan_keys(self)
+    }
+}
+
+fn plugin_scan_keys(
+    policy: &PluginPolicy,
+) -> crate::directorates::m::policies::views::PluginScanKeys {
+    use crate::directorates::m::policies::views::{PluginScanBundleLimits, PluginScanKeys};
+    let pins = &policy.pins;
+    PluginScanKeys {
+        profile_off: policy.profile == PluginProfile::Off,
+        sha1_pin: pins.libraries.iter().any(|l| {
+            l.pin
+                .is_some_and(|p| p.digest() == coqui_peer::Digest::Sha1)
+        }),
+        md5_pin: pins
+            .libraries
+            .iter()
+            .any(|l| l.pin.is_some_and(|p| p.digest() == coqui_peer::Digest::Md5)),
+        publisher_signature_only: pins.libraries.iter().any(|l| {
+            l.publisher.is_some()
+                && l.require == crate::directorates::registry::bona_fides::Require::Either
+        }),
+        reaches_other_providers: pins.libraries.iter().any(|l| !l.reach.is_empty()),
+        bundle_limits: PluginScanBundleLimits {
+            manifest_bytes: policy.bundle_limits.manifest_bytes,
+            total_bytes: policy.bundle_limits.total_bytes,
+            files: policy.bundle_limits.files,
+            depth: policy.bundle_limits.depth,
+            paths: policy.bundle_limits.paths,
+        },
+        ..PluginScanKeys::default()
     }
 }
 
@@ -1720,6 +1769,11 @@ fn judge_bytes(
             Err(why)
         }
         (_, PinCheck::Unpinned) => {
+            if pins.libraries.is_empty() {
+                summary.policy_keys.unpinned_without_pin_set = true;
+            } else {
+                summary.policy_keys.unpinned_with_pin_set = true;
+            }
             weakened(format!(
                 "library {file} is not pinned ({digest}) and loads because the plugin profile is {}",
                 profile.as_str()
@@ -1727,6 +1781,7 @@ fn judge_bytes(
             Ok(())
         }
         (_, PinCheck::Refused(why)) => {
+            summary.policy_keys.pin_mismatch = true;
             weakened(format!(
                 "library {file} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
                 profile.as_str()
@@ -1936,7 +1991,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     };
     let mut summary = PluginScanSummary {
         profile: policy.profile.as_str().to_owned(),
-        weakened: policy.pins.weakenings(),
+        policy_keys: plugin_scan_keys(&policy),
         ..PluginScanSummary::default()
     };
     for candidate in candidates(paths, &mut summary) {

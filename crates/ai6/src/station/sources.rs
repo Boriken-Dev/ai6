@@ -4885,31 +4885,56 @@ Branch: `agent/br-1`"
     }
 
     #[test]
-    fn a_looser_issues_setting_is_a_start_up_weakening() {
+    fn a_looser_issues_setting_is_outside_default_policy() {
         let (_dir, roster) = roster_issues(
             "{ fake = { ids = [] } }",
             "posts_per_hour = 600\ncreate = \"direct\"",
         );
-        let lines = crate::station::issues::weakenings(&roster);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("Operation \"G\" issues is weakened"));
+        let op = roster.operation("G").unwrap();
+        let keys = crate::directorates::m::policies::views::OperationKeys::of(op);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("operation", &keys)
+            .unwrap();
+        assert_eq!(
+            findings.places(),
+            [
+                ("operation", "issues.create"),
+                ("operation", "issues.posts_per_hour")
+            ]
+        );
         let (_dir, strict) = roster_issues("{ fake = { ids = [] } }", "");
-        assert!(crate::station::issues::weakenings(&strict).is_empty());
+        let strict_keys = crate::directorates::m::policies::views::OperationKeys::of(
+            strict.operation("G").unwrap(),
+        );
+        assert!(
+            crate::directorates::m::policies::EffectivePolicy::shipped_default()
+                .judge_section("operation", &strict_keys)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
-    fn a_source_s_ca_file_is_a_start_up_weakening() {
+    fn a_source_s_ca_file_is_outside_default_policy() {
         let (_dir, roster) = roster_issues(
             "{ fake = { ids = [], ca_file = \"/etc/ai6/enterprise.pem\" } }",
             "",
         );
-        let lines = crate::station::issues::weakenings(&roster);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].contains("Operation \"G\" source \"fake\""),
-            "{lines:?}"
+        let facts = crate::directorates::m::policies::facts::StationFacts::of(
+            &roster, None, None, None, false,
         );
-        assert!(lines[0].contains("/etc/ai6/enterprise.pem"), "{lines:?}");
+        assert_eq!(facts.operations.sources_ca_file, ["G"]);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
+        assert!(
+            findings
+                .found
+                .iter()
+                .any(|f| f.key == "operations.sources_ca_file"),
+            "{:?}",
+            findings.places()
+        );
     }
 
     #[test]
@@ -5413,11 +5438,20 @@ mod reopen_tests {
         );
         assert_eq!(reopened(registry), ["1 new comment(s)"]);
         assert_eq!(settle(registry, 1), key);
+        let facts = crate::directorates::m::policies::facts::StationFacts::of(
+            &roster, None, None, None, false,
+        );
+        assert_eq!(facts.operations.sources_reopen_comment, ["G"]);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
         assert!(
-            crate::station::issues::weakenings(&roster)
+            findings
+                .found
                 .iter()
-                .any(|line| line.contains("reopens a settled item on a comment")),
-            "a comment that reopens is a weakening"
+                .any(|f| f.key == "operations.sources_reopen_comment"),
+            "{:?}",
+            findings.places()
         );
     }
 

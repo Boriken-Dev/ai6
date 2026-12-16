@@ -21,7 +21,6 @@ use crate::directorates::m::approvals::{
     ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, StepRule,
 };
 use crate::directorates::m::mission::{Mission, MissionState};
-use crate::directorates::m::roster::Roster;
 use crate::directorates::registry::agent_records::AgentOutcome;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalOption,
@@ -1728,36 +1727,6 @@ fn check_links(
     scope.check_issue_link(&linked).map_err(|e| e.to_string())
 }
 
-/// Every green ink setting looser than its default: each Operation's policy, and each Agent
-/// whose roster environment names its own gate program for the Claude hook.
-pub(super) fn weakenings(roster: &Roster) -> Vec<String> {
-    let gate = crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
-    let mut weakened = Vec::new();
-    let mut agents = std::collections::BTreeMap::new();
-    for operation in roster.operations() {
-        for line in operation.green_ink.weakenings() {
-            weakened.push(format!(
-                "Operation {:?} green ink is weakened: {line}",
-                operation.id
-            ));
-        }
-        for agent in roster
-            .agents_for_operation(&operation.id)
-            .unwrap_or_default()
-        {
-            if let Some(program) = agent.env.get(gate) {
-                agents.insert(agent.id.clone(), program.clone());
-            }
-        }
-    }
-    for (agent, program) in agents {
-        weakened.push(format!(
-            "Agent {agent:?} green ink: {gate} is set to {program:?}: the hook runs that program as its gate, and, unless an ancestor Operation locks web, as the gate of its WebFetch too"
-        ));
-    }
-    weakened
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path as FsPath;
@@ -3255,7 +3224,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_naming_its_own_gate_program_is_a_weakening() {
+    fn an_agent_naming_its_own_gate_program_is_outside_default_policy() {
         let root = tempfile::tempdir().unwrap();
         let state = test_state(
             root.path(),
@@ -3263,11 +3232,24 @@ mod tests {
             "[agent.007]\nhandler = \"mock-recorder\"\n[agent.007.env]\nAI6_GREEN_INK_GATE = \"/opt/gate\"\n\
              [agent.008]\nhandler = \"mock-recorder\"\n",
         );
-        let weakened = weakenings(&state.roster);
-        assert_eq!(weakened.len(), 1, "{weakened:?}");
+        let facts = crate::directorates::m::policies::facts::StationFacts::of(
+            &state.roster,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(facts.agents.green_ink_gate, ["007"]);
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_facts(&facts)
+            .unwrap();
         assert!(
-            weakened[0].contains("\"007\"") && weakened[0].contains("/opt/gate"),
-            "{weakened:?}"
+            findings
+                .found
+                .iter()
+                .any(|f| f.key == "agents.green_ink_gate"),
+            "{:?}",
+            findings.places()
         );
     }
 
@@ -3334,16 +3316,17 @@ mod tests {
             AGENTS,
         );
         let mission_id = "mission-1";
-        let weakened = weakenings(&state.roster);
+        let op = state.roster.operation("G").unwrap();
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&crate::directorates::m::policies::OperationKeys::of(op))
+            .unwrap();
         assert!(
-            weakened
-                .iter()
-                .any(|line| line.contains("coalesce is set to \"step\" (default \"incident\")"))
+            findings.iter().any(|f| f.key == "green_ink.coalesce"),
+            "{findings:?}"
         );
         assert!(
-            weakened
-                .iter()
-                .any(|line| line.contains("pause_lane = false"))
+            findings.iter().any(|f| f.key == "green_ink.pause_lane"),
+            "{findings:?}"
         );
         let desk = Desk::new(state.clone());
         let first = desk
@@ -3660,7 +3643,15 @@ mod tests {
         // The operator may weaken it: the same garbage is then filed.
         let mut limits = state.station.limits().clone();
         limits.approvals.validate_targets = false;
-        assert_eq!(limits.approvals.weakenings().len(), 1);
+        let runtime = crate::directorates::m::config::StationRuntime {
+            approvals: limits.approvals.clone(),
+            ..Default::default()
+        };
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_section("station", &runtime)
+            .unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].key, "approvals.validate_targets");
         state.station = state.station.clone().into_builder().limits(limits).build();
         let loose = Desk::new(state.clone())
             .request(asked(&mission_id, "007", "merge", "PR banana"))
@@ -3951,12 +3942,15 @@ mod tests {
             "[operation.G.green_ink]\ncheck_issue_links = false\n",
             AGENTS,
         );
-        let weakened = weakenings(&state.roster);
+        let op = state.roster.operation("G").unwrap();
+        let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+            .judge_operation(&crate::directorates::m::policies::OperationKeys::of(op))
+            .unwrap();
         assert!(
-            weakened
+            findings
                 .iter()
-                .any(|line| line.contains("check_issue_links = false")),
-            "{weakened:?}"
+                .any(|f| f.key == "green_ink.check_issue_links"),
+            "{findings:?}"
         );
         let loose = Desk::new(state.clone())
             .request(asked("mission-1", "007", "issue-comment", "gh:o/r#99"))

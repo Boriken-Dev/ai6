@@ -392,7 +392,6 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "external.proposals" = { expect = "at_least", value = "16", note = "Proposals waiting per person: a value above 16, or no bound, lets more through than the default does" }
 "external.proposal_ttl" = { expect = "at_least", value = "86400s", note = "An outside proposal waits: a value above 86400s, or no bound, lets more through than the default does" }
 "allow_elevated" = { expect = "equal", value = "false", note = "Moneypenny's harness runs on a Station running elevated or as root" }
-"allow_beside_local_missions" = { expect = "equal", value = "false", note = "Moneypenny's harness runs beside Missions on a Station's own host, whose commands can read her tokens as the same OS user and act as the person she serves" }
 "unsandboxed_scripts" = { expect = "equal", value = "false", note = "on a Station whose harness has no sandbox, Moneypenny's scripts run with no file or network limit" }
 "skills_allow_tools" = { expect = "equal", value = "false", note = "Moneypenny's skills may grant her tools, register hooks and run commands as they load" }
 "pages.network" = { expect = "one_of", values = ["own", "none"], note = "a page's script may send what its feeds read, as the person who opens it, to any host" }
@@ -417,6 +416,104 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "issues.on_secret" = { expect = "equal", value = "refuse", note = "a post that holds a secret is posted with the secret replaced, not refused" }
 "issues.links" = { expect = "equal", value = "tracker", note = "links and images in an Agent's text may point at any host, not only the tracker's and the git remote's" }
 "issues.create" = { expect = "one_of", values = ["propose", "off"], note = "an Agent creates issues at once, with no one approving each" }
+"green_ink.coalesce" = { expect = "equal", value = "incident", note = "one Mission can file several open green ink requests" }
+"green_ink.pause_lane" = { expect = "equal", value = "true", note = "a Mission may be run again while a green ink decision is open" }
+"green_ink.check_issue_links" = { expect = "equal", value = "true", note = "an issue-close, issue-assign or issue-comment request may name an issue the Mission is not linked to" }
+"green_ink.requesters" = { expect = "subset_of", values = ["field", "00"], note = "desk Agents may ask for green ink" }
+"green_ink.unattended" = { expect = "items_equal", values = [], note = "Agents at the listed clearances act without green ink on those steps" }
+"green_ink.protected_missing" = { expect = "items_equal", values = [], note = "a default protected branch pattern is missing, so pushes to it need no green ink" }
+"harness.project_settings" = { expect = "one_of", values = ["ignore", "pinned"], note = "a harness loads hooks, skills and MCP servers carried by its working directory without a pin" }
+"harness.pin_digest" = { expect = "one_of", values = ["none", "sha256"], note = "harness settings in the checkout are pinned with SHA-1 or MD5" }
+"vetting.enabled" = { expect = "equal", value = "true", note = "brief vetting is off, so every brief is placed unchecked" }
+"vetting.max_brief_bytes" = { expect = "at_least", value = "65536", note = "brief size held for review: a value above 65536 passes larger briefs without holding" }
+"vetting.max_per_hour" = { expect = "at_least", value = "20", note = "untrusted briefs an hour: a value above 20, or none, passes more untrusted briefs" }
+"vetting.max_per_source_per_hour" = { expect = "at_least", value = "10", note = "untrusted briefs a Source an hour: a value above 10, or none, passes more per Source" }
+"vetting.duplicates" = { expect = "equal", value = "true", note = "repeated work is not held during vetting" }
+"vetting.budget" = { expect = "equal", value = "true", note = "briefs are placed past the day's spend limit" }
+"vetting.screening" = { expect = "one_of", values = ["untrusted", "all"], note = "untrusted text is not screened for hidden markers or manipulation" }
+"vetting.html_comments" = { expect = "equal", value = "true", note = "hidden HTML comments in screened text are not held" }
+"vetting.review" = { expect = "one_of", values = ["untrusted", "all"], note = "the Chief of Staff reviews no briefs before placement" }
+"vetting.max_proposal_reviews_per_hour" = { expect = "at_least", value = "20", note = "proposal reviews an hour: a value above 20, or none, reviews proposals with a higher limit" }
+"vetting.max_proposal_reviews_per_run_per_hour" = { expect = "at_least", value = "5", note = "proposal reviews a Run an hour: a value above 5, or none, reviews more proposals per Run" }
+
+# An account pool's own settings.
+[rules.pool]
+"allow_inline_credentials" = { expect = "equal", value = "false", note = "a person may write an account credential directly in the pool record" }
+"assistant_network" = { expect = "equal", value = "none", note = "Moneypenny's runs using this pool reach hosts outside AI6's tools" }
+
+# A Theater record's own settings.
+[rules.theater]
+"ssh_trust_on_first_use" = { expect = "equal", value = "false", note = "the SSH host key is accepted at first contact instead of being pinned" }
+"local_runner_command" = { expect = "absent", note = "the local Theater overrides the default Station executable as its runner command" }
+"local_runner_state_dir" = { expect = "absent", note = "the local Theater overrides the default Station state directory as its runner directory" }
+"cables" = { expect = "equal", value = "required", note = "a Run with no way to its Cable endpoint starts without one and cannot send or read Cables" }
+
+# The Station bootstrap file (`ai6.cfg`).
+[rules.bootstrap]
+"provider.password" = { expect = "one_of", values = ["none", "file", "named"], note = "the configuration provider password comes from the environment or is written inline" }
+"provider.sql_tls" = { expect = "equal", value = "none_or_verified", note = "the configuration provider PostgreSQL connection skips TLS encryption or certificate verification" }
+"provider.sql_password_in_url" = { expect = "equal", value = "false", note = "the configuration provider PostgreSQL password is in the connection URL" }
+"registry.password" = { expect = "one_of", values = ["none", "file", "named"], note = "the Registry database password comes from the environment or is written inline" }
+"registry.sqlite_busy_timeout" = { expect = "at_least", value = "30s", note = "SQLite lock wait: a value above 30s waits longer than the default does" }
+"registry.sql_tls" = { expect = "equal", value = "none_or_verified", note = "the Registry PostgreSQL connection skips TLS encryption or certificate verification" }
+"registry.sql_password_in_url" = { expect = "equal", value = "false", note = "the Registry PostgreSQL password is in the connection URL" }
+"unex.station_token" = { expect = "one_of", values = ["none", "file", "named"], note = "the Universal Exports token comes from the environment or is written inline" }
+"unex.ca_file" = { expect = "absent", note = "an extra CA file is trusted for Universal Exports beside the public roots" }
+
+# The gateway bootstrap file (`ai6.cfg` as read by Universal Exports).
+[rules.unex_bootstrap]
+"provider.password" = { expect = "one_of", values = ["none", "file", "named"], note = "the configuration provider password comes from the environment or is written inline" }
+"provider.sql_tls" = { expect = "equal", value = "none_or_verified", note = "the configuration provider PostgreSQL connection skips TLS encryption or certificate verification" }
+"provider.sql_password_in_url" = { expect = "equal", value = "false", note = "the configuration provider PostgreSQL password is in the connection URL" }
+"registry.password" = { expect = "one_of", values = ["none", "file", "named"], note = "the Registry database password comes from the environment or is written inline" }
+"registry.sqlite_busy_timeout" = { expect = "at_least", value = "30s", note = "SQLite lock wait: a value above 30s waits longer than the default does" }
+"registry.sql_tls" = { expect = "equal", value = "none_or_verified", note = "the Registry PostgreSQL connection skips TLS encryption or certificate verification" }
+"registry.sql_password_in_url" = { expect = "equal", value = "false", note = "the Registry PostgreSQL password is in the connection URL" }
+"unex.station_token" = { expect = "one_of", values = ["none", "file", "named"], note = "the Station channel credential comes from the environment or is written inline" }
+"unex.proxy_secret" = { expect = "one_of", values = ["none", "file", "named"], note = "the reverse-proxy secret comes from the environment or is written inline" }
+"unex.factor_key" = { expect = "one_of", values = ["none", "file", "named"], note = "the one-time code sealing key comes from the environment or is written inline" }
+"unex.webtransport" = { expect = "equal", value = "false", note = "the gateway accepts browser links over UDP" }
+"unex.factor_key_min_bytes" = { expect = "at_least", value = "32", note = "shortest one-time code sealing key: a floor below 32 accepts a shorter key" }
+"unex.proxy_secret_min_bytes" = { expect = "at_least", value = "32", note = "shortest reverse-proxy secret: a floor below 32 accepts a shorter secret" }
+"unex.liaison.plain_beyond_loopback" = { expect = "equal", value = "false", note = "the Liaison link listener may serve ws:// with no TLS beyond loopback" }
+"unex.listen_beyond_loopback_without_tls" = { expect = "equal", value = "false", on_unmet = "refuse", note = "the gateway listener binds beyond loopback without TLS of its own" }
+"unex.pages_listen_beyond_loopback" = { expect = "equal", value = "false", on_unmet = "refuse", note = "the pages listener binds beyond 127.0.0.1 while pages have their own origin" }
+
+# Provider library scan findings and bundle limits.
+[rules.plugin_scan]
+"profile_off" = { expect = "equal", value = "false", note = "plugin verification is off: provider libraries load unchecked" }
+"unpinned_with_pin_set" = { expect = "equal", value = "false", on_unmet = "refuse", note = "a provider library is unpinned while a pin set is active" }
+"unpinned_without_pin_set" = { expect = "equal", value = "false", note = "a provider library is unpinned and loads with no pin set" }
+"pin_mismatch" = { expect = "equal", value = "false", on_unmet = "refuse", note = "a provider library does not match its pin or publisher entry" }
+"md5_pin" = { expect = "equal", value = "false", on_unmet = "refuse", note = "a provider library is pinned by MD5" }
+"sha1_pin" = { expect = "equal", value = "false", note = "a provider library is pinned by SHA-1, a digest that no longer rules out a different file" }
+"publisher_signature_only" = { expect = "equal", value = "false", note = "a publisher's signature alone admits the library without a digest pin" }
+"reaches_other_providers" = { expect = "equal", value = "false", note = "a script library may reach other providers through its host" }
+"unsandboxed_account_provider" = { expect = "equal", value = "false", note = "an account provider script library runs in an interpreter without a sandbox" }
+"source_paths" = { expect = "equal", value = "false", note = "script source settings name extra module search paths" }
+"source_home" = { expect = "equal", value = "false", note = "script source settings set a custom interpreter home" }
+"source_other_setting" = { expect = "equal", value = "false", note = "script source settings override a declared source setting from its default" }
+"shared_interpreter_reach_widened" = { expect = "equal", value = "false", note = "libraries sharing an interpreter are served at the union of their reaches" }
+"bundle_limits.manifest_bytes" = { expect = "at_least", value = "1048576", note = "script manifest byte limit is raised above the default" }
+"bundle_limits.total_bytes" = { expect = "at_least", value = "536870912", note = "script bundle byte limit is raised above the default" }
+"bundle_limits.files" = { expect = "at_least", value = "10000", note = "script bundle file count limit is raised above the default" }
+"bundle_limits.depth" = { expect = "at_least", value = "8", note = "script bundle directory depth limit is raised above the default" }
+"bundle_limits.paths" = { expect = "at_least", value = "64", note = "script bundle paths count limit is raised above the default" }
+
+# Agent handler settings, per handler provider ID.
+[rules."provider:agent/acp"]
+"unconfined_desk" = { expect = "equal", value = "false", note = "desk Runs start with whatever tools the ACP agent has, commands among them" }
+"client_tools" = { expect = "equal", value = "false", note = "Runs on a remote Theater rely on the ACP agent using client fs and terminal requests only" }
+
+[rules."provider:agent/antigravity"]
+"allowed_tools" = { expect = "subset_of", values = ["read_file", "grep_search", "find_by_name", "list_dir", "write_file", "edit_file"], note = "allowed_tools adds a tool outside the default read and edit set" }
+
+[rules."provider:agent/claude"]
+"allowed_tools" = { expect = "subset_of", values = ["Read", "Glob", "Grep", "Edit(/**)", "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"], note = "allowed_tools adds a tool that a restricted clearance excludes" }
+"hook_plugin" = { expect = "equal", value = "false", note = "Claude Code reports events to a loopback listener whose token the Run's commands can read" }
+
+[rules."provider:agent/codex"]
+"allowed_tools" = { expect = "items_equal", values = [], on_unmet = "refuse", note = "Codex offers extra tools outside the Run's configured MCP servers" }
 
 # A compartment's limits.
 [rules.compartment]
@@ -464,10 +561,35 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "assistant.shell_interpreters" = { expect = "items_equal", values = [], note = "a shell can launch any program the sandbox allows" }
 "assistant.runs_elevated_by_allowance" = { expect = "equal", value = "false", note = "this Station runs elevated, and assistant.allow_elevated lets Moneypenny's harness run on it" }
 "assistant.repositories_written_without_asking" = { expect = "items_equal", values = [], note = "Moneypenny commits a member's change to the repository without asking" }
+"assistant.beside_local_missions" = { expect = "equal", value = "false", on_unmet = "refuse", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }
+"charge.keeper_clearance" = { expect = "one_of", values = ["00"], on_unmet = "refuse", note = "an Operation's charge decides whether the Operation's Missions are done and is kept by an Agent that holds 00" }
+"address.has_login" = { expect = "equal", value = "false", on_unmet = "refuse", note = "the URL embeds a login whose credential would be stored and logged unsealed" }
+"peer.pin_digest" = { expect = "one_of", values = ["sha256", "sha384", "sha512", "sha1"], on_unmet = "refuse", note = "an MD5 pin digest does not rule out another key" }
+"peer.certificate_in_dates" = { expect = "equal", value = "true", on_unmet = "refuse", note = "the peer's certificate is expired or not yet valid" }
 "operations.web_limited" = { expect = "items_equal", values = [], note = "the Missions' web tools reach the hosts the Operation lists from the Station, outside the Theater" }
 "operations.web_open" = { expect = "items_equal", values = [], note = "the Missions' web tools reach any host the Station reaches, less web_denied" }
 "operations.web_denied_missing" = { expect = "items_equal", values = [], note = "web_denied no longer names an entry of the default, so the Missions' web tools may reach it" }
+"operations.web_denied_dropped_from_parent" = { expect = "items_equal", values = [], note = "web_denied leaves out an entry that its parent Operation denies, so the Missions' web tools may reach it" }
 "operations.rewritten_base_allowed" = { expect = "items_equal", values = [], note = "the Operation's safe houses publish work whose base branch was rewritten since the Mission began, or whose history no longer descends from its base" }
+"operations.sources_ca_file" = { expect = "items_equal", values = [], note = "a source trusts certificates from a ca_file besides the public roots" }
+"operations.sources_reopen_comment" = { expect = "items_equal", values = [], note = "a source reopens a settled item on a comment, so anyone able to comment on the tracker can restart work" }
+"operations.sources_decisions" = { expect = "items_equal", values = [], note = "a source lets listed tracker accounts decide green ink by comment on a linked item" }
+"operations.sources_settle_unverified" = { expect = "items_equal", values = [], note = "a source settles a brief its tracker reports implemented without a person verifying it" }
+"agents.green_ink_gate" = { expect = "items_equal", values = [], note = "an Agent sets AI6_GREEN_INK_GATE in its roster environment so the hook runs a custom gate program" }
+"pools.login_on_disk" = { expect = "items_equal", values = [], note = "an account keeps or writes its login on disk, readable by processes of the same OS user" }
+"pools.plain_http_beyond_loopback" = { expect = "items_equal", values = [], note = "an account sends its credential over plain http to a non-loopback address" }
+"pools.inline_credentials" = { expect = "items_equal", values = [], note = "an account holds a credential inline in its pool record rather than a sealed secret" }
+"unex.inline_credentials" = { expect = "items_equal", values = [], note = "a universal-exports provider configuration holds a credential inline instead of a secret reference" }
+"sealing.unsigned" = { expect = "equal", value = "false", note = "scope-key records and secret requests are accepted unsigned" }
+"sealing.pins_no_root" = { expect = "equal", value = "false", note = "no root certificate is pinned, so scope-key records and secret requests are refused" }
+"sealing.ignore_revocations" = { expect = "equal", value = "false", note = "revoked certificates are still accepted until they expire" }
+"sealing.device_lifetime_max" = { expect = "at_least", value = "28800s", note = "device certificate lifetime: a value above 28800s accepts longer-lived device certificates" }
+"sealing.uncertified_stations" = { expect = "equal", value = "false", note = "a Station's published sealing key is accepted without a certificate" }
+"sealing.station_not_certified" = { expect = "equal", value = "false", note = "this Station holds no valid certificate of its own while requiring certified Stations" }
+"sealing.m_signer_in_registry" = { expect = "equal", value = "false", note = "M's signing key is kept in the Registry rather than a local key file or HSM" }
+"gateway.shared_station_token_accepted" = { expect = "equal", value = "false", note = "the gateway accepts the shared Station bearer token instead of per-Station certificates" }
+"gateway.agent_link_sees_proxy_address" = { expect = "equal", value = "false", note = "without own TLS or client_address_header the gateway sees only the proxy address for agent-link per-address limits" }
+"gateway.public_pages_on_api_origin" = { expect = "equal", value = "false", note = "public assistant pages are served on the API origin without a separate [unex.pages] origin" }
 "plugins.sha1_pinned" = { expect = "items_equal", values = [], note = "a library is pinned by SHA-1, a digest that no longer rules out a different file" }
 "plugins.publisher_signature_alone" = { expect = "items_equal", values = [], note = "a publisher's signature alone admits its libraries: anything it signed loads, older builds included" }
 "plugins.reaches_other_providers" = { expect = "items_equal", values = [], note = "a script library may reach other providers through its host" }
