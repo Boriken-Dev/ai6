@@ -13345,10 +13345,113 @@
                 "type": "string"
               },
               "title": "Hosts a harness reaches for itself",
-              "description": "Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the URLs the Station puts in the Run's environment (a gateway's address, a Cable endpoint) are such hosts too.",
+              "description": "Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the endpoints the Station itself puts in the Run's environment (the model's base URL, the Cable and Theater tool endpoints) are such hosts too, and each is listed in the Run's launch report; a URL in an Agent's own environment is not.",
               "default": [
-                "api.anthropic.com"
+                "api.anthropic.com",
+                "platform.claude.com"
               ]
+            },
+            "connect_ports": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "title": "Ports a tunnel may reach",
+              "description": "Ports a tunnel (`CONNECT`) may reach; empty allows any port. A harness's own host is not held to them.",
+              "default": [
+                443,
+                80
+              ]
+            },
+            "tunnel_idle": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest idle tunnel",
+              "description": "Seconds a tunnel or a relayed request may move no byte before the proxy closes it.",
+              "default": 300.0
+            },
+            "tunnel_total": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest tunnel",
+              "description": "Seconds a tunnel or a relayed request may last in all.",
+              "default": 3600.0
+            },
+            "station_connections": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Connections on the Station",
+              "description": "Connections every Run's proxy may hold at once on this Station; one past it is answered busy.",
+              "default": 512
+            },
+            "accept_backoff": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Wait after a failed accept",
+              "description": "Seconds a proxy waits after a failed `accept`, doubling at each failure in a row.",
+              "default": 0.05
+            },
+            "accept_backoff_max": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait after a failed accept",
+              "description": "The longest, in seconds, that wait grows to.",
+              "default": 5.0
+            },
+            "lookup_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest lookup",
+              "description": "Seconds a name lookup, and the wait for a lookup slot, may take.",
+              "default": 10.0
+            },
+            "lookups": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Lookups at once",
+              "description": "Name lookups the Station's proxies make at once.",
+              "default": 16
+            },
+            "refusal_report_every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Between refusal reports",
+              "description": "Seconds between the reports of a Run's refused requests: each is one Mission timeline entry and one audit record, with the refusals since the last counted in it.",
+              "default": 60.0
             }
           },
           "additionalProperties": false,
@@ -13363,8 +13466,21 @@
             "connect_timeout": 15.0,
             "connections": 64,
             "harness_hosts": [
-              "api.anthropic.com"
-            ]
+              "api.anthropic.com",
+              "platform.claude.com"
+            ],
+            "connect_ports": [
+              443,
+              80
+            ],
+            "tunnel_idle": 300.0,
+            "tunnel_total": 3600.0,
+            "station_connections": 512,
+            "accept_backoff": 0.05,
+            "accept_backoff_max": 5.0,
+            "lookup_timeout": 10.0,
+            "lookups": 16,
+            "refusal_report_every": 60.0
           }
         },
         "runner": {

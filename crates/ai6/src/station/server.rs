@@ -6812,6 +6812,7 @@ async fn start_mission(
         !remote_field,
         &run_web,
         &mut environment,
+        (mission_id.as_str(), mission.operation_id.as_deref()),
     )
     .await
     .map_err(configuration_error)?;
@@ -7866,6 +7867,7 @@ async fn resume_mission(
         !resume_remote && reattach.is_none(),
         &resumed_web,
         &mut environment,
+        (mission_id.as_str(), mission.operation_id.as_deref()),
     )
     .await
     .map_err(configuration_error)?;

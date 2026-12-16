@@ -57,25 +57,76 @@ pub(super) fn for_launch(
         }
     };
     let (network, notes) = decide(&state.roster, operation, asked.as_ref());
-    for note in notes {
-        tracing::warn!("Mission {mission_id:?} web: {note}");
-        if let Some(operation) = operation {
-            let event = TimelineEvent::new("mission", "web", operation, state.clock.now() as f64)
-                .station(state.station_id.clone())
-                .mission(mission_id)
-                .detail(
-                    TimelineDetailKey::Reason,
-                    crate::directorates::m::review::one_line(
-                        &note,
-                        state.intake.limits().timeline.text_bytes,
-                    ),
-                );
-            if let Err(error) = state.intake.record_event(&event) {
-                tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
-            }
-        }
+    for note_text in notes {
+        tracing::warn!("Mission {mission_id:?} web: {note_text}");
+        note(state, mission_id, operation, &note_text);
     }
     network
+}
+
+/// Puts `text` on the Mission's timeline as a note about its web, when it has an Operation.
+fn note(state: &DaemonState, mission_id: &str, operation: Option<&str>, text: &str) {
+    let Some(operation) = operation else {
+        return;
+    };
+    let event = TimelineEvent::new("mission", "web", operation, state.clock.now() as f64)
+        .station(state.station_id.clone())
+        .mission(mission_id)
+        .detail(
+            TimelineDetailKey::Reason,
+            crate::directorates::m::review::one_line(
+                text,
+                state.intake.limits().timeline.text_bytes,
+            ),
+        );
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
+    }
+}
+
+/// The reporter of one Run's refusals: a timeline note and an audit record each, as often as
+/// `[web_proxy] refusal_report_every` lets the proxy call it.
+fn refusal_reporter(
+    state: &DaemonState,
+    mission_id: &str,
+    operation: Option<&str>,
+) -> egress::Reporter {
+    let (state, mission_id, operation) = (
+        state.clone(),
+        mission_id.to_owned(),
+        operation.map(str::to_owned),
+    );
+    std::sync::Arc::new(move |refused: egress::Refused| {
+        let (state, mission_id, operation) = (state.clone(), mission_id.clone(), operation.clone());
+        // The Registry's writes block: not on the proxy's task.
+        let write = move || {
+            let more = match refused.suppressed {
+                0 => String::new(),
+                n => format!(" ({n} more since the last report)"),
+            };
+            note(
+                &state,
+                &mission_id,
+                operation.as_deref(),
+                &format!("its web proxy refused a request: {}{more}", refused.why),
+            );
+            let record = crate::directorates::registry::store::AuditRecord {
+                id: format!("web.refused-{}", uuid::Uuid::new_v4().simple()),
+                actor: format!("station:{}", state.station_id),
+                action: "web.refused".to_owned(),
+                operation: operation.clone().unwrap_or_default(),
+                resource: Some(format!("mission:{mission_id}")),
+                target: refused.host.chars().take(200).collect(),
+                at: state.clock.now() as f64,
+            };
+            if let Err(error) = state.intake.record_audit(&record) {
+                tracing::error!(%error, "audit record web.refused was not written");
+            }
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            drop(runtime.spawn_blocking(write));
+        }
+    })
 }
 
 /// Starts the proxy a Run's web tools go through, and points `environment` at it.
@@ -83,7 +134,8 @@ pub(super) fn for_launch(
 /// `None` (the harness keeps the `assistant web-gate` hook as its only check) when the Run's
 /// web reaches no host, when its harness runs on another host than the Station's (a loopback
 /// proxy is out of its reach), and for a handler whose web tool does not take the proxy
-/// variables (`[web_proxy] handlers`).
+/// variables (`[web_proxy] handlers`). The hosts the proxy passes unchecked are listed on the
+/// Mission's timeline.
 ///
 /// # Errors
 ///
@@ -95,6 +147,7 @@ pub(super) async fn start_proxy(
     harness_on_station: bool,
     network: &RunNetwork,
     environment: &mut std::collections::BTreeMap<String, String>,
+    mission: (&str, Option<&str>),
 ) -> Result<Option<egress::RunProxy>, String> {
     let limits = state.station.limits().web_proxy.clone();
     if !harness_on_station
@@ -106,6 +159,7 @@ pub(super) async fn start_proxy(
     {
         return Ok(None);
     }
+    let (mission_id, operation) = mission;
     let mut own = egress::own_from_environment(environment);
     own.extend(
         limits
@@ -113,11 +167,23 @@ pub(super) async fn start_proxy(
             .iter()
             .map(|host| egress::Own::host(host)),
     );
+    let exempt: Vec<String> = own.iter().map(ToString::to_string).collect();
     let policy = egress::Policy::new(network, own)
         .map_err(|reason| format!("the Run's web_denied is not readable: {reason}"))?;
-    let proxy = egress::RunProxy::start(policy, limits, egress::system_resolver())
+    let services = egress::Services::system(
+        egress::Capacity::station(&limits),
+        refusal_reporter(state, mission_id, operation),
+    );
+    let proxy = egress::RunProxy::start(policy, limits, services)
         .await
         .map_err(|error| format!("the Run's web proxy could not start: {error}"))?;
     proxy.apply(environment);
+    let report = format!(
+        "its web goes through the Station's proxy; the hosts it passes unchecked are the \
+         harness's own: {}",
+        exempt.join(", ")
+    );
+    tracing::info!("Mission {mission_id:?} web: {report}");
+    note(state, mission_id, operation, &report);
     Ok(Some(proxy))
 }

@@ -26,7 +26,8 @@ use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use subtle::ConstantTimeEq as _;
@@ -58,11 +59,102 @@ pub(crate) fn system_resolver() -> Resolver {
     })
 }
 
+/// How the proxy connects to an address: the system's `TcpStream::connect`, or a test's own.
+pub(crate) type Connector = Arc<
+    dyn Fn(SocketAddr) -> Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send>> + Send + Sync,
+>;
+
+/// The system's connector.
+pub(crate) fn system_connector() -> Connector {
+    Arc::new(|address| Box::pin(TcpStream::connect(address)))
+}
+
+/// A request the proxy refused, as it is reported: at most one a [`WebProxyLimits::refusal_report_every`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// The host the request named.
+    pub(crate) host: String,
+    /// Why, in the words the harness is told.
+    pub(crate) why: String,
+    /// Refusals since the last report that were not reported.
+    pub(crate) suppressed: u64,
+}
+
+/// Where a Run's refusals are reported.
+pub(crate) type Reporter = Arc<dyn Fn(Refused) + Send + Sync>;
+
+/// The connections and lookups the Station lets every Run's proxy hold at once.
+#[derive(Debug, Clone)]
+pub(crate) struct Capacity {
+    connections: Arc<Semaphore>,
+    lookups: Arc<Semaphore>,
+}
+
+fn permits(limit: crate::bounds::Limit) -> usize {
+    limit.or_max().min(Semaphore::MAX_PERMITS)
+}
+
+impl Capacity {
+    /// A capacity of its own, as `limits` bounds it.
+    pub(crate) fn new(limits: &WebProxyLimits) -> Self {
+        Self {
+            connections: Arc::new(Semaphore::new(permits(limits.station_connections))),
+            lookups: Arc::new(Semaphore::new(permits(limits.lookups))),
+        }
+    }
+
+    /// The Station's one capacity, made from the first `limits` asked.
+    pub(crate) fn station(limits: &WebProxyLimits) -> Self {
+        static STATION: OnceLock<Capacity> = OnceLock::new();
+        STATION.get_or_init(|| Self::new(limits)).clone()
+    }
+}
+
+/// What a Run's proxy asks of the outside: names, connections, its capacity and where to report.
+#[derive(Clone)]
+pub(crate) struct Services {
+    pub(crate) resolve: Resolver,
+    pub(crate) connect: Connector,
+    pub(crate) capacity: Capacity,
+    pub(crate) report: Reporter,
+}
+
+impl Services {
+    /// The system's resolver and connector, with `capacity` and `report`.
+    pub(crate) fn system(capacity: Capacity, report: Reporter) -> Self {
+        Self {
+            resolve: system_resolver(),
+            connect: system_connector(),
+            capacity,
+            report,
+        }
+    }
+}
+
+/// The variables the Station itself sets to an endpoint the harness needs: the model's base URL,
+/// the Cable and Theater tool endpoints. Nothing else in a Run's environment is the harness's own.
+pub(crate) const STATION_ENDPOINT_KEYS: [&str; 5] = [
+    "ANTHROPIC_BASE_URL",
+    "AI6_CABLE_MCP_URL",
+    "AI6_THEATER_MCP_URL",
+    "AI6_THEATER_EXEC_URL",
+    "AI6_CABLE_URL",
+];
+
 /// A host, and optionally a port, the Run's harness reaches for its own work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Own {
     host: String,
     port: Option<u16>,
+}
+
+impl std::fmt::Display for Own {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.port {
+            Some(port) => write!(f, "{}:{port}", self.host),
+            None => write!(f, "{}", self.host),
+        }
+    }
 }
 
 impl Own {
@@ -87,11 +179,13 @@ impl Own {
     }
 }
 
-/// The hosts of the URLs the Station put in `environment` (a gateway's address, a Cable
-/// endpoint): each is where the harness reaches the Station's own services.
+/// The hosts of the URLs in the variables [`STATION_ENDPOINT_KEYS`] names: each is where the
+/// harness reaches the model and the Station's own services. A URL in any other variable, an
+/// Agent's own among them, is not.
 pub(crate) fn own_from_environment(environment: &BTreeMap<String, String>) -> Vec<Own> {
-    environment
-        .values()
+    STATION_ENDPOINT_KEYS
+        .iter()
+        .filter_map(|key| environment.get(*key))
         .filter_map(|value| url::Url::parse(value.trim()).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .filter_map(|url| {
@@ -182,6 +276,8 @@ struct Refusal {
     status: u16,
     reason: &'static str,
     message: String,
+    /// The host a `403` was about.
+    host: String,
 }
 
 impl Refusal {
@@ -190,6 +286,15 @@ impl Refusal {
             status,
             reason,
             message: message.into(),
+            host: String::new(),
+        }
+    }
+
+    /// A `403` about `host`.
+    fn forbidden(host: &str, message: impl Into<String>) -> Self {
+        Self {
+            host: host.to_owned(),
+            ..Self::new(403, "Forbidden", message)
         }
     }
 
@@ -213,8 +318,34 @@ impl Refusal {
 struct Shared {
     policy: Policy,
     limits: WebProxyLimits,
-    resolve: Resolver,
+    services: Services,
     token: String,
+    /// When a refusal was last reported, and how many were not since.
+    reported: Mutex<(Option<Instant>, u64)>,
+}
+
+impl Shared {
+    /// Reports a refusal, at most once a `refusal_report_every`; the others are counted.
+    fn refused(&self, refusal: &Refusal) {
+        tracing::info!("a Run's web proxy refused a request: {}", refusal.message);
+        let every = self.limits.refusal_report_every.0;
+        let suppressed = {
+            let Ok(mut held) = self.reported.lock() else {
+                return;
+            };
+            if held.0.is_some_and(|last| last.elapsed() < every) {
+                held.1 += 1;
+                return;
+            }
+            held.0 = Some(Instant::now());
+            std::mem::take(&mut held.1)
+        };
+        (self.services.report)(Refused {
+            host: refusal.host.clone(),
+            why: refusal.message.clone(),
+            suppressed,
+        });
+    }
 }
 
 /// One Run's proxy. Dropping it stops the listener and every connection it serves.
@@ -234,7 +365,7 @@ impl RunProxy {
     pub(crate) async fn start(
         policy: Policy,
         limits: WebProxyLimits,
-        resolve: Resolver,
+        services: Services,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
@@ -246,8 +377,9 @@ impl RunProxy {
         let shared = Arc::new(Shared {
             policy,
             limits,
-            resolve,
+            services,
             token: token.clone(),
+            reported: Mutex::new((None, 0)),
         });
         let task = tokio::spawn(accept_loop(listener, shared));
         Ok(Self {
@@ -294,31 +426,58 @@ impl Drop for RunProxy {
 }
 
 async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
-    let permits = usize::try_from(shared.limits.connections.get().unwrap_or(u64::MAX))
-        .unwrap_or(usize::MAX)
-        .min(Semaphore::MAX_PERMITS);
-    let slots = Arc::new(Semaphore::new(permits));
+    let slots = Arc::new(Semaphore::new(permits(shared.limits.connections)));
     let mut tasks = JoinSet::new();
+    let (first, longest) = (
+        shared.limits.accept_backoff.0,
+        shared.limits.accept_backoff_max.0,
+    );
+    let mut backoff = first;
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, peer)) = accepted else { continue };
+                let (stream, peer) = match accepted {
+                    Ok(accepted) => {
+                        backoff = first;
+                        accepted
+                    }
+                    Err(error) => {
+                        // Out of file handles, most likely: wait, longer each time, not spin.
+                        tracing::warn!("a Run's web proxy could not accept ({error}); waiting {backoff:?}");
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(longest);
+                        continue;
+                    }
+                };
                 if !peer.ip().is_loopback() {
                     continue;
                 }
                 let shared = shared.clone();
-                match slots.clone().try_acquire_owned() {
-                    Ok(permit) => {
+                let held = (
+                    slots.clone().try_acquire_owned(),
+                    shared.services.capacity.connections.clone().try_acquire_owned(),
+                );
+                match held {
+                    (Ok(own), Ok(station)) => {
                         tasks.spawn(async move {
                             serve(stream, &shared).await;
-                            drop(permit);
+                            drop((own, station));
                         });
                     }
-                    Err(_) => {
+                    _ => {
                         tasks.spawn(async move {
-                            let busy = Refusal::new(503, "Service Unavailable", "the Run's proxy is serving as many connections as it may");
+                            let busy = Refusal::new(503, "Service Unavailable", "the proxy is serving as many connections as it may");
                             let mut stream = stream;
+                            // Read what the client sent first: closing on unread bytes resets the
+                            // connection and the answer with it.
+                            let mut sent = [0u8; 4096];
+                            let _ = tokio::time::timeout(
+                                Duration::from_millis(200),
+                                stream.read(&mut sent),
+                            )
+                            .await;
                             let _ = stream.write_all(&busy.bytes()).await;
+                            let _ = stream.shutdown().await;
                         });
                     }
                 }
@@ -463,7 +622,7 @@ async fn serve(mut stream: TcpStream, shared: &Shared) {
     };
     if let Err(refusal) = outcome {
         if refusal.status == 403 {
-            tracing::info!("a Run's web proxy refused a request: {}", refusal.message);
+            shared.refused(&refusal);
         }
         let _ = stream.write_all(&refusal.bytes()).await;
     }
@@ -477,23 +636,48 @@ fn authority(target: &str) -> Option<(String, u16)> {
     (!host.is_empty()).then_some((host, port))
 }
 
+/// The addresses of `host`, from a lookup that holds one of the Station's lookup slots until it
+/// ends, so a lookup that outlives its wait still counts against the cap.
+async fn lookup(shared: &Shared, host: &str, port: u16) -> Result<Vec<IpAddr>, Refusal> {
+    let wait = shared.limits.lookup_timeout.0;
+    let permit = tokio::time::timeout(
+        wait,
+        shared.services.capacity.lookups.clone().acquire_owned(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| Refusal::new(503, "Service Unavailable", "too many lookups are waiting"))?;
+    let lookup = (shared.services.resolve)(host.to_owned(), port);
+    let task = tokio::spawn(async move {
+        let found = lookup.await;
+        drop(permit);
+        found
+    });
+    match tokio::time::timeout(wait, task).await {
+        Ok(Ok(Ok(addresses))) => Ok(addresses),
+        Ok(Ok(Err(error))) => Err(Refusal::new(
+            502,
+            "Bad Gateway",
+            format!("{host} could not be resolved ({error})"),
+        )),
+        _ => Err(Refusal::new(
+            504,
+            "Gateway Timeout",
+            format!("{host} was not resolved within {}s", wait.as_secs()),
+        )),
+    }
+}
+
 /// Resolves `host`, checks every address it has and the one connected to, and connects.
 async fn connect_checked(shared: &Shared, host: &str, port: u16) -> Result<TcpStream, Refusal> {
     let own = shared.policy.is_own(host, port);
     if !own && let Some(why) = shared.policy.name_refusal(host) {
-        return Err(Refusal::new(403, "Forbidden", why));
+        return Err(Refusal::forbidden(host, why));
     }
     let addresses = match host.parse::<IpAddr>() {
         Ok(address) => vec![address],
-        Err(_) => (shared.resolve)(host.to_owned(), port)
-            .await
-            .map_err(|error| {
-                Refusal::new(
-                    502,
-                    "Bad Gateway",
-                    format!("{host} could not be resolved ({error})"),
-                )
-            })?,
+        Err(_) => lookup(shared, host, port).await?,
     };
     if addresses.is_empty() {
         return Err(Refusal::new(
@@ -505,21 +689,24 @@ async fn connect_checked(shared: &Shared, host: &str, port: u16) -> Result<TcpSt
     if !own {
         for address in &addresses {
             if let Some(why) = shared.policy.address_refusal(host, *address) {
-                return Err(Refusal::new(403, "Forbidden", why));
+                return Err(Refusal::forbidden(host, why));
             }
         }
     }
     let timeout = shared.limits.connect_timeout.0;
     let mut failure = String::from("no address answered");
     for address in addresses {
-        match tokio::time::timeout(timeout, TcpStream::connect(SocketAddr::new(address, port)))
-            .await
+        match tokio::time::timeout(
+            timeout,
+            (shared.services.connect)(SocketAddr::new(address, port)),
+        )
+        .await
         {
             Ok(Ok(stream)) => {
                 // The address the connection reached is the one that counts.
                 let reached = stream.peer_addr().map_or(address, |peer| peer.ip());
                 if !own && let Some(why) = shared.policy.address_refusal(host, reached) {
-                    return Err(Refusal::new(403, "Forbidden", why));
+                    return Err(Refusal::forbidden(host, why));
                 }
                 return Ok(stream);
             }
@@ -534,13 +721,63 @@ async fn connect_checked(shared: &Shared, host: &str, port: u16) -> Result<TcpSt
     ))
 }
 
-async fn relay(client: &mut TcpStream, upstream: &mut TcpStream) {
-    let _ = tokio::io::copy_bidirectional(client, upstream).await;
+/// Copies both ways until both sides have closed, nothing has moved for `tunnel_idle`, or
+/// `tunnel_total` has passed.
+async fn relay(client: &mut TcpStream, upstream: &mut TcpStream, limits: &WebProxyLimits) {
+    let (idle, total) = (limits.tunnel_idle.0, limits.tunnel_total.0);
+    let end = tokio::time::Instant::now() + total;
+    let (mut from_client, mut to_client) = client.split();
+    let (mut from_upstream, mut to_upstream) = upstream.split();
+    let (mut a, mut b) = ([0u8; 16 * 1024], [0u8; 16 * 1024]);
+    let (mut client_open, mut upstream_open) = (true, true);
+    while client_open || upstream_open {
+        tokio::select! {
+            read = from_client.read(&mut a), if client_open => match read {
+                Ok(0) | Err(_) => {
+                    client_open = false;
+                    let _ = to_upstream.shutdown().await;
+                }
+                Ok(n) => {
+                    if !written(&mut to_upstream, &a[..n], idle).await {
+                        return;
+                    }
+                }
+            },
+            read = from_upstream.read(&mut b), if upstream_open => match read {
+                Ok(0) | Err(_) => {
+                    upstream_open = false;
+                    let _ = to_client.shutdown().await;
+                }
+                Ok(n) => {
+                    if !written(&mut to_client, &b[..n], idle).await {
+                        return;
+                    }
+                }
+            },
+            () = tokio::time::sleep(idle) => return,
+            () = tokio::time::sleep_until(end) => return,
+        }
+    }
+}
+
+/// Whether `bytes` were written within `wait`.
+async fn written(to: &mut (impl AsyncWriteExt + Unpin), bytes: &[u8], wait: Duration) -> bool {
+    matches!(
+        tokio::time::timeout(wait, to.write_all(bytes)).await,
+        Ok(Ok(()))
+    )
 }
 
 async fn tunnel(client: &mut TcpStream, head: Head, shared: &Shared) -> Result<(), Refusal> {
     let (host, port) = authority(&head.target)
         .ok_or_else(|| Refusal::new(400, "Bad Request", "CONNECT needs a host and a port"))?;
+    let ports = &shared.limits.connect_ports;
+    if !ports.is_empty() && !ports.contains(&port) && !shared.policy.is_own(&host, port) {
+        return Err(Refusal::forbidden(
+            &host,
+            format!("{host}:{port} is not a port the Station lets a tunnel reach"),
+        ));
+    }
     let mut upstream = connect_checked(shared, &host, port).await?;
     client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -549,7 +786,7 @@ async fn tunnel(client: &mut TcpStream, head: Head, shared: &Shared) -> Result<(
     if !head.rest.is_empty() && upstream.write_all(&head.rest).await.is_err() {
         return Ok(());
     }
-    relay(client, &mut upstream).await;
+    relay(client, &mut upstream, &shared.limits).await;
     Ok(())
 }
 
@@ -607,7 +844,7 @@ async fn forward(client: &mut TcpStream, head: Head, shared: &Shared) -> Result<
             format!("{host} closed the connection"),
         ));
     }
-    relay(client, &mut upstream).await;
+    relay(client, &mut upstream, &shared.limits).await;
     Ok(())
 }
 

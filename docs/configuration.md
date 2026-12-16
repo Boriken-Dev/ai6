@@ -1794,7 +1794,16 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `head_timeout` | 30 | **Longest wait for a request head.** Seconds a client may take to send its request head. |
 | `connect_timeout` | 15 | **Longest connect.** Seconds the proxy may take to connect to one address of a host. |
 | `connections` | 64 | **Connections per Run.** Connections one Run's proxy serves at once; a request past it is answered busy. |
-| `harness_hosts` | `api.anthropic.com` | **Hosts a harness reaches for itself.** Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the URLs the Station puts in the Run's environment (a gateway's address, a Cable endpoint) are such hosts too. |
+| `harness_hosts` | `api.anthropic.com`, `platform.claude.com` | **Hosts a harness reaches for itself.** Hosts a harness reaches for its own work (its model's API) through the proxy like the rest of its traffic: they are checked neither against the Run's `web_hosts` nor against its `web_denied`. The authorities of the endpoints the Station itself puts in the Run's environment (the model's base URL, the Cable and Theater tool endpoints) are such hosts too, and each is listed in the Run's launch report; a URL in an Agent's own environment is not. |
+| `connect_ports` | 443, 80 | **Ports a tunnel may reach.** Ports a tunnel (`CONNECT`) may reach; empty allows any port. A harness's own host is not held to them. |
+| `tunnel_idle` | 300 | **Longest idle tunnel.** Seconds a tunnel or a relayed request may move no byte before the proxy closes it. |
+| `tunnel_total` | 3,600 | **Longest tunnel.** Seconds a tunnel or a relayed request may last in all. |
+| `station_connections` | 512 | **Connections on the Station.** Connections every Run's proxy may hold at once on this Station; one past it is answered busy. |
+| `accept_backoff` | 0.05 | **Wait after a failed accept.** Seconds a proxy waits after a failed `accept`, doubling at each failure in a row. |
+| `accept_backoff_max` | 5 | **Longest wait after a failed accept.** The longest, in seconds, that wait grows to. |
+| `lookup_timeout` | 10 | **Longest lookup.** Seconds a name lookup, and the wait for a lookup slot, may take. |
+| `lookups` | 16 | **Lookups at once.** Name lookups the Station's proxies make at once. |
+| `refusal_report_every` | 60 | **Between refusal reports.** Seconds between the reports of a Run's refused requests: each is one Mission timeline entry and one audit record, with the refusals since the last counted in it. |
 <!-- schema:record.station.web_proxy:end -->
 
 `[runner]`: field runners, and the Station's side of them.

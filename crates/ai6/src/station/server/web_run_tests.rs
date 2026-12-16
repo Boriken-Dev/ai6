@@ -278,6 +278,13 @@ async fn a_run_whose_web_reaches_hosts_is_started_with_a_proxy_of_its_own() {
     assert!(url.password().is_some_and(|token| token.len() >= 32));
     assert_eq!(environment["HTTP_PROXY"], environment["HTTPS_PROXY"]);
     assert_eq!(environment["NO_PROXY"], "", "nothing is excepted");
+    // The hosts it passes unchecked are on the Mission's timeline.
+    let told = noted(&state);
+    assert!(
+        told.iter()
+            .any(|note| note.contains("passes unchecked") && note.contains("api.anthropic.com")),
+        "{told:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

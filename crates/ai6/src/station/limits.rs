@@ -1549,11 +1549,51 @@ pub struct WebProxyLimits {
     pub connections: Limit,
     /// Hosts a harness reaches for its own work (its model's API) through the proxy like the
     /// rest of its traffic: they are checked neither against the Run's `web_hosts` nor against
-    /// its `web_denied`. The authorities of the URLs the Station puts in the Run's environment
-    /// (a gateway's address, a Cable endpoint) are such hosts too.
+    /// its `web_denied`. The authorities of the endpoints the Station itself puts in the Run's
+    /// environment (the model's base URL, the Cable and Theater tool endpoints) are such hosts
+    /// too, and each is listed in the Run's launch report; a URL in an Agent's own environment is
+    /// not.
     #[schema(title = "Hosts a harness reaches for itself")]
     #[map(default = WebProxyLimits::default().harness_hosts)]
     pub harness_hosts: Vec<String>,
+    /// Ports a tunnel (`CONNECT`) may reach; empty allows any port. A harness's own host is
+    /// not held to them.
+    #[schema(title = "Ports a tunnel may reach")]
+    #[map(default = WebProxyLimits::default().connect_ports)]
+    pub connect_ports: Vec<u16>,
+    /// Seconds a tunnel or a relayed request may move no byte before the proxy closes it.
+    #[schema(title = "Longest idle tunnel")]
+    #[map(default = WebProxyLimits::default().tunnel_idle)]
+    pub tunnel_idle: Seconds,
+    /// Seconds a tunnel or a relayed request may last in all.
+    #[schema(title = "Longest tunnel")]
+    #[map(default = WebProxyLimits::default().tunnel_total)]
+    pub tunnel_total: Seconds,
+    /// Connections every Run's proxy may hold at once on this Station; one past it is answered busy.
+    #[schema(title = "Connections on the Station")]
+    #[map(default = WebProxyLimits::default().station_connections)]
+    pub station_connections: Limit,
+    /// Seconds a proxy waits after a failed `accept`, doubling at each failure in a row.
+    #[schema(title = "Wait after a failed accept")]
+    #[map(default = WebProxyLimits::default().accept_backoff)]
+    pub accept_backoff: Seconds,
+    /// The longest, in seconds, that wait grows to.
+    #[schema(title = "Longest wait after a failed accept")]
+    #[map(default = WebProxyLimits::default().accept_backoff_max)]
+    pub accept_backoff_max: Seconds,
+    /// Seconds a name lookup, and the wait for a lookup slot, may take.
+    #[schema(title = "Longest lookup")]
+    #[map(default = WebProxyLimits::default().lookup_timeout)]
+    pub lookup_timeout: Seconds,
+    /// Name lookups the Station's proxies make at once.
+    #[schema(title = "Lookups at once")]
+    #[map(default = WebProxyLimits::default().lookups)]
+    pub lookups: Limit,
+    /// Seconds between the reports of a Run's refused requests: each is one Mission timeline
+    /// entry and one audit record, with the refusals since the last counted in it.
+    #[schema(title = "Between refusal reports")]
+    #[map(default = WebProxyLimits::default().refusal_report_every)]
+    pub refusal_report_every: Seconds,
 }
 
 impl Default for WebProxyLimits {
@@ -1564,7 +1604,19 @@ impl Default for WebProxyLimits {
             head_timeout: Seconds::new(30),
             connect_timeout: Seconds::new(15),
             connections: Limit::at(64),
-            harness_hosts: vec!["api.anthropic.com".to_owned()],
+            harness_hosts: vec![
+                "api.anthropic.com".to_owned(),
+                "platform.claude.com".to_owned(),
+            ],
+            connect_ports: vec![443, 80],
+            tunnel_idle: Seconds::new(300),
+            tunnel_total: Seconds::new(3600),
+            station_connections: Limit::at(512),
+            accept_backoff: Seconds(std::time::Duration::from_millis(50)),
+            accept_backoff_max: Seconds::new(5),
+            lookup_timeout: Seconds::new(10),
+            lookups: Limit::at(16),
+            refusal_report_every: Seconds::new(60),
         }
     }
 }
