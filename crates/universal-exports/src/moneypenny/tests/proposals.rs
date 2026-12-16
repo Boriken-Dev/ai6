@@ -624,9 +624,10 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
         summary.contains("already trusted for known.so, now extended to steady.so"),
         "{summary}"
     );
-    assert!(
-        summary.contains("Settings that differ from the default") && summary.contains(&publisher),
-        "{summary}"
+    assert_eq!(
+        proposals[0]["findings"][0]["key"], "publisher_signature_only",
+        "{}",
+        proposals[0]
     );
     assert_eq!(
         stored(),

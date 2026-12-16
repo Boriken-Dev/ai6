@@ -2790,7 +2790,7 @@ mod tests {
         assert_eq!(loose.status(), StatusCode::OK);
         let loose: serde_json::Value = loose.json().await.unwrap();
         let findings = loose["findings"].as_array().unwrap();
-        assert_eq!(findings.len(), 1, "{loose}");
+        assert_eq!(findings.len(), 2, "{loose}");
         assert_eq!(findings[0]["key"], "allow_elevated", "{loose}");
         assert_eq!(findings[0]["response"], "report", "{loose}");
         assert_eq!(

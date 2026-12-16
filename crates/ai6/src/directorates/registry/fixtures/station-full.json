@@ -23,18 +23,6 @@
       "policy": "report"
     }
   ],
-  "agents_weakened": [
-    "example"
-  ],
-  "assistant_weakened": [
-    "example"
-  ],
-  "bootstrap_weakened": [
-    "example"
-  ],
-  "cables_weakened": [
-    "example"
-  ],
   "capacity": 2,
   "charges": [
     {
@@ -93,9 +81,6 @@
   "host": "h",
   "intake_non_default": [
     "example"
-  ],
-  "issues_weakened": [
-    "Operation \"G\" example"
   ],
   "labels": {},
   "models": [
@@ -176,13 +161,7 @@
       "at": 3.0
     }
   ],
-  "peers_weakened": [
-    "example"
-  ],
   "platform": "linux",
-  "plugins_weakened": [
-    "example"
-  ],
   "process_id": 7,
   "providers": [
     {
@@ -234,20 +213,32 @@
     "G"
   ],
   "running": 1,
-  "secrets_weakened": [
-    "example"
-  ],
+  "seen": 4102444800.0,
   "sessions": {
     "running": 2,
     "progressing": 1
   },
-  "settings_status": [
-    {
-      "class": "configured",
-      "text": "set",
-      "operation": "G"
-    }
-  ],
+  "settings": {
+    "policy": "default",
+    "findings": [
+      {
+        "policy": "default",
+        "layer": "install",
+        "section": "operation:G",
+        "key": "issues.create",
+        "value": "Text(direct)",
+        "rule": {
+          "expect": "equal",
+          "value": "propose"
+        },
+        "reason": "differs",
+        "response": "report"
+      }
+    ],
+    "notices": [
+      "example"
+    ]
+  },
   "source_facts": {
     "G": {
       "source": {
@@ -272,6 +263,7 @@
       "cursor_age_secs": 4.0
     }
   ],
+  "station": "hq",
   "theaters": [
     {
       "id": "local",
@@ -281,12 +273,7 @@
       "egress": "direct"
     }
   ],
-  "tls_weakened": [
-    "example"
-  ],
   "waiting_missions": [
     "waiting"
-  ],
-  "station": "hq",
-  "seen": 4102444800.0
+  ]
 }
