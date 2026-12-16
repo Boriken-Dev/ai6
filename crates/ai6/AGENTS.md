@@ -7448,7 +7448,8 @@ GitLab from `/personal_access_tokens/self` scopes without `api`, Jira from `mype
 without, named `<family> <key>`), `config` (a revision refused whole; the Station keeps the one it runs),
 `bootstrap` (a table or field of `ai6.cfg` this release does not declare, left out), `charge` (a charge this Station runs whose turns failed `failing_after` times in a row, named by its scope; an acknowledgement or a good turn clears it), `claim` (a
 brief whose claim the Registry failed with an error: journaled with the error, and not tried again
-for `[scheduler] claim_backoff` seconds, doubled for each failure in a row up to `retry_backoff_max`;
+for `[scheduler] claim_backoff` seconds, doubled for each failure in a row up to `claim_backoff_max` (60; a claim that failed because the
+Registry could not be reached is tried again on the next round once a check-in reaches it);
 `0` retries on the next round), `controls` (the control loop applied one control past
 `[scheduler] control_timeout`, which was rejected back to the operator and journaled, or did not come
 round for that long; cleared by the next control that finishes) and `orphaned-claim` (a working or

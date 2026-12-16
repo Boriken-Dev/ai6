@@ -3284,8 +3284,9 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.failed_starts = failed_start_entries(state);
     check_in.head_of_station = head_of_station::latest_report(state);
     check_in.intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
-    if let Err(error) = state.intake.check_in(&state.station_id, check_in) {
-        tracing::warn!(%error, "Station check-in failed");
+    match state.intake.check_in(&state.station_id, check_in) {
+        Ok(()) => health::registry_answered(state),
+        Err(error) => tracing::warn!(%error, "Station check-in failed"),
     }
 }
 
@@ -14312,6 +14313,48 @@ queue = 1
             "claimed once it can be"
         );
         assert!(failures(&state).is_none());
+    }
+
+    #[test]
+    fn a_claim_that_failed_on_a_lost_link_is_tried_again_once_the_registry_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = control_only_state(dir.path(), "remote-harness");
+        let lost = std::io::Error::from(std::io::ErrorKind::ConnectionAborted);
+        for _ in 0..7 {
+            health::claim_failed(&state, "lost-link", &lost);
+        }
+        assert!(health::claim_backed_off(&state, "lost-link"));
+        // A claim the Registry refused is not forgiven by its answering something else.
+        health::claim_failed(&state, "refused", &std::io::Error::other("a constraint"));
+        // The next check-in that reaches the Registry: claims resume within one round.
+        publish_station_check_in(&state);
+        assert!(
+            !health::claim_backed_off(&state, "lost-link"),
+            "the wait the failures had grown to is not served after the Registry answers"
+        );
+        assert!(health::claim_backed_off(&state, "refused"));
+    }
+
+    #[test]
+    fn a_claims_backoff_grows_to_the_claim_backoff_max_and_no_further() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = control_only_state(dir.path(), "remote-harness");
+        {
+            let scheduler = &mut std::sync::Arc::make_mut(&mut state.station.limits).scheduler;
+            scheduler.claim_backoff = crate::bounds::Seconds::new(5);
+            scheduler.claim_backoff_max = crate::bounds::Seconds::new(20);
+            // The start retries' own ceiling does not govern claims.
+            scheduler.retry_backoff_max = crate::bounds::Seconds::new(600);
+        }
+        let error = std::io::Error::other("refused");
+        for _ in 0..12 {
+            health::claim_failed(&state, "capped", &error);
+        }
+        let wait = health::claim_retry_at(&state, "capped").unwrap() - unix_now();
+        assert!(
+            (15.0..=20.5).contains(&wait),
+            "waits {wait} s, not more than 20"
+        );
     }
 
     #[test]

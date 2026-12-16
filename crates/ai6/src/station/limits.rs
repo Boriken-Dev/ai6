@@ -278,11 +278,16 @@ pub struct SchedulerLimits {
     #[map(default = SchedulerLimits::default().claim_exclusion)]
     pub claim_exclusion: Seconds,
     /// Seconds before a brief whose claim the Registry failed with an error is claimed again; each
-    /// failure in a row doubles the wait, up to `retry_backoff_max`. `0` retries on the next
-    /// round. Each failure is logged with the Registry's error.
+    /// failure in a row doubles the wait, up to `claim_backoff_max`. `0` retries on the next
+    /// round. Each failure is logged with the Registry's error. A claim that failed because the
+    /// Registry could not be reached is tried again on the next round once a check-in reaches it.
     #[schema(title = "Retry a failed brief claim after")]
     #[map(default = SchedulerLimits::default().claim_backoff)]
     pub claim_backoff: Seconds,
+    /// Seconds the wait between tries of a brief's claim grows to, at most.
+    #[schema(title = "Longest wait between claim retries")]
+    #[map(default = SchedulerLimits::default().claim_backoff_max)]
+    pub claim_backoff_max: Seconds,
     /// Seconds a Run this Station started may send no first event from its harness before it
     /// counts as a failed start: the Station gives its brief back to be placed again, this
     /// Station included. `none` never does.
@@ -317,6 +322,7 @@ impl Default for SchedulerLimits {
             claim_progress: TimeLimit::secs(30 * 60),
             claim_exclusion: Seconds::new(15 * 60),
             claim_backoff: Seconds::new(5),
+            claim_backoff_max: Seconds::new(60),
             start_deadline: TimeLimit::secs(10 * 60),
             control_timeout: TimeLimit::secs(120),
             shutdown_wait: Seconds::new(2),

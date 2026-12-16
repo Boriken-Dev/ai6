@@ -48,6 +48,31 @@ struct ClaimFailure {
     retry_at: f64,
     /// What the Registry said.
     reason: String,
+    /// Whether the Registry could not be reached, rather than refusing this claim.
+    link: bool,
+}
+
+/// Whether `error` says the Registry could not be reached (a lost or refused connection, a
+/// timeout), as opposed to answering and refusing.
+fn link_error(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        ConnectionRefused
+            | ConnectionAborted
+            | ConnectionReset
+            | NotConnected
+            | BrokenPipe
+            | TimedOut
+            | UnexpectedEof
+    )
+}
+
+/// The Registry answered this Station: the claims that failed only because it could not be
+/// reached are tried on the next round, not after the wait they had grown to.
+pub(super) fn registry_answered(state: &DaemonState) {
+    lock(&CLAIM_FAILURES)
+        .retain(|(station, _), failure| station != &state.station_id || !failure.link);
 }
 
 /// The claims that failed on a Registry error, by Station and brief key.
@@ -62,7 +87,7 @@ pub(super) fn claim_backed_off(state: &DaemonState, key: &str) -> bool {
 }
 
 /// Journals a claim that failed on a Registry error and holds it off for `[scheduler]
-/// claim_backoff`, doubled for each failure in a row up to `retry_backoff_max`.
+/// claim_backoff`, doubled for each failure in a row up to `claim_backoff_max`.
 pub(super) fn claim_failed(state: &DaemonState, key: &str, error: &std::io::Error) {
     let scheduler = &state.station.limits().scheduler;
     let mut failures = lock(&CLAIM_FAILURES);
@@ -72,20 +97,30 @@ pub(super) fn claim_failed(state: &DaemonState, key: &str, error: &std::io::Erro
             failures: 0,
             retry_at: 0.0,
             reason: String::new(),
+            link: false,
         });
     entry.failures = entry.failures.saturating_add(1);
     let wait = scheduler
         .claim_backoff
         .0
         .saturating_mul(2u32.saturating_pow(entry.failures - 1))
-        .min(scheduler.retry_backoff_max.0.max(scheduler.claim_backoff.0));
+        .min(scheduler.claim_backoff_max.0.max(scheduler.claim_backoff.0));
     entry.retry_at = unix_now() + wait.as_secs_f64();
     entry.reason = error.to_string();
+    entry.link = link_error(error);
     tracing::warn!(
         "claiming brief {key} failed {} time(s) in a row, trying again in {:.0} s: {error}",
         entry.failures,
         wait.as_secs_f64()
     );
+}
+
+/// When the claim of brief `key` may be tried again, in Unix seconds.
+#[cfg(test)]
+pub(super) fn claim_retry_at(state: &DaemonState, key: &str) -> Option<f64> {
+    lock(&CLAIM_FAILURES)
+        .get(&(state.station_id.clone(), key.to_owned()))
+        .map(|failure| failure.retry_at)
 }
 
 /// Forgets the failures of the claim of brief `key`: it was claimed.
