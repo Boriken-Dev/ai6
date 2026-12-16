@@ -6,6 +6,7 @@
 ai6::guatiao::providers!(CodexHandler);
 
 mod appserver;
+mod home;
 mod loadout;
 mod policy;
 mod sandbox;
@@ -489,9 +490,15 @@ impl AgentHandler for CodexHandler {
         )?;
         let gate = station_gate(&request.environment)
             .filter(|_| !(request.answer_only || request.assistant.is_some()));
+        let home = answer_only_home(
+            &request.environment,
+            request.mission_id.as_str(),
+            request.answer_only && request.assistant.is_none(),
+        )?;
+        let environment = thread_environment(home.as_ref(), &request.environment);
         let loadout_overrides = loadout::apply(
             &request.loadout,
-            &request.environment,
+            &environment,
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
         )?;
@@ -499,7 +506,7 @@ impl AgentHandler for CodexHandler {
             config: &self.config,
             terminal,
             cwd: &request.working_directory,
-            environment: &request.environment,
+            environment: &environment,
             mode: Mode {
                 config: &self.config,
                 project_settings: request.project_settings,
@@ -523,6 +530,7 @@ impl AgentHandler for CodexHandler {
             ),
             profile: profile.as_ref(),
             loadout_overrides,
+            home,
         })?;
         if let Some(message) = request.message
             && let Err(error) = run.send_message(AgentMessage { text: message })
@@ -570,9 +578,15 @@ impl CodexHandler {
             request.assistant.as_ref(),
         );
         let gate = gate.filter(|_| !(request.answer_only || request.assistant.is_some()));
+        let home = answer_only_home(
+            &request.environment,
+            request.mission_id.as_str(),
+            request.answer_only && request.assistant.is_none(),
+        )?;
+        let environment = thread_environment(home.as_ref(), &request.environment);
         let loadout_overrides = loadout::apply(
             &request.loadout,
-            &request.environment,
+            &environment,
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
         )?;
@@ -582,7 +596,7 @@ impl CodexHandler {
                 &request.environment,
                 desk || request.answer_only || request.assistant.is_some(),
             )?;
-            let codex_home = records::configured_dir(&request.environment, "CODEX_HOME", ".codex")
+            let codex_home = records::configured_dir(&environment, "CODEX_HOME", ".codex")
                 .ok_or_else(|| {
                     refuse(
                         Status::GUATIAO_ERR_INTERNAL,
@@ -606,7 +620,7 @@ impl CodexHandler {
             config: &self.config,
             terminal,
             cwd: &request.working_directory,
-            environment: &request.environment,
+            environment: &environment,
             mode: Mode {
                 config: &self.config,
                 project_settings: request.project_settings,
@@ -630,6 +644,7 @@ impl CodexHandler {
             ),
             profile: profile.as_ref(),
             loadout_overrides,
+            home,
         });
         let forget = |written: &Option<(String, std::path::PathBuf)>| {
             if let Some((session, home)) = written {
@@ -654,6 +669,34 @@ impl CodexHandler {
         }
         Ok(run.into_object())
     }
+}
+
+/// The home an answer-only thread runs with, `None` for any other thread. An assistant keeps the
+/// home it is configured with: it is a standing conversation, not a one-off answer.
+fn answer_only_home(
+    environment: &std::collections::BTreeMap<String, String>,
+    mission: &str,
+    answer_only: bool,
+) -> Result<Option<home::AnswerOnlyHome>, ProviderError> {
+    if !answer_only {
+        return Ok(None);
+    }
+    home::AnswerOnlyHome::prepare(environment, mission)
+        .map(Some)
+        .map_err(|error| {
+            refuse(
+                Status::GUATIAO_ERR_INTERNAL,
+                format!("could not make the home of an answer-only Codex thread: {error}"),
+            )
+        })
+}
+
+/// The environment a thread runs with: the Run's, with `home` as `CODEX_HOME` when it has one.
+fn thread_environment(
+    home: Option<&home::AnswerOnlyHome>,
+    environment: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    home.map_or_else(|| environment.clone(), |home| home.environment(environment))
 }
 
 /// What a `desk` thread is told: Codex reads files through commands, and it has none, so what it
@@ -875,6 +918,8 @@ struct Opening<'a> {
     profile: Option<&'a sandbox::Profile>,
     /// App-server arguments for the Mission's loadout MCP servers and tool filters.
     loadout_overrides: Vec<String>,
+    /// The home an answer-only thread runs with, released when the Run closes.
+    home: Option<home::AnswerOnlyHome>,
 }
 
 /// Starts the app server on the Station's terminal and opens the thread, through
@@ -894,6 +939,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         restriction,
         profile,
         loadout_overrides,
+        home,
     } = opening;
     let scripts = Scripts::of(mode.assistant);
     let (mut argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
@@ -987,6 +1033,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         shared,
         thread_id: Mutex::new(thread_id),
         request_wait: config.millis(config.request_timeout_ms),
+        home,
     })
 }
 
@@ -1513,6 +1560,8 @@ struct CodexRun {
     thread_id: Mutex<RunId>,
     /// How long the app server may take to answer a request of the Station's own.
     request_wait: Duration,
+    /// The home an answer-only thread runs with.
+    home: Option<home::AnswerOnlyHome>,
 }
 
 /// The tool name a scripts thread's command executions are reported under.
@@ -1934,6 +1983,9 @@ impl AgentSession for CodexRun {
     /// server holds until it has exited, so this waits for that.
     fn close(&self) -> Result<(), ProviderError> {
         self.session.close();
+        if let Some(home) = &self.home {
+            home.release();
+        }
         Ok(())
     }
 }
@@ -2196,7 +2248,8 @@ fn no_built_in_tools(shell: bool) -> Vec<String> {
 /// out, and no built-in tool ([`NO_BUILT_IN_TOOLS`]). Codex merges the table into the user's
 /// own servers, which the tool check switches off by name ([`tools`]). The checkout's own
 /// `AGENTS.md` is no input (`project_doc_max_bytes=0`); Codex 0.166.0 has no setting that keeps its
-/// home's own instructions file out, which `codex debug prompt-input` still renders.
+/// home's own instructions file out, so the thread runs with a home of its own ([`home`]) whose
+/// login is read from its file, since the keyring entry belongs to the home it was made for.
 fn answer_only_argv(executable: &str) -> Vec<String> {
     let mut argv = vec![
         executable.to_owned(),
@@ -2206,6 +2259,10 @@ fn answer_only_argv(executable: &str) -> Vec<String> {
     ];
     argv.extend(no_built_in_tools(false));
     argv.extend(["-c".to_owned(), "project_doc_max_bytes=0".to_owned()]);
+    argv.extend([
+        "-c".to_owned(),
+        "cli_auth_credentials_store=\"file\"".to_owned(),
+    ]);
     argv
 }
 
@@ -4369,6 +4426,7 @@ mod tests {
             restriction,
             profile: None,
             loadout_overrides: Vec::new(),
+            home: None,
         })
         .unwrap();
         run.send_message(AgentMessage {
@@ -4415,6 +4473,7 @@ mod tests {
             restriction: None,
             profile: None,
             loadout_overrides: Vec::new(),
+            home: None,
         })
     }
 
@@ -6130,11 +6189,12 @@ mod tests {
         .unwrap();
         for home in ["C:\\agents\\one", "C:\\agents\\one", "C:\\agents\\two"] {
             let environment = BTreeMap::from([("CODEX_HOME".to_owned(), home.to_owned())]);
+            // A `desk` thread: an answer-only one runs with a home of its own, whatever the
+            // configured one is.
+            let mut start = answer_only_start(environment);
+            start.answer_only = false;
             let run = handler
-                .start(
-                    answer_only_start(environment),
-                    terminal.clone().into_object(),
-                )
+                .start(start, terminal.clone().into_object())
                 .unwrap();
             run.close().unwrap();
         }
@@ -6162,6 +6222,80 @@ mod tests {
             "what Codex offers is rendered on every start"
         );
         assert_eq!(count("app-server"), 3);
+    }
+
+    #[test]
+    fn an_answer_only_thread_carries_no_home_instructions() {
+        let mission = "answer-only-home-instructions";
+        let base =
+            std::env::temp_dir().join(format!("ai6-codex-answer-only-{}", std::process::id()));
+        let configured = base.join("configured");
+        std::fs::create_dir_all(&configured).unwrap();
+        std::fs::write(configured.join("AGENTS.md"), "HOME-INSTRUCTIONS").unwrap();
+        std::fs::write(configured.join("AGENTS.override.md"), "HOME-OVERRIDE").unwrap();
+        std::fs::write(configured.join("config.toml"), "model = \"home\"").unwrap();
+        std::fs::write(configured.join("auth.json"), "{\"login\":true}").unwrap();
+        let configured_text = configured.to_string_lossy().into_owned();
+        let environment = BTreeMap::from([("CODEX_HOME".to_owned(), configured_text.clone())]);
+        let terminal = ProcessTerminal::new();
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex-cache-fixture".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        let mut start = answer_only_start(environment);
+        start.mission_id = mission.parse().unwrap();
+        let run = handler
+            .start(start, terminal.clone().into_object())
+            .unwrap();
+        let (server_home, copied) = {
+            let specs = terminal.specs.lock().unwrap();
+            assert!(!specs.is_empty());
+            // The tool check's commands and the app server alike read the home Codex runs with.
+            for spec in specs.iter() {
+                let env = spec.env.as_ref().expect("the whole environment is given");
+                let home = env.get("CODEX_HOME").expect("CODEX_HOME is set");
+                assert_ne!(home, &configured_text, "{:?}", spec.argv);
+                for name in ["AGENTS.md", "AGENTS.override.md", "config.toml"] {
+                    assert!(
+                        !Path::new(home).join(name).exists(),
+                        "{name} in the home of {:?}",
+                        spec.argv
+                    );
+                }
+            }
+            let server = specs
+                .iter()
+                .find(|spec| spec.argv[1] == "app-server")
+                .unwrap();
+            assert!(
+                server
+                    .argv
+                    .windows(2)
+                    .any(|pair| pair == ["-c", "cli_auth_credentials_store=\"file\""]),
+                "{:?}",
+                server.argv
+            );
+            let home = server.env.as_ref().unwrap()["CODEX_HOME"].clone();
+            let copied = std::fs::read_to_string(Path::new(&home).join("auth.json")).unwrap();
+            (home, copied)
+        };
+        assert_eq!(
+            copied, "{\"login\":true}",
+            "the account's login, and only it, is in the home"
+        );
+        run.close().unwrap();
+        assert!(
+            !Path::new(&server_home).join("auth.json").exists(),
+            "the login copy goes when the Run closes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(configured.join("AGENTS.md")).unwrap(),
+            "HOME-INSTRUCTIONS",
+            "the configured home is left as it was"
+        );
+        let _ = std::fs::remove_dir_all(&server_home);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -6751,6 +6885,7 @@ mod tests {
             restriction: None,
             profile: None,
             loadout_overrides,
+            home: None,
         })
     }
 

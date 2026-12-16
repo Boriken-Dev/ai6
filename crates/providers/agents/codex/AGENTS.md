@@ -206,6 +206,23 @@ after `initial_context`. A mode with skills is refused (`GUATIAO_ERR_UNSUPPORTED
 no list of allowed skills), and `assistant_skills` says so, so a Station installs none. Codex's own
 `model_auto_compact_token_limit` is left unset, as it is today, and AI6 does not turn it off.
 
+An answer-only thread (`answer_only` without an `assistant`) runs with a `CODEX_HOME` the Station writes,
+`<AI6 state directory>/codex-answer-only/<mission id>/`, for every command the thread's start runs (the
+tool check's included) and for the app server. It holds the `auth.json` of the configured home
+(`CODEX_HOME`, else `~/.codex`) and nothing else AI6 put there: an `AGENTS.md`, `AGENTS.override.md` or
+`config.toml` left in it is removed at the next start, and the app server also gets `-c
+cli_auth_credentials_store="file"`, so the login is the copied file. The directory and the copy are private to
+the Station user. The home is kept per Mission so a resume finds the thread's rollout; when the Run closes
+the login Codex renewed there (its refresh token is single use) is written back to the configured home and the
+copy is removed. An assistant keeps its configured home. A login that lives in the OS keyring is keyed to the
+home it was made for, so an answer-only thread has no login in that case: the Station user needs `auth.json` (or
+an API key in the Run's environment). Measured 2026-12-16 with Codex 0.166.0 on Windows (`codex debug
+prompt-input -c project_doc_max_bytes=0 -c mcp_servers={}`, a working directory with an `AGENTS.md` of its own,
+`CODEX_HOME` a throwaway directory): with an `AGENTS.md` holding a marker in `CODEX_HOME` the rendered input held
+it once; with a home of only `auth.json` it held it zero times, and the working directory's marker was absent in
+both. `codex -c cli_auth_credentials_store="file" login status` read that home's `auth.json` (`API key
+configured`). The Station user's real `~/.codex` was not used.
+
 With interpreters the thread runs scripts. Sandboxed (not `unsandboxed`), the command tools
 stay on (`features.shell_tool=false` is left out), `thread/start` and `thread/resume` carry no
 `sandbox` (Codex does not combine one with a permissions profile) and the app server gets:
