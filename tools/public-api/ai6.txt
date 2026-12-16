@@ -7036,37 +7036,43 @@ pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 pub trait ai6::directorates::registry::backend::GatewayRelayStore
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::backend::GatewayRelayStore::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::backend::GatewayRelayStore::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::backend::GatewayRelayStore::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::sql::SqlRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::store::FileRegistry::store_now(&self) -> core::io::error::Result<f64>
 pub trait ai6::directorates::registry::backend::HoldStore
 pub fn ai6::directorates::registry::backend::HoldStore::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::directorates::registry::backend::HoldStore::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -8354,37 +8360,45 @@ pub const ai6::directorates::registry::gateway_relay::BRIEF_FAMILY: &str
 pub const ai6::directorates::registry::gateway_relay::RUN_FAMILY: &str
 pub trait ai6::directorates::registry::gateway_relay::GatewayRelayStore
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::gateway_relay::GatewayRelayStore::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::sql::SqlRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::store::FileRegistry::store_now(&self) -> core::io::error::Result<f64>
+pub type ai6::directorates::registry::gateway_relay::FrameAdmit<'a> = (dyn core::ops::function::FnMut(&str, f64) -> core::io::error::Result<bool> + 'a)
+pub type ai6::directorates::registry::gateway_relay::FrameBatch<'a> = (dyn core::ops::function::FnMut(&str, u64, f64) -> core::io::error::Result<core::option::Option<alloc::vec::Vec<(u64, alloc::vec::Vec<u8>)>>> + 'a)
 pub mod ai6::directorates::registry::holds
 #[non_exhaustive] pub struct ai6::directorates::registry::holds::RosterHold
 pub ai6::directorates::registry::holds::RosterHold::agent: alloc::string::String
@@ -10455,15 +10469,17 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::sql::SqlRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::holds::HoldStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -10887,15 +10903,17 @@ pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::store::FileRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::holds::HoldStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::directorates::registry::store::FileRegistry::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -18069,15 +18087,17 @@ pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::store::FileRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::holds::HoldStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::directorates::registry::store::FileRegistry::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -20430,15 +20450,17 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::sql::SqlRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::holds::HoldStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -22143,37 +22165,43 @@ pub trait ai6::ForwardHandle: core::marker::Send + core::marker::Sync
 pub fn ai6::ForwardHandle::close(&self)
 pub trait ai6::GatewayRelayStore
 pub fn ai6::GatewayRelayStore::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::GatewayRelayStore::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::GatewayRelayStore::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::GatewayRelayStore::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::GatewayRelayStore::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::GatewayRelayStore::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::GatewayRelayStore::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::GatewayRelayStore::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::GatewayRelayStore::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::GatewayRelayStore::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::GatewayRelayStore::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::GatewayRelayStore::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::GatewayRelayStore::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::sql::SqlRegistry::store_now(&self) -> core::io::error::Result<f64>
 impl ai6::directorates::registry::gateway_relay::GatewayRelayStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::frames_append(&self, &str, &[(u64, alloc::vec::Vec<u8>)], u64, u64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_append_if(&self, &str, (&str, &str), u64, u64, &mut ai6::directorates::registry::gateway_relay::FrameAdmit<'_>, &mut ai6::directorates::registry::gateway_relay::FrameBatch<'_>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_forget(&self, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::frames_since(&self, &[&str], u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::FrameRow>>
-pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::frames_sweep(&self, f64, &str) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_put(&self, &ai6::directorates::registry::gateway_relay::GatewayMail, u64) -> core::io::error::Result<u64>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_since(&self, u64, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::gateway_relay::MailHead>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_sweep(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::mail_take_next(&self, &str, &[&str]) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::gateway_relay::GatewayMail>>
 pub fn ai6::directorates::registry::store::FileRegistry::relay_heads(&self) -> core::io::error::Result<ai6::directorates::registry::gateway_relay::RelayHeads>
+pub fn ai6::directorates::registry::store::FileRegistry::store_now(&self) -> core::io::error::Result<f64>
 pub trait ai6::HoldStore
 pub fn ai6::HoldStore::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::HoldStore::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>

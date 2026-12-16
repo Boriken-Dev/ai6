@@ -84,6 +84,8 @@ pub universal_exports::relay::MailBody::AgentInput::frame: alloc::vec::Vec<u8>
 pub universal_exports::relay::MailBody::AgentInput::mission: alloc::string::String
 pub universal_exports::relay::MailBody::AgentInput::operation: alloc::string::String
 pub universal_exports::relay::MailBody::AgentInput::run: alloc::string::String
+pub universal_exports::relay::MailBody::HubCommand
+pub universal_exports::relay::MailBody::HubCommand::command: ai6::directorates::section_00::hub::HubCommand
 pub universal_exports::relay::MailBody::McpTools
 pub universal_exports::relay::MailBody::McpTools::request: ai6::directorates::q::mcp_listing::McpToolsRequest
 pub universal_exports::relay::MailBody::McpToolsAnswer
@@ -183,8 +185,6 @@ impl universal_exports::relay::WatchGuard
 pub async fn universal_exports::relay::WatchGuard::next(&mut self) -> core::option::Option<ai6::directorates::registry::gateway_relay::FrameRow>
 impl core::fmt::Debug for universal_exports::relay::WatchGuard
 pub fn universal_exports::relay::WatchGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::ops::drop::Drop for universal_exports::relay::WatchGuard
-pub fn universal_exports::relay::WatchGuard::drop(&mut self)
 #[non_exhaustive] pub enum universal_exports::AttachMode
 pub universal_exports::AttachMode::Read
 pub universal_exports::AttachMode::Write
