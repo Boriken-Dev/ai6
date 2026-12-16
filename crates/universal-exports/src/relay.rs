@@ -2324,25 +2324,15 @@ impl Relay {
             }
             frames.watchers.retain(|_, holders| !holders.is_empty());
             // A stream nothing was offered to for long is forgotten, and what the Registry holds of one
-            // that nothing wrote to is swept while nobody shows anything.
+            // that nothing wrote to is swept whatever this gateway watches.
             let idle = stale;
             frames
                 .published
                 .retain(|_, held| held.last.elapsed().as_secs_f64() <= idle);
         }
-        let nobody = {
-            let frames = locked(&self.frames);
-            frames.watched.is_empty()
-                && frames
-                    .watchers
-                    .values()
-                    .all(|holders| holders.values().all(|expires| *expires <= now))
-        };
-        if nobody {
-            self.stats.read();
-            if let Err(error) = self.registry.frames_sweep(now - stale) {
-                self.say("sweeping frames", &error);
-            }
+        self.stats.read();
+        if let Err(error) = self.registry.frames_sweep(now - stale) {
+            self.say("sweeping frames", &error);
         }
         self.stats.read();
         match self.registry.factor_documents(WATCH_FAMILY) {
@@ -2456,7 +2446,9 @@ impl Relay {
             (watched.attach.clone(), watched.subscribers.is_empty())
         };
         let expires = unix_now() + limits.watch_ttl.0.as_secs_f64();
+        let mut is_attach = false;
         if let Some(mut route) = attach {
+            is_attach = true;
             route.expires = expires;
             self.doc_update(ATTACH_WATCHES, stream, &mut |_| {
                 if ended {
@@ -2479,16 +2471,22 @@ impl Relay {
                 Ok(FactorChange::Put(text.clone()))
             })?;
         }
-        let mut frames = locked(&self.frames);
-        if let Some(watched) = frames.watched.get_mut(stream) {
-            if ended && watched.subscribers.is_empty() {
-                frames.watched.remove(stream);
-            } else {
-                watched.renewed = (!ended).then(Instant::now);
+        {
+            let mut frames = locked(&self.frames);
+            if let Some(watched) = frames.watched.get_mut(stream) {
+                if ended && watched.subscribers.is_empty() {
+                    frames.watched.remove(stream);
+                } else {
+                    watched.renewed = (!ended).then(Instant::now);
+                }
+            }
+            if frames.watched.is_empty() {
+                frames.read_cursor = 0;
             }
         }
-        if frames.watched.is_empty() {
-            frames.read_cursor = 0;
+        if is_attach && ended {
+            self.stats.write();
+            self.registry.frames_forget(stream)?;
         }
         Ok(())
     }

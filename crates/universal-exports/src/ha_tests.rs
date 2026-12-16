@@ -4936,9 +4936,13 @@ async fn ha_attach_detaching_at_a_ends_the_watch_and_writes_no_more_frame_rows()
             "closed",
             "{name}"
         );
-        let rows2 = pair.registry.frames_since(&[&stream2], 0, 100).unwrap();
-        assert_eq!(rows2.len(), 1, "{name}");
-        let after_rev2 = rows2[0].revision;
+        assert!(
+            pair.registry
+                .frames_since(&[&stream2], 0, 100)
+                .unwrap()
+                .is_empty(),
+            "{name}: stream rows forgotten on close"
+        );
         assert_eq!(
             attach_deliver(
                 b,
@@ -4952,7 +4956,7 @@ async fn ha_attach_detaching_at_a_ends_the_watch_and_writes_no_more_frame_rows()
         );
         assert!(
             pair.registry
-                .frames_since(&[&stream2], after_rev2, 100)
+                .frames_since(&[&stream2], 0, 100)
                 .unwrap()
                 .is_empty(),
             "{name}: no frame rows after closed"
@@ -5226,5 +5230,132 @@ async fn ha_attach_full_command_post_does_not_refuse_terminal_input_and_reverse(
             "{name}: attach succeeds while terminal input post is full"
         );
         assert_eq!(attach_poll(b, "worker", 5_000).await.len(), 1, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attached() {
+    use ai6::directorates::section_00::hub::{HubOp, RunTarget};
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let mut limits = test_limits();
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(150));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+        let target = RunTarget::Charge {
+            scope: "operation:G".to_owned(),
+        };
+
+        let mut s1 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let c1 = attach_receive(&mut s1).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let stream1 = format!("attach:{c1}");
+
+        let mut s2 = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let c2 = attach_receive(&mut s2).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attach_poll(a, "worker", 5_000).await.len(), 2, "{name}");
+
+        // Deliver a frame to c1 from B so attach:<c1> has a row.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "one"})).to(&c1)],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        assert_eq!(
+            attach_receive(&mut s1).await["frame"]["data"]["text"],
+            "one",
+            "{name}"
+        );
+        assert_eq!(
+            pair.registry
+                .frames_since(&[&stream1], 0, 100)
+                .unwrap()
+                .len(),
+            1,
+            "{name}"
+        );
+
+        // Leave an idle stream row as if another attach died without detaching.
+        pair.registry
+            .frames_append("attach:orphaned", &[(1, b"stale".to_vec())], 10, 1024)
+            .unwrap();
+
+        // Detach c1 at A while c2 stays attached.
+        s1.send(WsMessage::Text(json!({"type": "detach"}).to_string().into()))
+            .await
+            .unwrap();
+        let left = attach_poll(b, "worker", 5_000).await;
+        assert!(
+            left.iter()
+                .any(|cmd| cmd.client == c1 && cmd.op == HubOp::Detach),
+            "{name}: {left:?}"
+        );
+
+        assert!(
+            pair.registry
+                .frames_since(&[&stream1], 0, 100)
+                .unwrap()
+                .is_empty(),
+            "{name}: attach:<c1> must have no rows left after detach"
+        );
+
+        // Idle attach stream is swept even while c2 is still watched at A.
+        let started = Instant::now();
+        loop {
+            if pair
+                .registry
+                .frames_since(&["attach:orphaned"], 0, 100)
+                .unwrap()
+                .is_empty()
+            {
+                break;
+            }
+            assert!(
+                started.elapsed() < patience(&pair),
+                "{name}: idle attach stream was not swept while c2 stayed attached"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // c2 still receives frames.
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame("event", json!({"kind": "text", "text": "still-up"})).to(&c2)],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+        assert_eq!(
+            attach_receive(&mut s2).await["frame"]["data"]["text"],
+            "still-up",
+            "{name}"
+        );
     }
 }
