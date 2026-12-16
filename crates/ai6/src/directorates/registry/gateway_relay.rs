@@ -821,7 +821,8 @@ mod tests {
         a_piece_of_mail_may_be_as_large_as_the_mail_limit_says_and_no_larger,
         a_frame_written_again_replaces_the_one_held_and_reaches_a_reader_again,
         a_sweep_removes_the_streams_nothing_wrote_to_since,
-        factor_since_answers_only_what_was_written_after
+        factor_since_answers_only_what_was_written_after,
+        frames_append_if_holds_write_lock_until_remove_completes_then_refuses_later_append
     );
 
     fn mail(id: &str, addressee: &str) -> GatewayMail {
@@ -1328,5 +1329,61 @@ mod tests {
             1,
             "a page"
         );
+    }
+
+    fn frames_append_if_holds_write_lock_until_remove_completes_then_refuses_later_append(
+        store: &dyn Store,
+    ) {
+        let writer = store.handle();
+        let remover = store.handle();
+        writer
+            .factor_update("watch", "c1", &mut |_| Ok(FactorChange::Put("v".to_owned())))
+            .unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let writer_handle = {
+            let writer = Arc::clone(&writer);
+            std::thread::spawn(move || {
+                let mut released = None;
+                let appended = writer
+                    .frames_append_if("attach:c1", ("watch", "c1"), 10, 1024, &mut |_, seq, _| {
+                        entered_tx.send(()).unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        released = Some(std::time::Instant::now());
+                        Ok(Some(vec![(seq, b"frame".to_vec())]))
+                    })
+                    .unwrap();
+                (appended, released.unwrap())
+            })
+        };
+
+        entered_rx.recv().unwrap();
+        let remove_started = std::time::Instant::now();
+        remover
+            .factor_update("watch", "c1", &mut |_| Ok(FactorChange::Remove))
+            .unwrap();
+        let remove_finished = std::time::Instant::now();
+
+        let (appended, append_released) = writer_handle.join().unwrap();
+        assert!(appended, "in-flight append sees the watch and writes");
+        assert!(
+            remove_finished >= append_released
+                && remove_finished.duration_since(remove_started)
+                    >= std::time::Duration::from_millis(80),
+            "remove must wait for the in-flight append transaction"
+        );
+        let rows = writer.frames_since(&["attach:c1"], 0, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].frame, b"frame");
+
+        assert!(
+            !writer
+                .frames_append_if("attach:c1", ("watch", "c1"), 10, 1024, &mut |_, seq, _| {
+                    Ok(Some(vec![(seq, b"late".to_vec())]))
+                })
+                .unwrap(),
+            "after Remove, a later append sees no watch and writes nothing"
+        );
+        assert_eq!(writer.frames_since(&["attach:c1"], 0, 10).unwrap().len(), 1);
     }
 }

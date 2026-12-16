@@ -4889,7 +4889,6 @@ async fn ha_attach_detaching_at_a_ends_the_watch_and_writes_no_more_frame_rows()
             reqwest::StatusCode::NO_CONTENT,
             "{name}"
         );
-        tokio::time::sleep(Duration::from_millis(150)).await;
         let after_rows = pair
             .registry
             .frames_since(&[&stream], after_rev, 100)
@@ -5534,5 +5533,105 @@ async fn ha_attach_for_a_station_that_is_away_is_refused_until_it_is_there() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_reverse_direction_person_at_b_and_broadcast_reaches_both_gateways() {
+    use ai6::directorates::section_00::hub::{HubOp, RunTarget};
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let target = RunTarget::Charge {
+        scope: "operation:G".to_owned(),
+    };
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        claim_worker_charge(&pair);
+
+        let mut at_b = attach_connect(
+            b,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client_b = attach_receive(&mut at_b).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let attach_b = attach_poll(a, "worker", 5_000).await;
+        assert_eq!(attach_b.len(), 1, "{name}");
+        assert_eq!(attach_b[0].client, client_b, "{name}");
+
+        at_b.send(WsMessage::Text(
+            json!({"type": "prompt", "text": "from b"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let prompted = attach_poll(a, "worker", 5_000).await;
+        assert_eq!(prompted.len(), 1, "{name}");
+        assert_eq!(
+            prompted[0].op,
+            HubOp::Prompt {
+                text: "from b".to_owned()
+            },
+            "{name}"
+        );
+
+        let mut at_a = attach_connect(
+            a,
+            json!({"type": "hello", "token": pair.operator, "charge": "operation:G"}),
+        )
+        .await;
+        let client_a = attach_receive(&mut at_a).await["client"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let attach_a = attach_poll(a, "worker", 5_000).await;
+        assert_eq!(attach_a.len(), 1, "{name}");
+        assert_eq!(attach_a[0].client, client_a, "{name}");
+
+        assert_eq!(
+            attach_deliver(
+                b,
+                "worker",
+                &target,
+                vec![attach_frame(
+                    "event",
+                    json!({"kind": "text", "text": "broadcast-both"})
+                )],
+            )
+            .await,
+            reqwest::StatusCode::NO_CONTENT,
+            "{name}"
+        );
+
+        for (label, socket) in [("A", &mut at_a), ("B", &mut at_b)] {
+            let msg = attach_receive(socket).await;
+            assert_eq!(msg["type"], "frame", "{name} {label}: {msg}");
+            assert_eq!(
+                msg["frame"]["data"]["text"], "broadcast-both",
+                "{name} {label}: {msg}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_attach_viewer_without_charge_converse_is_refused_at_a() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        claim_worker_charge(&pair);
+
+        let mut socket = attach_connect(
+            &pair.a,
+            json!({"type": "hello", "token": pair.viewer, "charge": "operation:G"}),
+        )
+        .await;
+        let msg = attach_receive(&mut socket).await;
+        assert_eq!(msg["type"], "error", "{name}: {msg}");
+        assert_eq!(msg["code"], "forbidden", "{name}: {msg}");
     }
 }

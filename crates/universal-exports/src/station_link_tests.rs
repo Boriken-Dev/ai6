@@ -840,6 +840,22 @@ mod certified {
             .await
             .unwrap()
     }
+
+    /// Polls `hub/next` for `station` at `base` with the proof of `credential`.
+    pub(super) async fn next_hub(
+        base: &str,
+        station: &str,
+        credential: &StationCredential,
+    ) -> reqwest::Response {
+        let target = format!("/v1/station/hub/next?station={station}&wait_ms=10");
+        let proof = credential.header_value("GET", &target, now()).unwrap();
+        reqwest::Client::new()
+            .get(format!("{base}{target}"))
+            .header(STATION_PROOF_HEADER, proof)
+            .send()
+            .await
+            .unwrap()
+    }
 }
 
 /// The roles of `ROLES`, where the operator who audits `worker` may also manage its configuration.
@@ -1418,6 +1434,27 @@ async fn a_certified_station_takes_the_input_of_its_own_runs_alone_over_http() {
     let theirs = certified::next_input(&rig.served.base, &hq).await;
     assert_eq!(theirs.status(), StatusCode::OK);
     assert_eq!(theirs.headers()["x-ai6-run-id"].to_str().unwrap(), "run-hq");
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_station_polling_another_stations_hub_next_is_refused() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    let worker = certified::credential(&root, "worker", 1);
+    assert_eq!(
+        certified::next_hub(&rig.served.base, "hq", &worker)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        certified::next_hub(&rig.served.base, "worker", &worker)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
 }
 
 #[cfg(feature = "cli")]
