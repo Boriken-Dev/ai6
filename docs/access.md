@@ -130,8 +130,10 @@ person does not hold now is refused when the key is made, a key needs at least o
 the check is made again at every use: a grant the person loses the key loses too, and a person
 removed from the directory takes their keys with them. A key never changes the access policy or
 acts as a chief, and it cannot make keys or drive Moneypenny: a key that tries answers 403, "an API key cannot do this; sign in with a password or a sign-in token". A compartment adds nothing to it.
-The one place a personal key reaches AI6's tools is `/v1/mcp`, and only a key whose scopes include `assistant.external@config:assistant`
-is let in ([An assistant outside AI6](assistant.md#an-assistant-outside-ai6)); `/v1/moneypenny/mcp` still refuses every key.
+A personal key with `assistant.external@config:assistant` can call AI6's tools at `POST /v1/mcp`.
+The gateway checks both the person's current grant and the key's scope. Every key and session
+token for that person shares the Registry's per-person request ceiling. See
+[An assistant outside AI6](assistant.md#an-assistant-outside-ai6).
 
 A key lasts `key_ttl` seconds unless its maker says otherwise (`--expires`): the default is 90
 days, `never` (or `key_ttl = 0`, reported as a weakening) lasts until revoked. The listing shows
@@ -220,9 +222,9 @@ who loses it is refused on the next one, and a deployment that removes it from e
 The same action asks for a code, confirms a pending link, and mints the token a browser page hands an agent a
 browser provider offers; a page token stops working at its next call once its person loses it.
 `assistant.external` on `config:assistant` lets an [assistant outside AI6](assistant.md#an-assistant-outside-ai6) act for a person at
-`/v1/mcp`, with a personal key that carries it or a session token the person makes; every seeded role holds it, and each call asks
-again, so a person or key that loses it is refused at the next one. Listing and
-revoking one's own links needs no action, so a person who lost it can still cut a link off. A tool of an own
+`/v1/mcp` with a personal key that carries it or a session token the person makes. Every seeded role holds it.
+The gateway rechecks the grant on each request and refuses a credential when the grant is lost.
+Listing and revoking one's own agent links needs no action, so a person can still cut a link off. A tool of an own
 agent takes only what the person already holds on the route it calls: the action gives no right over anything else,
 and every change the agent proposes still waits for the person's Confirm. `memory.write` on `operation:<id>` changes that
 Operation's [memory](reports.md#knowledge) and decides its Agents' proposals, and on `config:memory` the

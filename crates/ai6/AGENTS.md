@@ -957,7 +957,7 @@ impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 pub struct AssistantExternalLimits { pub session_token_ttl: Seconds, pub session_tokens: Limit,
     pub tool_calls_per_minute: Limit, pub proposals: Limit, pub proposal_ttl: Seconds }   // [assistant.external]: 900 s, 4,
-    // 120 (the gateway's), 16 waiting a person, 86,400 s; validate() refuses a zero; weakenings() reports every raised bound
+    // 120 requests per person when the unex record omits its ceiling, 16 waiting per person, 86,400 s
 impl AssistantSettings { pub fn external(&self) -> &AssistantExternalLimits;
                          pub fn external(self, external: AssistantExternalLimits) -> Self; }
 // AssistantLimits also images (4) and image_bytes (5 MiB): what one message carries.
@@ -1448,6 +1448,8 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
     search: UnexSearchLimits /* page 25, max_page 200, scan 20000, filter_bytes 256 */,
     login: LoginTable /* ... enrol_fresh_seconds 300, max_pins 4: pins and map entries an account holds, no floor */,
     text: TextLimits }          // [gateway] [controls] [timeline] [search] [login] [text]
+// UnexGatewayLimits::mcp_requests_per_minute: Option<u64>. When set, it overrides the
+// assistant record's fallback for the per-person request ceiling at /v1/mcp.
 // feature `daemon`: ai6::directorates::m::access::{CertificateDirectory, RegistryPins}. CertificateDirectory::new(inner: Arc<dyn Directory>,
 //   registry: Arc<dyn RegistryBackend>) answers a `by: "claims"` lookup from the Registry (explicit map first, then rules on san.upn,
 //   san.email, subject.cn that also need the account to hold a pin of the certificate; two accounts naming it refuse it) and every
@@ -2528,6 +2530,7 @@ is read-only. `claim_new(key)` moves one queued brief to `claimed/` under the sh
 pub const DEFAULT_LEASE: Duration = Duration::from_secs(60);
 record_audit(entry: &AuditRecord) -> io::Result<()>
 list_audit(limit: usize) -> io::Result<Vec<AuditRecord>>
+list_audit_by_action(prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>>
 audit_records() -> io::Result<Vec<AuditRecord>>
 record_event(event: &TimelineEvent) -> io::Result<()>
 timeline_events(operation: &str) -> io::Result<Vec<TimelineEvent>>
@@ -2629,8 +2632,9 @@ audited as `mission.proposal.approved` with actor `class:ID`; the promoted brief
 
 `record_audit` stores a validated metadata-only `AuditRecord` under `audit/` and rejects
 duplicate IDs. Each entry is bounded to 16 KiB and the listing scans at most 10,000
-records. `list_audit` returns newest entries first and requires a result limit from 1 to
-500; `audit_records` returns every stored record unsorted. Operation events contain actor,
+records. `list_audit` returns newest entries first and defaults to a maximum result limit of
+500. `list_audit_by_action` applies a literal action prefix before retaining the newest
+matches. `audit_records` returns every stored record unsorted. Operation events contain actor,
 action, Operation, target and Unix timestamp;
 Station events use the explicit `resource = "station:<id>"` scope. Request prompts,
 terminal data and credential values are not audit fields.

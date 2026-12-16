@@ -240,7 +240,7 @@ says so. When the person signs out, her tools stop working.
 | `held_briefs`, `mission_proposals`, `issue_proposals` | Work waiting for a person |
 | `green_ink`, `class_authorizations` | Irreversible steps waiting for green ink, standing approvals |
 | `roster` | Operations, Agents, roles, covers and her own `[assistant]` settings |
-| `audit` | Audit records |
+| `audit` | Audit records, with an optional `action` prefix applied before the result window |
 | `agent_roles`, `quarantines`, `placement_preview`, `station_settings` | Operation and Station settings |
 | `profile` | Who the person is and what they may do |
 | `oo_preferences` | The person's own Outer Office preferences (theme, wallpaper, polling, page sizes), or none saved; never another person's |
@@ -1817,10 +1817,10 @@ fragment) ([Configuration](configuration.md)).
 
 ## An assistant outside AI6
 
-An assistant that runs on its own host, with its own schedule, can use AI6 through the person's MCP endpoint, `POST /v1/mcp`. AI6 does not
-run it and runs nothing for it: AI6 serves the tools and the data, and when and why the assistant calls them is its host's. Moneypenny is a
-different thing: she answers inside a conversation the person opened and has her own endpoint, `/v1/moneypenny/mcp`, which takes neither
-what is described here nor any key.
+An assistant on its own host can use AI6 through the person's MCP endpoint, `POST /v1/mcp`. AI6 serves the tools
+and data on request. The assistant's host runs the assistant, stores its credential and handles its schedule,
+including any morning brief or notifications. Moneypenny answers inside a conversation the person opened, using
+her own endpoint, `/v1/moneypenny/mcp`.
 
 **How it signs in.** The assistant presents one of two credentials as `Authorization: Bearer ...`:
 
@@ -1829,7 +1829,7 @@ what is described here nor any key.
   Operation G's Missions and is refused the audit log, though the person may read it. The key lasts `key_ttl` (90 days) and is
   revoked from the app or with `DELETE /v1/user/keys/{id}`.
 - A **session token**, for an assistant the person runs while they are signed in: `POST /v1/user/assistant/mcp-tokens` with a body that
-  that names `"kind": "session"` and no `conversation` answers `{id, token, expires_at, url}` (a request naming neither, both, or a null
+  names `"kind": "session"` and no `conversation` answers `{id, token, expires_at, url}` (a request naming neither, both, or a null
   `conversation` is `422`). It needs a person's own sign-in, never a key of any kind, a service account's included (`403`), holding
   `assistant.external`, lasts `[assistant.external] session_token_ttl` (900 seconds), is not renewed, ends with the sign-in it was made
   with, and is withdrawn with `DELETE /v1/user/assistant/mcp-tokens/{id}`. A person holds at most `session_tokens` (4); the oldest is
@@ -1841,24 +1841,32 @@ service account's key and a sign-in token sent to `/v1/mcp` are all `403`.
 
 **What it may call.** `tools/list` answers every read tool of [her tools](#her-tools) that does not belong to a conversation or a page, and
 the memory tools, and the `propose_*` tools. It has no `show`, `navigate`, page or Cable tool, and no `propose_shared_change`.
-A result is data inside `<ai6-data>`, as on her endpoint, and each tool's description says so. A key's scopes narrow the routes the read
-tools call, but not the memory reads (`memory_search`, `memory_read`, `memory_versions`): they run as the person and read what the person may read. An assistant never changes AI6 itself: a change is a proposal the person
-confirms in Outer Office ([below](#proposals-from-an-assistant-outside-ai6)).
+A result is data inside `<ai6-data>`. A key's scopes narrow the routes the read tools call.
+The memory read tools can read the person's own memory and global memory, and check access for
+Operation memory. Changes wait for the person's confirmation in Outer Office
+([Proposals from an assistant outside AI6](#proposals-from-an-assistant-outside-ai6)).
 
-**Every call is audited** before it runs, as `assistant.external.mcp` on `config:assistant`: the tool, the identifiers it names and the key
-(`key=ID`) or session (`session=ID`), never a body or a credential, with the actor `PERSON via key KEYID` for a key. The record starts with the key or session and quotes each identifier, so no argument can
-forge or push out the credential; arguments are checked against the tool's schema before the call is audited. A call whose audit
-cannot be written is refused and runs nothing. Each key or session token may make `[assistant.external] tool_calls_per_minute` calls a
-minute (120, the gateway's), the next being refused until the minute is over; a refused call is not audited.
+The Registry counts every admitted request in a one-minute window starting with the person's first request.
+Keys and session tokens draw from the same allowance on every gateway that shares that Registry. Initialization,
+tool listings, malformed requests and refused calls all count. The gateway returns HTTP `429` once the allowance
+is spent, until the window ends. Set `mcp_requests_per_minute` in the `unex` record's `[gateway]` table to set the
+ceiling. When omitted, it uses `[assistant.external] tool_calls_per_minute`, which defaults to 120.
 
-| Setting | Default | A value reported as a weakening |
-| --- | --- | --- |
-| `assistant.external` on `config:assistant` | held by every seeded role | none: the built-in `chief` holds every action, so removing it from every other role leaves it with the chief only and does not turn `/v1/mcp` off |
-| `[assistant.external] session_token_ttl` | 900 seconds | any longer |
-| `[assistant.external] session_tokens` | 4 a person | any more, or `none` |
-| `[assistant.external] tool_calls_per_minute` | 120 | any more, or `none` |
-| `[assistant.external] proposals` | 16 waiting a person | any more, or `none` |
-| `[assistant.external] proposal_ttl` | 86,400 seconds | any longer |
+Before running a tool, the gateway writes `assistant.external.mcp` on `config:assistant` with the tool's name,
+the identifiers it names and `key=ID` or `session=ID`. An admitted request rejected before dispatch, including
+an unknown tool or a request over the ceiling, writes `assistant.external.mcp_refused` with the credential ID
+and the gateway's reason. The actor for a key is `PERSON via key KEYID`. Audit records contain metadata only.
+A tool whose audit cannot be written is refused. To find an earlier action, pass its name or prefix as `action`
+to the `audit` tool, for example `mission.create`. AI6 applies it before selecting the newest records.
+
+| Setting | Default |
+| --- | --- |
+| `assistant.external` on `config:assistant` | Held by every seeded role |
+| `[assistant.external] session_token_ttl` | 900 seconds |
+| `[assistant.external] session_tokens` | 4 per person |
+| `[unex.gateway] mcp_requests_per_minute` | 120 per person via the assistant record when omitted |
+| `[assistant.external] proposals` | 16 waiting per person |
+| `[assistant.external] proposal_ttl` | 86,400 seconds |
 
 ### What changed, and what was queued
 
