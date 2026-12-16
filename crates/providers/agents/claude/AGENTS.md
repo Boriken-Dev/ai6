@@ -223,8 +223,10 @@ API that scripts one tool call per request (flags `--tools Read,Glob,Grep,Edit,W
 --permission-mode dontAsk --disallowedTools Bash --allowedTools RULES`): with `Read,Glob,Grep,Edit(/**)` a `Read` of a file beside the working directory,
 a `Glob` and a `Grep` with `path` set to the directory above it all ran; with `Read(/**),Edit(/**)` those
 three were denied (`permission_denials`: `Read`, `Glob`, `Grep`) and the same calls inside the working
-directory ran. An `allowed_tools` rule of a bare `Read`, `Glob` or `Grep` is still on the default list
-(no weakening is reported for it) and lifts the rooting for that tool.
+directory ran. An `allowed_tools` rule of a bare `Read`, `Glob` or `Grep` lifts the rooting for that tool, so
+`AgentHandler::weakenings` reports it (`allowed_tools adds Read to what its desk Runs may call: it lifts the
+working-directory rooting of their reads`); the profile work (`profiles_not_weakenings`) is not on main, so
+this is the existing weakening list, to be replaced by the profile's per-setting rule.
 
 A desk Run loads no settings of the Station user either: `--setting-sources=` (the empty list, one token) and
 `--strict-mcp-config`, and `--setting-sources=project` instead when `project_settings` is allowed (an

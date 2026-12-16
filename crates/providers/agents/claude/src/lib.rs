@@ -415,6 +415,10 @@ impl AgentHandler for ClaudeHandler {
                             Some(format!(
                                 "allowed_tools adds {rule} to what its desk Runs may call"
                             ))
+                        } else if READ_TOOLS.contains(&rule.as_str()) {
+                            Some(format!(
+                                "allowed_tools adds {rule} to what its desk Runs may call: it lifts the working-directory rooting of their reads"
+                            ))
                         } else if FIELD_ALLOWED.contains(&rule.as_str()) {
                             None
                         } else {
@@ -6661,7 +6665,13 @@ denied_tools = [\"Bash(rm *)\"]
         };
         assert!(weakenings("").is_empty());
         assert!(weakenings("denied_tools = [\"Bash\", \"Read\"]").is_empty());
-        assert!(weakenings("allowed_tools = [\"Read\", \"Edit(/**)\"]").is_empty());
+        assert_eq!(
+            weakenings("allowed_tools = [\"Read\", \"Edit(/**)\"]"),
+            [
+                "allowed_tools adds Read to what its desk Runs may call: it lifts the working-directory rooting of their reads"
+            ],
+            "a bare Read undoes the rooting a desk Run's reads have"
+        );
         assert!(
             weakenings("allowed_tools = [\"WebFetch\"]\ndenied_tools = [\"WebFetch\"]").is_empty(),
             "a deny rule beats the allow rule"

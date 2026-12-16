@@ -277,7 +277,7 @@ rule](https://code.claude.com/docs/en/permissions#permission-rule-syntax). A rul
 offers its tool and lifts that tool's default denial, and a deny rule beats an allow rule: that is
 how a `desk` Agent is given a command, `allowed_tools = ["Bash(git status)"]` or all of `Bash`. Each
 allowed rule beyond the default list is a weakening, and so is a rule for what `desk` keeps out,
-however the Agent is configured, since any Agent can come to work at `desk`: the Station logs
+however the Agent is configured, since any Agent can come to work at `desk`, and so is a bare `Read`, `Glob` or `Grep`, which lifts the rooting of a desk Run's reads at the working directory: the Station logs
 `Agent "007" is weakened: allowed_tools adds …` at start and when the roster changes and reports it
 at check-in (`agents_weakened`), and a field runner hosting the handler logs it at each launch. Three things
 the rules do not say for themselves: a bare `Write` or `Edit` reaches outside the working
