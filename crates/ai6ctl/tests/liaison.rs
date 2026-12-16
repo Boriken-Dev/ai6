@@ -1,10 +1,11 @@
 //! `ai6ctl liaison loopback` against an in-process A2A peer on a proven link: an A2A HTTP client
 //! reaches the peer's agent through the loopback endpoint the command serves.
 
-use std::io::{BufRead, BufReader};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,14 @@ use coqui_transport_web::{Channel as _, Limits};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(60);
+const STDERR_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Dial,
+    Proof,
+    A2aAnswer,
+}
 
 /// The agent behind the link: it answers `echo: <text>`.
 struct Echo;
@@ -50,6 +59,7 @@ fn serve_peer(
     identity: Identity,
     client: &str,
     stop: Arc<AtomicBool>,
+    step: Arc<Mutex<Step>>,
 ) -> (std::net::SocketAddr, thread::JoinHandle<()>) {
     let mut limits = Limits::default();
     limits.max_message = auth::MAX_PROOF_MESSAGE;
@@ -76,6 +86,7 @@ fn serve_peer(
             let Ok(channel) = pending.handshake() else {
                 continue;
             };
+            *step.lock().unwrap() = Step::Proof;
             let options = Options::default();
             if let Ok(established) = auth::prove(
                 &proof,
@@ -83,6 +94,7 @@ fn serve_peer(
                 WAIT,
                 proof.method().record_length(options.limits.max_message),
             ) {
+                *step.lock().unwrap() = Step::A2aAnswer;
                 let peer = established.peer.to_string();
                 let sealed = Sealed::new(&channel, established.session);
                 let host = Host {
@@ -100,16 +112,35 @@ fn serve_peer(
 }
 
 /// Stops the command however the test ends.
-struct Running(Child);
+struct Running {
+    child: Child,
+    stderr: Arc<Mutex<VecDeque<u8>>>,
+    reader: Option<thread::JoinHandle<()>>,
+}
 
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+impl Running {
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            reader.join().expect("the stderr reader finished");
+        }
+    }
+
+    fn collect_stderr(&mut self) -> String {
+        self.stop();
+        let mut stderr = self.stderr.lock().unwrap();
+        String::from_utf8_lossy(stderr.make_contiguous()).into_owned()
     }
 }
 
-fn start(args: &[&str], url: &str) -> (Running, Vec<String>) {
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn start(args: &[&str], url: &str) -> (Running, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ai6ctl"))
         .args(["liaison", "loopback", "--url", url])
         .args(args)
@@ -117,44 +148,88 @@ fn start(args: &[&str], url: &str) -> (Running, Vec<String>) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let Some(printed) = lines.next() else {
-        // The command ended before printing its endpoint: its own error says why.
-        let mut said = String::new();
-        let _ = std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said);
-        panic!("no endpoint was printed; the command said: {said}");
-    };
-    // Drained so a full pipe never stalls the command while it runs.
+    let buffer = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_BYTES)));
     let mut stderr = child.stderr.take().unwrap();
-    thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
-    (Running(child), vec![printed.unwrap()])
+    let tail = buffer.clone();
+    let reader = thread::spawn(move || {
+        let mut chunk = [0; 4096];
+        while let Ok(count @ 1..) = stderr.read(&mut chunk) {
+            let mut tail = tail.lock().unwrap();
+            let excess = (tail.len() + count).saturating_sub(STDERR_BYTES);
+            drop(tail.drain(..excess));
+            tail.extend(&chunk[..count]);
+        }
+    });
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let (endpoint, printed) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut line = String::new();
+        let result = stdout
+            .read_line(&mut line)
+            .map(|count| (count != 0).then(|| line.trim_end().to_owned()));
+        let _ = endpoint.send(result);
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+    });
+    let mut running = Running {
+        child,
+        stderr: buffer,
+        reader: Some(reader),
+    };
+    match printed.recv_timeout(WAIT) {
+        Ok(Ok(Some(url))) => (running, url),
+        result => panic!(
+            "loopback error at {:?}, waiting for its endpoint ({result:?}); stderr: {:?}",
+            Step::Dial,
+            running.collect_stderr()
+        ),
+    }
 }
 
-async fn until_answered(http: &reqwest::Client, base: &str, token: Option<&str>) -> Value {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let mut request = http.post(base).json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "SendMessage",
-            "params": {"message": {
-                "messageId": "loop-1",
-                "role": "ROLE_USER",
-                "parts": [{"text": "over the loopback"}]
-            }}
-        }));
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
+async fn until_answered(
+    http: &reqwest::Client,
+    base: &str,
+    token: Option<&str>,
+    running: &mut Running,
+    step: &Mutex<Step>,
+) -> Value {
+    let answer = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(status) = running.child.try_wait().expect("check loopback status") {
+                return Err(format!("loopback exited with {status}"));
+            }
+            let mut request = http.post(base).json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "SendMessage",
+                "params": {"message": {
+                    "messageId": "loop-1",
+                    "role": "ROLE_USER",
+                    "parts": [{"text": "over the loopback"}]
+                }}
+            }));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            if let Ok(response) = request.send().await
+                && let Ok(answer) = response.json::<Value>().await
+                && answer["result"]["message"].is_object()
+            {
+                return Ok(answer);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        if let Ok(response) = request.send().await
-            && let Ok(answer) = response.json::<Value>().await
-            && answer["result"]["message"].is_object()
-        {
-            return answer;
-        }
-        assert!(Instant::now() < deadline, "the link came up");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    })
+    .await;
+    let reason = match answer {
+        Ok(Ok(answer)) => return answer,
+        Ok(Err(reason)) => reason,
+        Err(_) => format!("loopback timed out after {WAIT:?}"),
+    };
+    let step = *step.lock().unwrap();
+    panic!(
+        "loopback error at {step:?}: {reason}; stderr: {:?}",
+        running.collect_stderr()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -164,10 +239,12 @@ async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
     let own_path = keys.path().join("own");
     let own_key = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
+    let step = Arc::new(Mutex::new(Step::Dial));
     let (address, peer_thread) = serve_peer(
         peer_key.clone(),
         &own_key.peer_id().to_string(),
         stop.clone(),
+        step.clone(),
     );
     let token_file = keys.path().join("token");
     std::fs::write(&token_file, "loopback-token-for-the-test\n").unwrap();
@@ -178,7 +255,7 @@ async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
         std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let url = format!("ws://{address}/link");
-    let (running, printed) = start(
+    let (mut running, base) = start(
         &[
             "--peer",
             &peer_key.peer_id().to_string(),
@@ -189,11 +266,17 @@ async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
         ],
         &url,
     );
-    let base = printed[0].clone();
     assert!(base.starts_with("http://127.0.0.1:"), "{base}");
     let http = reqwest::Client::new();
 
-    let answer = until_answered(&http, &base, Some("loopback-token-for-the-test")).await;
+    let answer = until_answered(
+        &http,
+        &base,
+        Some("loopback-token-for-the-test"),
+        &mut running,
+        &step,
+    )
+    .await;
     assert_eq!(
         answer["result"]["message"]["parts"][0]["text"], "echo: over the loopback",
         "{answer}"
@@ -225,7 +308,12 @@ async fn a_remote_that_is_not_the_peer_named_stops_the_command() {
     let own_path = keys.path().join("own");
     let own_key = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let (address, peer_thread) = serve_peer(peer_key, &own_key.peer_id().to_string(), stop.clone());
+    let (address, peer_thread) = serve_peer(
+        peer_key,
+        &own_key.peer_id().to_string(),
+        stop.clone(),
+        Arc::new(Mutex::new(Step::Dial)),
+    );
     let (mut running, _) = start(
         &[
             "--peer",
@@ -238,13 +326,18 @@ async fn a_remote_that_is_not_the_peer_named_stops_the_command() {
     );
     let deadline = Instant::now() + WAIT;
     let status = loop {
-        if let Some(status) = running.0.try_wait().unwrap() {
+        if let Some(status) = running.child.try_wait().unwrap() {
             break status;
         }
         assert!(Instant::now() < deadline, "the command stopped");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     assert!(!status.success());
+    let stderr = running.collect_stderr();
+    assert!(
+        stderr.contains("the remote did not prove itself"),
+        "{stderr}"
+    );
     stop.store(true, Ordering::SeqCst);
     peer_thread.join().unwrap();
 }
