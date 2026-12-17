@@ -553,7 +553,7 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
         stations: &stations,
         replace,
     };
-    let added = |signed: &SignedIn, replace| {
+    let added = |signed: &SignedIn, replace, at: i64| {
         admin::add_sign_in(
             &own,
             "tester",
@@ -561,25 +561,25 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
             account,
             signed,
             to(replace),
-            START as f64,
+            at as f64,
         )
     };
-    assert!(added(&signed, false).is_ok());
-    let exists = added(&signed, false).expect_err("it already holds one");
+    assert!(added(&signed, false, START).is_ok());
+    let exists = added(&signed, false, START).expect_err("it already holds one");
     assert!(matches!(exists, admin::AdminError::Exists), "{exists}");
     let second = SignedIn::new([("api_key".to_owned(), "sk-two".to_owned())], None);
-    assert!(added(&second, true).is_ok());
+    assert!(added(&second, true, START + 1).is_ok());
     assert_eq!(
         sign_in::open(&own, &reference()).unwrap().0.get("api_key"),
         Some("sk-two")
     );
-    // Both acts were audited, the second as a replacement, and neither names a value.
+    // Both acts were audited, the second as a replacement, and neither names a value. The two
+    // acts have distinct times, and the ordered listing answers the newest first.
     let audits: Vec<String> = state
         .intake
-        .audit_records()
-        .unwrap_or_default()
+        .list_audit_by_action("pool.sign_in", 10)
+        .unwrap()
         .iter()
-        .filter(|record| record.action.starts_with("pool.sign_in"))
         .map(|record| format!("{} {}", record.action, record.target))
         .collect();
     let holders = format!("stations={}", state.station_id);
