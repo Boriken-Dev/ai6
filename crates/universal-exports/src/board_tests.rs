@@ -320,3 +320,100 @@ async fn a_mission_is_listed_once_by_its_latest_run_not_by_a_superseded_one() {
     assert_eq!(rows[0]["state"], "done");
     assert_eq!(rows[0]["run_id"], "run-old-3");
 }
+
+/// What `/v1/missions` lists of `mission`, as the viewer reads it from `base`.
+async fn listed_mission(base: &str, viewer: &str, mission: &str) -> Value {
+    let missions: Value = get(base, viewer, "/v1/missions")
+        .await
+        .json()
+        .await
+        .unwrap();
+    missions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["mission_id"] == mission)
+        .cloned()
+        .unwrap_or_else(|| panic!("{mission} is not listed: {missions}"))
+}
+
+#[tokio::test]
+async fn an_ended_missions_brief_and_runs_survive_a_station_restart() {
+    let served = served().await;
+    let filed: ai6::Brief = serde_json::from_value(serde_json::json!({
+        "title": "Inspect the test stand",
+        "body": "Read the sensor history.",
+        "operation": "G",
+    }))
+    .unwrap();
+    let filed = served
+        .registry
+        .enter_brief(&filed, &ai6::MissionEntry::person(Some("G")))
+        .unwrap();
+    let mission = filed.key();
+    let launch = crate::LaunchManifest {
+        name: Some("Inspect".to_owned()),
+        prompt: filed.prompt(),
+        agent_id: Some("technical-officer".to_owned()),
+        role_id: None,
+        handler_provider: "claude".to_owned(),
+        terminal_provider: "pty".to_owned(),
+        working_directory: "/work".to_owned(),
+        model: None,
+        effort: None,
+        environment_keys: Vec::new(),
+        station_id: "worker".to_owned(),
+        theater_id: None,
+        mode: ai6::ExecutionMode::RemoteHands,
+        provenance: None,
+    };
+    let client = reqwest::Client::new();
+    let run = format!("run-{mission}");
+    let registered = client
+        .post(format!("{}/v1/station/runs", served.base))
+        .bearer_auth(STATION_TOKEN)
+        .json(&serde_json::json!({
+            "operation_id": "G",
+            "mission_id": mission,
+            "run_id": run,
+            "station": "worker",
+            "mission": launch,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), 201);
+    for (sequence, state) in [(1, "working"), (2, "verifying"), (3, "done")] {
+        let reported = client
+            .post(format!(
+                "{}/v1/station/runs/{run}/lifecycle/{sequence}",
+                served.base
+            ))
+            .bearer_auth(STATION_TOKEN)
+            .json(&serde_json::json!({
+                "operation_id": "G", "mission_id": mission, "state": state
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(reported.status().is_success(), "{}", reported.status());
+    }
+    record(&served.registry, &mission, "G", "done", RunStatus::Ended);
+
+    let before = listed_mission(&served.base, &served.viewer, &mission).await;
+    assert_eq!(before["runs"][0]["state"], "done");
+    assert_eq!(before["brief"]["agent_id"], "technical-officer");
+    assert_eq!(before["brief"]["prompt"], filed.prompt());
+
+    forget_gateways(&served.registry);
+    let again = restarted(&served).await;
+    let after = listed_mission(&again.base, &served.viewer, &mission).await;
+
+    assert_eq!(after, before);
+    assert!(
+        after["runs"][0]["updated_at"]
+            .as_f64()
+            .is_some_and(|at| at > 0.0)
+    );
+    assert_eq!(after["history"].as_array().unwrap().len(), 1);
+}
