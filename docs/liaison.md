@@ -125,8 +125,14 @@ followed to its end, comes back to the sending Run as a reply Cable from `a2a:<p
 the peer refuses or fails, the reply says so; when it cannot be reached, the Cable waits for it,
 tried again every `poll`, until it expires. Gateways that share a Registry and the same `[unex]
 relay_key` carry each Cable once: a delivery is carried only under a claim in the Registry
-(`liaison-carry`) that one gateway takes, and a peer whose link is up at one gateway (`liaison-link`,
-refreshed while the link stands) is left to that link by the dialers of the others. A peer cannot
+(`liaison-carry`) that one gateway takes and that holds only while that gateway is up. A gateway that
+dies after sending, before it answers, leaves the Cable to the others, which send it again under the
+same A2A message ID (the Cable's ID) for the peer to drop a repeat, so a Cable is carried at least
+once across a gateway's death and sent at most once by a gateway that stays up (it retries only the
+answer). A peer whose link is up at one gateway (`liaison-link`, written only after that gateway
+listed the peer's Cables, and refreshed while the link stands) is left to that link by the dialers of
+the others; a Cable that has waited unclaimed longer than twice `[unex.relay] presence_ttl` is dialed
+for anyway. A peer cannot
 address another peer. A grant naming
 `a2a:<peer>` covers `a2a:<peer>/<addressee>` as well.
 

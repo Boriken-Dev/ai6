@@ -607,9 +607,12 @@ query, the time and a random nonce with the key the certificate names. The gatew
 against `AI6_EXPORTS_SECRET_TRUST` (its pinned roots, its clock skew and the revocations it has read), the
 signature, and that the nonce is new, and the route then knows which Station asked. A proof is used
 once for the whole site: gateways that share a Registry and the same `[unex] relay_key` also take its
-nonce in the Registry (`station-proof/<sha256(nonce)>`, sealed), so a proof one gateway accepted is
-refused (`401`) at every other, and a Registry that cannot keep the nonce answers `503` rather than
-believe a proof that may have been used. A `station` the request
+nonce in the Registry (`station-proof/<name>`, sealed, named by an HMAC of the Station, serial and
+nonce, kept until twice the clock skew after the proof's own time), so a proof one gateway accepted is
+refused (`401`) at every other, and a Registry that cannot keep the nonce (or does not answer within
+`[unex.relay] registry_wait`) answers `503` rather than believe a proof that may have been used. A
+process that can write the Registry's factor rows and deletes these documents lets a captured proof
+be used at another gateway until it ends; it cannot forge one. A `station` the request
 names, in its query or its body, that is not the certificate's own is refused with `403` on every route that
 carries one (controls, the assistant desk, attach, pages). The certificate is the one a Station already holds
 for its sealing, so there is no second credential to make, rotate or revoke: `ai6 secret-trust revoke`

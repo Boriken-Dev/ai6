@@ -224,28 +224,42 @@ held off does not use up a name's tries. The gateway listens on loopback behind 
 proxy, so every connection comes from the proxy: set `address_header` to the header the proxy
 fills with the client address (`x-forwarded-for`, where the last entry counts, or
 `x-real-ip`); without it, or when the header holds no address, the connection's address is
-used. The address is also given to the Authenticator as `Attempt::peer`. The counts are
-in memory and start empty at every restart.
+used. The address is also given to the Authenticator as `Attempt::peer`. This process's counts
+are in memory and start empty at every restart; the site's, below, are in the Registry.
 
 A gateway with a Registry and a relay key also counts each try its own counts admit in the Registry,
-as the site's budget (`login-tries/<sha256(scope|address)>` and `<sha256(scope|name)>`, `scope` being
-`login` or `resume`; `{count, window_start, expires}` sealed under the relay key, changed by one
-compare-and-swap under the same `LoginLimits`, the address first). Tries that alternate between
-gateways are refused after exactly the count. A try the Registry cannot count (not writable, or a
-relay key the others do not hold) is refused with the `429` and `Retry-After` of a counted refusal,
-waiting the address window divided by `per_address` (at least one second); a gateway with no relay key
-counts for itself alone. `LoginGuard::counted`, `counted_name` and `counted_address` are the routes'
+as the site's budget (`login-tries/<name>` for the address and for the name, `scope` being `login` or
+`resume`; `{count, window_start, expires}` sealed under the relay key, changed by one compare-and-swap
+under the same `LoginLimits`, the address first, read and stamped with the Registry's clock
+(`Relay::doc_update_timed`)). `<name>` is an HMAC-SHA-256 under a subkey of the relay key
+(`RelayKey::doc_key`, label `ai6 gateway doc key v1`) of the family and parts, not a plain hash, so
+the Registry holds no address, account name or peer in a form a reader can guess. Tries that alternate
+between gateways are refused after exactly the count. A try the Registry cannot count (not writable,
+no answer within `[unex.relay] registry_wait`, a relay key the others do not hold) is refused with the
+`429` and `Retry-After` of a counted refusal, waiting the address window divided by `per_address` (at
+least one second). A gateway that holds no relay key counts for itself alone; `Relay::key_fault`
+reports that while other gateways are up (a fault, not a supported mode; what to do about it is the
+profile's). `LoginGuard::counted`, `counted_name` and `counted_address` are the routes'
 calls (`tried*` count this process only). The attach and agent-link counts stay per process. A
-`Sweep` driver removes lapsed documents of `login-tries`, `station-proof`, `liaison-carry` and
-`liaison-link` at each `resync`.
+`Sweep` driver removes, at each `resync`, the documents of `login-tries`, `station-proof`,
+`liaison-carry` and `liaison-link` that lapsed more than `presence_ttl` ago on the Registry's clock and
+those that do not open (under another key, or damaged), once this gateway's key is checked. A process
+that can write the Registry's factor rows can delete `login-tries` and `station-proof` documents (the
+budget goes back to each gateway's, a captured proof can be used at another gateway until it ends); it
+cannot forge one, until the gateways have a database role of their own.
 
 A Station proof's nonce is also taken in the Registry after the local replay table admits it
-(`station-proof/<sha256(nonce)>` `{expires}`, written only when no unexpired document is there): a proof
-accepted at one gateway is refused (`401`) at the others, and a Registry that cannot keep the nonce
-answers `503`. Liaison carries a Cable to a peer only under `liaison-carry/<sha256(cable|peer)>`
-`{gateway, expires}`, taken by compare-and-swap (the dial wait plus the time left on the Cable; not given
-back), and a peer's link up writes `liaison-link/<sha256(peer)>` `{gateway, seen, expires}`, which the
-dialers of other gateways that are up leave to that link while it is fresh.
+(`station-proof/<name>`, an HMAC of Station, serial and nonce; `{expires}` = the proof's time plus twice
+the clock skew, written only when no document is there): a proof accepted at one gateway is refused
+(`401`) at the others, and a Registry that cannot keep the nonce, or does not answer within
+`registry_wait`, answers `503`. Liaison carries a Cable to a peer only under
+`liaison-carry/<sha256(cable|peer)>` `{gateway, expires}`, taken by compare-and-swap on the Registry's
+clock (the dial wait plus the time left on the Cable): it holds only while its gateway is up, so a
+Cable whose carrier died is sent again under the same A2A message ID (the Cable's ID), and the
+carrier retries only the answer, never the send. A peer's link up writes `liaison-link/<name>`
+`{gateway, listed_at, expires}` only after a listing of the peer's Cables that worked; the dialers of
+other gateways that are up leave the peer to that link while the note is fresh (`presence_ttl`), and
+dial anyway for a Cable that has waited unclaimed longer than twice `presence_ttl`.
 
 ## Authorization types
 

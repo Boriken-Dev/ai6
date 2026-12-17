@@ -1442,6 +1442,7 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `hold_ttl` | 30 | **A hold lasts.** Seconds a gateway's hold on a conversation holds without being renewed, more than 0. |
 | `gap_wait` | 1 | **A missing frame is waited for.** Seconds a viewer's gateway waits for a frame that another gateway holds before it sends the frames after it with a gap, more than 0. A Station that publishes through several gateways has each frame reach the viewers in order; a frame that does not come is a gap after this. |
 | `catch_up` | 5 | **A new viewer waits for earlier frames.** Seconds a viewer who attaches waits for the frames another gateway holds of a Run before it is sent what the gateway has, more than 0. |
+| `registry_wait` | 5 | **A count in the Registry waits.** Seconds a login try, a Station proof or a Liaison claim waits for the Registry to count it, more than 0. A Registry that has not answered by then refuses the try (or the proof), as it does one it cannot write, and does not leave the request waiting. |
 <!-- schema:record.unex.relay:end -->
 `[moved_credentials]` finishes the removal of the Registry secrets the gateway made from credentials written in pool
 records ([Credentials](agents.md#account-pools)): `universal-exports` sweeps at its own interval, whatever the provider poll

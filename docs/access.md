@@ -930,11 +930,19 @@ loopback behind a reverse proxy, so name the header the proxy fills with the cli
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
 `[unex] relay_key` also count each try one gateway's own count admits in the Registry
-(`login-tries/<digest>`, one document for the address and one for the name, sealed under the relay
-key, in the window `address_window` or `name_window` of the same limits), so tries that alternate
+(`login-tries/<name>`, one document for the address and one for the name, sealed under the relay
+key and named by an HMAC under a key made from it, so the Registry holds no address or account name
+in a form a reader can guess, in the window `address_window` or `name_window` of the same limits,
+read and stamped with the Registry's own clock so gateways whose clocks differ agree), so tries that alternate
 between gateways are refused after exactly the count above, not after it at each gateway. Sign-in
-and cookie resumes are counted apart. A try the Registry cannot count (it cannot be written, or the
-gateway's relay key is not the one the others hold) is refused, with `429` and a `Retry-After`,
-as a counted refusal is: a try that may exceed the budget is never let through. A gateway with no
-relay key counts for itself alone. The counts of lapsed windows are swept from the Registry as the
-gateways resync.
+and cookie resumes are counted apart. A try the Registry cannot count (it cannot be written, does not answer within `[unex.relay]
+registry_wait`, 5 seconds, or the gateway's relay key is not the one the others hold) is refused,
+with `429` and a `Retry-After`, as a counted refusal is: a try that may exceed the budget is never
+let through. Every gateway that shares a Registry holds the same relay key; a gateway that holds
+none cannot count for the site, so it counts for itself alone and reports it while other gateways
+are up (`gateway-relay-key`, "no relay key is loaded while other gateways are up"): that is a fault
+to correct, not a mode, and what a profile does about it is the profile's. The counts of lapsed
+windows, and any document that does not open, are swept from the Registry as the gateways resync.
+While a process other than the gateways can write the Registry's factor rows (a Station, until the
+gateways have their own database role), a writer that deletes `login-tries` documents puts the
+budget back to each gateway's own; it cannot forge one.
