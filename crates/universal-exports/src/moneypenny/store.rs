@@ -457,6 +457,9 @@ impl Conversation {
         if let Some(turn) = turn {
             entry = entry.turn(turn);
         }
+        // Every entry says what the conversation had spent, so the newest one pruning leaves
+        // still does, whatever kind it is.
+        entry = entry.spent(self.spent_tokens, self.spent_micro_usd);
         if let Some(log) = &self.log {
             log.send(entry);
         }

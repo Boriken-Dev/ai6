@@ -779,15 +779,25 @@ impl Assistant {
         ) else {
             return;
         };
-        // What it spent before the restart is in its log: each harness entry carries its turn's
-        // tokens and cost.
-        for turn in rows.iter().filter_map(|row| row.turn.as_ref()) {
-            conversation.spent_tokens = conversation
-                .spent_tokens
-                .saturating_add(turn.tokens.unwrap_or(0));
-            conversation.spent_micro_usd = conversation
-                .spent_micro_usd
-                .saturating_add(turn.cost_micro_usd.unwrap_or(0));
+        // What it spent before the restart: every entry carries the conversation's total so far,
+        // so the newest entry left after pruning has it. A log written before totals were kept
+        // is summed from its turns instead.
+        if let Some(row) = rows
+            .iter()
+            .rev()
+            .find(|row| row.spent_tokens.is_some() || row.spent_micro_usd.is_some())
+        {
+            conversation.spent_tokens = row.spent_tokens.unwrap_or(0);
+            conversation.spent_micro_usd = row.spent_micro_usd.unwrap_or(0);
+        } else {
+            for turn in rows.iter().filter_map(|row| row.turn.as_ref()) {
+                conversation.spent_tokens = conversation
+                    .spent_tokens
+                    .saturating_add(turn.tokens.unwrap_or(0));
+                conversation.spent_micro_usd = conversation
+                    .spent_micro_usd
+                    .saturating_add(turn.cost_micro_usd.unwrap_or(0));
+            }
         }
         conversation.log = self.log.get().cloned();
         conversation.log_cap = self.config().own_agent.log_rows_per_minute;

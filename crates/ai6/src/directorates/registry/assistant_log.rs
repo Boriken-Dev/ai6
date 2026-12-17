@@ -181,6 +181,12 @@ pub struct AssistantLogEntry {
     pub turn: Option<AssistantTurn>,
     /// The size of the entry before it was cut, in bytes.
     pub cut_from: Option<u64>,
+    /// Tokens the conversation's harnesses had reported in all, with this entry. Every entry
+    /// carries it, and pruning drops the oldest first, so the newest entry left is what a
+    /// restarted gateway reads the spend from.
+    pub spent_tokens: Option<u64>,
+    /// Millionths of a dollar the conversation had spent in all, with this entry.
+    pub spent_micro_usd: Option<u64>,
 }
 
 // Text precedes data in existing records even though the kind and data belong to one event.
@@ -200,6 +206,10 @@ struct LogEntryWire<T: AsRef<str>, D, U> {
     turn: Option<U>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cut_from: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spent_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spent_micro_usd: Option<u64>,
 }
 
 fn str_is_empty(text: &impl AsRef<str>) -> bool {
@@ -218,6 +228,8 @@ impl Serialize for AssistantLogEntry {
             data: self.event.payload(),
             turn: self.turn.as_ref(),
             cut_from: self.cut_from,
+            spent_tokens: self.spent_tokens,
+            spent_micro_usd: self.spent_micro_usd,
         }
         .serialize(serializer)
     }
@@ -235,6 +247,8 @@ impl<'de> Deserialize<'de> for AssistantLogEntry {
             text: row.text,
             turn: row.turn,
             cut_from: row.cut_from,
+            spent_tokens: row.spent_tokens,
+            spent_micro_usd: row.spent_micro_usd,
         })
     }
 }
@@ -257,7 +271,17 @@ impl AssistantLogEntry {
             text: text.into(),
             turn: None,
             cut_from: None,
+            spent_tokens: None,
+            spent_micro_usd: None,
         }
+    }
+
+    /// Says what the conversation had spent in all with this entry.
+    #[must_use]
+    pub fn spent(mut self, tokens: u64, micro_usd: u64) -> Self {
+        self.spent_tokens = Some(tokens);
+        self.spent_micro_usd = Some(micro_usd);
+        self
     }
 
     /// The kind as it appears in the log.

@@ -718,3 +718,119 @@ async fn version_one_transcript_replies_keep_their_bytes() {
 fn fixture_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(fixture: &str) -> String {
     serde_json::to_string(&serde_json::from_str::<T>(fixture).unwrap()).unwrap()
 }
+
+/// One turn of a conversation: the person speaks, the harness answers with `tokens` and
+/// `cost_micro_usd` spent.
+async fn spent_turn(
+    served: &Served,
+    app: &mut Socket,
+    conversation: &str,
+    text: &str,
+    tokens: u64,
+    cost_micro_usd: u64,
+) {
+    say(app, text, None).await;
+    let job = take(served, "hq").await;
+    report(
+        served,
+        "hq",
+        &job,
+        Some(&job.job_id),
+        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+    )
+    .await;
+    let spent = AssistantReport {
+        route: None,
+        run: Some(AssistantRun {
+            account: None,
+            model: None,
+            tokens: Some(tokens),
+            cost_micro_usd: Some(cost_micro_usd),
+        }),
+        station_id: "hq".to_owned(),
+        conversation_id: conversation.to_owned(),
+        job_id: None,
+        run_id: Some("provider-spent".to_owned()),
+        events: vec![
+            AssistantEvent::new(EVENT_TEXT, Some("Done.".to_owned())),
+            AssistantEvent::new(EVENT_COMPLETED, None),
+        ],
+    };
+    let posted = reqwest::Client::new()
+        .post(format!("{}/v1/station/assistant/reports", served.base))
+        .bearer_auth(STATION_TOKEN)
+        .json(&spent)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(posted.status(), StatusCode::NO_CONTENT);
+    receive_until(app, |frame| {
+        frame["type"] == "busy" && frame["busy"] == false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pruned_conversation_keeps_its_spend_across_a_restart() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, ready) = open(&served, &served.operator).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    spent_turn(&served, &mut app, &conversation, "First.", 1_000, 500_000).await;
+    served.assistant.flush_log().await;
+    // Everything the log holds of the first turn is older than this.
+    let cut = now();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    spent_turn(&served, &mut app, &conversation, "Second.", 2_000, 700_000).await;
+    served.assistant.flush_log().await;
+    drop(app);
+
+    // `log_age` drops the first turn's entries; the conversation lives on in the log.
+    let dropped = served
+        .registry
+        .prune_assistant_log(Some(cut), ai6::Limit::UNBOUNDED)
+        .unwrap();
+    assert!(dropped > 0, "the first turn's entries were pruned");
+    let left = served.registry.assistant_log(&conversation).unwrap();
+    assert!(
+        left.iter().any(|row| row.text == "Second."),
+        "the second turn is kept: {left:?}"
+    );
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served.base, &served.operator, &conversation).await;
+    assert_eq!(ready["usage"]["tokens"], 3_000, "{ready}");
+    assert_eq!(ready["usage"]["cost_micro_usd"], 1_200_000, "{ready}");
+}
+
+#[tokio::test]
+async fn a_conversation_keeps_its_spend_when_pruning_leaves_only_a_later_entry() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, ready) = open(&served, &served.operator).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    spent_turn(&served, &mut app, &conversation, "First.", 1_000, 500_000).await;
+    spent_turn(&served, &mut app, &conversation, "Second.", 2_000, 700_000).await;
+    served.assistant.flush_log().await;
+    // Everything the log holds of both turns is older than this.
+    let cut = now();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // The person writes again; no harness answers before the gateway restarts.
+    say(&mut app, "Third.", None).await;
+    take(&served, "hq").await;
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served
+        .registry
+        .prune_assistant_log(Some(cut), ai6::Limit::UNBOUNDED)
+        .unwrap();
+    let left = served.registry.assistant_log(&conversation).unwrap();
+    assert!(
+        left.iter().all(|row| row.turn.is_none()) && left.iter().any(|row| row.text == "Third."),
+        "only entries no harness wrote are left: {left:?}"
+    );
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served.base, &served.operator, &conversation).await;
+    assert_eq!(ready["usage"]["tokens"], 3_000, "{ready}");
+    assert_eq!(ready["usage"]["cost_micro_usd"], 1_200_000, "{ready}");
+}
