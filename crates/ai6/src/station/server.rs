@@ -2,6 +2,8 @@
 
 mod accounts;
 mod agents;
+#[cfg(test)]
+mod ambient_login_tests;
 mod assessing;
 #[cfg(feature = "publisher")]
 mod assistant;
@@ -437,6 +439,19 @@ impl StationConfigBuilder {
             .credentials
             .into_builder()
             .account_homes(dir.into())
+            .build();
+        self
+    }
+
+    /// Reads the logins the harnesses on this host keep for the Station's user from `dir`
+    /// instead of the process's home.
+    #[cfg(test)]
+    pub(crate) fn ambient_home(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.credentials = self
+            .0
+            .credentials
+            .into_builder()
+            .ambient_home(dir.into())
             .build();
         self
     }

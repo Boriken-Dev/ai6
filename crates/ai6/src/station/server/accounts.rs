@@ -76,6 +76,9 @@ const HOME_MARKER: &str = ".ai6-account-homes";
 pub(crate) struct AccountDesk {
     login: Option<Arc<dyn AccountLogin>>,
     homes: Option<PathBuf>,
+    /// The home of the Station's user, where a harness on the Station's host keeps its own login;
+    /// the process's home when none is set.
+    ambient_home: Option<PathBuf>,
     held: Arc<Mutex<BTreeMap<String, Held>>>,
     /// Missions whose account is being claimed and handed over: their claims are renewed
     /// like held ones.
@@ -111,6 +114,11 @@ impl AccountDesk {
         self.login
             .clone()
             .unwrap_or_else(|| Arc::new(CommandLogin::default().timeout(timeout)))
+    }
+
+    /// The home of the Station's user, where the harnesses on this host keep their own logins.
+    pub(super) fn ambient_home(&self) -> Option<PathBuf> {
+        self.ambient_home.clone().or_else(std::env::home_dir)
     }
 
     pub(super) fn homes(&self) -> Result<PathBuf, String> {
@@ -171,6 +179,14 @@ impl AccountDeskBuilder {
 
     pub(crate) fn homes(mut self, dir: PathBuf) -> Self {
         self.0.homes = Some(dir);
+        self
+    }
+
+    /// Reads the logins harnesses keep for the Station's user from `dir` instead of the
+    /// process's home.
+    #[cfg(test)]
+    pub(crate) fn ambient_home(mut self, dir: PathBuf) -> Self {
+        self.0.ambient_home = Some(dir);
         self
     }
 
@@ -406,6 +422,42 @@ pub(super) fn credential_variables(
         }
     }
     Some(variables)
+}
+
+/// What the policy in force makes of a Run of a route that names no account and holds no
+/// credential of its own: its harness, on the Station's own host, reads the login it keeps for
+/// the Station's user. `None` when the route has an account or a credential, the harness keeps
+/// no login there, or the harness is not on this host (the Theater's own report names its
+/// ambient logins). The shipped `default` reports it; a profile that refuses it fails the start.
+///
+/// # Errors
+///
+/// The refusal line of a profile that refuses an ambient login, naming the file.
+pub(super) fn ambient_login(
+    state: &DaemonState,
+    agent: &str,
+    on: &super::routes::OnRoute,
+    site: Site,
+) -> Result<Option<crate::directorates::m::policies::SettingFinding>, String> {
+    if on.implicit.is_none() || !on.route.secrets.is_empty() || !site.on_station {
+        return Ok(None);
+    }
+    let file = match harness_accounts::Harness::named(&on.route.handler) {
+        Some(harness_accounts::Harness::Claude) => crate::directorates::q::CLAUDE_LOGIN_FILE,
+        Some(harness_accounts::Harness::Codex) => crate::directorates::q::CODEX_LOGIN_FILE,
+        None => return Ok(None),
+    };
+    let Some(home) = state.station.credentials.accounts.ambient_home() else {
+        return Ok(None);
+    };
+    if !fs::metadata(home.join(file)).is_ok_and(|login| login.is_file() && login.len() > 0) {
+        return Ok(None);
+    }
+    let named = format!("Agent {agent:?}, route {}: ~/{file}", on.route.reference());
+    state
+        .config
+        .effective_policy()
+        .judge_route_ambient_login(&named)
 }
 
 /// Claims the account of a route with no pool for `holder`'s Run: it hands over nothing, and

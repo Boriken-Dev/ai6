@@ -229,6 +229,12 @@ impl CredentialDeskBuilder {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn ambient_home(mut self, dir: std::path::PathBuf) -> Self {
+        self.0.accounts = self.0.accounts.into_builder().ambient_home(dir).build();
+        self
+    }
+
     pub(crate) fn default_account_homes(mut self, dir: std::path::PathBuf) -> Self {
         self.0.accounts = self.0.accounts.into_builder().default_homes(dir).build();
         self
@@ -750,7 +756,13 @@ fn issue_for(
     let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     trackers.strip(environment);
     release(state, mission_id);
-    if let Some(pool) = on.and_then(|on| on.implicit.as_ref()) {
+    if let Some(on) = on
+        && let Some(pool) = on.implicit.as_ref()
+    {
+        // Before the route's account is claimed: a refused login leaves nothing to release.
+        if let Some(finding) = super::accounts::ambient_login(state, &agent.id, on, site)? {
+            tracing::warn!("{}", finding.line());
+        }
         super::accounts::claim_implicit(state, pool, holder)?;
     }
     let Some(catalog) = &desk.catalog else {

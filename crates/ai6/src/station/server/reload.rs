@@ -128,6 +128,13 @@ impl LiveConfig {
             .clone()
             .unwrap_or_else(|| Arc::new(EffectivePolicy::shipped_default().clone()))
     }
+
+    /// Judges by `policy`, as a profile the person chose would be.
+    #[cfg(test)]
+    pub(super) fn use_policy(&self, policy: EffectivePolicy) {
+        self.lock().effective_policy = Some(Arc::new(policy));
+    }
+
     pub(super) fn update_settings_status(
         &self,
         current: BTreeSet<crate::station::settings_status::SettingsNotice>,
