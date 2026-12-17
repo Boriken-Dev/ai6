@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A Moneypenny conversation's spend is kept as a running total on every entry of the log (`spent_tokens` and `spent_micro_usd`), so `[assistant.gateway] log_age` and `log_bytes` pruning older entries no longer give a long conversation its budget back after a restart. A log written before the totals existed is still summed from its turns.
 - A Station with a certificate that registers a new Run under a Mission another Station holds a live Run of is refused (`403`), so it can neither extend that Mission nor replace its brief at the gateway.
 - A Station with a certificate may no longer mint or revoke a person's bearer: `POST /v1/station/access-tokens` and `DELETE /v1/station/access-tokens/{token_id}` answer `403` to it, naming the route. The shared Station token keeps both. Nothing but tests called them as a certified Station.
 - The Headquarters Station sweeps the Station book each round. A brief a Station claimed and left, whose claim ran out although the Registry already holds that its latest Run ended the Mission (`done`, `failed`, `blown` or `abandoned`), is filed from that Run's record, as a verdict files one, and no longer queued for a second run. A Mission verifying on a Station that has been dark for longer than the new `[registry.limits.stations] verifying_gone_after` (6 hours by default, no floor, `none` never reports) is put in front of a person in a Report of kind `verifying_gone` naming the Station and since when; it is never failed by the sweep.
