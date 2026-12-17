@@ -33,7 +33,10 @@ enum BoardSource {
   greenInk('Green ink requests'),
   proposals('Mission proposals'),
   attention('Attention'),
-  timeline('Timeline');
+  timeline('Timeline'),
+
+  /// Who the person is and which Operations they may read.
+  profile('Profile');
 
   const BoardSource(this.label);
 

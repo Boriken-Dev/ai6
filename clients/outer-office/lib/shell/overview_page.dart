@@ -73,7 +73,17 @@ class OverviewPage extends StatelessWidget {
     final stations = board.stationBoard.stations;
     final online = stations.where((station) => station.healthy).length;
     final waiting = board.runs.where((run) => run.state == 'blocked').toList();
-    final operations = board.userSession?.operations ?? const [];
+    final read = board.userSession;
+    final operations = read?.operations ?? const [];
+    // A profile never read is not an empty one: zero is said only after a read that held none.
+    final profile = board.freshness(BoardSource.profile);
+    final operationsReading = read == null
+        ? profile == OoFreshness.loading
+              ? _Reading.loading
+              : _Reading.unread
+        : profile == OoFreshness.stale || profile == OoFreshness.unavailable
+        ? _Reading.stale
+        : _Reading.live;
     final busyOperations = active.map((mission) => mission.operationId).toSet();
     final attention = attentionItems(board, tokens);
     // A dark Station and a held brief each have their home in a list above.
@@ -143,10 +153,15 @@ class OverviewPage extends StatelessWidget {
           icon: OoIconName.operations,
           label: 'Operations',
           count: operations.length,
+          reading: operationsReading,
           route: const OoRoute(OoPage.operations),
           detail: TextSpan(
-            text:
+            text: switch (operationsReading) {
+              _Reading.loading => 'Reading your Operations',
+              _Reading.unread => 'Could not read your Operations',
+              _ =>
                 '${operations.where((operation) => busyOperations.contains(operation.operationId)).length} with active Missions',
+            },
             style: TextStyle(color: tokens.accent),
           ),
         ),
@@ -366,6 +381,21 @@ const activeMissionStates = [
 ];
 
 /// A count that opens [route], the page filtered to what it counted.
+/// How a stat's number was come by.
+enum _Reading {
+  /// Read on the last attempt.
+  live,
+
+  /// Not read yet: a spinner, never a zero.
+  loading,
+
+  /// The last attempt failed and an earlier read's number stays, marked.
+  stale,
+
+  /// Never read, and the last attempt failed.
+  unread,
+}
+
 class _Stat extends StatelessWidget {
   const _Stat({
     required this.compact,
@@ -374,6 +404,7 @@ class _Stat extends StatelessWidget {
     required this.count,
     required this.detail,
     required this.route,
+    this.reading = _Reading.live,
   });
 
   final OoRoute route;
@@ -385,16 +416,63 @@ class _Stat extends StatelessWidget {
   final int count;
   final TextSpan detail;
 
+  /// Whether [count] was read, is the last read's after a failed one, or was not read.
+  final _Reading reading;
+
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
     final open = OoLinks.opener(context, route);
+    final number = text.headlineMedium?.copyWith(
+      fontWeight: FontWeight.w600,
+      height: 1.25,
+    );
+    final value = switch (reading) {
+      _Reading.loading => SizedBox(
+        height: 40,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(
+              key: ValueKey('stat-loading-$label'),
+              strokeWidth: 3,
+            ),
+          ),
+        ),
+      ),
+      _Reading.unread => Text(
+        'Not read',
+        key: ValueKey('stat-unread-$label'),
+        style: number?.copyWith(color: tokens.muted),
+      ),
+      _ => Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text('$count', style: number),
+          if (reading == _Reading.stale) ...[
+            const SizedBox(width: 8),
+            Text(
+              'stale',
+              key: ValueKey('stat-stale-$label'),
+              style: text.labelMedium?.copyWith(color: tokens.danger),
+            ),
+          ],
+        ],
+      ),
+    };
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         link: open != null,
-        label: 'Open $label: $count',
+        label: switch (reading) {
+          _Reading.loading => 'Loading $label',
+          _Reading.unread => 'Open $label: not read',
+          _Reading.stale => 'Open $label: $count, stale',
+          _Reading.live => 'Open $label: $count',
+        },
         child: InkWell(
           onTap: open,
           focusColor: tokens.accent.withValues(alpha: 0.2),
@@ -412,13 +490,7 @@ class _Stat extends StatelessWidget {
                         label,
                         style: text.labelLarge?.copyWith(color: tokens.muted),
                       ),
-                      Text(
-                        '$count',
-                        style: text.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          height: 1.25,
-                        ),
-                      ),
+                      value,
                       Text.rich(
                         detail,
                         style: text.bodySmall,

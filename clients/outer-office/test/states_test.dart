@@ -53,6 +53,9 @@ class Gateway {
   int boardStatus = 200;
   int heldStatus = 200;
 
+  /// Status of `/v1/user/profile`.
+  int profileStatus = 200;
+
   List<Map<String, Object?>> held = [_held];
   List<Map<String, Object?>> greenInk = [_greenInk];
   List<Map<String, Object?>> runs = [
@@ -109,6 +112,7 @@ class Gateway {
       });
     }
     if (path == '/v1/user/profile') {
+      if (profileStatus != 200) return http.Response('', profileStatus);
       return ok({
         'person_id': 'operator-007',
         'name': 'operator',

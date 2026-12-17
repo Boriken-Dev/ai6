@@ -1029,6 +1029,7 @@ class MissionBoard extends ChangeNotifier
       jsonDecode(response.body) as Map<String, dynamic>,
     );
     userSession = profile;
+    _live(BoardSource.profile);
     notifyListeners();
     return profile;
   }
@@ -4934,18 +4935,11 @@ class MissionBoard extends ChangeNotifier
         });
       }
       if (reads.contains(BoardRead.profile)) {
-        final profile = responses[3];
-        if (profile?.statusCode == 200) {
-          try {
-            userSession = UserSessionSummary.fromJson(
-              jsonDecode(profile!.body) as Map<String, dynamic>,
-            );
-          } on Object {
-            failed = true;
-          }
-        } else {
-          failed = true;
-        }
+        settle(BoardSource.profile, responses[3], (body) {
+          userSession = UserSessionSummary.fromJson(
+            jsonDecode(body) as Map<String, dynamic>,
+          );
+        });
       }
       if (reads.contains(BoardRead.attention)) {
         // Not a failure of the board when it is missing: the summary says it is not read.

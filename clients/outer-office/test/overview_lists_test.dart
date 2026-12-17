@@ -9,6 +9,8 @@ import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'states_test.dart' show Gateway, signedIn;
+
 /// A signed-in preview board with [operations] Operations and [stations] Stations, every
 /// third Station dark, and [held] held briefs.
 MissionBoard _board({int operations = 40, int stations = 30, int held = 0}) {
@@ -112,6 +114,98 @@ double _pageScroll(WidgetTester tester) => tester
     .maxScrollExtent;
 
 void main() {
+  testWidgets('the Operations count shows loading before the first read', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    // Signed out and never read: the profile has said nothing, not that there are none.
+    final board = MissionBoard(
+      apiOrigin: Uri.parse('https://oo.example'),
+      pollInterval: null,
+    );
+    addTearDown(board.dispose);
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.light),
+        home: Scaffold(
+          body: OverviewPage(
+            board: board,
+            pages: OoPage.values,
+            onOpen: (_) {},
+            onRoute: (_) {},
+            activityEvery: null,
+          ),
+        ),
+      ),
+    );
+    // A spinner never settles, so the page is pumped once, not until it is still.
+    await tester.pump();
+
+    expect(find.bySemanticsLabel(RegExp('Loading Operations')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('stat-loading-Operations')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp(r'Open Operations: 0')), findsNothing);
+    semantics.dispose();
+  });
+
+  testWidgets('a failed refresh keeps the last count marked stale', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final gateway = Gateway();
+    final board = await signedIn(gateway);
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    // As the app shell does: the page is rebuilt when the board changes.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.light),
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: board,
+            builder: (context, _) => OverviewPage(
+              board: board,
+              pages: OoPage.values,
+              onOpen: (_) {},
+              onRoute: (_) {},
+              activityEvery: null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsLabel(RegExp(r'Open Operations: 1(?!,)')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('stat-stale-Operations')), findsNothing);
+
+    gateway.profileStatus = 500;
+    await board.refresh();
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsLabel(RegExp('Open Operations: 1, stale')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('stat-stale-Operations')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'Open Operations: 0')), findsNothing);
+
+    gateway.profileStatus = 200;
+    await board.refresh();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stat-stale-Operations')), findsNothing);
+    semantics.dispose();
+  });
+
   testWidgets('the Missions tile counts a held Mission and opens it', (
     tester,
   ) async {
