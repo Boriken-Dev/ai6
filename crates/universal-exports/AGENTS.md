@@ -609,6 +609,22 @@ pub struct TimelinePage {
     pub operation_id: String,
     pub items: Vec<TimelineItem>,      // newest first
     pub next_cursor: Option<String>,   // opaque; absent on the last page
+    pub gaps: Vec<TimelineGap>,        // sources not read in full; omitted from the JSON when empty
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineGap {
+    pub source: String,                // "events", "audit:operation:<id>" or "audit:station:<id>"
+    pub status: TimelineGapStatus,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineGapStatus {
+    Unavailable,                       // the read failed
+    Cut,                               // the store holds more than `[registry.limits.audit] records`
 }
 
 #[non_exhaustive]
@@ -633,7 +649,13 @@ pub struct TimelineItem {
 unknown parameters refused) needs `audit.read` on the Operation; another Operation's is
 `403`. It merges `ai6::TimelineStore::timeline_events(operation)` with the audit records
 whose Operation it is and, for each Station that hosts the Operation and whose `audit.read`
-the caller also holds, that Station's records (shown with `station_id`). Audit records of
+the caller also holds, that Station's records (shown with `station_id`). Each audit source
+is read from the Registry through `audit_page` (filtered by the Operation or the Station,
+with its own position, at most `[timeline] max_audit_page` records a read and
+`[timeline] audit_scan` records looked at per source); a source that stops scanning early
+vouches for nothing older than where it stopped, and the page's `next_cursor` continues from
+there. A source that cannot be read, or whose log is past its record bound, is named in
+`gaps`, and the items of the others are still answered. Audit records of
 `mission.create.requested`, `mission.cancel`, `mission.retry`, `mission.resume` and
 `run.interrupt` carry their target as `mission_id`. `mission=` keeps items of that
 Mission. Order is `at` descending, then `id` descending; `cursor` returns the items after
