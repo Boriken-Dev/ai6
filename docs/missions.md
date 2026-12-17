@@ -449,6 +449,12 @@ started or tried again: the Mission is dropped from the Station's book, and the 
 once (`mission`, `dropped`). A retry an operator or a review asks for after the brief was filed
 still runs.
 
+A Mission the Station has claimed but cannot start yet says why. When the Station's places are all taken
+it holds this Mission and every one queued behind it with the reason `waiting for a place to start:
+daemon Mission capacity is full`; a Mission an open green ink decision holds back says `held before it
+starts` and the decision. The reason is on the Mission (`waiting`) and, once for each new reason, on the
+Operation's timeline (`mission`, `waiting`), and goes when the Mission starts.
+
 A Mission that was working when the Station stopped is checked the same way at start: a brief that
 ended or went elsewhere ends the Mission without resuming it, and one whose Run record is gone,
 ended, lost or another Station's has its run handed back as "Run lost at restart" under the

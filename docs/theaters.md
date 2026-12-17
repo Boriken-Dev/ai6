@@ -39,6 +39,7 @@ workdir = "/srv/work"
 | `requires` | What the Theater must have before Runs run there: `os`, `harnesses`, `tools`, `disk_mb`. See [Fitting a Theater out](#fitting-a-theater-out). |
 | `provision` | How `ai6 theater provision` installs what it lacks: `runner`, `plugins`, `install`, `install_timeout_secs`. |
 | `cables` | Whether a Run here must reach its [Cable endpoint](agents.md#cables): `"required"` (default) rules out field mode where the harness would have no way to it; `"optional"` starts such a Run without Cables, reported as `weakened`. |
+| `runner_build` | Whether a [runner](#the-field-runner) built from other source than the Station's own is accepted when it speaks the same wire: `"same"` (default) reports it against the policy in force, `"any"` does not ask. A runner on another wire is always refused. |
 
 A Station's own host is always reachable as the Theater `local` without any configuration;
 declaring `[theater.local]` only adds labels, facts or a runner to it.
@@ -329,6 +330,18 @@ way. When a Station goes dark for good, another Station that reaches the same ru
 Theater with the same ID and a `runner`) adopts the Run and re-attaches in the same way
 ([Station loss](missions.md#station-loss-adoption)). A Mission parked at a provider limit
 resumes in a new harness instead, as before.
+
+**The runner's build is checked before a Run goes to it.** A Station asks the runner for its wire and
+its build (`_ai6/runner_build`) when it starts or resumes a Run on it. A runner on another wire cannot
+work with this Station and is refused for every policy, whatever `runner_build` says; the refusal
+names `ai6 theater provision THEATER`, which installs the Station's own. A runner built from other
+source on the same wire (a Station upgraded and its remote runner not) is the moment fact
+`facts.runner.other_build` of the policy in force: the shipped `default` reports it in the Station's
+log naming both builds, and the Run goes on; a policy that refuses it (`on_unmet = "refuse"`, as a
+`policies` record layer) stops the Run with the same advice. `runner_build = "any"` on the Theater
+asks nothing of the build. A runner from before this check has no such method and counts as a build
+that differs. A build is `AI6_BUILD` from the environment of the build when it is set, else
+`git describe --always --dirty` of the checkout, else the version.
 
 The runner listens on a loopback port only, behind a bearer token kept in its state
 directory (`token`, readable only by its user). On the Station's own host the Station talks

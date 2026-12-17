@@ -2064,7 +2064,15 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
   since a model that left is trusted for that long.
 - **A route with no pool** has one account of its own that hands over nothing, kept in the Registry
   under a `route-…` ID and labelled with the Agent, handler and model. So every Station sees its
-  limit, its Runs count and the board shows it as `harness-login`.
+  limit, its Runs count and the board shows it as `harness-login`. A Claude Code or Codex route with no
+  account and no `secrets`, on the Station's own host, runs on the login its harness keeps for the Station's
+  user (`~/.claude/.credentials.json`, `~/.codex/auth.json`) when that file exists, which a person's own use
+  of the same login shares. The policy in force judges it as the moment fact `facts.route.ambient_login`,
+  which names the Agent, the route and the file: the shipped `default` reports it in the Station's log and
+  the Run starts, as before; a policy that refuses it (`on_unmet = "refuse"`, written as a `policies` record
+  layer) fails the start naming the file. A route that holds a key of its own, or an account of a pool, is
+  not judged. The login of a harness on another Theater is that Theater's own ambient credential, which its
+  probe reports.
 - **Its `env`** is values anyone who reads the roster can read: a credential's variable or AI6's own
   is refused at load. Exposure does not take them away, and a review keeps them.
 - **Its `secrets`** are `[secret.<name>]` records of the configuration provider, leased per Run and

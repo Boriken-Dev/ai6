@@ -1753,6 +1753,8 @@ pub enum AgentMode { Auto, Local, RemoteHands }        // default Auto; as_str()
 #[non_exhaustive]
 pub enum CableReach { Required, Optional }  // default Required; TOML `cables`: "required" | "optional"
 #[non_exhaustive]
+pub enum RunnerBuildMatch { Same, Any }     // default Same; TOML `runner_build`: "same" | "any"; as_str()
+#[non_exhaustive]
 pub enum Egress { Direct, Proxy(String), Station, Isolated }  // TOML: "direct", { proxy = URL }, "station", "none"
 impl Egress { pub fn kind(&self) -> EgressKind; }
 #[non_exhaustive]
@@ -1783,6 +1785,8 @@ pub struct Theater {
     pub provision: Option<ProvisionSpec>,    // how `ai6 theater provision` installs it; never published
     pub cables: CableReach,                  // Optional: a wrapped harness with no `forward` starts
                                              // without Cables, a weakening; omitted when Required
+    pub runner_build: RunnerBuildMatch,      // Any: no report of a runner of another build than the
+                                             // Station's own on the same wire; omitted when Same
 }
 impl Theater {
     pub fn new(id: impl Into<String>, access: TheaterAccess) -> Self;
@@ -1795,6 +1799,7 @@ impl Theater {
     pub fn requirements(self, requires: Requirements) -> Self;
     pub fn provision(self, provision: ProvisionSpec) -> Self;
     pub fn cables(self, cables: CableReach) -> Self;
+    pub fn runner_build(self, runner_build: RunnerBuildMatch) -> Self;
     pub fn weakenings(&self) -> Vec<String>;    // settings looser than their defaults
     pub fn summary(&self) -> TheaterSummary;     // no capabilities: the Station adds them
 }
@@ -6821,6 +6826,16 @@ pub const CONNECT_NOT_RUNNING: u8 = 3;         // exit status of `ai6 runner con
 #[non_exhaustive]
 pub struct RunnerInfo { pub address: String, pub pid: u32, pub version: String }   // runner.json
 impl RunnerInfo { pub fn read(state_dir: &Path) -> io::Result<Self>; }       // absent while none serves
+pub const RUNNER_WIRE: u32 = 1;   // the wire a Station and a runner speak; it rises only with a change an older peer cannot answer
+#[non_exhaustive]
+pub struct RunnerIdentity { pub wire: u32, pub version: String, pub build: String }
+   // what a runner answers to `_ai6/runner_build`: `build` is `AI6_BUILD` when set when the crate was built, else
+   // `git describe --always --dirty` of the checkout, else the version
+impl RunnerIdentity {
+    pub fn this() -> Self;                                                     // this binary's
+    pub fn new(wire: u32, version: impl Into<String>, build: impl Into<String>) -> Self;
+    pub fn describe(&self) -> String;                                          // "VERSION BUILD (wire N)"
+}
 #[non_exhaustive]
 pub struct RunnerConfig { /* state_dir, listen (default 127.0.0.1:0), plugin_paths, terminal, settings */ }
 impl RunnerConfig {
