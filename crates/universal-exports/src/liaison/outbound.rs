@@ -6,9 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::cables::{CableDelivery, CableEndpoint, liaison_peer};
+use ai6::directorates::registry::factors::FactorChange;
 use cabuya::auth::{Identity, Proof, Sealed, Trust, prove_out};
 use cabuya::mux::{Limits, LinkState, Mux, Side};
 use coqui_a2a::model::{GetTaskRequest, Message, Role, SendMessageRequest, SendMessageResponse};
@@ -18,9 +19,33 @@ use coqui_transport_web::{Channel, Dialer as _, Kind};
 
 use super::metadata::Members;
 use super::{Liaison, LiaisonPeer, now};
+use crate::relay::Relay;
+use crate::run_share::digest;
 
 /// The time a dial and its proof have.
 const DIAL_WAIT: Duration = Duration::from_secs(10);
+
+/// The family of the claims on Cables being carried: one document per Cable and peer, so the
+/// gateways of one Registry carry each once.
+pub(crate) const CARRY_FAMILY: &str = "liaison-carry";
+
+/// The family of the notes a gateway leaves while a peer holds a link open to it.
+pub(crate) const LINK_FAMILY: &str = "liaison-link";
+
+/// A gateway's claim on carrying one Cable, kept until `expires`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CarryDoc {
+    gateway: String,
+    expires: f64,
+}
+
+/// A gateway's note that a peer's link is up there, as of `seen`, and fresh until `expires`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LinkDoc {
+    gateway: String,
+    seen: f64,
+    expires: f64,
+}
 
 /// What the outbound side shares between the links peers hold and the dialer.
 pub(super) struct Outbound {
@@ -48,7 +73,9 @@ impl Outbound {
             return;
         };
         *self.linked().entry(peer.name.clone()).or_default() += 1;
+        let mut noted: Option<Instant> = None;
         while matches!(mux.link_state(), LinkState::Up) && !stop.load(Ordering::SeqCst) {
+            self.note_link(&peer, &mut noted);
             for delivery in self.waiting(&peer) {
                 self.carry(&peer, mux, delivery);
             }
@@ -59,6 +86,8 @@ impl Outbound {
             *count -= 1;
             if *count == 0 {
                 linked.remove(&peer.name);
+                drop(linked);
+                self.forget_link(&peer);
             }
         }
     }
@@ -72,7 +101,7 @@ impl Outbound {
                     continue;
                 }
                 let waiting = self.waiting(peer);
-                if waiting.is_empty() {
+                if waiting.is_empty() || self.linked_elsewhere(peer) {
                     continue;
                 }
                 if let Err(error) = self.dial(peer, waiting) {
@@ -85,6 +114,127 @@ impl Outbound {
 
     fn linked(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, usize>> {
         self.linked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The relay of the Registry other gateways share, when this gateway holds the key that
+    /// seals what it keeps there; a gateway without one carries for itself alone.
+    fn site(&self) -> Option<Arc<Relay>> {
+        self.liaison
+            .inner
+            .gateway
+            .relay()
+            .filter(|relay| relay.shares())
+            .cloned()
+    }
+
+    /// Takes the claim on carrying `delivery` to `peer`, so that of the gateways sharing a
+    /// Registry only one carries it. The claim stands until the dial, the send and the wait for
+    /// the answer could have ended, and is not given back: a gateway that listed the Cable a
+    /// moment before it was answered finds the claim there. False when another gateway holds it,
+    /// or when the Registry cannot say (the next look tries again).
+    fn claim(&self, peer: &LiaisonPeer, delivery: &CableDelivery) -> bool {
+        let Some(relay) = self.site() else {
+            return true;
+        };
+        let key = digest(&format!("{}|{}", delivery.cable_id, peer.name));
+        let at = crate::relay::unix_now();
+        let standing =
+            |text: &str| serde_json::from_str::<CarryDoc>(text).is_ok_and(|doc| doc.expires > at);
+        match relay.doc_get(CARRY_FAMILY, &key) {
+            Ok(Some(held)) if standing(&held) => return false,
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("Liaison cannot read its claims on Cables: {error}");
+                return false;
+            }
+        }
+        let left = (delivery.expires_at - now()).max(0.0);
+        let claim = CarryDoc {
+            gateway: relay.instance().to_owned(),
+            expires: at + DIAL_WAIT.as_secs_f64() + left,
+        };
+        let mut won = false;
+        let result = relay.doc_update(CARRY_FAMILY, &key, &mut |held| {
+            won = !held.is_some_and(standing);
+            if !won {
+                return Ok(FactorChange::Keep);
+            }
+            serde_json::to_string(&claim)
+                .map(FactorChange::Put)
+                .map_err(std::io::Error::other)
+        });
+        match result {
+            Ok(()) => won,
+            Err(error) => {
+                tracing::warn!("Liaison cannot claim a Cable to carry: {error}");
+                false
+            }
+        }
+    }
+
+    /// Says in the Registry that `peer`'s link is up here, again once the last note is a presence
+    /// interval old, so a dialer at another gateway leaves the peer to this link.
+    fn note_link(&self, peer: &LiaisonPeer, noted: &mut Option<Instant>) {
+        let Some(relay) = self.site() else {
+            return;
+        };
+        let limits = relay.limits().relay.clone();
+        if noted.is_some_and(|at| at.elapsed() < limits.presence_every.0) {
+            return;
+        }
+        let at = crate::relay::unix_now();
+        let note = LinkDoc {
+            gateway: relay.instance().to_owned(),
+            seen: at,
+            expires: at + limits.presence_ttl.0.as_secs_f64(),
+        };
+        let written = relay.doc_update(LINK_FAMILY, &digest(&peer.name), &mut |_| {
+            serde_json::to_string(&note)
+                .map(FactorChange::Put)
+                .map_err(std::io::Error::other)
+        });
+        match written {
+            Ok(()) => *noted = Some(Instant::now()),
+            Err(error) => tracing::warn!("Liaison cannot note a peer's link: {error}"),
+        }
+    }
+
+    /// Takes this gateway's note of `peer`'s link away when the last link ends.
+    fn forget_link(&self, peer: &LiaisonPeer) {
+        let Some(relay) = self.site() else {
+            return;
+        };
+        let own = relay.instance().to_owned();
+        let removed = relay.doc_update(LINK_FAMILY, &digest(&peer.name), &mut |held| {
+            let ours = held
+                .and_then(|text| serde_json::from_str::<LinkDoc>(text).ok())
+                .is_some_and(|note| note.gateway == own);
+            Ok(if ours {
+                FactorChange::Remove
+            } else {
+                FactorChange::Keep
+            })
+        });
+        if let Err(error) = removed {
+            tracing::warn!("Liaison cannot take away its note of a peer's link: {error}");
+        }
+    }
+
+    /// Whether another gateway, one that is up, has said within its freshness that `peer`'s link
+    /// is up there: the dialer leaves the peer to that link. A Registry that does not answer says
+    /// no, and the claim on each Cable still holds a double delivery off.
+    fn linked_elsewhere(&self, peer: &LiaisonPeer) -> bool {
+        let Some(relay) = self.site() else {
+            return false;
+        };
+        let Ok(Some(held)) = relay.doc_get(LINK_FAMILY, &digest(&peer.name)) else {
+            return false;
+        };
+        serde_json::from_str::<LinkDoc>(&held).is_ok_and(|note| {
+            note.gateway != relay.instance()
+                && note.expires > crate::relay::unix_now()
+                && relay.is_up(&note.gateway)
+        })
     }
 
     fn dial(&self, peer: &LiaisonPeer, waiting: Vec<CableDelivery>) -> Result<(), String> {
@@ -176,6 +326,13 @@ impl Outbound {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(delivery.cable_id.clone())
         {
+            return;
+        }
+        if !self.claim(peer, &delivery) {
+            self.carrying
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&delivery.cable_id);
             return;
         }
         let outcome = self.exchange(peer, mux, &delivery);

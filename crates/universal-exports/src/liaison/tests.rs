@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -1093,6 +1093,8 @@ async fn the_coqui_a2a_loopback_endpoint_carries_a_message_and_its_reply() {
 #[derive(Clone, Default)]
 struct Echo {
     got: Arc<Mutex<Vec<Message>>>,
+    /// How long the agent takes to answer.
+    pause: Duration,
 }
 
 impl Agent for Echo {
@@ -1110,6 +1112,7 @@ impl Agent for Echo {
     ) -> Result<SendMessageResponse, A2aError> {
         let text = request.message.joined_text();
         self.got.lock().unwrap().push(request.message);
+        thread::sleep(self.pause);
         Ok(SendMessageResponse::Message(Message::text(
             Role::Agent,
             "echo-reply",
@@ -1125,6 +1128,17 @@ fn serve_peer(
     agent: Echo,
     stop: Arc<AtomicBool>,
 ) -> (SocketAddr, JoinHandle<()>) {
+    serve_peer_for(identity, &[client.to_owned()], agent, stop, Arc::default())
+}
+
+/// As [`serve_peer`] for each of `clients`, counting the links it takes in `accepted`.
+fn serve_peer_for(
+    identity: Identity,
+    clients: &[String],
+    agent: Echo,
+    stop: Arc<AtomicBool>,
+    accepted: Arc<AtomicUsize>,
+) -> (SocketAddr, JoinHandle<()>) {
     let mut limits = TransportLimits::default();
     limits.max_message = auth::MAX_PROOF_MESSAGE;
     let listener = Listener::builder("127.0.0.1:0".parse().unwrap(), ServerTls::Plain)
@@ -1134,11 +1148,15 @@ fn serve_peer(
         .unwrap();
     let address = listener.local_addr().unwrap();
     let store = MemoryPeers::default();
-    store
-        .put(&PeerRecord::new(client).granting(PROTOCOL))
-        .unwrap();
+    for client in clients {
+        store
+            .put(&PeerRecord::new(client.as_str()).granting(PROTOCOL))
+            .unwrap();
+    }
     let proof = Proof::builder(identity)
-        .initiators(Trust::pinned([client.parse().unwrap()]))
+        .initiators(Trust::pinned(
+            clients.iter().map(|client| client.parse().unwrap()),
+        ))
         .build()
         .unwrap();
     let services = Server::new(agent).serving(Services::default());
@@ -1150,6 +1168,7 @@ fn serve_peer(
             let Ok(channel) = pending.handshake() else {
                 continue;
             };
+            accepted.fetch_add(1, Ordering::SeqCst);
             let options = Options::default();
             if let Ok(established) = auth::prove(
                 &proof,
@@ -1401,4 +1420,304 @@ fn the_relay_follows_the_cables_record_as_it_is_when_a_call_arrives() {
         .replace_all(snapshot.roster.clone(), settings);
     let limit = body_bytes(&liaison);
     assert!(limit.allows(100) && !limit.allows(101));
+}
+
+fn site_provider() -> Arc<MemoryProvider> {
+    let mut operation = Operation::new("G");
+    operation.roster = vec!["007".to_owned(), "008".to_owned(), "009".to_owned()];
+    let mut coordinator = ai6::Agent::new("007");
+    coordinator.roles = vec!["coordinator".to_owned()];
+    let roster = Roster::builder()
+        .operation(operation)
+        .agent(coordinator)
+        .agent(ai6::Agent::new("008"))
+        .agent(ai6::Agent::new("009"))
+        .build()
+        .unwrap();
+    let mut settings = ai6::Settings::default();
+    settings.cables = cable_config();
+    Arc::new(MemoryProvider::new(roster).settings(settings))
+}
+
+/// A peer that holds a link open to the gateway at `url`, which it pins as `server`, and serves
+/// `agent` over it until the link ends.
+fn hold_link(
+    url: url::Url,
+    server: String,
+    identity: Identity,
+    agent: Echo,
+    up: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let proof = Proof::builder(identity)
+            .responders(Trust::pinned([server.parse().unwrap()]))
+            .build()
+            .unwrap();
+        let Ok(channel) = Dialer::builder()
+            .frames(Frames::Binary)
+            .build()
+            .unwrap()
+            .dial(Kind::WebSocket, &url, WAIT)
+        else {
+            return;
+        };
+        let options = Options::default();
+        let max_message = options.limits.max_message;
+        let Ok(established) = prove_out(
+            &proof,
+            &channel,
+            WAIT,
+            proof.method().record_length(max_message),
+        ) else {
+            return;
+        };
+        let peer = established.peer.to_string();
+        let sealed = Sealed::new(&channel, established.session);
+        let store = MemoryPeers::default();
+        store
+            .put(&PeerRecord::new(server.as_str()).granting(PROTOCOL))
+            .unwrap();
+        up.store(true, Ordering::SeqCst);
+        let services = Server::new(agent).serving(Services::default());
+        let host = Host {
+            store: &store,
+            services: &services,
+            events: &NoEvents,
+        };
+        link::serve(&sealed, Side::Dialed, options, None, &peer, &host);
+        sealed.close();
+        channel.close();
+    })
+}
+
+/// Two gateways over one Registry that both pair peer `acme`, which a stand-in plays: it answers
+/// on a listener of its own (counted in `accepted`) and, when it holds a link, over that link.
+struct Site {
+    a: Gateway,
+    b: Gateway,
+    listener_a: LinkListener,
+    _listener_b: LinkListener,
+    echo: Echo,
+    accepted: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    peer_key: Identity,
+    registry: Arc<dyn RegistryBackend>,
+    _directory: tempfile::TempDir,
+    _peer: JoinHandle<()>,
+}
+
+impl Site {
+    fn new(pair: &crate::ha_tests::Pair, pause: Duration) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let peer_key = identity(directory.path(), "acme");
+        let (key_a, key_b) = (
+            identity(directory.path(), "gateway-a"),
+            identity(directory.path(), "gateway-b"),
+        );
+        let echo = Echo {
+            pause,
+            ..Echo::default()
+        };
+        let (stop, accepted) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let (address, peer) = serve_peer_for(
+            peer_key.clone(),
+            &[key_a.peer_id().to_string(), key_b.peer_id().to_string()],
+            echo.clone(),
+            stop.clone(),
+            accepted.clone(),
+        );
+        pair.registry
+            .check_in(
+                STATION,
+                serde_json::from_value(serde_json::json!({ "operations": ["G"] })).unwrap(),
+            )
+            .unwrap();
+        let provider = site_provider();
+        let config = || {
+            let mut config = LiaisonConfig::default().peer(LiaisonPeer {
+                name: "acme".to_owned(),
+                id: Some(peer_key.peer_id().to_string()),
+                principal: "person:acme-bot".to_owned(),
+                addressees: ["agent:G/007"]
+                    .iter()
+                    .map(|addressee| addressee.parse::<Addressee>().unwrap())
+                    .collect(),
+                a2a: true,
+                url: Some(format!("ws://{address}/link").parse().unwrap()),
+            });
+            config.poll = Duration::from_millis(50);
+            config.recheck = Duration::from_millis(100);
+            config
+        };
+        let at = |base: &Gateway, key: &str| {
+            let gateway = base
+                .clone()
+                .access_providers(AccessProviders::new(
+                    Arc::new(People),
+                    Arc::new(People),
+                    Arc::new(
+                        access_from_text(
+                            ai6::bootstrap::format::Format::Toml,
+                            ROLES,
+                            ai6::Limit::UNBOUNDED,
+                        )
+                        .unwrap(),
+                    ),
+                ))
+                .roster(provider.clone())
+                .liaison_config(config());
+            let listener = LinkListener::start(
+                &gateway.liaison().unwrap(),
+                "127.0.0.1:0".parse().unwrap(),
+                None,
+                &directory.path().join(key),
+            )
+            .unwrap();
+            (gateway, listener)
+        };
+        let (a, listener_a) = at(&pair.a.gateway, "gateway-a");
+        let (b, listener_b) = at(&pair.b.gateway, "gateway-b");
+        Self {
+            a,
+            b,
+            listener_a,
+            _listener_b: listener_b,
+            echo,
+            accepted,
+            stop,
+            peer_key,
+            registry: pair.registry.clone(),
+            _directory: directory,
+            _peer: peer,
+        }
+    }
+
+    /// Has the stand-in hold a link open to the first gateway; the flag says when it is up.
+    fn link_at_a(&self) -> (JoinHandle<()>, Arc<AtomicBool>) {
+        let up = Arc::new(AtomicBool::new(false));
+        let held = hold_link(
+            format!("ws://{}/link", self.listener_a.local_addr())
+                .parse()
+                .unwrap(),
+            self.listener_a.peer_id().to_owned(),
+            self.peer_key.clone(),
+            self.echo.clone(),
+            up.clone(),
+        );
+        (held, up)
+    }
+
+    /// Sends one Cable to the peer from Agent 007 and waits for its reply Cable.
+    fn send_and_wait_for_the_reply(&self) {
+        let (relay, principal) = station_relay_on(self.registry.clone(), "run-ha");
+        let sent = relay
+            .send(
+                &principal,
+                CableSendRequest::new(
+                    CableTarget::try_new(CableScope::Agent, Some("a2a:acme".to_owned())).unwrap(),
+                    "hello".to_owned(),
+                    "ha-out-1".to_owned(),
+                ),
+            )
+            .unwrap();
+        wait_until("the peer's reply Cable", || {
+            relay
+                .inbox(&principal, 50)
+                .unwrap()
+                .into_iter()
+                .any(|delivery| delivery.reply_to.as_deref() == Some(sent.id()))
+        });
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+fn station_relay_on(registry: Arc<dyn RegistryBackend>, run: &str) -> (CableRelay, CablePrincipal) {
+    let endpoint = CableEndpoint::try_new(
+        "007".to_owned(),
+        "G".to_owned(),
+        None,
+        STATION.to_owned(),
+        Some(run.to_owned()),
+        Some(format!("mission-{run}")),
+    )
+    .unwrap();
+    let relay = CableRelay::new(
+        registry,
+        cable_config().policy().unwrap(),
+        move || vec![endpoint.clone()],
+        BTreeMap::new(),
+    );
+    let principal = CablePrincipal::try_new(
+        "007".to_owned(),
+        "G".to_owned(),
+        None,
+        STATION.to_owned(),
+        Some(run.to_owned()),
+        Some(format!("mission-{run}")),
+    )
+    .unwrap();
+    (relay, principal)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_cable_for_a_peer_linked_at_one_gateway_reaches_it_once_while_the_others_dialer_runs()
+ {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        // The peer is slow to answer, so the other gateway lists the Cable while this one carries it.
+        let site = Site::new(&pair, Duration::from_millis(600));
+        let (_held, up) = site.link_at_a();
+        wait_until("the stand-in's link", || up.load(Ordering::SeqCst));
+        // Gateway A has taken the link up and noted it in the Registry by now.
+        thread::sleep(Duration::from_millis(500));
+        let relay_a = site.a.relay().unwrap().clone();
+        site.send_and_wait_for_the_reply();
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            site.echo.got.lock().unwrap().len(),
+            1,
+            "{name}: the peer was sent the Cable once"
+        );
+        assert_eq!(
+            site.accepted.load(Ordering::SeqCst),
+            0,
+            "{name}: the dialer of the other gateway left the peer to its link"
+        );
+        assert!(
+            site.b.relay().unwrap().is_up(relay_a.instance()),
+            "{name}: B sees A up"
+        );
+        assert!(
+            relay_a
+                .doc_get(super::LINK_FAMILY, &crate::run_share::digest("acme"))
+                .is_ok_and(|held| held.is_some()),
+            "{name}: A noted the peer's link in the Registry"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_two_dialers_reaching_for_one_cable_carry_it_once() {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        // The peer is slow to answer, so both gateways have listed the Cable before either has
+        // answered it.
+        let site = Site::new(&pair, Duration::from_millis(600));
+        site.send_and_wait_for_the_reply();
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            site.echo.got.lock().unwrap().len(),
+            1,
+            "{name}: the peer was sent the Cable once"
+        );
+        assert!(site.accepted.load(Ordering::SeqCst) >= 1, "{name}");
+    }
 }

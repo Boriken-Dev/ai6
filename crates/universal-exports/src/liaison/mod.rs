@@ -20,6 +20,7 @@ mod tests;
 
 pub(crate) use http::routes;
 pub use link::LinkListener;
+pub(crate) use outbound::{CARRY_FAMILY, LINK_FAMILY};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
