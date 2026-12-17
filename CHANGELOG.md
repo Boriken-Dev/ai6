@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ai6 plugins check` prints, as `ai6 plugins pin` does, what the policy in force says of the pin set: a publisher's signature that admits its libraries with no digest beside it.
 - Outer Office's web sign-in page no longer logs `RenderBox was not laid out`. The browser reports the page's focus as soon as the engine starts, which can be after the first build and before the first layout; the selection area's focus node was then read for its size. It is now skipped by focus traversal, and a tap in the area still focuses it.
 
 ### Added

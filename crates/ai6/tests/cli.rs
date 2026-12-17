@@ -401,6 +401,10 @@ fn plugins_keygen_sign_and_check_pass_over_the_tag_the_name_and_the_digest() {
         "{said}"
     );
     assert!(
+        text(&output.stderr).contains("a publisher's signature alone admits its libraries"),
+        "{output:?}"
+    );
+    assert!(
         !signed.root.path().join("state/plugins").exists(),
         "a check writes nothing"
     );

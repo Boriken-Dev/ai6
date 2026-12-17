@@ -1633,20 +1633,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                     Err(error) => return failed(path, error),
                 }
             }
-            let plugin_facts = ai6::directorates::m::policies::facts::StationFacts::of(
-                &ai6::Roster::default(),
-                None,
-                Some(&pins),
-                None,
-                false,
-            );
-            if let Ok(findings) = ai6::directorates::m::policies::EffectivePolicy::shipped_default()
-                .judge_facts(&plugin_facts)
-            {
-                for finding in findings.found {
-                    eprintln!("ai6: {}", finding.line());
-                }
-            }
+            print_pin_findings(&pins);
             if import {
                 return match import_pins(&pins, scope.as_deref().unwrap_or_default(), &bootstrap) {
                     Ok(changes) => {
@@ -1677,6 +1664,25 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+/// Prints, on standard error, what the shipped `default` policy says of the pin set itself: a
+/// publisher's signature that admits a library with no digest beside it, and the like.
+fn print_pin_findings(pins: &ai6::PinSet) {
+    let facts = ai6::directorates::m::policies::facts::StationFacts::of(
+        &ai6::Roster::default(),
+        None,
+        Some(pins),
+        None,
+        false,
+    );
+    if let Ok(findings) =
+        ai6::directorates::m::policies::EffectivePolicy::shipped_default().judge_facts(&facts)
+    {
+        for finding in findings.found {
+            eprintln!("ai6: {}", finding.line());
+        }
     }
 }
 
@@ -1815,8 +1821,9 @@ fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCo
     } else {
         paths
     };
-    let summary =
-        ai6::station::plugins::check_libraries(&paths, &snapshot.settings.pins.unwrap_or_default());
+    let pins = snapshot.settings.pins.unwrap_or_default();
+    let summary = ai6::station::plugins::check_libraries(&paths, &pins);
+    print_pin_findings(&pins);
     for library in &summary.checked {
         println!("{}  {}  {}", library.path, library.digest, library.verdict);
     }
