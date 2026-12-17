@@ -886,6 +886,7 @@ pub(crate) async fn read(
         .await;
         reports_read.checked = open.checked;
         reports_read.unavailable = open.unavailable;
+        reports_read.cause = open.cause;
         // M's Reports are for the few who hold `config:reports`; the rest are not told.
         reports_read.not_permitted = open
             .not_permitted

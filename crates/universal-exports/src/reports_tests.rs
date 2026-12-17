@@ -2504,3 +2504,26 @@ async fn a_surface_in_a_filing_is_checked_and_the_text_is_kept_whole() {
         "a refused filing keeps nothing"
     );
 }
+
+#[tokio::test]
+async fn an_unavailable_report_read_keeps_its_cause() {
+    let fixture = fixture().await;
+    let again = crate::controls::tests::restarted(&fixture.served).await;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {}", fixture.served.operator)
+            .parse()
+            .unwrap(),
+    );
+    let scopes = vec!["operation:G".to_owned(), "no-such-scope".to_owned()];
+    let read = super::open_reports(&again.gateway, &headers, &scopes, 10).await;
+    assert_eq!(read.checked, vec!["operation:G".to_owned()]);
+    assert_eq!(read.unavailable, vec!["no-such-scope".to_owned()]);
+    let cause = read.cause.expect("the unread scope says why");
+    assert!(!cause.is_empty() && !cause.contains('\n'), "{cause}");
+
+    // A read of every scope keeps no cause.
+    let whole = super::open_reports(&again.gateway, &headers, &scopes[..1], 10).await;
+    assert!(whole.unavailable.is_empty() && whole.cause.is_none());
+}

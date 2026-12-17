@@ -808,6 +808,8 @@ pub(crate) struct OpenReports {
     pub(crate) not_permitted: Vec<String>,
     /// Scopes that could not be read now: a gap.
     pub(crate) unavailable: Vec<String>,
+    /// Why the first scope in `unavailable` could not be read, bounded like `Coverage.cause`.
+    pub(crate) cause: Option<String>,
 }
 
 /// The Reports in `open` state of each of `scopes` (`operation:ID`, `station:ID`, `m`), read
@@ -822,10 +824,12 @@ pub(crate) async fn open_reports(
     per_scope: usize,
 ) -> OpenReports {
     let mut found = OpenReports::default();
+    let cause_bytes = gateway.config.unex().text.attention_cause_bytes;
     let (reader, registry) = match (reader_of(gateway, headers).await, registry_of(gateway)) {
         (Ok(reader), Ok(registry)) => (Arc::new(reader), registry),
-        _ => {
-            found.unavailable = scopes.to_vec();
+        (reader, registry) => {
+            let error = reader.err().or(registry.err());
+            found.gap(scopes.to_vec(), error.as_ref(), cause_bytes);
             return found;
         }
     };
@@ -864,10 +868,13 @@ pub(crate) async fn open_reports(
                     })
                     .await
                 };
-                let Ok(assessable) = assessable else {
-                    found.checked.pop();
-                    found.unavailable.push(scope.clone());
-                    continue;
+                let assessable = match assessable {
+                    Ok(assessable) => assessable,
+                    Err(error) => {
+                        found.checked.pop();
+                        found.gap(vec![scope.clone()], Some(&error), cause_bytes);
+                        continue;
+                    }
                 };
                 for report in body.reports {
                     if !assessable.contains(report.id()) {
@@ -913,10 +920,28 @@ pub(crate) async fn open_reports(
             Err(error) if error.status == StatusCode::FORBIDDEN => {
                 found.not_permitted.push(scope.clone());
             }
-            Err(_) => found.unavailable.push(scope.clone()),
+            Err(error) => found.gap(vec![scope.clone()], Some(&error), cause_bytes),
         }
     }
     found
+}
+
+impl OpenReports {
+    /// Notes that `scopes` could not be read, because of `error`: the first cause is kept, short,
+    /// and every one is logged whole.
+    fn gap(&mut self, scopes: Vec<String>, error: Option<&Refused>, bytes: ai6::Limit) {
+        let cause = error
+            .map(|error| match error.reason() {
+                Some(reason) => format!("{}: {reason}", error.status),
+                None => error.status.to_string(),
+            })
+            .unwrap_or_else(|| "the read failed".to_owned());
+        tracing::warn!(?scopes, %cause, "a scope's open Reports could not be read");
+        if self.cause.is_none() {
+            self.cause = Some(crate::roster::bounded(&cause, bytes));
+        }
+        self.unavailable.extend(scopes);
+    }
 }
 
 /// `GET /v1/user/reports/unassessed[?operation_id=ID]`: the Reports still waiting for an
@@ -997,6 +1022,7 @@ pub(crate) async fn unassessed(
             checked: read.checked,
             not_permitted: read.not_permitted,
             unavailable: read.unavailable,
+            cause: read.cause,
         },
         omitted: found - keep,
         reports,
@@ -1030,6 +1056,9 @@ struct UnassessedCoverage {
     checked: Vec<String>,
     not_permitted: Vec<String>,
     unavailable: Vec<String>,
+    /// Why the first scope in `unavailable` could not be read, in a few words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<String>,
 }
 
 /// One Report waiting for an assessment, with the app route that opens it. The route is the
