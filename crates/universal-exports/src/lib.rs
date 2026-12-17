@@ -210,7 +210,7 @@ pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
 use station_auth::StationCaller;
 pub use station_auth::{DEFAULT_REPLAY_ENTRIES, SharedStationToken};
-pub use timeline::{TimelineItem, TimelinePage};
+pub use timeline::{TimelineGap, TimelineGapStatus, TimelineItem, TimelinePage};
 pub use tls::tls_server_config;
 
 /// Bytes a frame's length field can grow by past an empty frame's.

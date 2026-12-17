@@ -11,6 +11,7 @@ use ai6::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::{AuditRecord, AuthorizationRequest, Authorizer, TimelineDetail, TimelineEvent};
 use ai6_diptel::{MissionId, OperationId};
 use axum::Json;
@@ -72,6 +73,32 @@ pub struct TimelinePage {
     pub items: Vec<TimelineItem>,
     /// Pass back as `cursor` for the next, older page; absent on the last page.
     pub next_cursor: Option<String>,
+    /// The sources that could not be read in full, empty when every one was. An answer with
+    /// items and a gap is a page of what could be read, not a page of everything.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<TimelineGap>,
+}
+
+/// A source of the timeline that was not read in full.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineGap {
+    /// `events`, `audit:operation:<id>` or `audit:station:<id>`.
+    pub source: String,
+    /// Why it was not read in full.
+    pub status: TimelineGapStatus,
+}
+
+/// Why a source of the timeline was not read in full.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineGapStatus {
+    /// The read failed.
+    Unavailable,
+    /// The store holds more records than `[registry.limits.audit] records`, and its oldest
+    /// were not read.
+    Cut,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +197,91 @@ fn newer_first(left: &TimelineItem, right: &TimelineItem) -> std::cmp::Ordering 
         .then_with(|| right.id.cmp(&left.id))
 }
 
+/// A position in the timeline: the item's time and identity.
+type Position = (f64, String);
+
+fn position_order(left: &Position, right: &Position) -> std::cmp::Ordering {
+    left.0
+        .total_cmp(&right.0)
+        .then_with(|| left.1.cmp(&right.1))
+}
+
+/// One audit source: what is asked of the Registry, and whether it holds the Operation's own
+/// records (else a Station's, which name no Operation).
+struct Source {
+    name: String,
+    asked: ai6::AuditQuery,
+    own: bool,
+}
+
+/// What one audit source gave.
+struct SourceRead {
+    items: Vec<TimelineItem>,
+    /// Where the scan stopped before the source ran out, when it did.
+    frontier: Option<Position>,
+    /// The store held more records than it reads, so the oldest were not.
+    cut: bool,
+}
+
+/// Notes that `source` could not be read, in the answer and in the log.
+fn gap(source: &str, error: &std::io::Error) -> TimelineGap {
+    tracing::warn!(%source, %error, "a timeline source could not be read");
+    TimelineGap {
+        source: source.to_owned(),
+        status: TimelineGapStatus::Unavailable,
+    }
+}
+
+/// The audit cursor that admits what the timeline cursor at `(at, id)` admits: the records
+/// whose item (`audit:<id>`) sorts before it.
+fn audit_cursor(at: f64, id: &str) -> ai6::AuditCursor {
+    let id = match id.strip_prefix("audit:") {
+        Some(record) => record.to_owned(),
+        // Every audit item sorts before an identity past `audit:`, and after one before it.
+        None if id > "audit:" => char::MAX.to_string(),
+        None => String::new(),
+    };
+    ai6::AuditCursor { at, id }
+}
+
+/// Reads one source newest first, a page at a time, until `need` records `keep` accepts are
+/// found, the source runs out or `scan` records were looked at.
+fn read_source(
+    registry: &dyn RegistryBackend,
+    mut asked: ai6::AuditQuery,
+    scan: ai6::Limit,
+    need: usize,
+    mut keep: impl FnMut(&AuditRecord) -> Option<TimelineItem>,
+) -> std::io::Result<SourceRead> {
+    let mut read = SourceRead {
+        items: Vec::new(),
+        frontier: None,
+        cut: false,
+    };
+    let mut scanned = 0_u64;
+    loop {
+        let page = registry.audit_page(&asked)?;
+        read.cut |= page.cut;
+        for record in page.records {
+            scanned += 1;
+            if let Some(item) = keep(&record) {
+                read.items.push(item);
+                if read.items.len() >= need {
+                    return Ok(read);
+                }
+            }
+            if scan.get().is_some_and(|most| scanned >= most) {
+                read.frontier = Some((record.at, format!("audit:{}", record.id)));
+                return Ok(read);
+            }
+        }
+        match page.next {
+            Some(cursor) => asked.before = Some(cursor),
+            None => return Ok(read),
+        }
+    }
+}
+
 pub(crate) async fn operation_timeline(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -204,50 +316,94 @@ pub(crate) async fn operation_timeline(
     let authorizer = gateway.authorizer()?;
     let operation = operation.to_string();
     let chars = table.text_chars.or_max();
+    let page_size = table
+        .max_audit_page
+        .get()
+        .and_then(|most| usize::try_from(most).ok())
+        .unwrap_or(500);
+    let scan = table.audit_scan;
     let page = tokio::task::spawn_blocking(move || {
-        let mut items = registry
-            .timeline_events(&operation)
-            .map_err(|_| ApiError::internal())?
-            .into_iter()
-            .map(|event| from_event(event, chars))
-            .collect::<Vec<_>>();
+        let mut gaps = Vec::new();
+        let mut items = match registry.timeline_events(&operation) {
+            Ok(events) => events
+                .into_iter()
+                .map(|event| from_event(event, chars))
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                gaps.push(gap("events", &error));
+                Vec::new()
+            }
+        };
         let hosts = registry
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?
             .into_iter()
             .filter(|station| station.check_in().common.operations.contains(&operation))
-            .map(|station| format!("station:{}", station.station()))
+            .map(|station| station.station().to_owned())
             .collect::<BTreeSet<_>>();
-        let mut station_access = BTreeMap::new();
-        for record in registry.audit_records().map_err(|_| ApiError::internal())? {
-            let visible = if record.operation == operation {
-                true
-            } else if let Some(resource) = record.resource.as_ref()
-                && record.operation.is_empty()
-                && hosts.contains(resource)
-            {
-                // A Station's own records are shown only to who may read that Station's.
-                match station_access.get(resource) {
-                    Some(allowed) => *allowed,
-                    None => {
-                        let allowed = authorizer
-                            .authorize(AuthorizationRequest {
-                                person: person.clone(),
-                                action: "audit.read".to_owned(),
-                                resource: resource.clone(),
-                                ancestors: Vec::new(),
-                            })
-                            .map_err(|_| ApiError::internal())?
-                            .allowed;
-                        station_access.insert(resource.clone(), allowed);
-                        allowed
+        // The Operation's own records, then each Station's the person may read: every source is
+        // asked of the Registry for its own newest records, so one is found however many
+        // newer ones other Operations wrote, and each source keeps its own position.
+        let mut sources = vec![Source {
+            name: format!("audit:operation:{operation}"),
+            asked: ai6::AuditQuery::new(page_size).operation(operation.clone()),
+            own: true,
+        }];
+        for station in &hosts {
+            let allowed = authorizer
+                .authorize(AuthorizationRequest {
+                    person: person.clone(),
+                    action: "audit.read".to_owned(),
+                    resource: format!("station:{station}"),
+                    ancestors: Vec::new(),
+                })
+                .map_err(|_| ApiError::internal())?
+                .allowed;
+            if allowed {
+                sources.push(Source {
+                    name: format!("audit:station:{station}"),
+                    asked: ai6::AuditQuery::new(page_size).station(station.clone()),
+                    own: false,
+                });
+            }
+        }
+        let mut frontier: Option<(f64, String)> = None;
+        for mut source in sources {
+            if let Some((at, id)) = &cursor {
+                source.asked.before = Some(audit_cursor(*at, id));
+            }
+            let own = source.own;
+            let read = read_source(&*registry, source.asked, scan, limit + 1, |record| {
+                // A Station's own records are the ones that name no Operation.
+                let mine = if own {
+                    record.operation == operation
+                } else {
+                    record.operation.is_empty()
+                };
+                let item = mine.then(|| from_audit(record, &operation, chars))?;
+                mission
+                    .as_ref()
+                    .is_none_or(|mission| item.mission_id.as_ref() == Some(mission))
+                    .then_some(item)
+            });
+            match read {
+                Ok(read) => {
+                    if read.cut {
+                        gaps.push(TimelineGap {
+                            source: source.name,
+                            status: TimelineGapStatus::Cut,
+                        });
+                    }
+                    items.extend(read.items);
+                    if let Some(stopped) = read.frontier
+                        && frontier
+                            .as_ref()
+                            .is_none_or(|held| position_order(&stopped, held).is_gt())
+                    {
+                        frontier = Some(stopped);
                     }
                 }
-            } else {
-                false
-            };
-            if visible {
-                items.push(from_audit(&record, &operation, chars));
+                Err(error) => gaps.push(gap(&source.name, &error)),
             }
         }
         if let Some(mission) = &mission {
@@ -262,7 +418,15 @@ pub(crate) async fn operation_timeline(
                     .is_lt()
             });
         }
-        let next_cursor = (items.len() > limit).then(|| cursor_of(&items[limit - 1]));
+        // A source that stopped scanning vouches for nothing older than where it stopped.
+        if let Some(stopped) = &frontier {
+            items.retain(|item| position_order(&(item.at, item.id.clone()), stopped).is_ge());
+        }
+        let next_cursor = if items.len() > limit {
+            Some(cursor_of(&items[limit - 1]))
+        } else {
+            frontier.map(|(at, id)| format!("{:016x}.{id}", at.to_bits()))
+        };
         items.truncate(limit);
         let mut handles = BTreeMap::new();
         for item in &mut items {
@@ -283,6 +447,7 @@ pub(crate) async fn operation_timeline(
             operation_id: operation,
             items,
             next_cursor,
+            gaps,
         })
     })
     .await
@@ -579,5 +744,138 @@ mod tests {
         assert_eq!(response.text().await.unwrap(), fixture);
         let page: super::TimelinePage = serde_json::from_str(fixture).unwrap();
         assert_eq!(serde_json::to_string(&page).unwrap(), fixture);
+    }
+
+    fn audit(id: &str, operation: &str, resource: &str, at: f64) -> AuditRecord {
+        AuditRecord {
+            id: id.to_owned(),
+            actor: "operator-007".to_owned(),
+            action: "mission.resume".to_owned(),
+            operation: operation.to_owned(),
+            resource: Some(resource.to_owned()),
+            target: "mission-g".to_owned(),
+            at,
+        }
+    }
+
+    fn audit_ids(page: &serde_json::Value) -> Vec<String> {
+        ids(page)
+            .into_iter()
+            .filter(|id| id.starts_with("audit:"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_timeline_page_reads_only_its_operations_audit_past_the_store_cap() {
+        let served = served().await;
+        for (id, at) in [("g-1", 10.0), ("g-2", 11.0), ("g-3", 12.0)] {
+            served
+                .registry
+                .record_audit(&audit(id, "G", "operation:G", at))
+                .unwrap();
+        }
+        // Five newer records of another Operation, and the store keeps only its newest six.
+        for index in 0..5 {
+            served
+                .registry
+                .record_audit(&audit(
+                    &format!("l-{index}"),
+                    "L",
+                    "operation:L",
+                    100.0 + f64::from(index),
+                ))
+                .unwrap();
+        }
+        let mut limits = (*served.registry.limits()).clone();
+        limits.audit.records = ai6::Limit::at(6);
+        served.registry.set_limits(limits);
+
+        let viewed = page(&served, &served.viewer, "").await;
+        // Only the Operation's own records, and the answer says the store was read in part.
+        assert_eq!(audit_ids(&viewed), ["audit:g-3"], "{viewed}");
+        assert_eq!(
+            viewed["gaps"],
+            serde_json::json!([{"source": "audit:operation:G", "status": "cut"}]),
+            "{viewed}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_audit_source_is_named_not_empty() {
+        let served = served().await;
+        served
+            .registry
+            .record_audit(&audit("g-1", "G", "operation:G", 10.0))
+            .unwrap();
+        served
+            .registry
+            .record_event(
+                &TimelineEvent::new("lifecycle", "working", "G", 20.0).mission("mission-g"),
+            )
+            .unwrap();
+        // The audit log becomes unreadable: a file stands where its directory was.
+        let audit_path = served.directory.path().join("audit");
+        std::fs::remove_dir_all(&audit_path).unwrap();
+        std::fs::write(&audit_path, b"not a directory").unwrap();
+
+        let viewed = page(&served, &served.viewer, "").await;
+        assert_eq!(
+            ids(&viewed).len(),
+            1,
+            "what could be read is still shown: {viewed}"
+        );
+        assert_eq!(
+            viewed["gaps"],
+            serde_json::json!([{"source": "audit:operation:G", "status": "unavailable"}]),
+            "{viewed}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_scan_that_stops_early_continues_from_where_it_stopped() {
+        let mut unex = ai6::UnexLimits::default();
+        unex.timeline.audit_scan = ai6::Limit::at(3);
+        let served = crate::controls::tests::served_with_unex(
+            crate::controls::tests::ROLES,
+            None,
+            Some(unex),
+        )
+        .await;
+        for (id, at) in [("g-1", 10.0), ("g-2", 11.0), ("g-3", 12.0)] {
+            served
+                .registry
+                .record_audit(&audit(id, "G", "operation:G", at))
+                .unwrap();
+        }
+        // Four newer records that cross into G from another Operation: read, not shown.
+        for index in 0..4 {
+            served
+                .registry
+                .record_audit(&audit(
+                    &format!("x-{index}"),
+                    "L",
+                    "operation:G",
+                    100.0 + f64::from(index),
+                ))
+                .unwrap();
+        }
+        let mut seen = Vec::new();
+        let mut query = String::new();
+        let mut pages = 0;
+        loop {
+            let current = page(&served, &served.viewer, &query).await;
+            pages += 1;
+            if pages == 1 {
+                assert!(audit_ids(&current).is_empty(), "{current}");
+                assert!(current["next_cursor"].is_string(), "{current}");
+            }
+            seen.extend(audit_ids(&current));
+            match current["next_cursor"].as_str() {
+                Some(cursor) => query = format!("?cursor={cursor}"),
+                None => break,
+            }
+            assert!(pages < 10, "the cursor does not advance");
+        }
+        assert_eq!(seen, ["audit:g-3", "audit:g-2", "audit:g-1"]);
     }
 }
