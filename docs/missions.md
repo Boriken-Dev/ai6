@@ -1010,6 +1010,18 @@ Registry's reason. The daemon renews its leases with each Station check-in
 (15 seconds; a lease lasts 60). A Mission started before records were shared gets a record
 the next time it resumes.
 
+A Run launched for a claimed brief also records that claim: the brief's key and the claim's
+**generation** (the lease's `number`, which grows with every claim of the brief). A Station
+holds the right to act only while it holds the brief at that generation as well as the Run's
+lease: the Registry refuses a Run's launch, renewal and writes once the brief is claimed
+again (after a lapse, by another Station or by this one), and the Station refuses a gate
+request or a tracker write for it. A Run so refused is quiesced and not cancelled: its harness
+is detached from the Station, the Run keeps its lease, status, safe house and evidence, and a
+`run` event `fenced` on the Mission's timeline names the operation refused, the claim now held
+(its Station and generation) and the generation the Run was launched under. The holder of the
+brief resumes the work from the safe house. A Run of a Mission with no brief of its own is
+fenced by its lease alone.
+
 ### Station loss: adoption
 
 When a Station goes dark its brief leases stop being renewed. Once a brief's lease and its
