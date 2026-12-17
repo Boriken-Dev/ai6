@@ -17,6 +17,7 @@ class WireBoardMission {
     this.conversationTokens,
     this.pending,
     this.revision,
+    this.disposition,
   });
 
   /// Project that owns the Mission.
@@ -49,6 +50,9 @@ class WireBoardMission {
   /// Where the Mission stands in the Registry, which a delete may name (`if_revision`) to be refused when the Mission has moved on; given by the Mission's own route, not by lists.
   final int? revision;
 
+  /// How the Mission's filed brief stands, apart from the state its Runs last reported: its filed end, a person's verdict on it and the Station that holds or ended it; absent when the Registry names no filed brief for it.
+  final WireBoardMissionDisposition? disposition;
+
   factory WireBoardMission.fromJson(Map<String, dynamic> json) => WireBoardMission(
     operationId: json['operation_id'] as String,
     missionId: json['mission_id'] as String,
@@ -60,6 +64,7 @@ class WireBoardMission {
     conversationTokens: json['conversation_tokens'] == null ? null : (json['conversation_tokens'] as num).toInt(),
     pending: json['pending'] == null ? null : WireBoardMissionPending.fromJson(json['pending'] as Map<String, dynamic>),
     revision: json['revision'] == null ? null : (json['revision'] as num).toInt(),
+    disposition: json['disposition'] == null ? null : WireBoardMissionDisposition.fromJson(json['disposition'] as Map<String, dynamic>),
   );
 }
 
@@ -787,5 +792,34 @@ class WireBoardMissionPending {
     name: json['name'] == null ? null : json['name'] as String,
     at: json['at'] == null ? null : (json['at'] as num).toDouble(),
     placement: json['placement'] == null ? null : json['placement'] as bool,
+  );
+}
+
+/// How the Mission's filed brief stands, apart from the state its Runs last reported: its filed end, a person's verdict on it and the Station that holds or ended it; absent when the Registry names no filed brief for it.
+class WireBoardMissionDisposition {
+  const WireBoardMissionDisposition({
+    required this.state,
+    this.outcome,
+    this.verdict,
+    this.owner,
+  });
+
+  /// The filed brief's state: `new`, `held`, `claimed`, `done` or `failed`.
+  final String state;
+
+  /// How it ended once an end is filed: `done`, `failed`, `blown`, `abandoned`, `lost`, `refused`, `withdrawn` or `already_implemented`; absent while it has none.
+  final String? outcome;
+
+  /// What a person found when they checked how it ended.
+  final String? verdict;
+
+  /// The Station that holds its claim, else the one that filed its end; absent when neither is recorded.
+  final String? owner;
+
+  factory WireBoardMissionDisposition.fromJson(Map<String, dynamic> json) => WireBoardMissionDisposition(
+    state: json['state'] as String,
+    outcome: json['outcome'] == null ? null : json['outcome'] as String,
+    verdict: json['verdict'] == null ? null : json['verdict'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
   );
 }

@@ -66,8 +66,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
-    MissionVerdict, ProbeReport, Provenance, Requirements, Resources, Restriction, RouteRef,
-    RunEnd, RunStart, StationReport,
+    MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, Requirements, Resources, Restriction,
+    RouteRef, RunEnd, RunStart, StationReport,
 };
 pub use ai6_diptel::station::{RuleView, SettingFinding, SettingsStatus};
 
@@ -138,6 +138,27 @@ pub struct BoardMission {
     /// refused when the Mission has moved on; given by the Mission's own route, not by lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
+    /// How the Mission's filed brief stands, apart from the state its Runs last reported: its
+    /// filed end, a person's verdict on it and the Station that holds or ended it; absent when
+    /// the Registry names no filed brief for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<BoardDisposition>,
+}
+
+/// How a Mission's filed brief stands in the Registry: what a badge reads, not the state its
+/// latest Run reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+pub struct BoardDisposition {
+    /// The filed brief's state: `new`, `held`, `claimed`, `done` or `failed`.
+    pub state: String,
+    /// How it ended once an end is filed: `done`, `failed`, `blown`, `abandoned`, `lost`,
+    /// `refused`, `withdrawn` or `already_implemented`; absent while it has none.
+    pub outcome: Option<String>,
+    /// What a person found when they checked how it ended.
+    pub verdict: Option<OutcomeVerdict>,
+    /// The Station that holds its claim, else the one that filed its end; absent when neither
+    /// is recorded.
+    pub owner: Option<String>,
 }
 
 /// One run at a Mission: which Station ran it on which Theater, and how it stands.

@@ -417,3 +417,86 @@ async fn an_ended_missions_brief_and_runs_survive_a_station_restart() {
     );
     assert_eq!(after["history"].as_array().unwrap().len(), 1);
 }
+
+/// Files a brief for `operation` and ends it as done by `station`, with `verdict` on how it
+/// ended; returns the Mission's key.
+fn filed_done(
+    registry: &(impl RegistryBackend + ?Sized),
+    operation: &str,
+    title: &str,
+    station: &str,
+    verdict: Option<ai6::OutcomeVerdict>,
+) -> String {
+    let brief: ai6::Brief = serde_json::from_value(serde_json::json!({
+        "title": title, "body": "Do the work.", "id": title, "operation": operation,
+    }))
+    .unwrap();
+    let brief = registry
+        .enter_brief(&brief, &ai6::MissionEntry::person(Some(operation)))
+        .unwrap();
+    let claimed = registry.claim_new(Some(&brief.key())).unwrap().unwrap();
+    registry
+        .finish(
+            &claimed,
+            &ai6::MissionOutcome::Done(ai6::Ended {
+                station: Some(station.to_owned()),
+                verdict: verdict.map(|found| ai6::MissionVerdict::new(found, "person", 1.0, None)),
+                ..ai6::Ended::default()
+            }),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+    brief.key()
+}
+
+#[tokio::test]
+async fn a_listed_mission_carries_its_filed_disposition_not_its_runs_state() {
+    let served = served().await;
+    // A settled brief whose last Run still says stalled, and a Run no brief was filed for.
+    let settled = filed_done(
+        &served.registry,
+        "G",
+        "Settled",
+        "worker",
+        Some(ai6::OutcomeVerdict::Confirmed),
+    );
+    record(
+        &served.registry,
+        &settled,
+        "G",
+        "stalled",
+        RunStatus::Active,
+    );
+    record(
+        &served.registry,
+        "m-unfiled",
+        "G",
+        "stalled",
+        RunStatus::Active,
+    );
+
+    let missions: Value = get(&served.base, &served.viewer, "/v1/missions")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let found = |id: &str| {
+        missions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["mission_id"] == id)
+            .unwrap_or_else(|| panic!("{id} is not listed: {missions}"))
+    };
+    let disposition = &found(&settled)["disposition"];
+    assert_eq!(disposition["state"], "done", "{missions}");
+    assert_eq!(disposition["outcome"], "done", "{missions}");
+    assert_eq!(disposition["verdict"], "confirmed", "{missions}");
+    assert_eq!(disposition["owner"], "worker", "{missions}");
+    assert!(
+        found("m-unfiled").get("disposition").is_none(),
+        "a Mission no brief was filed for has no disposition: {missions}"
+    );
+}

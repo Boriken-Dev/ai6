@@ -685,8 +685,9 @@ class _FilteredListState extends State<_FilteredList> {
   }
 }
 
-/// Every Operation the person can see, with a status dot and the share of its Missions done,
-/// searchable by name and filterable by status.
+/// Every Operation the person can see, with a status dot read from its Missions' filed
+/// dispositions and the share of its settled Missions that succeeded, searchable by name and
+/// filterable by status.
 class _OperationsPanel extends StatelessWidget {
   const _OperationsPanel({
     required this.board,
@@ -713,6 +714,7 @@ class _OperationsPanel extends StatelessWidget {
         ('attention', 'Needs attention'),
         ('active', 'Active'),
         ('idle', 'Idle'),
+        ('unknown', 'Unknown'),
       ],
       entries: [
         for (final operation in operations)
@@ -733,22 +735,23 @@ class _OperationsPanel extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
     final total = own.length;
-    final done = own.where((mission) => mission.state == 'done').length;
-    final active = own.where((mission) => !mission.finished).toList();
-    final (color, status, group) =
-        active.any(
-          (mission) => const {
-            'blocked',
-            'stalled',
-            'quarantined',
-            'held',
-            'verifying',
-          }.contains(mission.state),
-        )
+    final settled = own.where(
+      (mission) => mission.badge == MissionBadge.settled,
+    );
+    final succeeded = settled
+        .where((mission) => mission.disposition?.succeeded ?? false)
+        .length;
+    final badges = [for (final mission in own) mission.badge];
+    final (color, status, group) = badges.contains(MissionBadge.attention)
         ? (tokens.warning, 'needs attention', 'attention')
-        : active.isNotEmpty
+        : badges.contains(MissionBadge.active)
         ? (tokens.success, 'active', 'active')
+        : badges.contains(MissionBadge.unknown)
+        ? (tokens.muted, 'unknown', 'unknown')
         : (tokens.muted, 'idle', 'idle');
+    final progress = settled.isEmpty
+        ? 'no Mission settled yet'
+        : '$succeeded of ${settled.length} settled Missions succeeded';
     final name = OperationNames.of(operationId);
     return _Entry(
       search: '$operationId $name',
@@ -783,19 +786,18 @@ class _OperationsPanel extends StatelessWidget {
                   Text(
                     total == 0
                         ? '$status · no Missions yet'
-                        : '$status · $done of $total Missions done',
+                        : '$status · $progress',
                     style: text.bodySmall?.copyWith(color: tokens.muted),
                   ),
                   const SizedBox(height: 6),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
                     child: LinearProgressIndicator(
-                      value: total == 0 ? 0 : done / total,
+                      value: settled.isEmpty ? 0 : succeeded / settled.length,
                       minHeight: 5,
                       color: color == tokens.muted ? tokens.accent : color,
                       backgroundColor: tokens.border,
-                      semanticsLabel:
-                          'Operation $name: $done of $total Missions done',
+                      semanticsLabel: 'Operation $name: $progress',
                     ),
                   ),
                 ],

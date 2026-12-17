@@ -39,6 +39,7 @@ fn pending_mission(
             conversation_tokens: None,
             pending: Some(pending),
             revision: None,
+            disposition: None,
         },
     )
 }

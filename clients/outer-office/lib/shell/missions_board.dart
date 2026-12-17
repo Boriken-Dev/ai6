@@ -236,6 +236,33 @@ class EmptyFilter extends StatelessWidget {
   Widget build(BuildContext context) => Center(child: Text(text));
 }
 
+/// The states of a Mission that has not stopped and needs a person.
+const attentionMissionStates = {
+  'blocked',
+  'stalled',
+  'quarantined',
+  'held',
+  'verifying',
+};
+
+/// What a badge says of one Mission.
+enum MissionBadge {
+  /// An end is filed for it.
+  settled,
+
+  /// It has not ended and needs a person.
+  attention,
+
+  /// It has not ended and is queued or working.
+  active,
+
+  /// Its Run ended with no end filed for the Mission.
+  ended,
+
+  /// Nothing says where it stands: no filed brief, no Station, no reported state.
+  unknown,
+}
+
 /// One Mission on the board and its Runs.
 class MissionGroup {
   const MissionGroup({
@@ -243,6 +270,7 @@ class MissionGroup {
     required this.missionId,
     required this.runs,
     this.pending,
+    this.disposition,
     this.registryHandle,
     this.registryHistory,
   });
@@ -250,6 +278,45 @@ class MissionGroup {
   final String operationId;
   final String missionId;
   final List<RunSummary> runs;
+
+  /// How its filed brief stands in the Registry; `null` when none is filed or the gateway
+  /// does not say.
+  final MissionDisposition? disposition;
+
+  /// This Mission with [disposition] as its filed brief's.
+  MissionGroup withDisposition(MissionDisposition? disposition) => MissionGroup(
+    operationId: operationId,
+    missionId: missionId,
+    runs: runs,
+    pending: pending,
+    disposition: disposition,
+    registryHandle: registryHandle,
+    registryHistory: registryHistory,
+  );
+
+  /// The Station that holds it: the filed brief's, else its latest Run's or its place in a
+  /// Station's queue; `null` when none is named.
+  String? get owner =>
+      disposition?.owner ?? latest?.stationId ?? pending?.station;
+
+  /// What a badge says of it. A filed end settles it whatever its last Run reported; without
+  /// one, the state its Run or its place in a queue reported; a Run that reported no state is
+  /// active only when a filed brief or a Station names it, and is unknown otherwise.
+  MissionBadge get badge {
+    if (disposition?.settled ?? false) return MissionBadge.settled;
+    final reported = latest?.state ?? (runs.isEmpty ? pending?.state : null);
+    if (reported == null) {
+      return disposition != null || owner != null
+          ? MissionBadge.active
+          : MissionBadge.unknown;
+    }
+    if (attentionMissionStates.contains(reported)) {
+      return MissionBadge.attention;
+    }
+    return const {'done', 'failed', 'abandoned'}.contains(reported)
+        ? MissionBadge.ended
+        : MissionBadge.active;
+  }
 
   /// Where a Mission with no Run stands; `null` for one that has Runs.
   final PendingMission? pending;

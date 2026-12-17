@@ -199,8 +199,8 @@ pub type SourceFactsFn =
 pub use source_facts::published_source_facts;
 
 pub use ai6::wire::{
-    BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun, BoardStation,
-    BoardTheater, LaunchManifest, MissionRun, StationBoard,
+    BoardDisposition, BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun,
+    BoardStation, BoardTheater, LaunchManifest, MissionRun, StationBoard,
 };
 pub use inline_seal::{SealedCredential, SweepReport};
 pub use roster::{
@@ -2033,6 +2033,11 @@ impl Gateway {
                         .ok()
                         .flatten();
                     mission.history = attempts.remove(&mission.mission_id).unwrap_or_default();
+                    mission.disposition = disposition_of(
+                        registry.as_ref(),
+                        &mission.operation_id,
+                        &mission.mission_id,
+                    );
                     mission.conversation_tokens =
                         conversation_tokens(&mission.history, mission.usage.as_ref());
                     if let Ok(Some(found)) = registry.resolve_mission(&mission.mission_id)
@@ -3831,6 +3836,16 @@ async fn mission_detail(
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
         mission.usage = usage;
+        let (registry, operation, uid) = (
+            gateway.registry.clone(),
+            mission.operation_id.clone(),
+            mission.mission_id.clone(),
+        );
+        mission.disposition = tokio::task::spawn_blocking(move || {
+            registry.and_then(|registry| disposition_of(registry.as_ref(), &operation, &uid))
+        })
+        .await
+        .map_err(|_| ApiError::internal())?;
         mission.history = attempts.remove(&mission.mission_id).unwrap_or_default();
         mission.conversation_tokens = conversation_tokens(&mission.history, mission.usage.as_ref());
         let (registry, uid) = (gateway.registry.clone(), mission.mission_id.clone());
@@ -3849,6 +3864,41 @@ async fn mission_detail(
         queued::redact_reference(provenance, &caller.id);
     }
     Ok(Json(mission))
+}
+
+/// How the brief filed under `mission` stands, for a Mission of `operation`; `None` when the
+/// Registry holds none, or holds it for another Operation. The owner is the Station holding its
+/// claim, else the one that filed its end.
+fn disposition_of(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    mission: &str,
+) -> Option<BoardDisposition> {
+    let filed = registry.filed_brief(mission).ok().flatten()?;
+    if filed.brief.operation.as_deref() != Some(operation) {
+        return None;
+    }
+    let ended = filed
+        .outcome
+        .as_ref()
+        .and_then(ai6::MissionOutcome::as_ended);
+    let owner = registry
+        .lease(mission)
+        .ok()
+        .flatten()
+        .map(|lease| lease.station().to_owned())
+        .or_else(|| ended.and_then(|ended| ended.station.clone()));
+    Some(BoardDisposition {
+        state: filed.state,
+        outcome: filed
+            .outcome
+            .as_ref()
+            .map(|outcome| outcome.state().to_owned()),
+        verdict: ended
+            .and_then(|ended| ended.verdict.as_ref())
+            .map(|found| found.verdict),
+        owner,
+    })
 }
 
 /// What the conversation of the latest run's provider session holds: the tokens each run of the
@@ -4797,6 +4847,7 @@ fn group_missions(runs: Vec<BoardRun>) -> Vec<BoardMission> {
             conversation_tokens: None,
             pending: None,
             revision: None,
+            disposition: None,
         })
         .collect()
 }

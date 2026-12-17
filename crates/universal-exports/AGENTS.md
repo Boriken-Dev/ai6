@@ -366,7 +366,16 @@ pub struct BoardMission {
     pub runs: Vec<BoardRun>,
     pub brief: Option<LaunchManifest>,
     pub usage: Option<MissionUsage>,   // tokens and cost from the Registry ledger
+    pub disposition: Option<BoardDisposition>, // how its filed brief stands: state, outcome tag, a person's verdict and the owning Station; omitted when no brief is filed
     pub history: Vec<MissionRun>, // every run, first first, from the Run records
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BoardDisposition {
+    pub state: String,              // the filed brief's state: new, held, claimed, done or failed
+    pub outcome: Option<String>,    // how it ended: done, failed, blown, abandoned, lost, refused, withdrawn or already_implemented; absent while it has no end
+    pub verdict: Option<ai6::OutcomeVerdict>, // what a person found when they checked how it ended
+    pub owner: Option<String>,      // the Station holding its claim, else the one that filed its end
 }
 
 #[non_exhaustive]

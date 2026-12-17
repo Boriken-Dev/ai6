@@ -597,9 +597,18 @@ class MissionBoard extends ChangeNotifier
   /// retrying a start, or failed before one.
   Map<(String, String), PendingMission> missionPending = const {};
 
+  /// How each Mission's filed brief stands, by (Operation, Mission UID), for the Missions the
+  /// Registry holds a brief for.
+  Map<(String, String), MissionDisposition> missionDispositions = const {};
+
   /// The Missions the board lists: those with a Run, then those with none yet.
   List<MissionGroup> missionGroups() {
-    final started = groupMissions(runs);
+    final started = [
+      for (final group in groupMissions(runs))
+        group.withDisposition(
+          missionDispositions[(group.operationId, group.missionId)],
+        ),
+    ];
     final seen = {
       for (final group in started) (group.operationId, group.missionId),
     };
@@ -611,6 +620,7 @@ class MissionBoard extends ChangeNotifier
             missionId: entry.key.$2,
             runs: const [],
             pending: entry.value,
+            disposition: missionDispositions[entry.key],
           ),
     ];
     if (waiting.isEmpty) return started;
@@ -4925,6 +4935,12 @@ class MissionBoard extends ChangeNotifier
                 (mission.operationId, mission.missionId):
                     PendingMission.fromWire(pending),
           };
+          missionDispositions = {
+            for (final mission in missions)
+              if (mission.disposition case final disposition?)
+                (mission.operationId, mission.missionId):
+                    MissionDisposition.fromWire(disposition),
+          };
         });
       }
       if (reads.contains(BoardRead.stations)) {
@@ -5145,6 +5161,10 @@ class MissionBoard extends ChangeNotifier
       runs: mission.runs.map(RunSummary.fromWire).toList(growable: false),
       pending: switch (mission.pending) {
         final pending? => PendingMission.fromWire(pending),
+        _ => null,
+      },
+      disposition: switch (mission.disposition) {
+        final disposition? => MissionDisposition.fromWire(disposition),
         _ => null,
       },
       registryHandle: mission.handle ?? mission.missionId,
@@ -7298,6 +7318,46 @@ class ProbeEvidenceSummary {
         detail: wire.detail,
         at: wire.at,
       );
+}
+
+/// How a Mission's filed brief stands in the Registry, apart from the state its latest Run
+/// reported: what the Overview's badges read.
+@immutable
+class MissionDisposition {
+  const MissionDisposition({
+    required this.state,
+    this.outcome,
+    this.verdict,
+    this.owner,
+  });
+
+  /// The filed brief's state: `new`, `held`, `claimed`, `done` or `failed`.
+  final String state;
+
+  /// How it ended once an end is filed (`done`, `failed`, `blown`, `abandoned`, `lost`,
+  /// `refused`, `withdrawn`, `already_implemented`); `null` while it has none.
+  final String? outcome;
+
+  /// What a person found when they checked how it ended: `confirmed`, `disputed`,
+  /// `failed-verification` or `redispatch`.
+  final String? verdict;
+
+  /// The Station that holds its claim, else the one that filed its end.
+  final String? owner;
+
+  factory MissionDisposition.fromWire(WireBoardMissionDisposition wire) =>
+      MissionDisposition(
+        state: wire.state,
+        outcome: wire.outcome,
+        verdict: wire.verdict,
+        owner: wire.owner,
+      );
+
+  /// Whether an end is filed for it, of any kind.
+  bool get settled => outcome != null;
+
+  /// Whether it ended done and a person confirmed it.
+  bool get succeeded => outcome == 'done' && verdict == 'confirmed';
 }
 
 /// Where a Mission with no Run stands, as the gateway read it from the Registry.

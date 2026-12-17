@@ -114,6 +114,75 @@ double _pageScroll(WidgetTester tester) => tester
     .maxScrollExtent;
 
 void main() {
+  testWidgets('a_settled_mission_is_not_stalled', (tester) async {
+    final board = _board(operations: 1, stations: 1);
+    // Its last Run still says stalled; its brief is filed done and a person confirmed it.
+    board.runs = const [
+      RunSummary(
+        operationId: 'op-00',
+        missionId: 'mission-1',
+        runId: 'run-1',
+        state: 'stalled',
+        sequence: 1,
+        stationId: 'worker',
+      ),
+      RunSummary(
+        operationId: 'op-00',
+        missionId: 'mission-2',
+        runId: 'run-2',
+        state: 'done',
+        sequence: 1,
+      ),
+    ];
+    board.missionDispositions = const {
+      ('op-00', 'mission-1'): MissionDisposition(
+        state: 'done',
+        outcome: 'done',
+        verdict: 'confirmed',
+        owner: 'worker',
+      ),
+      // Settled done but never confirmed: settled, not succeeded.
+      ('op-00', 'mission-2'): MissionDisposition(
+        state: 'done',
+        outcome: 'done',
+      ),
+    };
+    await _open(tester, board, const Size(1400, 900));
+    await _show(tester, find.text('Operation op-00'));
+    expect(
+      find.text('idle · 1 of 2 settled Missions succeeded'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('needs attention'), findsNothing);
+  });
+
+  testWidgets('a_run_without_a_state_shows_unknown', (tester) async {
+    final board = _board(operations: 2, stations: 1);
+    board.runs = const [
+      // No state, no filed brief and no Station: nothing says where it stands.
+      RunSummary(
+        operationId: 'op-00',
+        missionId: 'mission-1',
+        runId: 'run-1',
+        state: null,
+        sequence: 0,
+      ),
+      // No state, but a Station holds it.
+      RunSummary(
+        operationId: 'op-01',
+        missionId: 'mission-2',
+        runId: 'run-2',
+        state: null,
+        sequence: 0,
+        stationId: 'worker',
+      ),
+    ];
+    await _open(tester, board, const Size(1400, 900));
+    await _show(tester, find.text('Operation op-00'));
+    expect(find.text('unknown · no Mission settled yet'), findsOneWidget);
+    expect(find.text('active · no Mission settled yet'), findsOneWidget);
+  });
+
   testWidgets('the Operations count shows loading before the first read', (
     tester,
   ) async {
