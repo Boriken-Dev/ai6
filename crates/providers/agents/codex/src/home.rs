@@ -251,8 +251,12 @@ fn renewed_after(a: &[u8], b: &[u8]) -> bool {
 
 /// A login file's `last_refresh` as nanoseconds since the epoch.
 fn last_refresh(login: &[u8]) -> Option<i128> {
-    let value: serde_json::Value = serde_json::from_slice(login).ok()?;
-    nanos_of(value.get("last_refresh")?.as_str()?)
+    #[derive(serde::Deserialize)]
+    struct Login {
+        last_refresh: Option<String>,
+    }
+    let login: Login = serde_json::from_slice(login).ok()?;
+    nanos_of(&login.last_refresh?)
 }
 
 /// An RFC 3339 time (`2026-12-16T13:00:00.123Z`, or with an offset) as nanoseconds since the epoch.

@@ -1707,7 +1707,7 @@ mod tests {
                 ))
                 .unwrap()
                 .iter()
-                .any(|f| f.key == "webtransport")
+                .any(|f| f.key == "unex.webtransport")
         );
     }
 
@@ -1936,7 +1936,9 @@ mod tests {
             ))
             .unwrap();
         assert!(
-            findings.iter().any(|f| f.key == "proxy_secret_min_bytes"),
+            findings
+                .iter()
+                .any(|f| f.key == "unex.proxy_secret_min_bytes"),
             "{findings:?}"
         );
     }
@@ -1954,7 +1956,9 @@ mod tests {
             ))
             .unwrap();
         assert!(
-            findings.iter().any(|f| f.key == "factor_key_min_bytes"),
+            findings
+                .iter()
+                .any(|f| f.key == "unex.factor_key_min_bytes"),
             "{findings:?}"
         );
     }

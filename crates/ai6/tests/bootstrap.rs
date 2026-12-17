@@ -412,15 +412,16 @@ fn a_station_reports_a_configured_ca_file_at_info() {
     let said = starts(dir.path(), &config, &[]);
     let lines: Vec<_> = said
         .lines()
-        .filter(|line| line.contains("[unex] ca_file"))
+        .filter(|line| line.contains("bootstrap unex.ca_file"))
         .collect();
     assert_eq!(lines.len(), 1, "{said}");
     assert!(
-        lines[0].contains(" INFO ") && lines[0].contains("[unex] ca_file is set to "),
+        lines[0].contains(" INFO ")
+            && lines[0].contains("outside policy \"default\": bootstrap unex.ca_file is "),
         "{said}"
     );
     assert!(
-        lines[0].contains("chain.pem") && lines[0].contains("(default none)"),
+        lines[0].contains("chain.pem") && lines[0].contains("expects absent"),
         "{said}"
     );
 }

@@ -1054,11 +1054,12 @@ pub(super) fn remaining_cases(policy: &Judges) {
     {
         use crate::PluginProfile;
         use crate::station::plugins::{BundleLimits, PluginPolicy, check_libraries_under};
+        #[derive(serde::Serialize)]
+        struct Pin {
+            pin: String,
+        }
         let stored = |pin: String| {
-            crate::directorates::m::config::StoredRecord::from_serde(&serde_json::json!({
-                "pin": pin
-            }))
-            .unwrap()
+            crate::directorates::m::config::StoredRecord::from_serde(&Pin { pin }).unwrap()
         };
         let pins = crate::directorates::m::config::pin_set([(
             "sha1.so".to_owned(),
