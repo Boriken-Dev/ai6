@@ -89,6 +89,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `stuck_queued_after` | 900 | **Queued stuck after.** Seconds a Mission may wait in the queue before the charge is told it is stuck; `none` never flags one. |
 | `stuck_blocked_after` | 3,600 | **Blocked or held stuck after.** Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one. |
 | `stuck_charge_after` | 600 | **Charge stuck after.** For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one. |
+| `approval_unconsumed_wakes` | 2 | **Approval unconsumed after wakes.** For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one. |
 | `max_reports_per_turn` | 10 | **Reports assessed a turn.** Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report. |
 | `failing_after` | 3 | **Failed turns before degraded.** Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one. |
 | `max_text_chars` | 500 | **Text one act records.** Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole. |
@@ -553,6 +554,22 @@ reads) and `text_bytes` (a brief or outcome longer is cut, and the answer says s
 
 Deciding stays with the decision tools and with people. Reading across Operations is the
 [compartment](compartments.md) tools'.
+
+## Approvals a person signed
+
+An Operation's charge is told of each approval a person signed for one of its Missions that nothing has
+taken up: approved, not revoked, not expired, with no gate, lease or other Run having used it, and not
+a question. The event `approval_decided` carries the request, the Mission, the Agent, the step's kind and
+target, who signed and when, the signer's note and the approval's deadline, once per approval; the target
+and the note are text written by others, as data. The charge enacts the step with the tools it has for the
+Mission, or, when it cannot, calls `approval_not_enacted { approval, reason }`: that files a
+[Report](reports.md) of the Operation, kind `approval-not-enacted`, linked to the approval and its Mission,
+which reaches whoever decided through the attention feed (no Cable), and is audited
+`approval.not_enacted`. It changes nothing else: the approval still covers its step until it lapses.
+
+An approval still unused after `approval_unconsumed_wakes` of the charge's turns is told again as a
+`health` event, flag `approval-unconsumed`, naming the request, the Mission and the turns it stood through,
+once per approval; `none` flags none. A turn that took no harness is not counted.
 
 ## M and the board
 
