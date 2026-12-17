@@ -144,6 +144,9 @@ impl std::fmt::Debug for RelayKey {
 /// The label a key's fingerprint is made over.
 const FINGERPRINT_LABEL: &[u8] = b"ai6 relay key fingerprint v1";
 
+/// The label the subkey that names documents is made with.
+const DOC_KEY_LABEL: &[u8] = b"ai6 gateway doc key v1";
+
 /// What the associated data of a seal is made of: each part with its length in front, so two parts
 /// cannot be run together into a third.
 fn aad(label: &str, parts: &[&[u8]]) -> Vec<u8> {
@@ -206,6 +209,30 @@ impl RelayKey {
             aead: LessSafeKey::new(unbound),
             bytes,
         })
+    }
+
+    /// The name a document is kept under for `parts`: an HMAC-SHA-256, under a subkey of this key
+    /// made for document names (HKDF-style, label `ai6 gateway doc key v1`), of the parts with their
+    /// lengths. A reader of the Registry without the key cannot recover an address, an account name
+    /// or a peer from a name, or confirm a guess at one.
+    pub(crate) fn doc_key(&self, family: &str, parts: &[&str]) -> String {
+        use hmac::{KeyInit, Mac};
+        let Ok(mut subkey) = hmac::Hmac::<Sha256>::new_from_slice(&self.bytes) else {
+            return String::new();
+        };
+        subkey.update(DOC_KEY_LABEL);
+        let subkey = subkey.finalize().into_bytes();
+        let Ok(mut mac) = hmac::Hmac::<Sha256>::new_from_slice(&subkey) else {
+            return String::new();
+        };
+        let mut named: Vec<&[u8]> = vec![family.as_bytes()];
+        named.extend(parts.iter().map(|part| part.as_bytes()));
+        mac.update(&aad("ai6 relay document name v1", &named));
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// The key kept in the file at `path`, made there when there is none: 32 random bytes, written
@@ -1012,6 +1039,9 @@ pub struct Relay {
     /// Makes every document change fail as an unwritable Registry would, for a test.
     #[cfg(test)]
     pub(crate) writes_fail: AtomicBool,
+    /// Makes every document change take this long before it starts, as a Registry that hangs would.
+    #[cfg(test)]
+    pub(crate) writes_stall: Mutex<Duration>,
     /// Seconds this gateway's wall clock is made to run ahead (negative: behind), for a test.
     #[cfg(test)]
     pub(crate) clock_skew: Mutex<f64>,
@@ -1085,6 +1115,8 @@ impl Relay {
             pause_lease_take: Mutex::new(None),
             #[cfg(test)]
             writes_fail: AtomicBool::new(false),
+            #[cfg(test)]
+            writes_stall: Mutex::new(Duration::ZERO),
             #[cfg(test)]
             clock_skew: Mutex::new(0.0),
         });
@@ -1235,6 +1267,12 @@ impl Relay {
             KeyState::Mismatch(fingerprint) => Some(format!(
                 "the relay key (fingerprint {fingerprint}) is not the one the other gateways of this \
                  Registry hold, so this gateway relays nothing"
+            )),
+            _ if self.key.get().is_none() && self.others_up() > 0 => Some(format!(
+                "no relay key is loaded while {} other gateway(s) of this Registry are up, so the \
+                 tries at login, the Station proof nonces and the Liaison claims are this gateway's \
+                 alone",
+                self.others_up()
             )),
             _ => None,
         }
@@ -1660,6 +1698,46 @@ impl Relay {
         mirror
     }
 
+    /// Whether the key was checked against the Registry and is the one the other gateways hold.
+    pub(crate) fn key_verified(&self) -> bool {
+        self.key.get().is_some() && matches!(&*locked(&self.key_state), KeyState::Verified)
+    }
+
+    /// The name a document of `family` for `parts` is kept under (see [`RelayKey::doc_key`]).
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::NoKey`] without a relay key.
+    pub(crate) fn doc_name(&self, family: &str, parts: &[&str]) -> Result<String, RelayError> {
+        Ok(self
+            .key
+            .get()
+            .ok_or(RelayError::NoKey)?
+            .doc_key(family, parts))
+    }
+
+    /// Runs `work`, which asks the Registry something, on a blocking thread for at most
+    /// `[unex.relay] registry_wait`: a Registry that hangs ends in [`RelayError::Timeout`] and not in
+    /// a request that never answers.
+    ///
+    /// # Errors
+    ///
+    /// What `work` returns, or [`RelayError::Timeout`], or [`RelayError::Registry`] when the thread
+    /// failed.
+    pub(crate) async fn within_wait<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Relay) -> Result<T, RelayError> + Send + 'static,
+    ) -> Result<T, RelayError> {
+        let relay = Arc::clone(self);
+        let wait = self.limits().relay.registry_wait.0;
+        let task = tokio::task::spawn_blocking(move || work(&relay));
+        match tokio::time::timeout(wait, task).await {
+            Ok(Ok(done)) => done,
+            Ok(Err(error)) => Err(RelayError::Registry(io::Error::other(error))),
+            Err(_) => Err(RelayError::Timeout),
+        }
+    }
+
     /// Whether this gateway holds a relay key, so what it keeps in the Registry for every gateway
     /// can be sealed. Without one a gateway counts for itself alone.
     pub(crate) fn shares(&self) -> bool {
@@ -1695,6 +1773,13 @@ impl Relay {
     ) -> Result<(), RelayError> {
         let sealing = self.sealing_key()?;
         let aad = doc_aad(family, key);
+        #[cfg(test)]
+        {
+            let stall = *locked(&self.writes_stall);
+            if !stall.is_zero() {
+                std::thread::sleep(stall);
+            }
+        }
         #[cfg(test)]
         if self.writes_fail.load(Ordering::SeqCst) {
             return Err(RelayError::Registry(io::Error::other(
@@ -1734,6 +1819,52 @@ impl Relay {
             finished.notify_one();
         }
         result.map_err(RelayError::from)
+    }
+
+    /// [`doc_update`](Self::doc_update) with the Registry's clock: `edit` is also given the time
+    /// the Registry reads when the step starts (Unix seconds), so a window kept in a document is the
+    /// Registry's and not each gateway's.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn doc_update_timed(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut dyn FnMut(Option<&str>, f64) -> io::Result<FactorChange>,
+    ) -> Result<(), RelayError> {
+        let sealing = self.sealing_key()?;
+        let aad = doc_aad(family, key);
+        #[cfg(test)]
+        {
+            let stall = *locked(&self.writes_stall);
+            if !stall.is_zero() {
+                std::thread::sleep(stall);
+            }
+        }
+        #[cfg(test)]
+        if self.writes_fail.load(Ordering::SeqCst) {
+            return Err(RelayError::Registry(io::Error::other(
+                "the Registry cannot be written",
+            )));
+        }
+        self.stats.write();
+        self.registry
+            .factor_update_timed(family, key, &mut |held, at| {
+                let plain = held
+                    .and_then(|text| sealing.open(&aad, text))
+                    .and_then(|plain| String::from_utf8(plain).ok());
+                Ok(match edit(plain.as_deref(), at)? {
+                    FactorChange::Put(text) => FactorChange::Put(
+                        sealing
+                            .seal(&aad, text.as_bytes())
+                            .map_err(|error| io::Error::other(error.to_string()))?,
+                    ),
+                    other => other,
+                })
+            })
+            .map_err(RelayError::from)
     }
 
     /// What a document of `family` under `key` says, opened: `None` for text that does not open

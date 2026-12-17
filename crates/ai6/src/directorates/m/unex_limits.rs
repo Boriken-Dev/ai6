@@ -860,6 +860,12 @@ pub struct UnexRelayLimits {
     #[schema(title = "A new viewer waits for earlier frames")]
     #[map(default = UnexRelayLimits::default().catch_up)]
     pub catch_up: Seconds,
+    /// Seconds a login try, a Station proof or a Liaison claim waits for the Registry to count it,
+    /// more than 0. A Registry that has not answered by then refuses the try (or the proof), as it
+    /// does one it cannot write, and does not leave the request waiting.
+    #[schema(title = "A count in the Registry waits")]
+    #[map(default = UnexRelayLimits::default().registry_wait)]
+    pub registry_wait: Seconds,
 }
 
 impl Default for UnexRelayLimits {
@@ -879,6 +885,7 @@ impl Default for UnexRelayLimits {
             hold_ttl: Seconds::new(30),
             gap_wait: Seconds::new(1),
             catch_up: Seconds::new(5),
+            registry_wait: Seconds::new(5),
         }
     }
 }
@@ -940,6 +947,7 @@ impl UnexRelayLimits {
             ("hold_ttl", self.hold_ttl),
             ("gap_wait", self.gap_wait),
             ("catch_up", self.catch_up),
+            ("registry_wait", self.registry_wait),
         ] {
             if value.0.is_zero() {
                 return Err(format!("relay.{key}: more than 0"));

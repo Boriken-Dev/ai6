@@ -1215,8 +1215,9 @@ impl Gateway {
             .clone()
     }
 
-    /// Makes the login and resume routes count tries by `limits` from now on. The counts held
-    /// so far start over, so an address or name that was being held off is let through once.
+    /// Makes the login and resume routes count tries by `limits` from now on. The counts this
+    /// process holds start over, so an address or name it was holding off is let through by it
+    /// once; the counts the Registry keeps for the site stand.
     pub fn set_login_limits(&self, limits: &LoginLimits) {
         for (guard, scope) in [(&self.login_guard, "login"), (&self.resume_guard, "resume")] {
             *guard

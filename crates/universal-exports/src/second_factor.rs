@@ -365,7 +365,7 @@ pub(crate) async fn continue_login(
         });
     };
     // Counted against the address before the Registry is read, whether or not the sign-in is
-    // there, so a client naming sign-ins at random is held off and costs the store nothing.
+    // there, so a client naming sign-ins at random is held off before it reads the store.
     let source = gateway.login_guard().source(headers, connection);
     if let Some(wait) = gateway.login_guard().counted_address(source).await {
         return Err(ApiError::too_many_attempts(wait));

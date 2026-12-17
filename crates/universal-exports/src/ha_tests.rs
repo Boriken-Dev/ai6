@@ -6282,6 +6282,7 @@ async fn ha_login_resume_refusals_alternating_between_gateways_stop_at_the_limit
 async fn ha_login_with_the_registry_unwritable_is_refused() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
+        limit_tries(&pair, 1, 100);
         pair.a.relay().writes_fail.store(true, Ordering::SeqCst);
         let (status, wait) = try_login(&pair.a, "ana").await;
         assert_eq!(
@@ -6290,10 +6291,17 @@ async fn ha_login_with_the_registry_unwritable_is_refused() {
         );
         assert!(wait.is_some(), "{name}: it says how long to wait");
         assert_eq!(try_resume(&pair.a).await, 429, "{name}");
-        // The other gateway can write, and counts.
+        // The other gateway can write, and counts: its first try is let through and its second,
+        // past the one the site allows, is refused.
         assert_eq!(try_login(&pair.b, "ana").await.0, 401, "{name}");
+        assert_eq!(try_login(&pair.b, "ana").await.0, 429, "{name}: B counted");
+        // Once A can write it finds the site's count full, though its own was never used.
         pair.a.relay().writes_fail.store(false, Ordering::SeqCst);
-        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
+        assert_eq!(
+            try_login(&pair.a, "ana").await.0,
+            429,
+            "{name}: the count is the site's"
+        );
     }
 }
 
@@ -6372,5 +6380,450 @@ async fn ha_station_proof_is_refused_when_the_registry_cannot_keep_its_nonce() {
             StatusCode::SERVICE_UNAVAILABLE,
             "{name}"
         );
+    }
+}
+
+/// The names of the documents `family` holds in the Registry.
+fn names_in(pair: &Pair, family: &str) -> Vec<String> {
+    let mut names: Vec<String> = pair
+        .registry
+        .factor_documents(family)
+        .unwrap()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// Which gateway of a pair that holds different keys is the one at fault: the first to look at the
+/// Registry writes the check, so it is not always the same one. The good one, then the odd one.
+fn good_and_odd(pair: &Pair) -> (&Node, &Node) {
+    let a_fine = pair.a.relay().check_key().is_ok();
+    let b_fine = pair.b.relay().check_key().is_ok();
+    assert!(a_fine != b_fine, "exactly one gateway is at fault");
+    if a_fine {
+        (&pair.a, &pair.b)
+    } else {
+        (&pair.b, &pair.a)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_the_registry_holds_no_address_or_account_name_in_a_guessable_form() {
+    use crate::run_share::digest;
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        assert_eq!(try_login(&pair.a, "Ana").await.0, 401, "{name}");
+        let held = names_in(&pair, "login-tries");
+        assert_eq!(
+            held.len(),
+            2,
+            "{name}: one for the address, one for the name"
+        );
+        let relay = pair.a.relay();
+        let mut want = vec![
+            relay
+                .doc_name("login-tries", &["login", "address", "127.0.0.1"])
+                .unwrap(),
+            relay
+                .doc_name("login-tries", &["login", "name", "ana"])
+                .unwrap(),
+        ];
+        want.sort();
+        assert_eq!(held, want, "{name}: named by the key");
+        for guess in [
+            "login|address|127.0.0.1",
+            "login|name|ana",
+            "127.0.0.1",
+            "ana",
+        ] {
+            assert!(
+                !held.contains(&digest(guess)),
+                "{name}: {guess:?} is recoverable from a name"
+            );
+        }
+        // Another key names the same address otherwise.
+        let other = key_of(9).doc_key("login-tries", &["login", "address", "127.0.0.1"]);
+        assert!(!held.contains(&other), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_a_gateway_whose_clock_runs_ahead_reads_the_registrys_window() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 1, 100);
+        // B's own clock is ten minutes fast: read for the window, A's try would be long over.
+        *crate::relay::locked(&pair.b.relay().clock_skew) = 600.0;
+        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
+        let (status, wait) = try_login(&pair.b, "ana").await;
+        assert_eq!(status, 429, "{name}: the window A opened still stands");
+        let wait: u64 = wait.expect("a wait").parse().unwrap();
+        assert!((1..=60).contains(&wait), "{name}: {wait} seconds");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_tries_made_at_both_gateways_at_once_are_counted_exactly() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 5, 100);
+        let mut tries = tokio::task::JoinSet::new();
+        for turn in 0..20 {
+            let base = if turn % 2 == 0 {
+                pair.a.base.clone()
+            } else {
+                pair.b.base.clone()
+            };
+            tries.spawn(async move {
+                reqwest::Client::new()
+                    .post(format!("{base}/v1/auth/login"))
+                    .json(&json!({"name": "ana", "secret": "not the secret"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            });
+        }
+        let mut answers = Vec::new();
+        while let Some(done) = tries.join_next().await {
+            answers.push(done.unwrap());
+        }
+        let let_through = answers.iter().filter(|status| **status == 401).count();
+        let refused = answers.iter().filter(|status| **status == 429).count();
+        assert_eq!((let_through, refused), (5, 15), "{name}: {answers:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_a_registry_that_hangs_refuses_within_the_wait() {
+    let mut limits = test_limits();
+    limits.relay.registry_wait = ai6::Seconds(Duration::from_millis(300));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        *crate::relay::locked(&pair.a.relay().writes_stall) = Duration::from_secs(4);
+        let started = Instant::now();
+        let (status, wait) = try_login(&pair.a, "ana").await;
+        assert_eq!(status, 429, "{name}: refused, not left waiting");
+        assert!(wait.is_some(), "{name}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{name}: answered in {:?}",
+            started.elapsed()
+        );
+        *crate::relay::locked(&pair.a.relay().writes_stall) = Duration::ZERO;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_with_another_relay_key_is_refused_and_a_try_with_the_same_key_is_not() {
+    for pair in pairs_keyed(test_limits(), 9).await {
+        let name = pair.backing.name();
+        let (good, odd) = good_and_odd(&pair);
+        assert_eq!(try_login(good, "ana").await.0, 401, "{name}");
+        let (status, wait) = try_login(odd, "bea").await;
+        assert_eq!(status, 429, "{name}: refused though its counts are empty");
+        assert!(wait.is_some(), "{name}");
+        assert_eq!(try_resume(odd).await, 429, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_without_a_relay_key_counts_here_alone_and_the_fault_is_reported() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let keyless = node(pair.registry.clone(), &pair.limits, None).await;
+        let limits = crate::LoginLimits {
+            per_address: std::num::NonZeroU32::new(2).unwrap(),
+            ..crate::LoginLimits::default()
+        };
+        pair.a.gateway.set_login_limits(&limits);
+        keyless.gateway.set_login_limits(&limits);
+        let mut answers = Vec::new();
+        for node in [&pair.a, &pair.a, &keyless, &keyless] {
+            answers.push(try_login(node, "ana").await.0);
+        }
+        assert_eq!(
+            answers,
+            [401, 401, 401, 401],
+            "{name}: each counts for itself"
+        );
+        let started = Instant::now();
+        while keyless.relay().key_fault().is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{name}: no fault reported"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let fault = keyless.relay().key_fault().unwrap();
+        assert!(fault.contains("no relay key"), "{name}: {fault}");
+        assert_eq!(pair.a.relay().key_fault(), None, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_the_next_step_of_a_sign_in_is_counted_across_gateways() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 3, 100);
+        // `GET /v1/auth/methods` for a pending sign-in, and `POST /v1/auth/login` naming one: the
+        // address is counted before either reads the Registry, whether or not the sign-in is there.
+        let mut methods = Vec::new();
+        for turn in 0..6 {
+            let node = if turn % 2 == 0 { &pair.a } else { &pair.b };
+            methods.push(
+                reqwest::Client::new()
+                    .get(format!("{}/v1/auth/methods", node.base))
+                    .header(crate::second_factor::PENDING_HEADER, "no-such-sign-in")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+                    == 429,
+            );
+        }
+        let want = [false, false, false, true, true, true];
+        assert_eq!(methods, want, "{name}: offer_next");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_naming_a_pending_sign_in_is_counted_across_gateways() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 3, 100);
+        let mut next = Vec::new();
+        for turn in 0..6 {
+            let node = if turn % 2 == 0 { &pair.a } else { &pair.b };
+            next.push(
+                reqwest::Client::new()
+                    .post(format!("{}/v1/auth/login", node.base))
+                    .json(&json!({
+                        "name": "ana", "secret": "123456",
+                        "method": "totp", "pending": "no-such-sign-in"
+                    }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+                    == 429,
+            );
+        }
+        let want = [false, false, false, true, true, true];
+        assert_eq!(next, want, "{name}: continue_login");
+    }
+}
+
+/// A document of `family` under `name`, put as a Registry writer with the gateways' key would.
+fn put_sealed(pair: &Pair, family: &str, name: &str, text: &str) {
+    let relay = pair.a.relay();
+    relay
+        .doc_update(family, name, &mut |_| {
+            Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                text.to_owned(),
+            ))
+        })
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_sweep_removes_lapsed_documents_and_those_that_do_not_open_in_every_family() {
+    use ai6::directorates::registry::factors::FactorChange;
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(200));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let now = pair.a.relay().store_now().unwrap();
+        for family in [
+            "login-tries",
+            "station-proof",
+            "liaison-carry",
+            "liaison-link",
+        ] {
+            put_sealed(
+                &pair,
+                family,
+                "lapsed",
+                &format!(r#"{{"expires":{}}}"#, now - 100.0),
+            );
+            put_sealed(
+                &pair,
+                family,
+                "standing",
+                &format!(r#"{{"expires":{}}}"#, now + 3600.0),
+            );
+            put_sealed(&pair, family, "not-a-document", "[1, 2]");
+            // Written by someone without the key: it opens for nobody.
+            pair.registry
+                .factor_update(family, "unsealed", &mut |_| {
+                    Ok(FactorChange::Put("not sealed under any key".to_owned()))
+                })
+                .unwrap();
+        }
+        let started = Instant::now();
+        loop {
+            let swept = [
+                "login-tries",
+                "station-proof",
+                "liaison-carry",
+                "liaison-link",
+            ]
+            .iter()
+            .all(|family| names_in(&pair, family) == ["standing"]);
+            if swept {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{name}: left {:?}",
+                names_in(&pair, "login-tries")
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_station_proof_swept_documents_are_not_a_way_back_for_a_proof() {
+    use crate::station_link_tests::certified;
+    use ai6::directorates::q::sealing::STATION_PROOF_HEADER;
+    use reqwest::{Method, StatusCode};
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    let target = "/v1/station/credential";
+    let mut limits = test_limits();
+    limits.relay.resync = ai6::Seconds(Duration::from_millis(200));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let a = serve_node(pair.a.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let b = serve_node(pair.b.gateway.clone().secret_trust(certified::trust(&root))).await;
+        // B's own clock runs ten minutes ahead: whatever it reads of a document's end, it must not
+        // take a nonce away while the proof can still be used.
+        *crate::relay::locked(&pair.b.relay().clock_skew) = 600.0;
+        let first = certified::request(&a.base, &owner, Method::GET, target)
+            .build()
+            .unwrap();
+        let proof = first.headers().get(STATION_PROOF_HEADER).unwrap().clone();
+        let client = reqwest::Client::new();
+        assert_eq!(
+            client.execute(first).await.unwrap().status(),
+            StatusCode::OK
+        );
+        // Several sweeps at both gateways.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let replayed = client
+            .get(format!("{}{target}", b.base))
+            .header(STATION_PROOF_HEADER, proof)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            replayed.status(),
+            StatusCode::UNAUTHORIZED,
+            "{name}: the same proof at B after the sweeps"
+        );
+        // A proof outside its own validity is refused whether or not a document stands for it.
+        let old = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            - 10_000.0;
+        let stale = owner.header_value("GET", target, old).unwrap();
+        for base in [&a.base, &b.base] {
+            let answer = client
+                .get(format!("{base}{target}"))
+                .header(STATION_PROOF_HEADER, stale.clone())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(answer.status(), StatusCode::UNAUTHORIZED, "{name}: stale");
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_station_proof_taken_at_both_gateways_at_once_is_accepted_once() {
+    use crate::station_link_tests::certified;
+    use ai6::directorates::q::sealing::STATION_PROOF_HEADER;
+    use reqwest::{Method, StatusCode};
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    let target = "/v1/station/credential";
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = serve_node(pair.a.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let b = serve_node(pair.b.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let first = certified::request(&a.base, &owner, Method::GET, target)
+            .build()
+            .unwrap();
+        let proof = first.headers().get(STATION_PROOF_HEADER).unwrap().clone();
+        let at = |base: String| {
+            let proof = proof.clone();
+            async move {
+                reqwest::Client::new()
+                    .get(format!("{base}{target}"))
+                    .header(STATION_PROOF_HEADER, proof)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        let (one, two) = tokio::join!(at(a.base.clone()), at(b.base.clone()));
+        let mut got = [one, two];
+        got.sort();
+        assert_eq!(got, [StatusCode::OK, StatusCode::UNAUTHORIZED], "{name}");
+    }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_station_proof_is_refused_when_the_registry_hangs_or_the_key_differs() {
+    use crate::station_link_tests::certified;
+    use reqwest::{Method, StatusCode};
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    let target = "/v1/station/credential";
+    let mut limits = test_limits();
+    limits.relay.registry_wait = ai6::Seconds(Duration::from_millis(300));
+    for pair in pairs_keyed(limits, 9).await {
+        let name = pair.backing.name();
+        let (good, odd) = good_and_odd(&pair);
+        let a = serve_node(good.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let b = serve_node(odd.gateway.clone().secret_trust(certified::trust(&root))).await;
+        // Another key: nothing it takes can be believed.
+        assert_eq!(
+            certified::request(&b.base, &owner, Method::GET, target)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{name}: another relay key"
+        );
+        // A Registry that does not answer.
+        *crate::relay::locked(&good.relay().writes_stall) = Duration::from_secs(4);
+        let started = Instant::now();
+        assert_eq!(
+            certified::request(&a.base, &owner, Method::GET, target)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{name}: a hung Registry"
+        );
+        assert!(started.elapsed() < Duration::from_secs(3), "{name}");
+        *crate::relay::locked(&good.relay().writes_stall) = Duration::ZERO;
     }
 }

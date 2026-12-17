@@ -28,10 +28,9 @@ use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
 
-use crate::relay::{Driver, Relay, RelayError, unix_now};
-use crate::run_share::digest;
+use crate::relay::{Driver, Relay, RelayError};
 
-/// The family of the Registry's counts of tries, proof nonces and Cable claims.
+/// The family of the Registry's counts of tries.
 pub(crate) const TRIES_FAMILY: &str = "login-tries";
 
 /// One address's or one name's tries in the window that began at `window_start`.
@@ -44,7 +43,7 @@ struct TriesDoc {
 }
 
 /// A document that lapses: what the sweep reads of every family it keeps, whatever else the
-/// document says.
+/// document says. `expires` is on the Registry's clock.
 #[derive(Deserialize)]
 struct Lapsing {
     expires: f64,
@@ -58,9 +57,10 @@ fn count_shared(
     tries: u32,
     window: Duration,
 ) -> Result<Option<Duration>, RelayError> {
-    let now = unix_now();
     let mut refusal = None;
-    relay.doc_update(TRIES_FAMILY, key, &mut |held| {
+    // The window and the wait are the Registry's, read in the same step, so gateways whose own
+    // clocks differ agree on both.
+    relay.doc_update_timed(TRIES_FAMILY, key, &mut |held, now| {
         refusal = None;
         let standing = held
             .and_then(|text| serde_json::from_str::<TriesDoc>(text).ok())
@@ -87,8 +87,10 @@ fn count_shared(
     Ok(refusal)
 }
 
-/// Removes, at each `resync`, the documents of the families it keeps whose `expires` has passed:
-/// counts of tries. A document that does not open stays.
+/// Removes, at each `resync`, the documents of the families it keeps whose `expires` has passed by
+/// more than `presence_ttl` on the Registry's clock (counts of tries, proof nonces, Cable claims and
+/// notes of links), and those that do not open (left under another key, or damaged), once this
+/// gateway's key is checked against the Registry's so a gateway with the wrong key removes nothing.
 pub(crate) struct Sweep {
     due: Mutex<Option<Instant>>,
     relay: std::sync::Weak<Relay>,
@@ -132,17 +134,18 @@ impl Driver for Sweep {
         let Some(relay) = self.relay.upgrade() else {
             return Ok(());
         };
-        if !relay.shares() {
+        if !relay.shares() || relay.check_key().is_err() || !relay.key_verified() {
             return Ok(());
         }
-        let now = unix_now();
+        let now = registry.store_now()?;
+        let margin = relay.limits().relay.presence_ttl.0.as_secs_f64();
         for family in Self::FAMILIES {
             let mut gone = std::collections::HashMap::new();
             for (key, text) in registry.factor_documents(family)? {
                 let lapsed = relay
                     .open_doc(family, &key, &text)
                     .and_then(|plain| serde_json::from_str::<Lapsing>(&plain).ok())
-                    .is_some_and(|doc| doc.expires < now);
+                    .is_none_or(|doc| doc.expires + margin < now);
                 if lapsed {
                     gone.insert(key, text);
                 }
@@ -392,39 +395,37 @@ impl LoginGuard {
         let mut budgets = Vec::new();
         if let Some(source) = source {
             budgets.push((
-                digest(&format!("{scope}|address|{}", network(source))),
+                [scope, "address", &network(source).to_string()].map(str::to_owned),
                 self.per_address.get(),
                 self.address_window,
             ));
         }
         if let Some(name) = name {
             budgets.push((
-                digest(&format!("{scope}|name|{}", called(name, self.name_bytes))),
+                [scope, "name", &called(name, self.name_bytes)].map(str::to_owned),
                 self.per_name.get(),
                 self.name_window,
             ));
         }
-        let relay = Arc::clone(&site.relay);
-        let counted = tokio::task::spawn_blocking(move || {
-            for (key, tries, window) in budgets {
-                if let Some(wait) = count_shared(&relay, &key, tries, window)? {
-                    return Ok(Some(wait));
-                }
-            }
-            Ok::<_, RelayError>(None)
-        })
-        .await;
-        match counted {
-            Ok(Ok(refusal)) => refusal,
-            failed => {
-                match failed {
-                    Ok(Err(error)) => {
-                        tracing::warn!(
-                            "a login try was refused: the Registry cannot count it: {error}"
-                        );
+        let counted = site
+            .relay
+            .within_wait(move |relay| {
+                for (parts, tries, window) in budgets {
+                    let key = relay.doc_name(
+                        TRIES_FAMILY,
+                        &parts.iter().map(String::as_str).collect::<Vec<_>>(),
+                    )?;
+                    if let Some(wait) = count_shared(relay, &key, tries, window)? {
+                        return Ok(Some(wait));
                     }
-                    _ => tracing::warn!("a login try was refused: its count did not finish"),
                 }
+                Ok::<_, RelayError>(None)
+            })
+            .await;
+        match counted {
+            Ok(refusal) => refusal,
+            Err(error) => {
+                tracing::warn!("a login try was refused: the Registry cannot count it: {error}");
                 Some((self.address_window / self.per_address.get()).max(Duration::from_secs(1)))
             }
         }
