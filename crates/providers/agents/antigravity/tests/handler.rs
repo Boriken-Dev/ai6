@@ -411,6 +411,7 @@ fn a_loadout_starts_its_stdio_server_and_denies_only_the_named_tool() {
         name: "fixture".to_owned(),
         command: vec!["mcp-fixture".to_owned(), "$WORKTREE/input".to_owned()],
         deny: vec!["withheld".to_owned()],
+        optional: false,
     });
     let mut resume = resume_request(&wd, CONV, "field");
     resume.loadout = request.loadout.clone();
@@ -1727,6 +1728,7 @@ fn a_loadout_stdio_server_is_refused_when_the_harness_uses_a_theaters_tools() {
         name: "files".to_owned(),
         command: vec!["mcp-files".to_owned()],
         deny: Vec::new(),
+        optional: false,
     };
     let mut request = start_request(&wd, "field");
     request.loadout.mcp_servers = vec![server];

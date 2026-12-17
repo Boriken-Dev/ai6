@@ -404,9 +404,15 @@ pub struct McpServer {
     name: String,
     command: Vec<String>,
     deny: Vec<String>,
+    optional: bool,
 }
 
 impl McpServer {
+    /// Whether a Run may go on when the harness does not attach this server.
+    pub fn optional(&self) -> bool {
+        self.optional
+    }
+
     /// Returns the server name.
     pub fn name(&self) -> &str {
         &self.name
@@ -1414,6 +1420,9 @@ struct RawMcpServer {
     #[serde(default)]
     #[map(default)]
     deny: Vec<String>,
+    #[serde(default)]
+    #[map(default)]
+    optional: bool,
 }
 
 fn default_backend() -> String {
@@ -1706,6 +1715,7 @@ fn build_catalog_parts(
                 name,
                 command: raw.command,
                 deny: raw.deny,
+                optional: raw.optional,
             },
         );
     }

@@ -34,7 +34,7 @@ use ai6::directorates::section_00::ledger_seed::{
     CLAUDE, SeedRequest, discard_transcript, new_session_id, write_transcript,
 };
 use ai6::directorates::section_00::listing;
-use ai6::directorates::section_00::loadout::LoadoutSupport;
+use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::programs;
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
@@ -609,6 +609,7 @@ impl AgentHandler for ClaudeHandler {
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
             minimum_version,
+            loadout: request.loadout.clone(),
         });
         let operation = match started {
             Ok(operation) => operation,
@@ -707,6 +708,7 @@ impl AgentHandler for ClaudeHandler {
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
             minimum_version,
+            loadout: request.loadout.clone(),
         })?;
         if let Some(message) = request.message
             && let Err(error) = operation.send(&with_run_context(&own, &message))
@@ -2315,6 +2317,8 @@ struct Opening<'a> {
     restricted: Option<Allowed>,
     /// The oldest Claude Code the Run may use, when its tools are taken over by a hook.
     minimum_version: Option<String>,
+    /// The servers the Run is granted, each checked against Claude Code's own report.
+    loadout: RunLoadout,
     /// The directory of the context file in `flags`, removed when the Run is dropped.
     private: Option<tempfile::TempDir>,
 }
@@ -2333,6 +2337,7 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
         restricted,
         private,
         minimum_version,
+        loadout,
     } = opening;
     let mut launch = ClaudeLaunch::new(cwd);
     launch.executable = config.executable.clone().into();
@@ -2347,6 +2352,9 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
     let placed_on_a_theater = on_a_theater(&environment);
     let link = Arc::new(Link::default());
     let shared = Arc::new(Shared::new(restricted, expected_run_id, Arc::clone(&link)));
+    if let Ok(mut granted) = shared.granted.lock() {
+        *granted = loadout;
+    }
     let mut settings = DriverSettings::new();
     settings.max_line = config.json_line_bytes;
     settings.tail_lines = usize::try_from(config.tail_lines).unwrap_or(usize::MAX);
@@ -2523,6 +2531,8 @@ struct Shared {
     holds_failures: AtomicBool,
     /// The `failed` event of the turn that ended in an error, until the driver reports how the turn ended.
     held: Mutex<Option<Held>>,
+    /// The servers the Run's loadout grants, checked against what Claude Code's `init` reports.
+    granted: Mutex<RunLoadout>,
     link: Arc<Link>,
 }
 
@@ -2540,7 +2550,37 @@ impl Shared {
             ended_reported: AtomicBool::new(false),
             holds_failures: AtomicBool::new(false),
             held: Mutex::new(None),
+            granted: Mutex::new(RunLoadout::default()),
             link,
+        }
+    }
+
+    /// Checks Claude Code's own report of its MCP servers (`system/init`) against the loadout's.
+    ///
+    /// A granted server that is absent or not `connected` ends Claude Code at once, before its
+    /// first model request, with a `failed` event naming the server and Claude Code's words; an
+    /// `optional` one is told as a [`ai6::SERVER_OPTIONAL_MISSING`] event and the Run goes on.
+    /// `false` ends the Run.
+    fn servers_attached(&self, reported: &[ai6::ServerReport]) -> bool {
+        let checked = match self.granted.lock() {
+            Ok(granted) if !granted.mcp_servers.is_empty() => granted.verify_attached(reported),
+            _ => return true,
+        };
+        match checked {
+            Ok(optional) => {
+                for line in optional {
+                    self.push(event(ai6::SERVER_OPTIONAL_MISSING, Some(line)));
+                }
+                true
+            }
+            Err(reason) => {
+                eprintln!("ai6: {reason}");
+                self.link.kill();
+                self.tripped.store(true, Ordering::Release);
+                self.ended_reported.store(true, Ordering::Release);
+                self.push(event("failed", Some(reason)));
+                false
+            }
         }
     }
 
@@ -2635,6 +2675,11 @@ impl Shared {
         }
         if kind == Some("control_response") {
             control_answered(line);
+        }
+        if let Some(reported) = line.mcp_reports()
+            && !self.servers_attached(&reported)
+        {
+            return false;
         }
         if let Some(changed) = session_event(line) {
             self.push(changed);
@@ -4434,6 +4479,7 @@ mod tests {
             restricted: allowed,
             private: None,
             minimum_version: None,
+            loadout: RunLoadout::default(),
         })
         .unwrap()
     }
@@ -4459,6 +4505,7 @@ mod tests {
             restricted: None,
             private: None,
             minimum_version: None,
+            loadout: RunLoadout::default(),
         }) {
             Ok(_) => panic!("a Claude Code that never answered started"),
             Err(error) => error.to_string(),
@@ -9594,6 +9641,7 @@ denied_tools = [\"Bash(rm *)\"]
             name: "files".to_owned(),
             command: vec!["mcp-files".to_owned(), "$WORKTREE".to_owned()],
             deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+            optional: false,
         }
     }
 
@@ -9647,6 +9695,101 @@ denied_tools = [\"Bash(rm *)\"]
             ..ai6::RunLoadout::default()
         };
         assert!(launched_with(loadout, ai6::READ_CLEARANCE, BTreeMap::new()).is_err());
+    }
+
+    /// Starts a Run granted `servers` on a Claude Code whose output is `init` (a recorded
+    /// `system/init` line of 2.1.318, with one server's status as the case needs), and reads its
+    /// events until it ends or the stream is exhausted.
+    fn events_after_init(servers: Vec<ai6::LoadoutMcp>, init: &str) -> Vec<AgentEvent> {
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-test".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let mut request = start_request("work", None);
+        request.loadout = ai6::RunLoadout {
+            mcp_servers: servers,
+            ..ai6::RunLoadout::default()
+        };
+        let terminal = HeldTerminal {
+            spec: Arc::new(Mutex::new(None)),
+            input: init.as_bytes().to_vec(),
+            writes: Arc::default(),
+            hold: Arc::new(AtomicBool::new(false)),
+        };
+        let run = handler.start(request, terminal.into_object()).unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = run.next_event(500).unwrap() {
+            let ended = event.kind == "failed";
+            events.push(event);
+            if ended {
+                break;
+            }
+        }
+        events
+    }
+
+    const INIT_SERVER_FAILED: &str = include_str!("../tests/fixed/init_server_failed.jsonl");
+    const INIT_SERVER_CONNECTED: &str = include_str!("../tests/fixed/init_server_connected.jsonl");
+
+    #[test]
+    fn a_failed_mcp_server_in_init_fails_the_start_naming_it() {
+        let events = events_after_init(vec![files_server(&[])], INIT_SERVER_FAILED);
+        let failed = events
+            .iter()
+            .find(|event| event.kind == "failed")
+            .unwrap_or_else(|| panic!("the Run went on past a failed server: {events:?}"));
+        let text = failed.text.as_deref().unwrap_or_default();
+        assert!(text.starts_with(ai6::SERVER_MISSING), "{text}");
+        assert!(
+            text.contains("\"files\"") && text.contains("failed"),
+            "{text}"
+        );
+        // The positive control: the same Run with the server connected goes on.
+        let events = events_after_init(vec![files_server(&[])], INIT_SERVER_CONNECTED);
+        assert!(
+            events.iter().all(|event| event.kind != "failed"),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn an_optional_server_that_did_not_attach_is_told_and_the_run_goes_on() {
+        let optional = ai6::LoadoutMcp {
+            optional: true,
+            ..files_server(&[])
+        };
+        let events = events_after_init(vec![optional], INIT_SERVER_FAILED);
+        assert!(
+            events.iter().all(|event| event.kind != "failed"),
+            "{events:?}"
+        );
+        let told = events
+            .iter()
+            .find(|event| event.kind == ai6::SERVER_OPTIONAL_MISSING)
+            .unwrap_or_else(|| panic!("the absence was not told: {events:?}"));
+        assert!(
+            told.text
+                .as_deref()
+                .unwrap_or_default()
+                .contains("\"files\""),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn a_granted_server_the_init_does_not_list_is_missing_too() {
+        let init = INIT_SERVER_CONNECTED.replace("\"files\"", "\"other\"");
+        let events = events_after_init(vec![files_server(&[])], &init);
+        let failed = events.iter().find(|event| event.kind == "failed").unwrap();
+        assert!(
+            failed
+                .text
+                .as_deref()
+                .unwrap_or_default()
+                .contains("did not report"),
+            "{failed:?}"
+        );
     }
 
     #[test]

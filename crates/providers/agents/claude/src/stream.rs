@@ -121,7 +121,20 @@ pub(crate) struct StreamLine {
     pub(crate) compact_error: Lenient<String>,
     pub(crate) trigger: Lenient<String>,
     response: Lenient<JsonObject<ControlResponse>>,
+    /// The MCP servers a `system/init` lists, each with the harness's status for it.
+    mcp_servers: Lenient<Vec<Lenient<JsonObject<McpStatus>>>>,
 }
+
+/// One entry of `system/init`'s `mcp_servers`: `{"name":"echo","status":"connected",...}`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct McpStatus {
+    name: Lenient<String>,
+    status: Lenient<String>,
+}
+
+/// The `status` Claude Code gives an MCP server it attached.
+const MCP_ATTACHED: &str = "connected";
 
 /// The token counts of a `result`'s `usage`.
 #[derive(Debug, Default, Deserialize)]
@@ -250,6 +263,31 @@ impl StreamLine {
             },
             cost,
         ))
+    }
+
+    /// What a `system/init` says of each MCP server, or `None` for any other line (or an init
+    /// with no `mcp_servers` list). A status that is missing or not text is reported as
+    /// `"without a status"` and not attached.
+    pub(crate) fn mcp_reports(&self) -> Option<Vec<ai6::ServerReport>> {
+        if self.kind.text() != Some("system") || self.subtype.text() != Some("init") {
+            return None;
+        }
+        let servers = self.mcp_servers.get()?;
+        Some(
+            servers
+                .iter()
+                .filter_map(|entry| {
+                    let entry = member(entry)?;
+                    let name = entry.name.text()?;
+                    let status = entry.status.text();
+                    Some(ai6::ServerReport {
+                        name: name.to_owned(),
+                        attached: status == Some(MCP_ATTACHED),
+                        said: status.unwrap_or("without a status").to_owned(),
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// The `errors` of a `result`: its members that are text.

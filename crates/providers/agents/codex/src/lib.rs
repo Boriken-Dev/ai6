@@ -6907,6 +6907,7 @@ mod tests {
             name: "files".to_owned(),
             command: vec!["mcp-files".to_owned()],
             deny: vec!["delete".to_owned()],
+            optional: false,
         };
         let loadout = ai6::RunLoadout {
             mcp_servers: vec![server],

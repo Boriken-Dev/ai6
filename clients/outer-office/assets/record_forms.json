@@ -7768,6 +7768,13 @@
           "title": "Tools denied",
           "description": "Tools of the server the Run may not call.",
           "default": []
+        },
+        "optional": {
+          "type": "boolean",
+          "title": "Optional",
+          "description": "Whether a Run goes on when its harness does not attach the server; its absence is then written on the Operation's timeline.",
+          "x-advanced": true,
+          "default": false
         }
       },
       "additionalProperties": false,

@@ -9083,6 +9083,7 @@ fn spawn_event_pump_with_monitor(
                         handle_limit(&state, &mission_id, &run, event);
                         break;
                     }
+                    loadout_run::note_server_event(&state, &mission_id, &event);
                     if event.kind == DENIED_EVENT {
                         note_denied_tools(&state, &mission_id, &event);
                     }

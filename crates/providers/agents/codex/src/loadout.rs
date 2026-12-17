@@ -119,6 +119,7 @@ mod tests {
             name: "files".to_owned(),
             command: vec!["mcp-files".to_owned(), "$WORKTREE/docs".to_owned()],
             deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+            optional: false,
         }
     }
 

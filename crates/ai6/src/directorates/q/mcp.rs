@@ -19,6 +19,7 @@ impl LoadoutCatalog {
                 name: server.name().to_owned(),
                 command: server.command().to_vec(),
                 deny: server.deny().to_vec(),
+                optional: server.optional(),
             })
             .collect();
         let sandbox = match loadout.sandbox_name() {
@@ -153,6 +154,36 @@ network = ["example.org"]
                  'sandbox_network_unenforced']"
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_server_is_required_unless_the_catalog_marks_it_optional() {
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            r#"
+[loadout.007]
+mcp = ["files", "notes"]
+
+[mcp.files]
+command = ["mcp-files"]
+
+[mcp.notes]
+command = ["mcp-notes"]
+optional = true
+"#,
+        )
+        .unwrap();
+        let issued = catalog
+            .run_loadout(catalog.for_agent("007").unwrap())
+            .unwrap();
+        assert_eq!(
+            issued
+                .mcp_servers
+                .iter()
+                .map(|server| (server.name.as_str(), server.optional))
+                .collect::<Vec<_>>(),
+            [("files", false), ("notes", true)]
         );
     }
 }

@@ -305,6 +305,11 @@ pub(crate) struct McpForm {
     #[schema(title = "Tools denied")]
     #[map(default)]
     deny: Vec<String>,
+    /// Whether a Run goes on when its harness does not attach the server; its absence is then
+    /// written on the Operation's timeline.
+    #[schema(title = "Optional", advanced)]
+    #[map(default)]
+    optional: bool,
 }
 
 /// An overlay: the keys of an `[overlay.<name>]` table. Exactly one of the source and the path.

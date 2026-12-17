@@ -5,10 +5,13 @@
 //! reported as a weakening, never done quietly.
 
 use super::DaemonState;
+use crate::AgentEvent;
 use crate::TimelineDetailKey;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{AgentHandler, clearance_runs_commands};
-use crate::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
+use crate::directorates::section_00::loadout::{
+    LoadoutSupport, RunLoadout, SERVER_MISSING, SERVER_OPTIONAL_MISSING,
+};
 
 /// What the Station decided: the loadout to hand over and the weakenings to report.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -97,10 +100,76 @@ pub(super) fn issue(
     Ok(decided.loadout)
 }
 
+/// What a handler's event says of a granted MCP server that did not attach.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ServerEvent<'a> {
+    /// A granted server did not attach: the Run failed at its start with these words
+    /// ([`SERVER_MISSING`]) before its model was asked anything.
+    Missing(&'a str),
+    /// An `optional` server did not attach; the Run goes on ([`SERVER_OPTIONAL_MISSING`]).
+    OptionalMissing(&'a str),
+}
+
+impl ServerEvent<'_> {
+    /// The timeline action the event is written under.
+    fn action(&self) -> &'static str {
+        match self {
+            Self::Missing(_) => SERVER_MISSING,
+            Self::OptionalMissing(_) => SERVER_OPTIONAL_MISSING,
+        }
+    }
+
+    fn words(&self) -> &str {
+        match self {
+            Self::Missing(words) | Self::OptionalMissing(words) => words,
+        }
+    }
+}
+
+/// Reads a handler's event for a granted server that did not attach.
+pub(super) fn server_event(event: &AgentEvent) -> Option<ServerEvent<'_>> {
+    let words = event.text.as_deref()?;
+    match event.kind.as_str() {
+        "failed" if words.starts_with(SERVER_MISSING) => Some(ServerEvent::Missing(words)),
+        SERVER_OPTIONAL_MISSING => Some(ServerEvent::OptionalMissing(words)),
+        _ => None,
+    }
+}
+
+/// Writes what a handler said of a granted server that did not attach on the Run's timeline, so
+/// an absent server is never silent.
+pub(super) fn note_server_event(state: &DaemonState, mission_id: &str, event: &AgentEvent) {
+    let Some(told) = server_event(event) else {
+        return;
+    };
+    tracing::warn!("Mission {mission_id:?} loadout: {}", told.words());
+    let Some(operation) = state.missions.lock().ok().and_then(|missions| {
+        missions
+            .get(mission_id)
+            .and_then(|mission| mission.operation_id.clone())
+    }) else {
+        return;
+    };
+    let entry = TimelineEvent::new(
+        "mission",
+        told.action(),
+        &operation,
+        state.clock.now() as f64,
+    )
+    .station(state.station_id.clone())
+    .mission(mission_id)
+    .detail(TimelineDetailKey::Reason, told.words().to_owned());
+    if let Err(error) = state.intake.record_event(&entry) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::section_00::loadout::{ACCEPT_MCP_DENY, LoadoutMcp, LoadoutSandbox};
+    use crate::directorates::section_00::loadout::{
+        ACCEPT_MCP_DENY, LoadoutMcp, LoadoutSandbox, ServerReport,
+    };
 
     fn declared(deny: &[&str], accepted: &[&str]) -> RunLoadout {
         RunLoadout {
@@ -108,6 +177,7 @@ mod tests {
                 name: "files".to_owned(),
                 command: vec!["server".to_owned()],
                 deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+                optional: false,
             }],
             sandbox: Some(LoadoutSandbox {
                 name: "tight".to_owned(),
@@ -174,5 +244,62 @@ mod tests {
     fn a_runners_harness_is_checked_where_it_starts() {
         let decided = decide(declared(&["delete"], &[]), "field", false, None).unwrap();
         assert_eq!(decided.loadout, declared(&["delete"], &[]));
+    }
+
+    fn said(kind: &str, text: &str) -> AgentEvent {
+        AgentEvent {
+            kind: kind.to_owned(),
+            text: Some(text.to_owned()),
+            data: None,
+            limit: None,
+            tools: Vec::new(),
+            report: None,
+        }
+    }
+
+    fn failed_server() -> [ServerReport; 1] {
+        [ServerReport {
+            name: "files".to_owned(),
+            attached: false,
+            said: "failed".to_owned(),
+        }]
+    }
+
+    #[test]
+    fn a_run_whose_granted_server_did_not_attach_never_receives_its_brief() {
+        // What the harness's own report decides: a granted server that is not attached is a
+        // start failure naming it, and the handler ends the harness on it.
+        let reason = declared(&[], &[])
+            .verify_attached(&failed_server())
+            .unwrap_err();
+        assert!(reason.starts_with(SERVER_MISSING), "{reason}");
+        // The Station reads that end as a missing server, which it writes on the Run's timeline,
+        // and never as a turn that finished: nothing is sent to the harness after it.
+        match server_event(&said("failed", &reason)) {
+            Some(ServerEvent::Missing(words)) => {
+                assert!(
+                    words.contains("\"files\"") && words.contains("failed"),
+                    "{words}"
+                );
+            }
+            other => panic!("not read as a missing server: {other:?}"),
+        }
+        assert_eq!(server_event(&said("failed", "the model refused")), None);
+        assert_eq!(server_event(&said("completed", &reason)), None);
+    }
+
+    #[test]
+    fn an_optional_server_that_did_not_attach_is_written_on_the_timeline_and_does_not_end_the_run()
+    {
+        let mut loadout = declared(&[], &[]);
+        loadout.mcp_servers[0].optional = true;
+        let lines = loadout.verify_attached(&failed_server()).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let told = said(SERVER_OPTIONAL_MISSING, &lines[0]);
+        assert!(matches!(
+            server_event(&told),
+            Some(ServerEvent::OptionalMissing(words)) if words.contains("\"files\"")
+        ));
+        assert_eq!(told.kind, SERVER_OPTIONAL_MISSING);
     }
 }

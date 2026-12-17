@@ -37,6 +37,28 @@ pub struct LoadoutMcp {
     #[map(default)]
     #[serde(default)]
     pub deny: Vec<String>,
+    /// Whether the Run may go on when the harness does not attach the server: its absence is
+    /// then written on the Run's timeline ([`SERVER_OPTIONAL_MISSING`]), never omitted silently.
+    #[map(default)]
+    #[serde(default)]
+    pub optional: bool,
+}
+
+/// The start-failure reason, and the start of its words, when a granted server did not attach.
+pub const SERVER_MISSING: &str = "loadout-server-missing";
+/// The timeline event, and the kind of handler event, for an `optional` server that did not attach.
+pub const SERVER_OPTIONAL_MISSING: &str = "loadout-server-optional-missing";
+
+/// What a harness reported of one MCP server it was asked to start, from its own initialisation
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerReport {
+    /// The server's name as the harness knows it.
+    pub name: String,
+    /// Whether the harness says the server is attached and its tools usable.
+    pub attached: bool,
+    /// The harness's own word for the state (`connected`, `failed`, ...), as it said it.
+    pub said: String,
 }
 
 impl LoadoutMcp {
@@ -209,6 +231,38 @@ impl RunLoadout {
         self.accepted.iter().any(|accepted| accepted == part)
     }
 
+    /// Checks a harness's report of its servers against the ones this loadout grants.
+    ///
+    /// Answers one line per `optional` server that did not attach ([`SERVER_OPTIONAL_MISSING`]),
+    /// for the Run's timeline.
+    ///
+    /// # Errors
+    ///
+    /// Starts with [`SERVER_MISSING`] and names each granted server that is absent from the report
+    /// or not attached, with the harness's words.
+    pub fn verify_attached(&self, reported: &[ServerReport]) -> Result<Vec<String>, String> {
+        let mut missing = Vec::new();
+        let mut optional = Vec::new();
+        for server in &self.mcp_servers {
+            let state = match reported.iter().find(|report| report.name == server.name) {
+                Some(report) if report.attached => continue,
+                Some(report) => format!("the harness reports it {}", report.said),
+                None => "the harness did not report it".to_owned(),
+            };
+            let line = format!("MCP server {:?} did not attach: {state}", server.name);
+            if server.optional {
+                optional.push(format!("{SERVER_OPTIONAL_MISSING}: {line}"));
+            } else {
+                missing.push(line);
+            }
+        }
+        if missing.is_empty() {
+            Ok(optional)
+        } else {
+            Err(format!("{SERVER_MISSING}: {}", missing.join("; ")))
+        }
+    }
+
     /// Decides whether a handler that declares `support` may start this loadout's Run.
     /// `remote_hands` is set when the harness works through a Theater's tools from the Station,
     /// where a server or a sandbox of the harness would be the Station's, not the Theater's.
@@ -319,6 +373,7 @@ mod tests {
             name: name.to_owned(),
             command: vec!["tool-server".to_owned(), "--flag".to_owned()],
             deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+            optional: false,
         }
     }
 
@@ -458,5 +513,60 @@ mod tests {
             accepted.check(&LoadoutSupport::full(), true).unwrap().len(),
             2
         );
+    }
+
+    fn report(name: &str, said: &str) -> ServerReport {
+        ServerReport {
+            name: name.to_owned(),
+            attached: said == "connected",
+            said: said.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_granted_server_that_is_absent_or_not_connected_is_named_with_the_harness_words() {
+        let loadout = RunLoadout {
+            mcp_servers: vec![server("files", &[]), server("notes", &[])],
+            ..RunLoadout::default()
+        };
+        assert_eq!(
+            loadout.verify_attached(&[report("files", "connected"), report("notes", "connected")]),
+            Ok(Vec::new())
+        );
+        let refused = loadout
+            .verify_attached(&[report("files", "failed")])
+            .unwrap_err();
+        assert!(refused.starts_with(SERVER_MISSING), "{refused}");
+        assert!(
+            refused.contains("\"files\"") && refused.contains("reports it failed"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("\"notes\"") && refused.contains("did not report it"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn an_optional_server_that_did_not_attach_is_reported_and_never_fatal() {
+        let mut optional = server("notes", &[]);
+        optional.optional = true;
+        let loadout = RunLoadout {
+            mcp_servers: vec![server("files", &[]), optional],
+            ..RunLoadout::default()
+        };
+        let told = loadout
+            .verify_attached(&[report("files", "connected"), report("notes", "needs-auth")])
+            .unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(SERVER_OPTIONAL_MISSING) && told[0].contains("needs-auth"),
+            "{told:?}"
+        );
+        // A required server beside it that failed is still fatal, and the optional one is not named.
+        let refused = loadout
+            .verify_attached(&[report("files", "failed"), report("notes", "failed")])
+            .unwrap_err();
+        assert!(!refused.contains("notes"), "{refused}");
     }
 }

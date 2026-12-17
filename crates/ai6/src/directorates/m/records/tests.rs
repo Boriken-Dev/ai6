@@ -615,7 +615,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "network": ["example.com"]
         }),
         ConfigRecord::Mcp => {
-            json!({"command": ["mcp-files", "--root", "/work"], "deny": ["delete"]})
+            json!({"command": ["mcp-files", "--root", "/work"], "deny": ["delete"], "optional": true})
         }
         ConfigRecord::Overlay => json!({
             "path": "/overlays/house",
