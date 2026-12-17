@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ai6::UnexLimits;
@@ -6172,4 +6173,126 @@ async fn ha_attach_a_gateway_alone_keeps_its_person_when_its_watch_is_not_renewe
             .is_err(),
         "a gateway alone closed its person's socket over a watch it could not renew"
     );
+}
+
+/// Gives both gateways of `pair` these limits on tries at login and resume.
+fn limit_tries(pair: &Pair, per_address: u32, per_name: u32) {
+    let limits = crate::LoginLimits {
+        per_address: std::num::NonZeroU32::new(per_address).unwrap(),
+        per_name: std::num::NonZeroU32::new(per_name).unwrap(),
+        ..crate::LoginLimits::default()
+    };
+    pair.a.gateway.set_login_limits(&limits);
+    pair.b.gateway.set_login_limits(&limits);
+}
+
+/// A try at the login route at `node` as `name`: what it answered, and how long it said to wait.
+async fn try_login(node: &Node, name: &str) -> (u16, Option<String>) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/auth/login", node.base))
+        .json(&json!({"name": name, "secret": "not the secret"}))
+        .send()
+        .await
+        .unwrap();
+    let wait = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (response.status().as_u16(), wait)
+}
+
+/// A try at the resume route at `node` with a session cookie nobody holds.
+async fn try_resume(node: &Node) -> u16 {
+    reqwest::Client::new()
+        .post(format!("{}/v1/auth/resume", node.base))
+        .header("origin", "https://localhost")
+        .header("x-forwarded-proto", "https")
+        .header("cookie", "ai6_session=nobody-holds-this-value")
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_tries_alternating_between_gateways_stop_at_the_limit_and_not_at_twice_it() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 3, 100);
+        let mut answers = Vec::new();
+        for turn in 0..6 {
+            let node = if turn % 2 == 0 { &pair.a } else { &pair.b };
+            answers.push(try_login(node, "ana").await.0);
+        }
+        assert_eq!(
+            answers,
+            [401, 401, 401, 429, 429, 429],
+            "{name}: three tries in the address window, whichever gateway they reach"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_tries_for_one_name_are_counted_across_gateways_and_another_name_is_not_held() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 100, 2);
+        let mut answers = Vec::new();
+        for (turn, who) in ["Ana", " ana ", "ANA", "ana"].into_iter().enumerate() {
+            let node = if turn % 2 == 0 { &pair.a } else { &pair.b };
+            answers.push(try_login(node, who).await.0);
+        }
+        assert_eq!(answers, [401, 401, 429, 429], "{name}");
+        assert_eq!(try_login(&pair.b, "bea").await.0, 401, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_a_refusal_at_one_gateway_is_told_how_long_to_wait_at_the_other() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 1, 100);
+        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
+        let (status, wait) = try_login(&pair.b, "ana").await;
+        assert_eq!(status, 429, "{name}");
+        let wait: u64 = wait.expect("a wait").parse().unwrap();
+        assert!((1..=60).contains(&wait), "{name}: {wait} seconds");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_resume_refusals_alternating_between_gateways_stop_at_the_limit() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 3, 100);
+        let mut answers = Vec::new();
+        for turn in 0..6 {
+            let node = if turn % 2 == 0 { &pair.a } else { &pair.b };
+            answers.push(try_resume(node).await);
+        }
+        assert_eq!(answers, [401, 401, 401, 429, 429, 429], "{name}");
+        // The resume budget is its own: a login is still let through.
+        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_login_with_the_registry_unwritable_is_refused() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        pair.a.relay().writes_fail.store(true, Ordering::SeqCst);
+        let (status, wait) = try_login(&pair.a, "ana").await;
+        assert_eq!(
+            status, 429,
+            "{name}: a try the Registry cannot count is refused as a counted one is"
+        );
+        assert!(wait.is_some(), "{name}: it says how long to wait");
+        assert_eq!(try_resume(&pair.a).await, 429, "{name}");
+        // The other gateway can write, and counts.
+        assert_eq!(try_login(&pair.b, "ana").await.0, 401, "{name}");
+        pair.a.relay().writes_fail.store(false, Ordering::SeqCst);
+        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
+    }
 }

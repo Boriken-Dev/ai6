@@ -1218,11 +1218,11 @@ impl Gateway {
     /// Makes the login and resume routes count tries by `limits` from now on. The counts held
     /// so far start over, so an address or name that was being held off is let through once.
     pub fn set_login_limits(&self, limits: &LoginLimits) {
-        for guard in [&self.login_guard, &self.resume_guard] {
+        for (guard, scope) in [(&self.login_guard, "login"), (&self.resume_guard, "resume")] {
             *guard
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                std::sync::Arc::new(LoginGuard::new(limits));
+                std::sync::Arc::new(LoginGuard::new(limits).at_site(self.relay.clone(), scope));
         }
         *self
             .attach_guard
@@ -1363,8 +1363,11 @@ impl Gateway {
         ));
         gateway.shared = Some(run_share::RunShare::start(&relay, &gateway.config));
         gateway.attach = run_attach::Relay::with_relay(Arc::clone(&relay));
+        login_limit::Sweep::start(&relay);
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
+        // The tries at login and resume are the site's, counted in the Registry as well.
+        gateway.set_login_limits(&gateway.config.login.clone());
         gateway
     }
 
@@ -5391,7 +5394,7 @@ async fn resume(
     // hammering this route, and must not keep out a good cookie behind the same address.
     let resume_guard = gateway.resume_guard();
     let source = resume_guard.source(&headers, address);
-    let refusal = match resume_guard.tried_address(source) {
+    let refusal = match resume_guard.counted_address(source).await {
         Some(wait) => ApiError::too_many_attempts(wait),
         None => ApiError::unauthorized(),
     };
@@ -5648,7 +5651,7 @@ async fn authenticate_password(
     }
     let login_guard = gateway.login_guard();
     let source = login_guard.source(headers, connection);
-    if let Some(wait) = login_guard.tried(source, &request.name) {
+    if let Some(wait) = login_guard.counted(source, &request.name).await {
         return Err(ApiError::too_many_attempts(wait));
     }
     let attempt = Attempt {

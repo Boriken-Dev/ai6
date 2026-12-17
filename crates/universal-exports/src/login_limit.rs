@@ -5,17 +5,153 @@
 //! came from and against the account name it is for. A try past either count is refused
 //! without being judged, the right secret along with the wrong ones, and the caller is told
 //! how long to wait.
+//!
+//! The counts above are one gateway's. A gateway that shares a Registry with others also counts
+//! each try its own counts admit in the Registry (`login-tries/<digest>`, one document per address
+//! and one per name, sealed under the relay key), against the same limits, so the budget is the
+//! site's and not each process's. A Registry that cannot be written refuses the try.
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use ai6::UnexRelayLimits;
+use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::directorates::registry::factors::FactorChange;
 use axum::http::{HeaderMap, HeaderName};
 use governor::clock::{Clock, DefaultClock};
 use governor::middleware::NoOpMiddleware;
 use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
+use serde::{Deserialize, Serialize};
+
+use crate::relay::{Driver, Relay, RelayError, unix_now};
+use crate::run_share::digest;
+
+/// The family of the Registry's counts of tries.
+pub(crate) const TRIES_FAMILY: &str = "login-tries";
+
+/// One address's or one name's tries in the window that began at `window_start`.
+#[derive(Serialize, Deserialize)]
+struct TriesDoc {
+    count: u32,
+    window_start: f64,
+    /// When the window ends and the count with it.
+    expires: f64,
+}
+
+/// A document that lapses: what the sweep reads of every family it keeps, whatever else the
+/// document says.
+#[derive(Deserialize)]
+struct Lapsing {
+    expires: f64,
+}
+
+/// Counts one try in the Registry against `tries` in `window`, as one step: `Some(wait)` when the
+/// window already holds `tries` and the try is one too many.
+fn count_shared(
+    relay: &Relay,
+    key: &str,
+    tries: u32,
+    window: Duration,
+) -> Result<Option<Duration>, RelayError> {
+    let now = unix_now();
+    let mut refusal = None;
+    relay.doc_update(TRIES_FAMILY, key, &mut |held| {
+        refusal = None;
+        let standing = held
+            .and_then(|text| serde_json::from_str::<TriesDoc>(text).ok())
+            .filter(|doc| doc.expires > now);
+        let doc = match standing {
+            Some(doc) if doc.count >= tries => {
+                refusal = Some(Duration::from_secs_f64((doc.expires - now).max(0.0)));
+                return Ok(FactorChange::Keep);
+            }
+            Some(doc) => TriesDoc {
+                count: doc.count + 1,
+                ..doc
+            },
+            None => TriesDoc {
+                count: 1,
+                window_start: now,
+                expires: now + window.as_secs_f64(),
+            },
+        };
+        serde_json::to_string(&doc)
+            .map(FactorChange::Put)
+            .map_err(io::Error::other)
+    })?;
+    Ok(refusal)
+}
+
+/// Removes, at each `resync`, the documents of the families it keeps whose `expires` has passed:
+/// counts of tries. A document that does not open stays.
+pub(crate) struct Sweep {
+    due: Mutex<Option<Instant>>,
+    relay: std::sync::Weak<Relay>,
+}
+
+impl Sweep {
+    /// The families this sweep keeps.
+    const FAMILIES: [&'static str; 1] = [TRIES_FAMILY];
+
+    pub(crate) fn start(relay: &Arc<Relay>) {
+        relay.attach(Arc::new(Self {
+            due: Mutex::new(None),
+            relay: Arc::downgrade(relay),
+        }));
+    }
+}
+
+impl Driver for Sweep {
+    fn every(&self, limits: &UnexRelayLimits) -> Duration {
+        limits.resync.0
+    }
+
+    fn due(&self) -> &Mutex<Option<Instant>> {
+        &self.due
+    }
+
+    fn wants(&self, _heads: Option<&ai6::RelayHeads>) -> bool {
+        false
+    }
+
+    fn poll(&self, _registry: &dyn RegistryBackend, _page: usize) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn resync(&self, registry: &dyn RegistryBackend) -> io::Result<()> {
+        let Some(relay) = self.relay.upgrade() else {
+            return Ok(());
+        };
+        if !relay.shares() {
+            return Ok(());
+        }
+        let now = unix_now();
+        for family in Self::FAMILIES {
+            let mut gone = std::collections::HashMap::new();
+            for (key, text) in registry.factor_documents(family)? {
+                let lapsed = relay
+                    .open_doc(family, &key, &text)
+                    .and_then(|plain| serde_json::from_str::<Lapsing>(&plain).ok())
+                    .is_some_and(|doc| doc.expires < now);
+                if lapsed {
+                    gone.insert(key, text);
+                }
+            }
+            if !gone.is_empty() {
+                // A document written again since it was read is not the one that was judged.
+                registry.factor_retain(family, &mut |key, text| {
+                    gone.get(key).is_none_or(|judged| judged != text)
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// How many password or key tries the login route allows, and where it finds the address a
 /// try came from. Every field has a default that is safe for a gateway on the public
@@ -82,12 +218,38 @@ pub(crate) struct LoginGuard {
     checks: AtomicU32,
     name_bytes: usize,
     forget_every: u32,
+    /// What the Registry counts beside this gateway's own, when it shares one.
+    site: Option<Site>,
+    per_address: NonZeroU32,
+    per_name: NonZeroU32,
+    address_window: Duration,
+    name_window: Duration,
+}
+
+/// The Registry's end of a guard: the relay it counts through, and which budget it is, so the
+/// login and resume routes do not spend each other's tries.
+struct Site {
+    relay: Arc<Relay>,
+    scope: &'static str,
 }
 
 impl LoginGuard {
+    /// Counts the tries this guard admits in the Registry `relay` reaches too, as the budget
+    /// named `scope`.
+    #[must_use]
+    pub(crate) fn at_site(mut self, relay: Option<Arc<Relay>>, scope: &'static str) -> Self {
+        self.site = relay.map(|relay| Site { relay, scope });
+        self
+    }
+
     pub(crate) fn new(limits: &LoginLimits) -> Self {
         let clock = DefaultClock::default();
         Self {
+            site: None,
+            per_address: limits.per_address,
+            per_name: limits.per_name,
+            address_window: limits.address_window,
+            name_window: limits.name_window,
             addresses: RateLimiter::dashmap_with_clock(
                 quota(limits.address_window, limits.per_address),
                 clock.clone(),
@@ -180,6 +342,87 @@ impl LoginGuard {
         let now = self.clock.now();
         let refused = self.addresses.check_key(&network(source)).err()?;
         Some(refused.wait_time_from(now))
+    }
+
+    /// [`tried`](Self::tried), and then the Registry's count when this gateway's own admits the
+    /// try: `Some(wait)` when either refuses.
+    pub(crate) async fn counted(&self, source: IpAddr, name: &str) -> Option<Duration> {
+        if let Some(wait) = self.tried(source, name) {
+            return Some(wait);
+        }
+        self.counted_at_site(Some(source), Some(name)).await
+    }
+
+    /// [`tried_name`](Self::tried_name), and then the Registry's count.
+    pub(crate) async fn counted_name(&self, name: &str) -> Option<Duration> {
+        if let Some(wait) = self.tried_name(name) {
+            return Some(wait);
+        }
+        self.counted_at_site(None, Some(name)).await
+    }
+
+    /// [`tried_address`](Self::tried_address), and then the Registry's count.
+    pub(crate) async fn counted_address(&self, source: IpAddr) -> Option<Duration> {
+        if let Some(wait) = self.tried_address(source) {
+            return Some(wait);
+        }
+        self.counted_at_site(Some(source), None).await
+    }
+
+    /// Counts a try this gateway admitted in the Registry, the address first so a held-off
+    /// address cannot use up a name's tries. `None` when it is within the site's budget, or when
+    /// there is no site to count at (no Registry, or no relay key: the gateway counts for itself).
+    /// A Registry that cannot be written refuses the try, waiting as long as one try takes to
+    /// come back under the limits.
+    async fn counted_at_site(
+        &self,
+        source: Option<IpAddr>,
+        name: Option<&str>,
+    ) -> Option<Duration> {
+        let site = self.site.as_ref()?;
+        if !site.relay.shares() {
+            return None;
+        }
+        let scope = site.scope;
+        let mut budgets = Vec::new();
+        if let Some(source) = source {
+            budgets.push((
+                digest(&format!("{scope}|address|{}", network(source))),
+                self.per_address.get(),
+                self.address_window,
+            ));
+        }
+        if let Some(name) = name {
+            budgets.push((
+                digest(&format!("{scope}|name|{}", called(name, self.name_bytes))),
+                self.per_name.get(),
+                self.name_window,
+            ));
+        }
+        let relay = Arc::clone(&site.relay);
+        let counted = tokio::task::spawn_blocking(move || {
+            for (key, tries, window) in budgets {
+                if let Some(wait) = count_shared(&relay, &key, tries, window)? {
+                    return Ok(Some(wait));
+                }
+            }
+            Ok::<_, RelayError>(None)
+        })
+        .await;
+        match counted {
+            Ok(Ok(refusal)) => refusal,
+            failed => {
+                match failed {
+                    Ok(Err(error)) => {
+                        tracing::warn!(
+                            "a login try was refused: the Registry cannot count it: {error}"
+                        );
+                    }
+                    _ => tracing::warn!("a login try was refused: its count did not finish"),
+                }
+                Some((self.address_window / self.per_address.get()).max(Duration::from_secs(1)))
+            }
+        }
     }
 
     fn forget(&self) {

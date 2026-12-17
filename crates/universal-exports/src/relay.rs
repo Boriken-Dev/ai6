@@ -1009,6 +1009,9 @@ pub struct Relay {
     refused_at: Mutex<Option<Instant>>,
     #[cfg(test)]
     pub(crate) pause_lease_take: Mutex<Option<PauseLeaseTake>>,
+    /// Makes every document change fail as an unwritable Registry would, for a test.
+    #[cfg(test)]
+    pub(crate) writes_fail: AtomicBool,
     /// Seconds this gateway's wall clock is made to run ahead (negative: behind), for a test.
     #[cfg(test)]
     pub(crate) clock_skew: Mutex<f64>,
@@ -1080,6 +1083,8 @@ impl Relay {
             refused_at: Mutex::new(None),
             #[cfg(test)]
             pause_lease_take: Mutex::new(None),
+            #[cfg(test)]
+            writes_fail: AtomicBool::new(false),
             #[cfg(test)]
             clock_skew: Mutex::new(0.0),
         });
@@ -1655,6 +1660,12 @@ impl Relay {
         mirror
     }
 
+    /// Whether this gateway holds a relay key, so what it keeps in the Registry for every gateway
+    /// can be sealed. Without one a gateway counts for itself alone.
+    pub(crate) fn shares(&self) -> bool {
+        self.key.get().is_some()
+    }
+
     /// The document under `key` in `family`, read from the Registry (not from a mirror).
     ///
     /// # Errors
@@ -1684,6 +1695,12 @@ impl Relay {
     ) -> Result<(), RelayError> {
         let sealing = self.sealing_key()?;
         let aad = doc_aad(family, key);
+        #[cfg(test)]
+        if self.writes_fail.load(Ordering::SeqCst) {
+            return Err(RelayError::Registry(io::Error::other(
+                "the Registry cannot be written",
+            )));
+        }
         #[cfg(test)]
         let lease_pause = if family == crate::run_share::LEASE_FAMILY {
             locked(&self.pause_lease_take).take()
