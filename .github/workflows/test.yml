@@ -119,6 +119,23 @@ jobs:
       - run: cargo check -p ai6-diptel --target wasm32-unknown-unknown
         if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
 
+  # Workspace feature unification hides a package that only builds with another crate's
+  # feature on, so check the package sets the deploy builds (tools/deploy/build_all.sh) alone.
+  deploy-packages:
+    name: Deploy package sets (Linux, stable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --locked -p ai6 -p universal-exports --features ai6/cli,universal-exports/cli
+      - run: cargo check --locked -p ai6ctl -p ai6-terminal-pipe -p ai6-safehouse-git -p ai6-agent-acp -p ai6-agent-claude -p ai6-agent-codex -p ai6-source-github -p ai6-source-gitlab -p ai6-source-jira
+      - run: cargo check --locked -p ai6ctl
+
   outer-office:
     name: Outer Office app (Windows, locked Flutter)
     runs-on: windows-latest
