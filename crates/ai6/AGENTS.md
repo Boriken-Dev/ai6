@@ -5998,6 +5998,7 @@ pub const ASSISTANT_CABLE_MCP_SERVER: &str = "cables";
 pub const EVENT_ACCEPTED, EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, EVENT_COMPLETED,
           EVENT_FAILED, EVENT_LIMIT, EVENT_INTERRUPTED, EVENT_CLOSED: &str; // "accepted", …
 pub const EVENT_NOTICE: &str = "notice";       // text: work saved elsewhere than main, a repository not opened
+pub const EVENT_CONTINUED: &str = "continued"; // `continues`: the earlier Run a new Run carries on, `text` why it was not resumed
 pub const EVENT_CABLE_PROPOSAL: &str = "cable_proposal"; // `cable`: held, body included
 pub const EVENT_CABLE_SENT: &str = "cable_sent";      // `cable`: sent, `cable_id` set
 pub struct AssistantJob { pub job_id: String, pub conversation_id: String, pub agent_id: String,
@@ -6006,6 +6007,7 @@ pub struct AssistantJob { pub job_id: String, pub conversation_id: String, pub a
     pub recap: Option<String> /* default, omitted when None: for a harness started afresh only */,
     pub mcp_token: String,
     pub token_expires_at: f64, pub run_id: Option<String> /* default */,
+    pub continues: Option<String> /* default, omitted when None: the Run whose context is on another Station, set instead of `run_id`; nothing is resumed, a new Run starts from `recap` and reports `continued` */,
     pub close: bool /* default */,
     pub interrupt: bool /* default */,
     pub person_id: Option<String> /* default, omitted when None; required with workspace, commit or cables */,
@@ -6125,6 +6127,7 @@ impl AssistantReport { pub fn cut_texts(&mut self, limits: &AssistantLimits); } 
     // event_bytes, on a char boundary; the desk cuts every report it sends
 pub struct AssistantEvent { pub kind: String, pub text: Option<String>, pub tools: Vec<String>,
     pub cable: Option<AssistantCable> /* default, omitted when None */,
+    pub continues: Option<String> /* default, omitted when None: the earlier Run of a `continued` event */,
     pub shared: Vec<AssistantSharedBase> /* default, omitted when empty: on a `tool` event,
         one per propose_shared_change call, at most shared_bases */ }
 impl AssistantEvent { pub fn new(kind: &str, text: Option<String>) -> Self; } // text as given
@@ -7056,8 +7059,8 @@ rejected. A harness idle for ten minutes is closed; the next job resumes its Run
 job's `context` again as `AgentResume::initial_context`, or starts afresh with them and the
 job's `recap` when that fails: when `resume` errs, or when the resumed harness fails (a
 `failed` event or a read error) before its `run_id()` is known. Either failure is logged
-(`assistant conversation <digest>: resuming Run <id> failed, …`) and not
-reported to the conversation. Handler events `text`, `tool`, `completed`, `failed` and
+(`assistant conversation <digest>: resuming Run <id> failed, …`) and reported as a first
+`continued` event naming the Run that stayed as it was. A job with `continues` resumes nothing. Handler events `text`, `tool`, `completed`, `failed` and
 `limit` are reported; `failed` and `limit` close the harness at once, freeing its slot, and
 a harness busy answering that reports nothing for ten minutes is closed after a `failed`
 event saying so. A closed harness reports `closed` with the reason (`idle`, `the harness

@@ -42,8 +42,15 @@ conversation (`[assistant.desk] known`) or stops. A harness found dead when a me
 is resumed for that message, and the conversation says so. A harness that exits or
 fails is closed at once and the conversation shows why, with the harness's exit status and
 its last words; so is one that writes nothing for ten minutes while answering. A Run that
-cannot be resumed is noted in the Station's log, and the conversation starts afresh with a
-recap.
+cannot be resumed is noted in the Station's log, and the conversation continues in a new Run
+started with a recap; the conversation shows a notice naming the earlier Run and why it was
+not resumed, and Universal Exports keeps that Run's ID apart from the new one's.
+
+A Run is resumed only by the Station that reported it, the one whose provider holds its native
+context. When another Station takes the conversation (the first is away or refused the
+message), Universal Exports sends the earlier Run as `continues` and no `run_id`: that Station
+resumes nothing, starts a new Run from the authorized recap and reports the continuation, and
+the earlier Run stays as it was.
 
 On an [ACP agent](acp.md#the-acp-handler) AI6 does not choose her tools. It refuses what the agent
 asks leave for beyond reading and her own MCP tools, and the rest is the agent's to give up: she
