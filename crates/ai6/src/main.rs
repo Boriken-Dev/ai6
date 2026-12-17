@@ -519,11 +519,28 @@ enum TheaterCommand {
         #[arg(long, value_name = "PROFILE")]
         plugin_profile: Option<ai6::PluginProfile>,
     },
+    /// Serve this host's Bohío node: the Station's own way in for other Stations, for Headquarters
+    /// and for people, decided by AI6's grants. It holds the node lock and runs until stopped; it
+    /// outlives the Station, so a Station that is down can still be reached and repaired.
+    Serve {
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+        #[command(subcommand)]
+        command: Option<NodeCommand>,
+    },
     /// Offer a local stdio ACP agent over a gateway's agent link, dialing out so a firewall or
     /// NAT in between is no matter. Proves this machine's key, relays the agent's lines
     /// unread, and dials again after a lost link. Ends with the agent's status, or 2 when the
     /// remote is not accepted.
     Dial(Box<dial::DialArgs>),
+}
+
+/// What `ai6 theater serve` can do besides serving.
+#[derive(Debug, Subcommand)]
+enum NodeCommand {
+    /// Print this node's id, `sha256:` and 64 hex digits, which a client pins; its key is made
+    /// first when there is none.
+    Id,
 }
 
 /// The formats `ai6 plugins pin` prints entries in.
@@ -1082,6 +1099,9 @@ async fn main() -> ExitCode {
         Command::Overlay {
             command: OverlayCommand::Pin { dir },
         } => overlay_pin(&dir),
+        Command::Theater {
+            command: TheaterCommand::Serve { bootstrap, command },
+        } => theater_serve(&bootstrap, command).await,
         Command::Theater { command } => {
             match tokio::task::spawn_blocking(move || theater_command(command)).await {
                 Ok(code) => code,
@@ -1158,7 +1178,13 @@ async fn serve(args: ServeArgs) -> ExitCode {
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
+    let node_hosting = host_node_in_process(&located, &opened);
     let station_config = ai6::StationConfig::builder()
+        .node_hosting(
+            node_hosting
+                .as_ref()
+                .map(|_| ai6::station::node::HOSTING_IN_PROCESS),
+        )
         .state_dir(&opened.state_dir)
         .protected_path(&opened.identity_dir)
         .sealing_dir(&opened.identity_dir)
@@ -1203,7 +1229,9 @@ async fn serve(args: ServeArgs) -> ExitCode {
         );
         config = config.peers(peers);
     }
-    match ai6::serve_with_options(config, shutdown_signal()).await {
+    let served = ai6::serve_with_options(config, shutdown_signal()).await;
+    drop(node_hosting);
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("ai6: error: {error}");
@@ -2106,6 +2134,140 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
             plugin_profile,
         } => provision_command(&theater, check, &bootstrap, plugin_paths, plugin_profile),
         TheaterCommand::Dial(args) => dial::run(&args),
+        // Served from `main`, which owns the stop signal.
+        TheaterCommand::Serve { .. } => ExitCode::FAILURE,
+    }
+}
+
+/// The `[node]` table of the `station` record this Station reads, or `None` when the provider or
+/// the record cannot be read now.
+fn node_record(
+    located: &Located<Bootstrap>,
+    state_dir: &Path,
+) -> Option<ai6::station::limits::NodeLimits> {
+    let location = station_provider_location(located).ok()?;
+    let provider = open_provider(&location, &located.value).ok()?;
+    let station = station_in(located, state_dir);
+    let snapshot = provider.load_degraded(&station).ok()?;
+    Some(snapshot.settings.station.limits().node)
+}
+
+/// Runs `ai6 theater serve`.
+async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -> ExitCode {
+    let located = match load_bootstrap(bootstrap) {
+        Ok(located) => located,
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let state_dir = match located.state_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(NodeCommand::Id) = command {
+        return match ai6::station::node::key::id(&state_dir) {
+            Ok(id) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("ai6: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let record = node_record(&located, &state_dir);
+    let settings = match ai6::station::node::settings::resolve(&state_dir, record) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("ai6: the node's settings: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match settings.source {
+        ai6::station::node::settings::Source::Record => {}
+        ai6::station::node::settings::Source::Cache => eprintln!(
+            "ai6: info: the station record cannot be read; the node runs by the settings it kept"
+        ),
+        ai6::station::node::settings::Source::Defaults => eprintln!(
+            "ai6: info: the station record cannot be read and none was kept; the node runs by its defaults"
+        ),
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            termination_signal().await;
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+    };
+    let config = ai6::station::node::run::RunConfig::new(state_dir, settings.limits);
+    let served = {
+        let stop = Arc::clone(&stop);
+        tokio::task::spawn_blocking(move || {
+            ai6::station::node::run::run(config, &stop, |node| {
+                eprintln!(
+                    "ai6: the node {} serves on {}",
+                    node.id(),
+                    node.endpoints().join(", ")
+                );
+            })
+        })
+        .await
+    };
+    watcher.abort();
+    match served {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(error)) => {
+            eprintln!("ai6: error: {error}");
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("ai6: theater serve failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Serves the node on this Station's own threads when no `ai6 theater serve` holds the node lock,
+/// and says so. What it returns stops the node when dropped.
+fn host_node_in_process(
+    located: &Located<Bootstrap>,
+    opened: &Opened,
+) -> Option<ai6::station::node::serve::Hosting> {
+    let record = node_record(located, &opened.state_dir);
+    let settings = match ai6::station::node::settings::resolve(&opened.state_dir, record) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("ai6: warning: the node does not start: {error}");
+            return None;
+        }
+    };
+    let trust = Arc::new(ai6::station::node::local::LocalTrust::new(
+        &opened.state_dir,
+    ));
+    let parts = ai6::station::node::serve::NodeParts::new(
+        &opened.state_dir,
+        settings.limits,
+        trust.clone(),
+        trust,
+    );
+    match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
+        ai6::station::node::serve::start(parts)
+    }) {
+        Ok(hosting @ ai6::station::node::serve::Hosting::Serving(..)) => {
+            eprintln!("ai6: info: serving the Bohío node in-process; it stops with the Station");
+            Some(hosting)
+        }
+        Ok(ai6::station::node::serve::Hosting::Elsewhere) => None,
+        Err(error) => {
+            eprintln!("ai6: warning: the node does not start: {error}");
+            None
+        }
     }
 }
 

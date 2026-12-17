@@ -87,6 +87,8 @@ pub struct StationLimits {
     /// `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
     /// connections.
     pub peers: PeerLimits,
+    /// `[node]`: the Bohío node the Station's host serves, and what repairs it.
+    pub node: NodeLimits,
     /// `[providers.<id>]`: the Guatiao configuration a Station hands provider `<id>` when it
     /// builds it with none of its own (handlers, terminals and safe houses).
     pub providers: BTreeMap<String, crate::provider_settings::ChosenSettings>,
@@ -131,6 +133,7 @@ impl StationLimits {
                 return Err(format!("station.{key}: at least 1"));
             }
         }
+        self.node.validate()?;
         if self.oversight.page == 0 {
             return Err("station.oversight.page: at least 1".to_owned());
         }
@@ -2278,6 +2281,125 @@ impl PeerLimits {
                     self.invitation_ttl
                 ),
             ));
+        }
+        Ok(())
+    }
+}
+
+/// `[node]`: the Bohío node this Station's host serves (`ai6 theater serve`, or the Station
+/// itself when no service holds the node lock), who it dials, and the units and directory the
+/// repair commands act on. The node reads them when it starts; a change applies at its restart.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct NodeLimits {
+    /// The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty
+    /// listens on none: a node that only dials.
+    #[schema(title = "Node listeners")]
+    #[map(default = NodeLimits::default().listen)]
+    pub listen: Vec<String>,
+    /// The nodes this one keeps a link to: `headquarters` (the Station that holds the
+    /// Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists
+    /// `headquarters` and publishes no endpoint.
+    #[schema(title = "Nodes this one dials")]
+    #[map(default = NodeLimits::default().dial)]
+    pub dial: Vec<String>,
+    /// The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the
+    /// platform's usual name, `ai6-station.service` or `AI6 Station`.
+    #[schema(title = "Station service")]
+    pub station_unit: Option<String>,
+    /// The service unit (Linux) or scheduled task (Windows) that runs the node. None: the
+    /// platform's usual name, `ai6-theater.service` or `AI6 Node`.
+    #[schema(title = "Node service")]
+    pub node_unit: Option<String>,
+    /// The directory that holds the Station's releases, `current` and `node`; none leaves
+    /// installing and rolling back a release unsupported on this host.
+    #[schema(title = "Release directory")]
+    pub install_dir: Option<String>,
+    /// How many releases stay installed, besides the ones `current` and `node` name.
+    #[schema(title = "Releases kept")]
+    #[map(default = NodeLimits::default().releases_keep)]
+    pub releases_keep: u32,
+    /// Seconds a new release has to show its Station up and checking in before it is rolled back.
+    #[schema(title = "Release health wait", format = "seconds")]
+    #[map(default = NodeLimits::default().health_wait)]
+    pub health_wait: Seconds,
+    /// Seconds between the node's reads of the grants in the Registry. A grant removed there
+    /// ends at the next read; the last good copy answers while the Registry is dark.
+    #[schema(title = "Grant refresh", format = "seconds")]
+    #[map(default = NodeLimits::default().refresh)]
+    pub refresh: Seconds,
+    /// Bytes of audit records the node keeps on disk while the Registry is dark; past it the
+    /// oldest go and the count is recorded. `none` keeps them all.
+    #[schema(title = "Audit spool", format = "bytes")]
+    #[map(default = NodeLimits::default().spool_max)]
+    pub spool_max: Limit,
+}
+
+impl Default for NodeLimits {
+    fn default() -> Self {
+        Self {
+            listen: vec!["tcp://0.0.0.0:17630".to_owned()],
+            dial: Vec::new(),
+            station_unit: None,
+            node_unit: None,
+            install_dir: None,
+            releases_keep: 3,
+            health_wait: Seconds::new(120),
+            refresh: Seconds::new(30),
+            spool_max: Limit::at(10 * MIB),
+        }
+    }
+}
+
+impl NodeLimits {
+    /// The service that runs the Station: the one named, else the platform's usual.
+    #[must_use]
+    pub fn station_unit_name(&self) -> &str {
+        self.station_unit.as_deref().unwrap_or(if cfg!(windows) {
+            "AI6 Station"
+        } else {
+            "ai6-station.service"
+        })
+    }
+
+    /// The service that runs the node: the one named, else the platform's usual.
+    #[must_use]
+    pub fn node_unit_name(&self) -> &str {
+        self.node_unit.as_deref().unwrap_or(if cfg!(windows) {
+            "AI6 Node"
+        } else {
+            "ai6-theater.service"
+        })
+    }
+
+    /// Checks what cannot work: a count of zero, a pause of zero seconds, an empty name.
+    ///
+    /// # Errors
+    ///
+    /// Names the first key that is not acceptable.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.releases_keep == 0 {
+            return Err("station.node.releases_keep: at least 1".to_owned());
+        }
+        if self.refresh.0.is_zero() {
+            return Err("station.node.refresh: seconds past 0".to_owned());
+        }
+        if self.health_wait.0.is_zero() {
+            return Err("station.node.health_wait: seconds past 0".to_owned());
+        }
+        for (key, text) in [
+            ("station_unit", &self.station_unit),
+            ("node_unit", &self.node_unit),
+        ] {
+            if text.as_deref().is_some_and(|text| text.trim().is_empty()) {
+                return Err(format!("station.node.{key}: not empty"));
+            }
+        }
+        if self.listen.iter().any(|entry| entry.trim().is_empty())
+            || self.dial.iter().any(|entry| entry.trim().is_empty())
+        {
+            return Err("station.node: an empty listen or dial entry".to_owned());
         }
         Ok(())
     }

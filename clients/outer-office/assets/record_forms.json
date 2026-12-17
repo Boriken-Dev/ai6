@@ -14781,6 +14781,113 @@
             "switch_without_peers": false
           }
         },
+        "node": {
+          "type": "object",
+          "properties": {
+            "listen": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Node listeners",
+              "description": "The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials.",
+              "default": [
+                "tcp://0.0.0.0:17630"
+              ]
+            },
+            "dial": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Nodes this one dials",
+              "description": "The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint.",
+              "default": []
+            },
+            "station_unit": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Station service",
+              "description": "The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the platform's usual name, `ai6-station.service` or `AI6 Station`."
+            },
+            "node_unit": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Node service",
+              "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. None: the platform's usual name, `ai6-theater.service` or `AI6 Node`."
+            },
+            "install_dir": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Release directory",
+              "description": "The directory that holds the Station's releases, `current` and `node`; none leaves installing and rolling back a release unsupported on this host."
+            },
+            "releases_keep": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Releases kept",
+              "description": "How many releases stay installed, besides the ones `current` and `node` name.",
+              "default": 3
+            },
+            "health_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Release health wait",
+              "description": "Seconds a new release has to show its Station up and checking in before it is rolled back.",
+              "default": 120.0
+            },
+            "refresh": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Grant refresh",
+              "description": "Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark.",
+              "default": 30.0
+            },
+            "spool_max": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Audit spool",
+              "description": "Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all.",
+              "default": 10485760
+            }
+          },
+          "additionalProperties": false,
+          "title": "The Station's Bohío node",
+          "description": "`[node]`: the Bohío node this Station's host serves (`ai6 theater serve`), who it dials, and the units and directory the repair commands act on.",
+          "default": {
+            "listen": [
+              "tcp://0.0.0.0:17630"
+            ],
+            "dial": [],
+            "releases_keep": 3,
+            "health_wait": 120.0,
+            "refresh": 30.0,
+            "spool_max": 10485760
+          }
+        },
         "ops": {
           "type": "object",
           "properties": {

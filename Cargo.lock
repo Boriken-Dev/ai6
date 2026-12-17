@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -115,7 +121,15 @@ dependencies = [
  "agentic-host",
  "bohio",
  "bohio-api",
+ "bohio-client",
+ "bohio-proto",
  "bohio-provider-ssh",
+ "cabuya",
+ "coqui-peer",
+ "coqui-transport",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -185,7 +199,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -221,6 +234,8 @@ dependencies = [
  "anycfg",
  "axum",
  "base64 0.22.1",
+ "bohio",
+ "bohio-client",
  "bohio-provider-ssh",
  "cabuya",
  "clap",
@@ -284,7 +299,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "subtle",
- "sysinfo",
+ "sysinfo 0.38.4",
  "tempfile",
  "time",
  "tokio",
@@ -685,6 +700,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1012,6 +1033,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1076,30 +1110,50 @@ name = "bohio"
 version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/bohio?rev=475f3e8e6c4e22a055509b465002cd5aead8f90c#475f3e8e6c4e22a055509b465002cd5aead8f90c"
 dependencies = [
+ "anycfg",
  "arboard",
  "block2",
  "bohio-api",
+ "bohio-client",
  "bohio-proto",
+ "bohio-transfer",
  "bohio-x11",
+ "cabuya",
  "cap-fs-ext",
  "cap-std",
+ "coqui-peer",
+ "coqui-peer-tls",
+ "coqui-transport",
+ "coqui-transport-pipe",
+ "coqui-transport-web",
  "enigo",
+ "getrandom 0.4.3",
+ "globset",
  "guatiao",
+ "guatiao-source-remote",
  "libc",
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-screen-capture-kit",
+ "regex",
  "rustix",
+ "rustls",
  "serde",
+ "serde_json",
+ "sysinfo 0.37.2",
  "thiserror 2.0.21",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit",
  "tracing",
  "win32job",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
+ "x509-parser",
  "xkeysym",
+ "xxhash-rust",
  "zbus 6.5.0",
 ]
 
@@ -1109,6 +1163,31 @@ version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/bohio?rev=475f3e8e6c4e22a055509b465002cd5aead8f90c#475f3e8e6c4e22a055509b465002cd5aead8f90c"
 dependencies = [
  "guatiao",
+]
+
+[[package]]
+name = "bohio-client"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/bohio?rev=475f3e8e6c4e22a055509b465002cd5aead8f90c#475f3e8e6c4e22a055509b465002cd5aead8f90c"
+dependencies = [
+ "bohio-proto",
+ "bohio-transfer",
+ "cabuya",
+ "coqui-peer",
+ "coqui-peer-tls",
+ "coqui-transport",
+ "coqui-transport-pipe",
+ "coqui-transport-serial",
+ "coqui-transport-web",
+ "rustls",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+ "x509-parser",
 ]
 
 [[package]]
@@ -1134,6 +1213,23 @@ dependencies = [
  "tokio",
  "tracing",
  "x11rb",
+]
+
+[[package]]
+name = "bohio-transfer"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/bohio?rev=475f3e8e6c4e22a055509b465002cd5aead8f90c#475f3e8e6c4e22a055509b465002cd5aead8f90c"
+dependencies = [
+ "blake3",
+ "bohio-proto",
+ "crc32c",
+ "flate2",
+ "lz4_flex",
+ "md-5",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1425,6 +1521,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "cobs"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd93fd2c1b27acd030440c9dbd9d14c1122aad622374fe05a670b67a4bc034be"
+dependencies = [
+ "heapless",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1450,6 +1556,15 @@ name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "convert_case"
@@ -2054,6 +2169,7 @@ dependencies = [
  "globset",
  "rcgen",
  "rustls",
+ "rustls-platform-verifier",
  "rustls-webpki",
  "serde",
  "time",
@@ -2134,6 +2250,34 @@ version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/coqui-transport?rev=0474d3d1942c94d53f4ebf80f074faf66cb61c12#0474d3d1942c94d53f4ebf80f074faf66cb61c12"
 dependencies = [
  "coqui-builder",
+ "rustix",
+ "win32job",
+]
+
+[[package]]
+name = "coqui-transport-pipe"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/coqui-transport-pipe?rev=2b91122b51c2088be5003942863ee685a4ad45c4#2b91122b51c2088be5003942863ee685a4ad45c4"
+dependencies = [
+ "coqui-builder",
+ "coqui-peer",
+ "coqui-transport",
+ "libc",
+ "socket2",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "coqui-transport-serial"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/coqui-transport-serial?rev=f9ffb8872fc903205f7355336272347fbe481b0b#f9ffb8872fc903205f7355336272347fbe481b0b"
+dependencies = [
+ "cobs",
+ "coqui-builder",
+ "coqui-transport",
+ "crc",
+ "serial2",
 ]
 
 [[package]]
@@ -2220,6 +2364,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crc"
+version = "3.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
+dependencies = [
+ "crc-catalog",
+]
+
+[[package]]
+name = "crc-catalog"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
+
+[[package]]
+name = "crc32c"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb"
+dependencies = [
+ "rustc_version",
+]
+
+[[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -2950,6 +3127,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "fluent-uri"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3336,6 +3523,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "guatiao-bridge"
+version = "0.0.0-alpha.1"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+dependencies = [
+ "anycfg",
+ "guatiao",
+ "guatiao-serde",
+]
+
+[[package]]
 name = "guatiao-builder"
 version = "0.0.0-alpha.1"
 source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
@@ -3373,6 +3570,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "guatiao-libffi"
+version = "0.0.0-alpha.1"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+dependencies = [
+ "guatiao",
+ "libffi",
+]
+
+[[package]]
 name = "guatiao-serde"
 version = "0.0.0-alpha.1"
 source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
@@ -3385,6 +3591,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "guatiao-source-remote"
+version = "0.0.0-alpha.1"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+dependencies = [
+ "anycfg",
+ "guatiao",
+ "guatiao-bridge",
+ "guatiao-libffi",
+ "guatiao-serde",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3393,6 +3611,15 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "zerocopy",
+]
+
+[[package]]
+name = "hash32"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -3436,6 +3663,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
 dependencies = [
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "heapless"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
+dependencies = [
+ "hash32",
+ "stable_deref_trait",
 ]
 
 [[package]]
@@ -4131,6 +4368,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libffi"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35c640a983039b35eb10c3123f10c3747f644118421102bb7eedf7366e941034"
+dependencies = [
+ "libc",
+ "libffi-sys",
+]
+
+[[package]]
+name = "libffi-sys"
+version = "4.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "319a4103987f73e2c7416271ccd709713b59725e32e4c5fef6acdfa3a4bc733c"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4241,6 +4497,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4333,6 +4595,16 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
 
 [[package]]
 name = "mio"
@@ -5994,7 +6266,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6369,9 +6641,9 @@ dependencies = [
 
 [[package]]
 name = "serial2"
-version = "0.2.38"
+version = "0.2.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b16809bc35793b19ce4e0c53924bc0dce3937f15487997cfdaed936004180730"
+checksum = "900b0c1a23bdcf0d1e202621b1306c6e1dffa723b372b161376ffaeeb49d2db5"
 dependencies = [
  "cfg-if",
  "libc",
@@ -6504,6 +6776,12 @@ dependencies = [
  "digest 0.11.3",
  "rand_core 0.10.1",
 ]
+
+[[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "simd_cesu8"
@@ -6798,6 +7076,20 @@ dependencies = [
 
 [[package]]
 name = "sysinfo"
+version = "0.37.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16607d5caffd1c07ce073528f9ed972d88db15dd44023fa57142963be3feb11f"
+dependencies = [
+ "libc",
+ "memchr",
+ "ntapi",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "sysinfo"
 version = "0.38.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92ab6a2f8bfe508deb3c6406578252e491d299cbbf3bc0529ecc3313aee4a52f"
@@ -6823,7 +7115,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -7103,6 +7395,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime 1.1.2+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 
@@ -7117,9 +7410,9 @@ dependencies = [
 
 [[package]]
 name = "toml_writer"
-version = "1.1.3+spec-1.1.0"
+version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tower"
@@ -8210,6 +8503,12 @@ name = "xkeysym"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yasna"

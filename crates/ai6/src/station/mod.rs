@@ -23,6 +23,8 @@ pub mod identity;
 #[cfg(feature = "daemon")]
 pub(crate) mod issues;
 pub mod limits;
+#[cfg(feature = "host-node")]
+pub mod node;
 #[cfg(feature = "daemon")]
 pub(crate) mod overlays;
 #[cfg(all(feature = "daemon", feature = "station-tls"))]

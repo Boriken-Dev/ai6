@@ -819,6 +819,11 @@ pub struct StationRuntime {
     #[schema(title = "Other Stations")]
     #[map(default)]
     pub peers: limits::PeerLimits,
+    /// `[node]`: the Bohío node this Station's host serves (`ai6 theater serve`), who it dials, and
+    /// the units and directory the repair commands act on.
+    #[schema(title = "The Station's Bohío node")]
+    #[map(default)]
+    pub node: limits::NodeLimits,
     /// `[ops]`: where this Station keeps Operations.
     #[schema(title = "Where this Station keeps Operations")]
     #[map(default)]
@@ -945,6 +950,7 @@ impl StationRuntime {
             placement: self.placement.clone(),
             ledger: self.ledger.clone(),
             peers: self.peers.clone(),
+            node: self.node.clone(),
             providers: self.providers.clone(),
         }
     }
@@ -955,6 +961,7 @@ impl StationRuntime {
         self.publisher.queue != other.publisher.queue
             || self.publisher.control_queue != other.publisher.control_queue
             || self.providers != other.providers
+            || self.node != other.node
     }
 
     /// A number of seconds as a duration; values were checked by [`validate`](Self::validate).

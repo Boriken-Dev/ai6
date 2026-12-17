@@ -250,6 +250,9 @@ pub struct StationConfig {
     overlay_keeper: Arc<crate::station::overlays::Keeper>,
     /// The private files the Station could not make owner-only at start, reported at check-in.
     key_file_notices: Vec<String>,
+    /// How this Station hosts its Bohío node when it serves it itself, reported at check-in; none
+    /// when a service of its own does or nothing does.
+    node_hosting: Option<&'static str>,
     /// What the bootstrap file holds that this release does not declare, and left out.
     bootstrap_refused: Vec<Degradation>,
     /// The Station's own directories an assistant's interpreters may never read.
@@ -318,6 +321,13 @@ impl StationConfigBuilder {
     /// ([`platform_state_dir`](crate::bootstrap::platform_state_dir)).
     pub fn state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.0.state_dir = Some(dir.into());
+        self
+    }
+
+    /// Reports at check-in that this Station serves its Bohío node itself, in its own process
+    /// (`station::node::HOSTING_IN_PROCESS`); `None` reports nothing.
+    pub fn node_hosting(mut self, hosting: Option<&'static str>) -> Self {
+        self.0.node_hosting = hosting;
         self
     }
 
@@ -496,6 +506,7 @@ impl Default for StationConfig {
             overlay_base: None,
             overlay_keeper: Arc::default(),
             key_file_notices: Vec::new(),
+            node_hosting: None,
             bootstrap_refused: Vec::new(),
             protected_paths: Vec::new(),
             runner_pins: None,
@@ -3449,6 +3460,12 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.failed_starts = failed_start_entries(state);
     check_in.head_of_station = head_of_station::latest_report(state);
     check_in.intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
+    check_in.node = state
+        .station
+        .node_hosting
+        .map(|hosting| crate::wire::NodeReport {
+            hosting: hosting.to_owned(),
+        });
     match state.intake.check_in(&state.station_id, check_in) {
         Ok(()) => health::registry_answered(state),
         Err(error) => tracing::warn!(%error, "Station check-in failed"),

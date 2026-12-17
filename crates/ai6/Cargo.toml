@@ -13,9 +13,11 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
+# The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
+host-node = ["host-providers", "link-key", "station-tls", "dep:bohio"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
@@ -101,6 +103,7 @@ agentic-host.workspace = true
 agentic-host-child.workspace = true
 agentic-host-bohio = { workspace = true, optional = true }
 bohio-provider-ssh = { workspace = true, optional = true }
+bohio = { workspace = true, optional = true }
 agentic-host-adb = { workspace = true, optional = true }
 agentic-host-container = { workspace = true, optional = true }
 agentic-host-qemu = { workspace = true, optional = true }
@@ -198,6 +201,7 @@ coqui-acp-env = { workspace = true, features = ["testing"] }
 coqui-acp-litellm = { workspace = true, features = ["standin"] }
 coqui-acp-openwebui = { workspace = true, features = ["standin"] }
 coqui-aos = { workspace = true, features = ["test-support"] }
+bohio-client.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio.workspace = true
 rcgen.workspace = true

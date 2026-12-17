@@ -229,6 +229,14 @@ pub enum SourcePollState {
     Ok,
 }
 
+/// What a Station reports of its Bohío node when it serves the node itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeReport {
+    /// How the node is hosted: `in-process`, in the Station's own process, so it does not outlive
+    /// the Station.
+    pub hosting: String,
+}
+
 /// The Station's polling and cursor report for a Source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourcePollLiveness {
@@ -438,6 +446,9 @@ check_in! {
     /// Source intake settings that differ from their defaults.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     intake_non_default: Vec<String> => field,
+    /// The Bohío node, when the Station serves it itself: it stops with the Station.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    node: Option<NodeReport> => field,
 
 }
 

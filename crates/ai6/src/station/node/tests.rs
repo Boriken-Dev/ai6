@@ -1,0 +1,150 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use bohio_client::connect::Connection;
+use bohio_client::control::Control;
+use bohio_client::link::Settings;
+use cabuya::auth::{Identity, Method, Proof, Trust};
+
+use super::local::{LocalGrant, LocalGrants, LocalTrust};
+use super::lock::NodeLock;
+use super::serve::{Hosting, NodeParts, Running, host_unless_held, start};
+use super::{key, settings};
+use crate::station::limits::NodeLimits;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+/// Limits that listen on a loopback port of the system's choosing.
+fn loopback() -> NodeLimits {
+    NodeLimits {
+        listen: vec!["tcp://127.0.0.1:0".to_owned()],
+        ..NodeLimits::default()
+    }
+}
+
+fn parts(dir: &std::path::Path) -> NodeParts {
+    let trust = Arc::new(LocalTrust::new(dir));
+    NodeParts::new(dir, loopback(), trust.clone(), trust)
+}
+
+/// A client link to `node` proven as `identity`, which must pin the node's id.
+fn connect(node: &Running, identity: Identity) -> Result<Connection, bohio_client::Error> {
+    let proof = Proof::builder(identity)
+        .responders(Trust::pinned([node.id()]))
+        .build()
+        .expect("a proof");
+    Connection::connect_tcp(
+        node.tcp_address().expect("a tcp listener"),
+        WAIT,
+        &proof,
+        &Settings::default(),
+    )
+}
+
+#[test]
+fn a_node_serves_info_to_a_locally_granted_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = Identity::generate(Method::DEFAULT).unwrap();
+    LocalGrants::new(dir.path())
+        .add(LocalGrant::new(
+            client.peer_id().to_string(),
+            vec!["info".to_owned()],
+            0.0,
+        ))
+        .unwrap();
+    let node = start(parts(dir.path())).unwrap();
+    let link = connect(&node, client).expect("the granted peer links");
+    let info = Control::open(&link)
+        .unwrap()
+        .info(Some(WAIT))
+        .expect("the granted peer reads info");
+    assert!(!info.os.is_empty(), "the node answered its capabilities");
+
+    // A key no local grant names proves itself and is refused: nothing is served to it.
+    let stranger = Identity::generate(Method::DEFAULT).unwrap();
+    let refused = connect(&node, stranger)
+        .and_then(|link| Control::open(&link)?.info(Some(Duration::from_secs(5))));
+    assert!(refused.is_err(), "a peer with no grant read info");
+}
+
+#[test]
+fn a_second_holder_of_the_lock_serves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = NodeLock::acquire(dir.path())
+        .unwrap()
+        .expect("the first holder");
+    assert!(
+        NodeLock::acquire(dir.path()).unwrap().is_none(),
+        "a second holder took the lock"
+    );
+    drop(first);
+    assert!(
+        NodeLock::acquire(dir.path()).unwrap().is_some(),
+        "the lock is not free after its holder ended"
+    );
+}
+
+#[test]
+fn serve_runs_the_node_in_process_only_without_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    // The service: it holds the lock for as long as it runs.
+    let service = NodeLock::acquire(dir.path())
+        .unwrap()
+        .expect("the service's lock");
+    let beside = host_unless_held(dir.path(), || start(parts(dir.path()))).unwrap();
+    assert!(
+        matches!(beside, Hosting::Elsewhere),
+        "the Station served the node beside the service"
+    );
+    drop(service);
+    match host_unless_held(dir.path(), || start(parts(dir.path()))).unwrap() {
+        Hosting::Serving(node, _lock) => {
+            assert_eq!(node.endpoints().len(), 1, "one listener, as asked");
+            assert!(node.tcp_address().is_some());
+        }
+        Hosting::Elsewhere => panic!("the Station did not serve the node without the service"),
+    }
+}
+
+#[test]
+fn the_key_file_is_private_and_reused() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = key::id(dir.path()).unwrap();
+    let file = key::path(dir.path());
+    assert!(
+        crate::private_file::is_owner_only(&file).unwrap(),
+        "the key file is open to more than its owner"
+    );
+    assert_eq!(
+        key::id(dir.path()).unwrap(),
+        first,
+        "a second start made a new key"
+    );
+    // The node serves under that key.
+    let node = start(parts(dir.path())).unwrap();
+    assert_eq!(node.id(), first);
+}
+
+#[test]
+fn the_settings_kept_serve_a_start_that_cannot_read_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = NodeLimits {
+        listen: vec!["tcp://127.0.0.1:7".to_owned()],
+        releases_keep: 5,
+        ..NodeLimits::default()
+    };
+    let read = settings::resolve(dir.path(), Some(held.clone())).unwrap();
+    assert_eq!(read.source, settings::Source::Record);
+    let later = settings::resolve(dir.path(), None).unwrap();
+    assert_eq!(later.source, settings::Source::Cache);
+    assert_eq!(later.limits, held);
+    let fresh = tempfile::tempdir().unwrap();
+    let none = settings::resolve(fresh.path(), None).unwrap();
+    assert_eq!(none.source, settings::Source::Defaults);
+    assert_eq!(none.limits, NodeLimits::default());
+    let broken = NodeLimits {
+        releases_keep: 0,
+        ..NodeLimits::default()
+    };
+    assert!(settings::resolve(fresh.path(), Some(broken)).is_err());
+}
