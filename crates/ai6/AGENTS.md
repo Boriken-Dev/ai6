@@ -1228,7 +1228,9 @@ pub struct EffectivePolicy; impl EffectivePolicy {
     judge_stored_records(record, station, &records) -> Result<Findings, String>; judge_stored_agents(&records, &providers);
     judge_secret_records(&secrets, &providers); judge_route(handler, &settings, &env, defaults); judge_handler_settings(handler, &value);
     judge_bootstrap(&keys); judge_unex_bootstrap(&keys); judge_plugin_scan(&keys); judge_facts(&facts); judge_assistant(&settings);
-    // moments: judge_beside_local_missions, judge_charge_keeper, judge_address_login, judge_peer, judge_certificate_dates
+    // moments: judge_beside_local_missions, judge_charge_keeper, judge_address_login, judge_peer, judge_certificate_dates,
+    //   judge_runner_build(what) (`facts.runner.other_build`: a runner of another build on the same wire; reported by the shipped default, a runner on another wire is refused whatever the policy says),
+    //   judge_route_ambient_login(login) (`facts.route.ambient_login`: a route with no account on the login its harness keeps; reported by the shipped default)
     shipped_default() -> &'static Self }
 pub struct PolicyHandle; impl PolicyHandle { new(Arc<EffectivePolicy>); get(); set(policy) } // Default: the shipped `default`
 pub struct Findings { found: Vec<SettingFinding> }  // refused(), places(), to_wire(policy, notices)
@@ -2044,6 +2046,7 @@ pub struct OperationPolicy {
     pub stations: Vec<String>,        // empty allows every Station
     pub theater: Option<String>,      // bound Theater, if any
     pub checkout: bool,               // the Operation has a local checkout the Station must hold
+    pub workdir_only: bool,           // no `path`, `theater` or `workspace.source`: a Mission works in the taking Theater's `workdir` (placement refuses a Theater with none); omitted when false
     pub agents: Vec<AgentFacts>,
     pub placement: PlacementStrategy, // serde default Spread
 }
@@ -2614,6 +2617,9 @@ reenter_brief(brief: &Brief, entry: &MissionEntry, again: &dyn Fn(&Brief) -> boo
     // the Mission `entry` names, finished and accepted by `again`, queued again as `brief`: same UID
     // and handle; the claim count starts again, so `recover`'s `max_runs` bounds this run's
     // lapses alone; its outcome, report marks and spent provenance dropped; provenance is the brief's own
+BriefStore::requeue_failed(key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>
+    // the brief filed `failed` under `key`, whatever entered it, queued again as the brief `queued` returns (same Mission UID and handle);
+    // claims count again, the last run's outcome and report marks are dropped; any other state is `Unchanged`, no such brief `Unknown`
 #[non_exhaustive] pub enum Reentry { Queued(Box<Brief>), Unchanged(Box<FiledBrief>) /* in flight, or refused */, Unknown }
 claim_with_lease(key: Option<&str>, station: &str, duration: Duration, meta: LeaseMeta) -> io::Result<Option<Lease>>
 claim_with_lease_within(key, station, duration, meta, guard: &SubtreeGuard) -> io::Result<LeaseClaim>
@@ -4570,7 +4576,8 @@ Files `assistant-log/<conversation>/<micros>-<id>.json`; SQL table `ai6_assistan
     pub model: Option<String>, pub tokens: Option<u64> }               // Default
 #[non_exhaustive] pub struct AssistantLogEntry { pub id: String /* UUIDv7 */, pub conversation: String,
     pub person: String, pub at: f64, pub event: AssistantLogEvent, pub text: String,
-    pub turn: Option<AssistantTurn>, pub cut_from: Option<u64> }
+    pub turn: Option<AssistantTurn>, pub cut_from: Option<u64>,
+    pub spent_tokens: Option<u64>, pub spent_micro_usd: Option<u64> /* what the conversation had spent in all, with this entry; every entry carries it, pruning drops the oldest first, so a restarted gateway reads the spend from the newest */ }
 impl AssistantLogEntry { pub fn new(conversation, person, event: AssistantLogEvent, text, at: f64) -> Self;
     pub fn kind(&self) -> &str; pub fn turn(self, AssistantTurn) -> Self; }
     // Version-one rows still spell the event as kind and optional data.
@@ -5294,6 +5301,7 @@ impl McpServer {
     pub fn name(&self) -> &str;
     pub fn command(&self) -> &[String];
     pub fn deny(&self) -> &[String];
+    pub fn optional(&self) -> bool;   // a Run may go on when the harness does not attach it (TOML `optional`, default false)
 }
 pub struct RunEnv;   // env = { NAME = "value" } on a record; From<BTreeMap<String, String>>, values(); ToValue, FromValue, Schema, Deserialize
 pub struct LoadoutCatalog;   // Default: empty
@@ -5505,6 +5513,12 @@ impl SecretBroker {
     pub fn lease_names(&self, loadout: &Loadout, names: &[String], request: SecretLeaseRequest)
         -> Result<SecretLease, SecretError>;
 }
+impl SecretBroker {
+    /// `lease_names`, whose failure names the secret it failed on.
+    pub fn lease_names_named(&self, loadout: &Loadout, names: &[String], request: SecretLeaseRequest)
+        -> Result<SecretLease, NamedSecretError>;
+}
+pub struct NamedSecretError { pub secret: Option<String> /* None: not any one secret's */, pub error: SecretError }   // Display "secret NAME: ..."; std::error::Error
 pub struct SecretValue;
 impl SecretValue {
     pub fn new(value: impl Into<String>) -> Self;
@@ -5522,7 +5536,7 @@ impl SecretLease {
     pub fn revoke(&self) -> Result<(), SecretError>;   // each provider lease; a failed one is retried next call
 }
 #[non_exhaustive]
-pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, Expired }
+pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, OutsideOperation, Expired }
 ```
 
 Backends receive only the configured loadout's secret names, Station, Mission ID, an
@@ -5546,6 +5560,12 @@ test): per part (`mcp`, `mcp_deny`, `sandbox_write`, `sandbox_no_network`, `sand
 not; the default declares none applied. `RunLoadout::check(&LoadoutSupport, remote_hands) ->
 Result<Vec<String>, String>` refuses a part not applied unless the loadout accepts it, and answers the
 weakenings to report; a handler calls it at its own start, and the Station before it.
+`LoadoutMcp::optional` (default false) is the catalog's `optional` of the server. `RunLoadout::verify_attached(&[ServerReport])
+-> Result<Vec<String>, String>` checks a harness's own report of its servers
+(`ServerReport { name, attached, said }`) against the granted ones at the Run's start: a granted server that is
+absent or not attached fails the start with a reason beginning `SERVER_MISSING` (`loadout-server-missing`), naming it and
+the harness's words; an `optional` one only adds a line beginning `SERVER_OPTIONAL_MISSING` to the Run's timeline.
+Only Claude Code reports its servers (`system/init`); Codex, `acp` and Antigravity are not checked.
 
 Sandbox launch policy can be translated into an inert bubblewrap vector:
 
