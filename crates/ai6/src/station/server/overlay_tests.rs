@@ -489,9 +489,14 @@ mod theater {
         dir
     }
 
+    /// Whether `python3` here makes a venv: `venv --help` answers on Debian without `python3-venv`,
+    /// whose `ensurepip` is what a venv needs.
     fn python_here() -> bool {
+        let scratch = tempfile::tempdir().unwrap();
         Command::new("python3")
-            .args(["-m", "venv", "--help"])
+            .arg("-m")
+            .arg("venv")
+            .arg(scratch.path().join("probe"))
             .output()
             .is_ok_and(|output| output.status.success())
     }
