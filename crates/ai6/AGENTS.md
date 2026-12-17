@@ -2201,7 +2201,8 @@ pub struct BriefData { pub trial: Option<Trial> /* "ai6_trial" */, pub asked_at:
 pub struct FollowUp { pub item: String, pub tracker: String }
 pub struct SourceOrigin { pub fingerprint: String, pub item: String, pub operation: String, pub provider: String }
 pub struct SleeperOrigin { pub definition: Option<String>, pub event: Option<OriginEvent { event, item, source }>,
-    pub manual: Option<OriginManual { by }>, pub name: String, pub operation: String, pub resume: bool, pub standing: bool, pub window: String }
+    pub manual: Option<OriginManual { by }>, pub name: String, pub operation: String, pub resume: bool, pub standing: bool, pub window: String,
+    pub sweep: Option<OriginSweep { source, listed, left_out, through: Option<SweepMark { updated, item }> }> }
 pub struct LeaseMeta { pub adopt: Option<String>, pub agent: Option<String>, pub mission_id: Option<String>,
     pub operation: Option<String>, pub role: Kept<String> }   // Default; mission(id); merged(other); role() -> Option<&str>
 pub type Kept<T> = Option<Option<T>>;   // absent, null, or set: a key an outcome or lease had as null stays null
@@ -4343,8 +4344,9 @@ pub struct Sleeper {
     pub stations: Vec<String>,   // narrows its briefs, like Brief.stations; empty adds no limit
     pub standing: bool,          // one Mission, each window a run of it (default false)
     pub resume: bool,            // needs standing: resume the last run's Run
-}   // standing and resume are left out of the serialized form when false, so the fingerprint
-    // of a Sleeper that sets neither is what it was before they existed
+    pub sweep: Option<String>,   // a Source of the Operation: each scheduled or hand-run brief lists its items after the settled cursor (see Sweeps); needs a schedule
+}   // standing, resume and sweep are left out of the serialized form when unset, so the fingerprint
+    // of a Sleeper that sets none of them is what it was before they existed
 impl Sleeper {
     pub fn validate(&self) -> Result<(), String>;   // also refuses a `stations` entry that is no Station ID
     pub fn trigger(&self) -> Option<EventTrigger>;   // the parsed `on`
@@ -4370,6 +4372,18 @@ impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled w
 pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */ }
 pub fn window_of(brief: &Brief) -> Option<&str>;   // the window a Sleeper's brief was queued for
 pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
+
+// Sweeps (`ai6::directorates::registry::sweeps`): a Sleeper with `sweep = NAME` lists the item Reports
+// of Source NAME (kind `source-item`, Operation scope) after its settled cursor, oldest change first
+// (provider time as an instant when it reads as ISO 8601, else as written, then item ID), at most
+// `[registry.limits.sleepers] sweep_items` (50; `Limit`, profile-compared). A scheduled or hand-run
+// window only; an event order cannot sweep. The cursor is kept with the Source cursors under
+// `sweep~<sleeper>` (settled mark and the briefs waiting on an outcome) and moves when the next
+// window fires or `sweep_cursor` is read and finds the listing brief filed `done`.
+pub struct SweepEntry { pub id: String, pub title: String, pub link: Option<String>, pub kind: String /* the event, else "item" */, pub updated: String }
+pub struct SweepDelta { pub source: String, pub items: Vec<SweepEntry>, pub left_out: usize }
+pub struct SweepMark { pub updated: String, pub item: String }   // `ai6::SweepMark`, in brief data
+pub fn sweep_cursor<R: RegistryBackend + ?Sized>(registry: &R, operation: &str, sleeper: &str) -> io::Result<Option<SweepMark>>;   // the settled cursor
 
 pub struct Cron;
 impl Cron {

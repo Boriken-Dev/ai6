@@ -1698,6 +1698,17 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   is part of the definition, so editing it withdraws the approval; an event that arrives while
   the Sleeper is unauthorized, stopped or still running is on the timeline as `skipped` with the
   reason and is not kept for later. No bundled provider reports an event yet.
+- **A sweep of a Source.** `sweep = "NAME"` names a Source of the Operation, and each brief the
+  sleeper queues on its schedule (or when an operator runs it by hand) lists that Source's items that
+  changed after the sleeper's **settled cursor**, oldest change first: each by ID, kind, change time,
+  link and title, with no body (the Run reads a body through the Station's source reads). The brief
+  says how many items the bound `[registry.limits.sleepers] sweep_items` (50 by default, compared
+  against the profile in force) left out; the next sweep lists them. The cursor moves to the last
+  item a brief listed only when that brief settles `done`: a failed or cancelled window leaves it,
+  so the next sweep lists the same items again, and a window still in flight has moved nothing. The
+  sweep reads the Source's item Reports, so the Source must file its items as Reports (not queue
+  them directly). An event order (`on`) cannot sweep. Its kind is the event an item reports, else
+  `item`.
 - **Stations.** `stations = ["ID", ...]` limits the sleeper's briefs to those Stations, as a
   brief's `stations` does: it narrows the Operation's list and never widens it.
 - **A standing Mission.** With `standing = true` the sleeper is one Mission,
@@ -1736,7 +1747,7 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **Duplicates.** A Sleeper's windows share its title, and are never held as duplicates of each
   other; a person's brief with the same title is still a duplicate of an open window.
 - **Fingerprint.** Every field the sleeper sets is part of what `authorize` approves, so
-  adding `stations`, `standing` or `resume` withdraws the approval until it is
+  adding `stations`, `standing`, `resume` or `sweep` withdraws the approval until it is
   given again; a sleeper that sets none of them keeps the approval it has.
 - **Events.** There is no event trigger; a CI failure or a new issue arrives through a
   [Source](#sources).
