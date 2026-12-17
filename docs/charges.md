@@ -324,6 +324,8 @@ blocked the words, bucket, reset time and wait the provider gave (`limit: 429 ra
 a harness that did not start gives the launch error in the `turn-refused` entry. It is the provider's
 text, so it stays data in the logbook. Each failed turn writes a line to the Station's journal naming the charge, how many turns failed in a row and how the last one ended (never a secret). Once `failing_after` turns have failed in a row (3 by default; `0` flags the first, `none` never), the Station running the charge reports itself `degraded` with a `charge` entry naming its scope, which `ai6ctl stations` and the Stations view show; a turn that ends well or an acknowledgement clears it.
 
+A wake that carries a `verifying`, `stuck` or `health` event can be acted on only through the charge's own tools. A turn in which none of those tools answered a call, or that ended on a limit, leaves those events out of `seen` and puts them back to wait for the next wake, writes an `unacted` line to the logbook and counts as a failed turn: a charge whose tools cannot be reached is reported `degraded` by name after `failing_after` such turns, not left saying "still stuck". Events of other kinds are told once as before.
+
 A failed last turn is an attention item (`charge_failed`). A person with `charge.converse` and the control of the scope (`mission.control` on an Operation, `station.configure` on a Station or M) acknowledges it with `ai6ctl charge acknowledge SCOPE` or `POST /v1/user/charges/{scope}/acknowledge`: the item ends and the count starts again, and the audit log and the charge's logbook say who, until a later turn fails.
 
 ### Quotas

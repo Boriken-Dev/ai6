@@ -172,6 +172,11 @@ queued for another. A Mission *verifying* on a Station that has been dark for lo
 reports) gets a Report of kind `verifying_gone` naming the Station and since when. Nothing is
 failed: the Mission keeps its Operation's place until the Station returns or a person settles it.
 
+A Mission *verifying* longer than `[registry.limits.stations] verifying_report_after` (24 hours by
+default; no floor; `none` never reports), on any Station, gets one Report of kind `verifying_stuck`
+for its Operation, naming the Mission, since when, the Agent that keeps the Operation's charge and
+that charge's last turn. It is filed whether or not the Station is up, and nothing is failed.
+
 In a SQL Registry each kind of record has its own table. Each open compares the tables and
 indexes this build needs with what the database's catalog holds, under the same lock two Stations
 opening together wait on, and makes only what is missing, so a new table needs no script. Nothing
