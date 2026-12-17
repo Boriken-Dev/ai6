@@ -2914,7 +2914,15 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
     pub ran_on: Option<RanOn>,               // the roster revision and route (handler, model, pool) the Run started on; absent before it was kept
     pub restrictions: Option<Vec<Restriction>>,   // what its Operation's exposure policy held an exposed Run to at the start (empty: none); absent before it was kept
+    pub brief: Option<BriefGeneration>,   // the brief claim it was launched under; absent for a Mission with no brief
 }
+#[non_exhaustive] pub struct BriefGeneration { pub key: String, pub generation: u32 }
+    // The claim of a brief a Run works under (`RunRecord::brief`, absent for a Mission with no brief): the key and the lease's
+    // `number`, which grows with every claim. new(key, generation), of(&Lease). The Registry refuses a Run's launch (`open_run`), renewal
+    // and writes with `RunError::BriefMoved` once the brief's lease is another claim's (another generation or Station); a brief with no
+    // lease refuses nothing. `NewRunBuilder::brief(BriefGeneration)` binds at launch; `RunUpdate::brief(BriefGeneration)` rebinds a
+    // resumed Run, checked against the lease like any write. The Station quiesces such a Run through `fence_out` (harness detached, Run
+    // not cancelled, `fenced` on the timeline) and refuses its gate requests and tracker writes.
 #[non_exhaustive] pub struct RanOn { pub revision: Option<String>, pub route: RouteRef }   // RanOn::new(revision, route); Display `revision N, route R`; on a Run record and a charge record
 #[non_exhaustive] pub struct RunStart { pub at: f64, pub handler: String, pub station: String,
     pub history: RunHistory, pub prompt: PromptRecord, pub workspace: Option<WorkspaceNotes> }
@@ -2963,14 +2971,15 @@ pub struct NewRun   // NewRun::new(run_id, mission_id, station); NewRun::builder
                         //   .provider_id(id) .theater(id) .number(n, predecessor)
                         //   .operation(id)
                         //   .exposure(Vec<Exposure>) .launch(RunLaunch) .account(AccountRef)
-                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>)
-pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_until(f64)
+                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>) .brief(BriefGeneration)
+pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_until(f64) .brief(BriefGeneration)
                           //   .exposed(Vec<Exposure>) (adds sources not yet recorded)
                           //   .launch(RunLaunch) .recent(Vec<String>) .checkpoint(SafeHouseCheckpoint, at)
                           //   .account(AccountRef) .result(RunResult) (closing the status sets closed_at)
                           //   .deliverables(Vec<Deliverable>) (replaces) .evidence(Vec<Evidence>) (appends, bounded)
                           //   .probed() (answers a probe request) .started(RunStart) (appends, bounded)
 #[non_exhaustive] pub enum RunError { NotFound, Exists, Ended, Unsettled(String), HeldBy(String), Stale,
+    BriefMoved { key: String, station: String /* holds the brief now */, generation: u32 /* now */, launched: u32 },
     Io(io::Error) }
 
 pub trait RunStore {
