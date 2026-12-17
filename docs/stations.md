@@ -605,7 +605,11 @@ it: the request carries an `ai6-station-proof` header, the Station's certificate
 certify-station` makes, signed by a root the gateway pins) and a signature of the request's method, path and
 query, the time and a random nonce with the key the certificate names. The gateway checks the certificate
 against `AI6_EXPORTS_SECRET_TRUST` (its pinned roots, its clock skew and the revocations it has read), the
-signature, and that the nonce is new, and the route then knows which Station asked. A `station` the request
+signature, and that the nonce is new, and the route then knows which Station asked. A proof is used
+once for the whole site: gateways that share a Registry and the same `[unex] relay_key` also take its
+nonce in the Registry (`station-proof/<sha256(nonce)>`, sealed), so a proof one gateway accepted is
+refused (`401`) at every other, and a Registry that cannot keep the nonce answers `503` rather than
+believe a proof that may have been used. A `station` the request
 names, in its query or its body, that is not the certificate's own is refused with `403` on every route that
 carries one (controls, the assistant desk, attach, pages). The certificate is the one a Station already holds
 for its sealing, so there is no second credential to make, rotate or revoke: `ai6 secret-trust revoke`

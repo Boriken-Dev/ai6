@@ -123,7 +123,11 @@ the peer holds open to the gateway, else by dialing the peer's `url` (`wss://` w
 roots, or `ws://` on loopback), proving the peer's `id`. The peer's answer, a message or a task
 followed to its end, comes back to the sending Run as a reply Cable from `a2a:<peer>`. When
 the peer refuses or fails, the reply says so; when it cannot be reached, the Cable waits for it,
-tried again every `poll`, until it expires. A peer cannot address another peer. A grant naming
+tried again every `poll`, until it expires. Gateways that share a Registry and the same `[unex]
+relay_key` carry each Cable once: a delivery is carried only under a claim in the Registry
+(`liaison-carry`) that one gateway takes, and a peer whose link is up at one gateway (`liaison-link`,
+refreshed while the link stands) is left to that link by the dialers of the others. A peer cannot
+address another peer. A grant naming
 `a2a:<peer>` covers `a2a:<peer>/<addressee>` as well.
 
 ## Pairing a peer

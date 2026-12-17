@@ -227,6 +227,26 @@ fills with the client address (`x-forwarded-for`, where the last entry counts, o
 used. The address is also given to the Authenticator as `Attempt::peer`. The counts are
 in memory and start empty at every restart.
 
+A gateway with a Registry and a relay key also counts each try its own counts admit in the Registry,
+as the site's budget (`login-tries/<sha256(scope|address)>` and `<sha256(scope|name)>`, `scope` being
+`login` or `resume`; `{count, window_start, expires}` sealed under the relay key, changed by one
+compare-and-swap under the same `LoginLimits`, the address first). Tries that alternate between
+gateways are refused after exactly the count. A try the Registry cannot count (not writable, or a
+relay key the others do not hold) is refused with the `429` and `Retry-After` of a counted refusal,
+waiting the address window divided by `per_address` (at least one second); a gateway with no relay key
+counts for itself alone. `LoginGuard::counted`, `counted_name` and `counted_address` are the routes'
+calls (`tried*` count this process only). The attach and agent-link counts stay per process. A
+`Sweep` driver removes lapsed documents of `login-tries`, `station-proof`, `liaison-carry` and
+`liaison-link` at each `resync`.
+
+A Station proof's nonce is also taken in the Registry after the local replay table admits it
+(`station-proof/<sha256(nonce)>` `{expires}`, written only when no unexpired document is there): a proof
+accepted at one gateway is refused (`401`) at the others, and a Registry that cannot keep the nonce
+answers `503`. Liaison carries a Cable to a peer only under `liaison-carry/<sha256(cable|peer)>`
+`{gateway, expires}`, taken by compare-and-swap (the dial wait plus the time left on the Cable; not given
+back), and a peer's link up writes `liaison-link/<sha256(peer)>` `{gateway, seen, expires}`, which the
+dialers of other gateways that are up leave to that link while it is fresh.
+
 ## Authorization types
 
 ```rust

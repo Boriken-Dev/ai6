@@ -475,10 +475,10 @@ when it renews or resumes. Only a browser continues what a browser began.
 
 Every try at a next step is counted three ways: against the address and the account in the login
 limits (`429` past them), against the pending sign-in's own cap, and by the provider's delay after
-wrong codes. **The login limits are kept in each gateway's memory, so the per-person count is per
-process:** a person's wrong codes are bounded cluster-wide by the pending sign-in's try cap
-(`pending_tries`, in the Registry, so every gateway shares it) and by the provider's lockout (also
-in the Registry), not by the per-person count, which only tightens each gateway. A request that
+wrong codes. **The login limits are counted in each gateway's memory and, for the gateways of one
+Registry, in the Registry too ([Login limits](#login-limits)),** so a person's wrong codes are bounded
+site-wide by the same count, by the pending sign-in's try cap (`pending_tries`, in the Registry, so
+every gateway shares it) and by the provider's lockout (also in the Registry). A request that
 names a pending sign-in is counted against its address before the Registry is read, whether or
 not the sign-in exists, and a read of a pending sign-in writes nothing. The `[login]` table of the
 `unex` record holds `pending_seconds` (how long a sign-in waits, default 300), `pending_tries`
@@ -927,3 +927,14 @@ is refused before it is counted, so it costs its address and its name nothing; t
 `login_tries_per_address`, `login_tries_per_name` and `client_address_header` change them. The gateway listens on
 loopback behind a reverse proxy, so name the header the proxy fills with the client address
 (`x-forwarded-for` or `x-real-ip`) or all clients share one count.
+
+The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
+`[unex] relay_key` also count each try one gateway's own count admits in the Registry
+(`login-tries/<digest>`, one document for the address and one for the name, sealed under the relay
+key, in the window `address_window` or `name_window` of the same limits), so tries that alternate
+between gateways are refused after exactly the count above, not after it at each gateway. Sign-in
+and cookie resumes are counted apart. A try the Registry cannot count (it cannot be written, or the
+gateway's relay key is not the one the others hold) is refused, with `429` and a `Retry-After`,
+as a counted refusal is: a try that may exceed the budget is never let through. A gateway with no
+relay key counts for itself alone. The counts of lapsed windows are swept from the Registry as the
+gateways resync.
