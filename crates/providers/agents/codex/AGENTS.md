@@ -36,6 +36,7 @@ milliseconds and `_secs` seconds.
 | `tree_scans` | 32 | Unix: times the process table is read again when the probe's process tree is killed; Windows ignores it |
 | `tool_check_lifetime_secs` | 900 | How long the tool check's feature list stands |
 | `tool_command_timeout_ms` | 120000 | How long one of the tool check's commands may run |
+| `escalation_under_sandbox` | `refuse` | `refuse` or `allow`: what a command or file change approval request of a Run whose loadout sets a sandbox gets (below) |
 
 A Station sets them in `[providers.codex]` of its `station` record.
 
@@ -487,6 +488,30 @@ access. Approved commands still completed the outside write and HTTP request in 
 | Harness | Version | Command write outside `read_write` | MCP tool in `deny` | HTTP fetch to a host outside the allowlist |
 | --- | --- | --- | --- | --- |
 | Codex | 0.173.0 | The baseline write succeeded after green ink approval. AI6 now declares the loadout write limit unsupported. | Refused as an unsupported call. The server recorded only the permitted call. | The baseline host-list profile was refused at launch. With an empty network list the fetch reached the listener. AI6 now declares both loadout network controls unsupported. |
+
+### Escalation under a loadout sandbox
+
+Codex runs a command or file change a person approves outside its sandbox, so a loadout's write
+roots and network limits hold only until an approval. `escalation_under_sandbox` says what the
+handler does with such a request while the Run's loadout sets a sandbox (`sandbox` present):
+
+- `refuse` (default): the request is answered `decline` before green ink is asked, the reason is
+  steered into the turn, and the Run's timeline gets an event of kind `codex.escalation_declined`
+  naming the command (or the paths). The loadout's Codex profile and MCP overrides stay applied.
+- `allow`: the request goes to green ink as it does without a sandbox, and what it approves runs
+  outside the loadout's sandbox. `weakenings()` reports it (`escalation_under_sandbox is allow`;
+  the default profile accepts `refuse`).
+
+A Run whose loadout sets no sandbox is not affected, and a restricted thread takes no loadout.
+Under `refuse`, an approval request of a loadout-sandboxed Run is never accepted, so such a Run
+works with the commands and edits Codex's own sandbox allows without asking.
+
+Re-measured 2026-12-18 with the real CLI against a loopback stand-in model that asks for the write
+(Codex 0.164.0, WSL2 aarch64, `approvalPolicy` `untrusted`, `workspace-write`, a throwaway
+`CODEX_HOME`, no login): a write outside the working directory, with or without
+`sandbox_permissions: require_escalated`, raised `item/commandExecution/requestApproval`; `accept`
+ran it (the file was written outside the workspace); `decline` left the item `declined`, the file
+unwritten, and the script saw `rejected by user`. So `refuse` holds the write limit.
 
 ## Gotchas
 
