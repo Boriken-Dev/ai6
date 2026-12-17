@@ -1499,6 +1499,7 @@ pub ai6::directorates::m::config::StationRuntime::theater_tools: ai6::station::l
 pub ai6::directorates::m::config::StationRuntime::theaters: ai6::station::limits::TheaterLimits
 pub ai6::directorates::m::config::StationRuntime::transports: ai6::station::limits::TransportLimits
 pub ai6::directorates::m::config::StationRuntime::vetting: ai6::station::limits::VettingLimits
+pub ai6::directorates::m::config::StationRuntime::web_proxy: ai6::station::limits::WebProxyLimits
 impl ai6::directorates::m::config::StationRuntime
 pub fn ai6::directorates::m::config::StationRuntime::duration(core::option::Option<f64>) -> core::option::Option<core::time::Duration>
 pub fn ai6::directorates::m::config::StationRuntime::limits(&self) -> ai6::station::limits::StationLimits
@@ -1702,6 +1703,7 @@ pub fn ai6::directorates::m::config::StationRuntimeSetters::theater_tools(self, 
 pub fn ai6::directorates::m::config::StationRuntimeSetters::theaters(self, impl core::convert::Into<ai6::station::limits::TheaterLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::transports(self, impl core::convert::Into<ai6::station::limits::TransportLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::vetting(self, impl core::convert::Into<ai6::station::limits::VettingLimits>) -> Self
+pub fn ai6::directorates::m::config::StationRuntimeSetters::web_proxy(self, impl core::convert::Into<ai6::station::limits::WebProxyLimits>) -> Self
 pub trait ai6::directorates::m::config::UnexRecordSetters: coqui_builder::builder::Holds<ai6::directorates::m::config::UnexRecord> + core::marker::Sized
 pub fn ai6::directorates::m::config::UnexRecordSetters::access_cache_entries(self, impl core::convert::Into<core::option::Option<u64>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::access_cache_negative_ttl(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
@@ -4221,6 +4223,7 @@ pub trait ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters: coqui_bui
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::access_token_max_ttl(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::access_token_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::attach_token_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::attach_tries(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::board_runs(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::browser_keys_per_sign_in(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::browser_links(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -4237,6 +4240,7 @@ pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::fanout(self,
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::frame_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::input_frames_per_second(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::input_queue(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::mcp_requests_per_minute(self, impl core::convert::Into<core::option::Option<u64>>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::origin_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::runs(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::scrollback_events(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -4261,9 +4265,11 @@ pub fn ai6::directorates::m::unex_limits::UnexPairingLimitsSetters::pending_per_
 pub fn ai6::directorates::m::unex_limits::UnexPairingLimitsSetters::pending_per_station(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexPairingLimitsSetters::wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub trait ai6::directorates::m::unex_limits::UnexRelayLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::m::unex_limits::UnexRelayLimits> + core::marker::Sized
+pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::catch_up(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::frames_bytes(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::frames_flush(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::frames_rows(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::gap_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::hold_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::mail_page(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexRelayLimitsSetters::mail_per_addressee(self, u64) -> Self
@@ -4289,6 +4295,7 @@ pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::attention_h
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::attention_items(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::attention_reads(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::audit_page(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::audit_scan(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::max_audit_page(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::max_page(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimitsSetters::page(self, u64) -> Self
@@ -5523,6 +5530,8 @@ pub fn ai6::directorates::q::sealing::Trust::revoke(&self, &ai6::directorates::q
 impl ai6::directorates::q::sealing::Trust
 pub fn ai6::directorates::q::sealing::Trust::pins_roots(&self) -> bool
 pub fn ai6::directorates::q::sealing::Trust::verify_station_proof(&self, &str, &str, &str, f64) -> core::result::Result<ai6::directorates::q::sealing::VerifiedStation, alloc::string::String>
+impl core::cmp::PartialEq for ai6::directorates::q::sealing::Trust
+pub fn ai6::directorates::q::sealing::Trust::eq(&self, &Self) -> bool
 impl core::default::Default for ai6::directorates::q::sealing::Trust
 pub fn ai6::directorates::q::sealing::Trust::default() -> Self
 pub struct ai6::directorates::q::sealing::TrustBuilder(_)
@@ -9633,6 +9642,7 @@ pub trait ai6::directorates::registry::limits::AuditLimitsSetters: coqui_builder
 pub fn ai6::directorates::registry::limits::AuditLimitsSetters::record_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::AuditLimitsSetters::records(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::AuditLimitsSetters::results(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::directorates::registry::limits::AuditLimitsSetters::retention(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub trait ai6::directorates::registry::limits::BriefLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::registry::limits::BriefLimits> + core::marker::Sized
 pub fn ai6::directorates::registry::limits::BriefLimitsSetters::cancel_settle_after(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::registry::limits::BriefLimitsSetters::handle_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -9785,6 +9795,7 @@ pub fn ai6::directorates::registry::limits::StationLimitsSetters::mission_capaci
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::record_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::records(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::settings_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::directorates::registry::limits::StationLimitsSetters::verifying_gone_after(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub trait ai6::directorates::registry::limits::TimelineLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::registry::limits::TimelineLimits> + core::marker::Sized
 pub fn ai6::directorates::registry::limits::TimelineLimitsSetters::detail_entries(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::TimelineLimitsSetters::id_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -13117,6 +13128,12 @@ pub fn ai6::directorates::section_00::agent::cache_lifetime_named(&str) -> core:
 pub fn ai6::directorates::section_00::agent::clearance_reads_only(&str) -> bool
 pub fn ai6::directorates::section_00::agent::clearance_runs_commands(&str) -> bool
 pub fn ai6::directorates::section_00::agent::is_token_cap_refusal(&str) -> bool
+pub mod ai6::directorates::section_00::answer_only
+pub const ai6::directorates::section_00::answer_only::LOGIN_FILE: &str
+pub fn ai6::directorates::section_00::answer_only::home_name(&str) -> alloc::string::String
+pub fn ai6::directorates::section_00::answer_only::homes_dir() -> core::io::error::Result<std::path::PathBuf>
+pub fn ai6::directorates::section_00::answer_only::sweep(&str)
+pub fn ai6::directorates::section_00::answer_only::sweep_in(&std::path::Path, &str) -> core::io::error::Result<()>
 pub mod ai6::directorates::section_00::assistant
 pub struct ai6::directorates::section_00::assistant::AssistantCable
 pub ai6::directorates::section_00::assistant::AssistantCable::body: core::option::Option<alloc::string::String>
@@ -14238,6 +14255,7 @@ pub ai6::station::limits::StationLimits::theater_tools: ai6::station::limits::Th
 pub ai6::station::limits::StationLimits::theaters: ai6::station::limits::TheaterLimits
 pub ai6::station::limits::StationLimits::transports: ai6::station::limits::TransportLimits
 pub ai6::station::limits::StationLimits::vetting: ai6::station::limits::VettingLimits
+pub ai6::station::limits::StationLimits::web_proxy: ai6::station::limits::WebProxyLimits
 impl ai6::station::limits::StationLimits
 pub fn ai6::station::limits::StationLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
 #[non_exhaustive] pub struct ai6::station::limits::TerminalOutputLimits
@@ -14279,6 +14297,24 @@ pub ai6::station::limits::VettingLimits::review_work: ai6::bounds::Limit
 pub ai6::station::limits::VettingLimits::template_age: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::VettingLimits
 pub fn ai6::station::limits::VettingLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::WebProxyLimits
+pub ai6::station::limits::WebProxyLimits::accept_backoff: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::accept_backoff_max: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::connect_ports: alloc::vec::Vec<u16>
+pub ai6::station::limits::WebProxyLimits::connect_timeout: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::connections: ai6::bounds::Limit
+pub ai6::station::limits::WebProxyLimits::handlers: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::limits::WebProxyLimits::harness_hosts: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::limits::WebProxyLimits::head_bytes: ai6::bounds::Limit
+pub ai6::station::limits::WebProxyLimits::head_timeout: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::lookup_timeout: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::lookups: ai6::bounds::Limit
+pub ai6::station::limits::WebProxyLimits::refusal_report_every: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::station_connections: ai6::bounds::Limit
+pub ai6::station::limits::WebProxyLimits::tunnel_idle: ai6::bounds::Seconds
+pub ai6::station::limits::WebProxyLimits::tunnel_total: ai6::bounds::Seconds
+impl core::default::Default for ai6::station::limits::WebProxyLimits
+pub fn ai6::station::limits::WebProxyLimits::default() -> Self
 pub trait ai6::station::limits::AccountLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::AccountLimits> + core::marker::Sized
 pub fn ai6::station::limits::AccountLimitsSetters::claim_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::host_fetch_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -14475,6 +14511,7 @@ pub fn ai6::station::limits::RunnerLimitsSetters::terminal_poll(self, impl core:
 pub trait ai6::station::limits::SchedulerLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::SchedulerLimits> + core::marker::Sized
 pub fn ai6::station::limits::SchedulerLimitsSetters::check_in(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::claim_backoff(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::SchedulerLimitsSetters::claim_backoff_max(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::claim_exclusion(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::claim_progress(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::control_timeout(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
@@ -14549,6 +14586,22 @@ pub fn ai6::station::limits::VettingLimitsSetters::proposals(self, impl core::co
 pub fn ai6::station::limits::VettingLimitsSetters::rate_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::VettingLimitsSetters::review_work(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::station::limits::VettingLimitsSetters::template_age(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub trait ai6::station::limits::WebProxyLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::WebProxyLimits> + core::marker::Sized
+pub fn ai6::station::limits::WebProxyLimitsSetters::accept_backoff(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::accept_backoff_max(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::connect_ports(self, impl core::convert::Into<alloc::vec::Vec<u16>>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::connect_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::connections(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::handlers(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::harness_hosts(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::head_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::head_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::lookup_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::lookups(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::refusal_report_every(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::station_connections(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::tunnel_idle(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::WebProxyLimitsSetters::tunnel_total(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub mod ai6::station::pairing
 #[non_exhaustive] pub enum ai6::station::pairing::RotationStep
 pub ai6::station::pairing::RotationStep::Idle
@@ -22218,6 +22271,7 @@ pub ai6::StationRuntime::theater_tools: ai6::station::limits::TheaterToolLimits
 pub ai6::StationRuntime::theaters: ai6::station::limits::TheaterLimits
 pub ai6::StationRuntime::transports: ai6::station::limits::TransportLimits
 pub ai6::StationRuntime::vetting: ai6::station::limits::VettingLimits
+pub ai6::StationRuntime::web_proxy: ai6::station::limits::WebProxyLimits
 impl ai6::directorates::m::config::StationRuntime
 pub fn ai6::directorates::m::config::StationRuntime::duration(core::option::Option<f64>) -> core::option::Option<core::time::Duration>
 pub fn ai6::directorates::m::config::StationRuntime::limits(&self) -> ai6::station::limits::StationLimits
