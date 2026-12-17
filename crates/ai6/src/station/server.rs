@@ -19114,6 +19114,12 @@ handler = \"mock-recorder\"
                 let mut pending = self.pending.lock().unwrap();
                 if let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
                     let line: Vec<u8> = pending.drain(..=end).collect();
+                    // A wrapped harness's output starts with the wrapper's marker, a terminal
+                    // control; a handler reads text without controls, as the real ones do.
+                    let line = crate::directorates::q::terminal::strip_controls(
+                        &line,
+                        crate::bounds::Limit::at(64),
+                    );
                     let text = String::from_utf8_lossy(&line).trim().to_owned();
                     return Ok(Some(event("text", text)));
                 }
