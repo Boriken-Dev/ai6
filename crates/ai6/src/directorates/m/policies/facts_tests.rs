@@ -392,3 +392,72 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
         "{cert_err}"
     );
 }
+
+#[test]
+pub(super) fn a_runner_of_another_build_and_an_ambient_login_are_reported_and_a_profile_may_refuse()
+{
+    let (default, open) = judges();
+    let what =
+        "the runner on Theater \"field\" is 1.0.0 a1 (wire 1); this Station is 1.0.0 b2 (wire 1)";
+    let login = "Agent \"007\", route codex/m: ~/.codex/auth.json";
+
+    // The shipped default reports both, and goes on.
+    let runner = default.judge_runner_build(what).unwrap().unwrap();
+    assert_eq!(
+        (runner.key.as_str(), runner.response),
+        ("runner.other_build", OnUnmet::Report)
+    );
+    assert!(
+        runner.value.contains("a1") && runner.value.contains("b2"),
+        "{runner:?}"
+    );
+    let ambient = default.judge_route_ambient_login(login).unwrap().unwrap();
+    assert_eq!(
+        (ambient.key.as_str(), ambient.response),
+        ("route.ambient_login", OnUnmet::Report)
+    );
+    assert!(ambient.value.contains(".codex/auth.json"), "{ambient:?}");
+
+    // `open` holds no rule on either.
+    assert!(open.judge_runner_build(what).unwrap().is_none());
+    assert!(open.judge_route_ambient_login(login).unwrap().is_none());
+
+    // A profile derived from `default` that refuses them names the layer and the rule.
+    for key in ["runner.other_build", "route.ambient_login"] {
+        let judged = |policy: &EffectivePolicy| {
+            if key == "runner.other_build" {
+                policy.judge_runner_build(what)
+            } else {
+                policy.judge_route_ambient_login(login)
+            }
+        };
+        let mut strict = PolicyRecord {
+            base: Some("default".to_owned()),
+            ..PolicyRecord::default()
+        };
+        strict.rules.insert(
+            "facts".to_owned(),
+            BTreeMap::from([(
+                key.to_owned(),
+                PolicyRule {
+                    values: Some(Vec::new()),
+                    on_unmet: Some(OnUnmet::Refuse),
+                    ..PolicyRule::new(RuleKind::ItemsEqual)
+                },
+            )]),
+        );
+        let record = PoliciesRecord {
+            using: "strict".to_owned(),
+            policy: BTreeMap::from([("strict".to_owned(), strict)]),
+        };
+        let profile = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
+            .unwrap()
+            .effective()
+            .unwrap();
+        let refused = judged(&profile).unwrap_err();
+        assert!(
+            refused.contains(key) && refused.contains("\"strict\"") && refused.contains("(record)"),
+            "{refused}"
+        );
+    }
+}

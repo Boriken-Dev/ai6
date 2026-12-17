@@ -570,6 +570,8 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "address.has_login" = { expect = "equal", value = "false", on_unmet = "refuse", note = "the URL embeds a login whose credential would be stored and logged unsealed" }
 "peer.pin_digest" = { expect = "one_of", values = ["sha256", "sha384", "sha512", "sha1"], on_unmet = "refuse", note = "an MD5 pin digest does not rule out another key" }
 "peer.certificate_in_dates" = { expect = "equal", value = "true", on_unmet = "refuse", note = "the peer's certificate is expired or not yet valid" }
+"runner.other_build" = { expect = "items_equal", values = [], note = "a runner on a Theater is built from other source than this Station's own, though it speaks the same wire" }
+"route.ambient_login" = { expect = "items_equal", values = [], note = "a route that names no account and holds no credential of its own runs on the login its harness keeps for the Station's user, shared with whatever else that user runs" }
 "operations.web_limited" = { expect = "items_equal", values = [], note = "the Missions' web tools reach the hosts the Operation lists from the Station, outside the Theater" }
 "operations.web_open" = { expect = "items_equal", values = [], note = "the Missions' web tools reach any host the Station reaches, less web_denied" }
 "operations.web_denied_missing" = { expect = "items_equal", values = [], note = "web_denied no longer names an entry of the default, so the Missions' web tools may reach it" }

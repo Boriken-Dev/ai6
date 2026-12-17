@@ -2072,6 +2072,39 @@ impl EffectivePolicy {
         }
     }
 
+    /// Moment check: a runner of another build than this Station's own, on the same wire
+    /// (`facts.runner.other_build`). `what` names the runner and the Station's build. The shipped
+    /// `default` reports it; a profile that refuses it makes the answer an error.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_runner_build(&self, what: &str) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.runner.other_build = vec![what.to_owned()];
+        match self.judge_moment("runner.other_build", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
+    /// Moment check: a Run of a route that names no account and holds no credential of its own
+    /// (`facts.route.ambient_login`). `login` names the Agent's route and the login file its
+    /// harness reads on the host. The shipped `default` reports it; a profile that refuses it
+    /// makes the answer an error.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_route_ambient_login(&self, login: &str) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.route.ambient_login = vec![login.to_owned()];
+        match self.judge_moment("route.ambient_login", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
     /// Moment check: whether a Source, account or sign-in URL embeds a login (`facts.address.has_login`).
     ///
     /// # Errors

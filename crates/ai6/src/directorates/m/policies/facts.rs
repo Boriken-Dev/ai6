@@ -566,6 +566,25 @@ impl Default for ChargeFacts {
     }
 }
 
+/// Moment fact about a runner on a Theater, judged when a Run goes to it.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct RunnerFacts {
+    /// The runner on a Theater is another build than this Station's own, on the same wire: what
+    /// each is. A runner on another wire is refused whatever the policy says, since it cannot
+    /// work with this Station.
+    pub other_build: Vec<String>,
+}
+
+/// Moment fact about the account a Run's route draws on.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct RouteFacts {
+    /// A route that names no account and holds no credential of its own runs on the login the
+    /// harness keeps on the host: the file it reads, for each such route.
+    pub ambient_login: Vec<String>,
+}
+
 /// Moment fact for a Source, account or sign-in address.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
@@ -633,6 +652,10 @@ pub struct StationFacts {
     pub address: AddressFacts,
     /// Moment facts about a pinned or connecting peer.
     pub peer: PeerFacts,
+    /// Moment fact about a runner on a Theater.
+    pub runner: RunnerFacts,
+    /// Moment fact about the account a Run's route draws on.
+    pub route: RouteFacts,
 }
 
 impl StationFacts {
@@ -661,6 +684,8 @@ impl StationFacts {
             charge: ChargeFacts::default(),
             address: AddressFacts::default(),
             peer: PeerFacts::default(),
+            runner: RunnerFacts::default(),
+            route: RouteFacts::default(),
         }
     }
 
