@@ -1439,6 +1439,7 @@ sandbox = "tight"
 [mcp.files]
 command = ["mcp-files", "$WORKTREE/docs"]   # $WORKTREE is the Run's working directory
 deny = ["delete"]                            # tools the Run may not call
+optional = false                             # true: the Run goes on when the harness does not attach it
 
 [sandbox.tight]
 read_write = ["$WORKTREE", "/var/scratch"]   # the only places the Run may write
@@ -1453,6 +1454,16 @@ network = []                                 # the hosts it may reach; none is n
 - **Only Runs that run commands get a loadout's servers and profile**: at `field` and `00`. A
   `desk` Run, and a Run held to reading until its plan passes, run no command, and a server is
   one; the Station logs that it handed them nothing. A review and an assistant take none.
+- **A granted server is checked attached when the Run starts.** The handler reads its harness's
+  own initialisation report. Claude Code lists each server of `--mcp-config` in `system/init`
+  `mcp_servers` with a `status`; one that is absent from the list or not `connected` ends the
+  harness before its first model request, and the Run fails with `loadout-server-missing`, naming
+  the server and the harness's word for it (`failed`, `needs-auth`, `pending`, ...). Claude Code
+  writes nothing, `init` included, until it reads its first message, so the brief is written
+  before the report, which still comes before Claude Code's first model request. A server defined with `optional = true`
+  does not end the Run: its absence is told as a `loadout-server-optional-missing` event and
+  written on the Operation's timeline under that name, never left out silently. The Codex, ACP
+  and Antigravity handlers report no such status yet, so their servers are not checked.
 - **A part a handler cannot apply is declared, never guessed.** Each handler answers
   `loadout_support`, per part, with `None` or a reason; the Station refuses a Run whose loadout
   needs a part declared unsupported (the Mission waits, with the reason, until the configuration
