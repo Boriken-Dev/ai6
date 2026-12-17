@@ -452,7 +452,7 @@ async fn queue_next_run(
     stop_live_run(state, mission_id).await;
     if let Some(hold) = run_hold(state, mission_id)
         // The stopped run is over; the next start records its replacement.
-        && let Err(error @ (RunError::Stale | RunError::HeldBy(_))) = state.intake.update_run(
+        && let Err(error @ (RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. })) = state.intake.update_run(
             &hold.id,
             &state.station_id,
             hold.fence,

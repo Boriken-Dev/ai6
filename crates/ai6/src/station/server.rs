@@ -156,8 +156,8 @@ use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
-    NewRun, PromptRecord, RanOn, RunEnd, RunEndKind, RunError, RunHistory, RunRecord, RunResult,
-    RunStart, RunStatus, RunUpdate,
+    BriefGeneration, NewRun, PromptRecord, RanOn, RunEnd, RunEndKind, RunError, RunHistory,
+    RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
@@ -2842,7 +2842,7 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
             }
             true
         }
-        Err(error @ (RunError::Stale | RunError::HeldBy(_))) => {
+        Err(error @ (RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. })) => {
             fence_out(state, mission_id, &hold, "status update", &error);
             false
         }
@@ -2851,6 +2851,43 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
             true
         }
     }
+}
+
+/// The claim of its brief this Station holds for a Mission: the brief's key and the claim's
+/// generation. `None` for a Mission no brief of this Station's claims (one made another way).
+fn brief_claim(state: &DaemonState, mission_id: &str) -> Option<BriefGeneration> {
+    state
+        .intake
+        .leases()
+        .ok()?
+        .iter()
+        .find(|lease| {
+            lease.station() == state.station_id
+                && (lease.key() == mission_id
+                    || lease.meta().mission_id.as_deref() == Some(mission_id))
+        })
+        .map(BriefGeneration::of)
+}
+
+/// Whether this Station still holds the brief its Mission's Run was launched under, at that
+/// claim's generation. A step that leaves the Station (a gate request, a tracker write) is
+/// taken only while it does; the Run is quiesced at the next check-in.
+///
+/// # Errors
+///
+/// [`RunError::BriefMoved`] once the brief is claimed again, `Io` when the Registry is unreadable.
+fn brief_held(state: &DaemonState, mission_id: &str) -> Result<(), RunError> {
+    let Some(hold) = run_hold(state, mission_id) else {
+        return Ok(());
+    };
+    let Some(record) = state.intake.run(&hold.id)? else {
+        return Ok(());
+    };
+    let Some(brief) = &record.brief else {
+        return Ok(());
+    };
+    let lease = state.intake.lease(&brief.key)?;
+    crate::directorates::registry::runs::check_brief(Some(brief), lease.as_ref(), &state.station_id)
 }
 
 /// Takes (or renews) this Station's lease on the Run a Mission is about to resume.
@@ -2871,7 +2908,20 @@ fn acquire_run_hold(
         None => Err(RunError::NotFound),
     };
     let record = match taken {
-        Ok(record) => record,
+        // A Run resumed under a new claim of its brief is bound to that claim; the Registry
+        // refuses the bind unless this Station holds it.
+        Ok(record) => match brief_claim(state, mission_id) {
+            Some(brief) if record.brief.as_ref() != Some(&brief) => state
+                .intake
+                .update_run(
+                    &record.id,
+                    &state.station_id,
+                    record.fence,
+                    RunUpdate::default().brief(brief),
+                )
+                .map_err(run_error)?,
+            _ => record,
+        },
         Err(RunError::NotFound) => {
             let attempt = existing.as_ref().map_or(1, |hold| hold.number);
             let mut new_run = NewRun::builder(new_uid(), mission_id, state.station_id.as_str())
@@ -2879,6 +2929,9 @@ fn acquire_run_hold(
                 .provider_id(provider_id.as_str())
                 .number(attempt, None)
                 .build();
+            if let Some(brief) = brief_claim(state, mission_id) {
+                new_run = new_run.into_builder().brief(brief).build();
+            }
             if let Some(operation) = &mission.operation_id {
                 new_run = new_run.into_builder().operation(operation.as_str()).build();
             }
@@ -2934,7 +2987,7 @@ fn record_resumed_start(
     ) {
         match error {
             // The Run went to another Station while its harness started: nothing here may go on.
-            RunError::Stale | RunError::HeldBy(_) => {
+            RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. } => {
                 fence_out(state, mission_id, &hold, "start record", &error);
                 return false;
             }
@@ -2981,6 +3034,7 @@ fn run_error(error: RunError) -> ApiErrorResponse {
         RunError::Stale | RunError::Ended | RunError::Exists | RunError::NotFound => {
             conflict("the Run's Registry lease is no longer available to this Station")
         }
+        error @ RunError::BriefMoved { .. } => conflict(&error.to_string()),
         error => runtime_error(error),
     }
 }
@@ -3002,11 +3056,21 @@ fn note_fenced(
         ),
         _ => "not readable from the Registry".to_owned(),
     };
-    let cause = format!(
-        "the Registry refused this Station's {operation} of its Run ({error}): it held fence {}, \
-         and the Run is now held by {now}",
-        hold.fence
-    );
+    let cause = if let RunError::BriefMoved { .. } = error {
+        // The Run is still this Station's; the brief it works under is not. The harness is
+        // detached and the Run kept as it is, for whoever holds the brief to resume.
+        format!(
+            "{operation} refused ({error}): the Run is detached, not cancelled, and kept \
+             resumable; it is {now}; this Station held fence {}",
+            hold.fence
+        )
+    } else {
+        format!(
+            "the Registry refused this Station's {operation} of its Run ({error}): it held \
+             fence {}, and the Run is now held by {now}",
+            hold.fence
+        )
+    };
     tracing::warn!("Mission {mission_id:?} fenced out: {cause}");
     // Each check-in meets the same refusal until the Mission is settled; the timeline hears of a
     // fence once.
@@ -3130,7 +3194,7 @@ fn renew_run_leases(state: &DaemonState) {
             state.mission_lease(),
         ) {
             Ok(_) | Err(RunError::Ended) => {}
-            Err(error @ (RunError::Stale | RunError::HeldBy(_))) => {
+            Err(error @ (RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. })) => {
                 fence_out(state, &mission_id, &hold, "lease renewal", &error)
             }
             Err(error) => tracing::warn!("Run lease {:?} not renewed: {error}", hold.id),
@@ -7238,6 +7302,9 @@ async fn start_mission(
     if let Some(account) = accounts::held(&state, &mission_id) {
         new_run = new_run.account(account);
     }
+    if let Some(brief) = brief_claim(&state, &mission_id) {
+        new_run = new_run.brief(brief);
+    }
     if let Some(operation) = &mission.operation_id {
         new_run = new_run.operation(operation.as_str());
     }
@@ -10303,14 +10370,15 @@ fn hand_off_for(state: &DaemonState, mission_id: &str, agent: String, reason: &s
         .is_some_and(|mut missions| missions.requeue_for(mission_id, agent).is_ok());
     if handed_off
         && let Some(hold) = replaced
-        && let Err(error @ (RunError::Stale | RunError::HeldBy(_))) = state.intake.update_run(
-            &hold.id,
-            &state.station_id,
-            hold.fence,
-            RunUpdate::default()
-                .result(RunResult::new("abandoned").reason(Some(reason.to_owned())))
-                .status(RunStatus::Ended),
-        )
+        && let Err(error @ (RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. })) =
+            state.intake.update_run(
+                &hold.id,
+                &state.station_id,
+                hold.fence,
+                RunUpdate::default()
+                    .result(RunResult::new("abandoned").reason(Some(reason.to_owned())))
+                    .status(RunStatus::Ended),
+            )
     {
         note_fenced(state, mission_id, &hold, "hand-off", &error);
     }

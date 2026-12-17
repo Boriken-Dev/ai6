@@ -3,6 +3,7 @@
 use std::io;
 use std::time::Duration;
 
+use super::briefs::lease_in;
 use super::db::Tx;
 use super::stations::headquarters_in;
 use super::{SqlRegistry, from_json, to_json};
@@ -10,8 +11,8 @@ use crate::directorates::medical::exposure::Exposure;
 use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::runs::{
     FinalReport, MissionVerdict, NewRun, RunError, RunRecord, RunResult, RunStore, RunUpdate,
-    apply_fenced, apply_probe_request, apply_recommendation, apply_verdict, latest, lose,
-    merged_exposure, opened, parse_run, run_json, same_run, settle_results, take,
+    apply_fenced, apply_probe_request, apply_recommendation, apply_verdict, check_brief, latest,
+    lose, merged_exposure, opened, parse_run, run_json, same_run, settle_results, take,
     validate_final_report, validate_new_run, validate_run_id, validate_verdict,
 };
 use crate::directorates::registry::store::{invalid_data, validate_station_id};
@@ -120,6 +121,13 @@ impl SqlRegistry {
                 return Err(io::Error::other("too many Run records").into());
             }
             let now = when(tx, at)?;
+            if let Some(brief) = &new.brief {
+                check_brief(
+                    Some(brief),
+                    lease_in(tx, &brief.key)?.as_ref(),
+                    &new.station,
+                )?;
+            }
             let record = opened(new, ttl, now, term(tx)?);
             put_run(tx, &record, revision, &self.current_limits().runs)?;
             Ok(record)
@@ -148,7 +156,7 @@ impl SqlRegistry {
         renew: Option<Duration>,
         update: RunUpdate,
     ) -> Result<RunRecord, RunError> {
-        self.change_run(id, at, |record, _, now| {
+        self.change_run(id, at, |record, tx, now| {
             apply_fenced(
                 record,
                 station,
@@ -157,7 +165,11 @@ impl SqlRegistry {
                 renew,
                 update,
                 &self.current_limits().runs,
-            )
+            )?;
+            if let Some(brief) = &record.brief {
+                check_brief(Some(brief), lease_in(tx, &brief.key)?.as_ref(), station)?;
+            }
+            Ok(())
         })
     }
 

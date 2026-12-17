@@ -739,6 +739,8 @@ impl Desk {
         {
             return Err("trial Missions cannot take outward steps".to_owned());
         }
+        super::brief_held(state, &checked.mission)
+            .map_err(|error| format!("this Station no longer holds the Run's brief: {error}"))?;
         let now = state.clock.now() as f64;
         let operation = state
             .roster

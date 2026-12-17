@@ -392,6 +392,8 @@ impl IssueDesk {
         if clearance == "desk" {
             return Err("desk Agents may read issues but not write to them".to_owned());
         }
+        super::brief_held(&self.state, &caller.mission)
+            .map_err(|error| format!("this Station no longer holds the Run's brief: {error}"))?;
         if !Self::writable(link, caller) {
             return Err(format!(
                 "{} is read-only for this Agent ({} link)",

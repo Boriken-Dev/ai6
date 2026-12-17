@@ -25,7 +25,9 @@ use super::backend::RegistryBackend;
 use super::limits::RunLimits;
 use super::mission_ids::{new_uid, run_handle};
 use super::products::CUT_MARKER;
-use super::store::{AuditRecord, FileRegistry, invalid_data, read_headquarters, unix_time};
+use super::store::{
+    AuditRecord, BriefStore, FileRegistry, invalid_data, read_headquarters, unix_time,
+};
 use crate::bounds::Limit;
 
 /// Where a Run stands, as far as the Registry knows.
@@ -628,6 +630,36 @@ pub struct RunRecord {
     /// that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restrictions: Option<Vec<Restriction>>,
+    /// The brief claim the Run works under. A write to the Run is refused once the brief is
+    /// claimed again, by this Station or another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<BriefGeneration>,
+}
+
+/// One claim of a brief: its key and the generation of the claim, which grows with every claim.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BriefGeneration {
+    /// The brief's key.
+    pub key: String,
+    /// The claim's generation: the lease's `number`.
+    pub generation: u32,
+}
+
+impl BriefGeneration {
+    /// The claim `generation` of the brief `key`.
+    pub fn new(key: impl Into<String>, generation: u32) -> Self {
+        Self {
+            key: key.into(),
+            generation,
+        }
+    }
+
+    /// The claim `lease` is.
+    pub fn of(lease: &super::store::Lease) -> Self {
+        Self::new(lease.key(), lease.number())
+    }
 }
 
 /// What a probe found of one deliverable.
@@ -947,7 +979,7 @@ pub struct NewRun {
     pub(super) mission_id: String,
     mission_handle: Option<String>,
     operation: Option<String>,
-    station: String,
+    pub(super) station: String,
     provider_id: Option<String>,
     theater: Option<String>,
     number: u32,
@@ -961,6 +993,7 @@ pub struct NewRun {
     start: Option<RunStart>,
     ran_on: Option<RanOn>,
     restrictions: Option<Vec<Restriction>>,
+    pub(super) brief: Option<BriefGeneration>,
 }
 
 impl NewRun {
@@ -989,6 +1022,7 @@ impl NewRun {
             start: None,
             ran_on: None,
             restrictions: None,
+            brief: None,
         }
     }
 
@@ -1055,6 +1089,13 @@ impl NewRunBuilder {
     /// Records the restrictions the Run's exposure policy holds an exposed Run to.
     pub fn restrictions(mut self, restrictions: Vec<Restriction>) -> Self {
         self.0.restrictions = Some(restrictions);
+        self
+    }
+
+    /// Records the brief claim the Run launches under; a Registry that holds the brief
+    /// under another claim refuses the Run.
+    pub fn brief(mut self, brief: BriefGeneration) -> Self {
+        self.0.brief = Some(brief);
         self
     }
 
@@ -1139,9 +1180,17 @@ pub struct RunUpdate {
     start: Option<RunStart>,
     ended_by: Option<RunEnd>,
     last_activity_at: Option<f64>,
+    brief: Option<BriefGeneration>,
 }
 
 impl RunUpdate {
+    /// Binds the Run to the claim of its brief the Station holds now, as when a Run is resumed
+    /// under a new claim. The Registry checks the claim is this Station's before it binds.
+    pub fn brief(mut self, brief: BriefGeneration) -> Self {
+        self.brief = Some(brief);
+        self
+    }
+
     /// Records how the harness was seen to end and when it was last seen active (Unix
     /// seconds); a Station writes them just before it lets the Run be marked lost.
     pub fn ended(mut self, by: RunEnd, last_activity_at: Option<f64>) -> Self {
@@ -1249,6 +1298,19 @@ pub enum RunError {
     HeldBy(String),
     /// The Station's lease or fencing token is no longer the current one.
     Stale,
+    /// The brief the Run works under is claimed again: by `station` at `generation`, where the
+    /// Run was launched under generation `launched`. The Station keeps the Run's lease and
+    /// evidence but may not act on it.
+    BriefMoved {
+        /// The brief's key.
+        key: String,
+        /// The Station that holds the brief now.
+        station: String,
+        /// The generation of the claim now.
+        generation: u32,
+        /// The generation the Run was launched under.
+        launched: u32,
+    },
     /// The Registry could not be read or written.
     Io(io::Error),
 }
@@ -1264,6 +1326,16 @@ impl fmt::Display for RunError {
             }
             Self::HeldBy(station) => write!(f, "Station {station:?} holds the Run lease"),
             Self::Stale => f.write_str("the Run lease or fencing token is stale"),
+            Self::BriefMoved {
+                key,
+                station,
+                generation,
+                launched,
+            } => write!(
+                f,
+                "brief {key:?} is claimed again (generation {generation} held by Station \
+                 {station:?}); the Run was launched under generation {launched}"
+            ),
             Self::Io(error) => write!(f, "Run record: {error}"),
         }
     }
@@ -1343,6 +1415,13 @@ impl FileRegistry {
         }) {
             return Err(io::Error::other("too many Run records").into());
         }
+        if let Some(brief) = &new.brief {
+            check_brief(
+                Some(brief),
+                BriefStore::lease(self, &brief.key)?.as_ref(),
+                &new.station,
+            )?;
+        }
         let record = opened(new, ttl, now, self.headquarters_term()?);
         self.write_run(&path, &record)?;
         Ok(record)
@@ -1387,6 +1466,13 @@ impl FileRegistry {
             update,
             &self.current_limits().runs,
         )?;
+        if let Some(brief) = &record.brief {
+            check_brief(
+                Some(brief),
+                BriefStore::lease(self, &brief.key)?.as_ref(),
+                station,
+            )?;
+        }
         self.write_run(&path, &record)?;
         Ok(record)
     }
@@ -1467,6 +1553,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         starts: new.start.into_iter().collect(),
         ran_on: new.ran_on,
         restrictions: new.restrictions,
+        brief: new.brief,
     }
 }
 
@@ -1497,7 +1584,30 @@ pub(super) fn take(
     Ok(())
 }
 
-/// Applies `update` (and a renewal) to `record` if `station` holds it with `fence`.
+/// Refuses a write of `station` to a Run whose brief is claimed again: `lease` is the brief's
+/// claim now, when it has one. A brief with no claim (finished, or queued again) refuses nothing;
+/// the next claim does.
+pub(crate) fn check_brief(
+    brief: Option<&BriefGeneration>,
+    lease: Option<&super::store::Lease>,
+    station: &str,
+) -> Result<(), RunError> {
+    let (Some(brief), Some(lease)) = (brief, lease) else {
+        return Ok(());
+    };
+    if lease.number() == brief.generation && lease.station() == station {
+        return Ok(());
+    }
+    Err(RunError::BriefMoved {
+        key: brief.key.clone(),
+        station: lease.station().to_owned(),
+        generation: lease.number(),
+        launched: brief.generation,
+    })
+}
+
+/// Applies `update` (and a renewal) to `record` if `station` holds it with `fence`. The write
+/// binds a new brief claim when the update carries one; [`check_brief`] judges the result.
 pub(super) fn apply_fenced(
     record: &mut RunRecord,
     station: &str,
@@ -1515,6 +1625,9 @@ pub(super) fn apply_fenced(
     }
     if let Some(ttl) = renew {
         record.lease_expires = now + ttl.as_secs_f64();
+    }
+    if let Some(brief) = update.brief {
+        record.brief = Some(brief);
     }
     if let Some(provider) = update.provider_id {
         record.provider_id = Some(provider);
@@ -2329,8 +2442,9 @@ pub(crate) fn opened_for_test(mission: &str, number: u32) -> RunRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directorates::registry::brief_data::LeaseMeta;
     use crate::directorates::registry::store::DEFAULT_LEASE;
-    use crate::directorates::registry::suite::{Store, backend_tests};
+    use crate::directorates::registry::suite::{Store, backend_tests, brief, lapse};
 
     #[test]
     fn an_end_is_read_from_what_the_provider_reported() {
@@ -2357,6 +2471,7 @@ mod tests {
         two_stations_sharing_a_registry_see_the_same_record,
         a_later_run_links_to_its_predecessor,
         a_stale_fencing_token_is_refused,
+        a_run_write_under_an_old_brief_generation_is_refused,
         a_live_lease_cannot_be_taken_but_the_holder_renews_it,
         the_fencing_token_follows_the_headquarters_term_and_only_grows,
         status_changes_are_fenced_and_an_ended_run_is_closed,
@@ -2424,6 +2539,95 @@ mod tests {
             )
             .unwrap();
         assert_eq!((next.number, next.predecessor.as_deref()), (2, Some("s-1")));
+    }
+
+    fn a_run_write_under_an_old_brief_generation_is_refused(store: &dyn Store) {
+        let registry = store.handle();
+        registry.submit_brief(&brief("fence")).unwrap();
+        let first = registry
+            .claim_with_lease(None, "station-a", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        let opened = registry
+            .open_run_at(
+                new_run()
+                    .into_builder()
+                    .brief(BriefGeneration::of(&first))
+                    .build(),
+                TTL,
+                NOW,
+            )
+            .unwrap();
+        assert_eq!(opened.brief, Some(BriefGeneration::new(first.key(), 1)));
+        // While the claim stands, the holder writes and renews.
+        registry
+            .renew_run("s-1", "station-a", opened.fence, TTL)
+            .unwrap();
+
+        let lapsed = lapse(registry.as_ref(), first.key(), "station-a");
+        registry.recover(&lapsed, 3, "station-b").unwrap();
+        let second = registry
+            .claim_with_lease(None, "station-b", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.number(), 2);
+
+        // The Run's own lease and fence are intact, and every write is refused all the same.
+        let moved = |result: Result<RunRecord, RunError>| match result {
+            Err(RunError::BriefMoved {
+                station,
+                generation,
+                launched,
+                ..
+            }) => (station, generation, launched),
+            other => panic!("expected the brief to have moved: {other:?}"),
+        };
+        let expected = ("station-b".to_owned(), 2, 1);
+        assert_eq!(
+            moved(registry.renew_run("s-1", "station-a", opened.fence, TTL)),
+            expected
+        );
+        assert_eq!(
+            moved(registry.update_run(
+                "s-1",
+                "station-a",
+                opened.fence,
+                RunUpdate::default().provider_id("late-write"),
+            )),
+            expected
+        );
+        // A Run launched now under the old generation is refused as well.
+        assert_eq!(
+            moved(
+                registry.open_run_at(
+                    NewRun::builder("s-2", "mission-1", "station-a")
+                        .number(2, Some("s-1".to_owned()))
+                        .brief(BriefGeneration::of(&first))
+                        .build(),
+                    TTL,
+                    NOW,
+                )
+            ),
+            expected
+        );
+
+        // Nothing of the refused writes reached the record, and it is not closed or lost.
+        let kept = registry.run("s-1").unwrap().unwrap();
+        assert_eq!(kept.provider_id, None);
+        assert!(!kept.status.is_closed(), "{kept:?}");
+        assert_eq!(kept.fence, opened.fence);
+
+        // The claim's holder runs under the new generation.
+        registry
+            .open_run_at(
+                NewRun::builder("s-3", "mission-1", "station-b")
+                    .number(2, Some("s-1".to_owned()))
+                    .brief(BriefGeneration::of(&second))
+                    .build(),
+                TTL,
+                NOW,
+            )
+            .unwrap();
     }
 
     fn a_stale_fencing_token_is_refused(store: &dyn Store) {

@@ -717,7 +717,12 @@ fn lose_held(
     for _ in 0..state.station.limits().recovery.give_up_tries {
         match state.intake.renew_run(&hold.id, station, hold.fence, LAPSE) {
             Ok(_) => {}
-            Err(RunError::Ended | RunError::Stale | RunError::HeldBy(_)) => return false,
+            Err(
+                RunError::Ended
+                | RunError::Stale
+                | RunError::HeldBy(_)
+                | RunError::BriefMoved { .. },
+            ) => return false,
             Err(error) => {
                 tracing::warn!("Run {:?} not marked lost: {error}", hold.id);
                 return false;

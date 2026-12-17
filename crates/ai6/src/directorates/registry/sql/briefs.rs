@@ -221,7 +221,7 @@ fn insert_brief(
     Ok(())
 }
 
-fn lease_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Lease>> {
+pub(super) fn lease_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Lease>> {
     tx.query_opt(
         "SELECT key, station, expires, number, meta FROM ai6_brief_leases WHERE key = $1",
         &[key.into()],

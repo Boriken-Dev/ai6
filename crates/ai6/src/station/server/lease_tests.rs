@@ -12,8 +12,10 @@ use crate::bounds::Seconds;
 use crate::bounds::TimeLimit;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::RegistryLimits;
+use crate::directorates::registry::runs::{
+    BriefGeneration, NewRun, RunResult, RunStatus, RunUpdate,
+};
 use crate::directorates::registry::runs::{MissionVerdict, OutcomeVerdict};
-use crate::directorates::registry::runs::{NewRun, RunResult, RunStatus, RunUpdate};
 use crate::directorates::registry::store::FileRegistry;
 use crate::directorates::registry::store::LeaseRecovery;
 use crate::station::limits::StationLimits;
@@ -487,6 +489,86 @@ async fn a_verifying_mission_on_a_gone_station_is_reported_after_the_setting() {
     state.intake = registry(TimeLimit::UNBOUNDED);
     schedule_intake_once(&state);
     assert_eq!(reports(&state).len(), 1, "{other} was not reported");
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_run_whose_brief_was_claimed_again_elsewhere_is_quiesced_not_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let state = empty_book(root.path(), "[agent.007]\nhandler = \"mock-agent\"\n");
+    let mission_id = started_quiet(&state, "brief-moved").await;
+    let hold = run_hold(&state, &mission_id).unwrap();
+    let launched = state.intake.run(&hold.id).unwrap().unwrap();
+    assert_eq!(
+        launched.brief,
+        Some(BriefGeneration::new(mission_id.as_str(), 1)),
+        "the Run is launched under the claim that placed it"
+    );
+    assert!(state.runs.lock().unwrap().contains_key(&mission_id));
+
+    // This Station's claim lapses, the brief is queued again and another Station claims it.
+    let lapsed = lapse_brief_lease(&state, &mission_id);
+    assert_eq!(
+        state.intake.recover(&lapsed, 3, "elsewhere").unwrap(),
+        Some(LeaseRecovery::Requeued)
+    );
+    let again = state
+        .intake
+        .claim_with_lease(
+            Some(&mission_id),
+            "elsewhere",
+            crate::directorates::registry::store::DEFAULT_LEASE,
+            LeaseMeta::default(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.number(), 2);
+
+    // A step that leaves the Station (a gate request, a tracker write) is refused from here on.
+    assert!(matches!(
+        brief_held(&state, &mission_id),
+        Err(RunError::BriefMoved {
+            generation: 2,
+            launched: 1,
+            ..
+        })
+    ));
+
+    // The Run's own lease is untouched, yet its next renewal is the end of its acting.
+    renew_run_leases(&state);
+    assert!(
+        !state.runs.lock().unwrap().contains_key(&mission_id),
+        "the harness is detached from this Station"
+    );
+    let record = state.intake.run(&hold.id).unwrap().unwrap();
+    assert!(
+        !record.status.is_closed(),
+        "the Run is not cancelled or ended: {record:?}"
+    );
+    assert_eq!(record.lost, None);
+    assert_eq!(record.station, state.station_id.as_str());
+    assert_eq!(record.fence, hold.fence);
+    assert_eq!(
+        record.brief, launched.brief,
+        "its evidence is kept as it was"
+    );
+
+    let fenced = state
+        .intake
+        .timeline_events("G")
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind == "run" && event.action == "fenced")
+        .expect("the lost brief is on the Mission's timeline");
+    assert_eq!(fenced.run.as_deref(), Some(hold.id.as_str()));
+    let cause = &fenced.detail[TimelineDetailKey::Reason];
+    assert!(cause.contains("elsewhere"), "{cause}");
+    assert!(cause.contains("generation 2"), "{cause}");
+    assert!(cause.contains("generation 1"), "{cause}");
+    assert!(cause.contains("not cancelled"), "{cause}");
+    assert_eq!(fenced.detail[TimelineDetailKey::Control], "lease renewal");
     state
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);
