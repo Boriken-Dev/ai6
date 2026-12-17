@@ -361,6 +361,10 @@ pub const EVENT_CABLE_SENT: &str = "cable_sent";
 /// The harness announced the commands it takes (an ACP agent's `available_commands_update`):
 /// [`AssistantEvent::commands`] is the whole list now, replacing any earlier one.
 pub const EVENT_COMMANDS: &str = "commands";
+/// The harness runs a new Run that continues an earlier one from the conversation's recap:
+/// [`AssistantEvent::continues`] is the earlier Run, kept as it was, and `text` says why it was
+/// not resumed (its native context is on another Station, or resuming it failed).
+pub const EVENT_CONTINUED: &str = "continued";
 
 /// Moneypenny's tool that changes one file of a shared repository, as Universal Exports
 /// serves it; Claude Code calls it `mcp__moneypenny__propose_shared_change`.
@@ -642,6 +646,11 @@ pub struct AssistantJob {
     /// The Run the conversation last ran, which a new harness resumes.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// The Run whose native context is on another Station than the one this job is for. Set
+    /// instead of `run_id`: the harness starts a new Run from `recap` and the Station reports
+    /// [`EVENT_CONTINUED`] naming this one, so the earlier Run and its context stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
     /// The route that Run ran on, when its Agent has routes: it resumes only there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<RouteRef>,
@@ -814,6 +823,11 @@ impl AssistantJob {
             && !valid_identity(run)
         {
             return Err("run_id is empty, too long or has control characters".to_owned());
+        }
+        if let Some(run) = &self.continues
+            && !valid_identity(run)
+        {
+            return Err("continues is empty, too long or has control characters".to_owned());
         }
         if let Some(route) = &self.route
             && ![
@@ -1077,6 +1091,9 @@ pub struct AssistantEvent {
     /// The commands an [`EVENT_COMMANDS`] event announces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<AssistantCommand>,
+    /// The earlier Run an [`EVENT_CONTINUED`] event continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
 }
 
 /// One command the assistant's harness takes, as it announced it.
@@ -1103,6 +1120,7 @@ impl AssistantEvent {
             cable: None,
             shared: Vec::new(),
             commands: Vec::new(),
+            continues: None,
         }
     }
 }
@@ -1196,6 +1214,7 @@ mod tests {
             mcp_token: "t".repeat(43),
             token_expires_at: 1_800_000_000.0,
             run_id: None,
+            continues: None,
             close: false,
             interrupt: false,
             person_id: None,

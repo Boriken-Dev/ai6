@@ -74,8 +74,8 @@ use crate::directorates::section_00::assistant::{
     ASSISTANT_MCP_PATH, ASSISTANT_MCP_TOKEN_ENV, ASSISTANT_MCP_URL_ENV, AssistantEvent,
     AssistantJob, AssistantPageFile, AssistantReach, AssistantReport, AssistantRun,
     AssistantSharedBase, EVENT_ACCEPTED, EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, EVENT_CLOSED,
-    EVENT_COMPLETED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE, EVENT_REJECTED,
-    EVENT_TEXT, EVENT_TOOL, page_call_digest,
+    EVENT_COMPLETED, EVENT_CONTINUED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE,
+    EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, page_call_digest,
 };
 use crate::directorates::section_00::content::{CONTENT_PREFIX, MessageContent, MessageImage};
 use crate::guatiao::library::Object;
@@ -1373,7 +1373,9 @@ impl Desk {
         let mission_id = MissionId::try_new(run_key.clone())
             .map_err(|_| "the conversation cannot name a Run".to_owned())?;
         // A Run belongs to the source it ran on.
-        let previous = same_route
+        // A job that names the Run it continues says its native context is on another Station:
+        // nothing is resumed here, not even a Run this Station remembers from before.
+        let previous = (same_route && job.continues.is_none())
             .then(|| {
                 job.run_id
                     .clone()
@@ -1455,11 +1457,15 @@ impl Desk {
         };
         let harness = self.harness.clone();
         let conversation = job.conversation_id.clone();
+        let elsewhere = job.continues.clone().map(|earlier| Continuation {
+            earlier,
+            why: "its native context is on another Station".to_owned(),
+        });
         let started = tokio::task::spawn_blocking(move || {
             let Some(resume) = resume else {
                 return harness
                     .start(&handler, &handler_settings, start)
-                    .map(|run| (run, None));
+                    .map(|run| (run, None, elsewhere));
             };
             let resumed = resume.run_id.as_str().to_owned();
             match harness.resume(&handler, &handler_settings, resume) {
@@ -1474,20 +1480,28 @@ impl Desk {
                         start,
                         resumed,
                     }),
+                    None,
                 )),
-                // A Run that cannot be resumed (its transcript gone) starts afresh.
+                // A Run that cannot be resumed (its transcript gone) starts afresh, a new Run
+                // that continues the one it could not resume.
                 Err(error) => {
                     report_resume_failure(&conversation, &resumed, &error);
                     harness
                         .start(&handler, &handler_settings, start)
-                        .map(|run| (run, None))
+                        .map(|run| {
+                            let failed = Continuation {
+                                earlier: resumed,
+                                why: format!("resuming it failed: {error}"),
+                            };
+                            (run, None, Some(failed))
+                        })
                 }
             }
         })
         .await
         .map_err(|error| error.to_string())
         .and_then(|started| started);
-        let (run, fallback) = match started {
+        let (run, fallback, continued) = match started {
             Ok(started) => started,
             Err(error) => {
                 remove_area(&area, retry, false);
@@ -1518,6 +1532,7 @@ impl Desk {
             run_name: run_key,
             route: on.map(|on| on.route.reference()),
             usage: UsageTracker::default(),
+            continued: std::cell::RefCell::new(continued),
             unreported_tokens: std::cell::Cell::new(0),
             unreported_cost: std::cell::Cell::new(0),
             turn_cost: 0,
@@ -2132,6 +2147,9 @@ struct Pump {
     route: Option<RouteRef>,
     /// What the running harness has reported so far.
     usage: UsageTracker,
+    /// The earlier Run this harness's Run continues, until the next report tells Universal
+    /// Exports.
+    continued: std::cell::RefCell<Option<Continuation>>,
     /// Tokens reported since the last report to Universal Exports.
     unreported_tokens: std::cell::Cell<u64>,
     /// Millionths of a dollar reported since the last report to Universal Exports.
@@ -2198,6 +2216,14 @@ struct Fallback {
     start: AgentStart,
     /// The Run the harness was asked to resume.
     resumed: String,
+}
+
+/// A Run that was not resumed and the new Run that carries its conversation on.
+struct Continuation {
+    /// The Run that stays as it was.
+    earlier: String,
+    /// Why it was not resumed, in AI6's words.
+    why: String,
 }
 
 impl Pump {
@@ -2667,6 +2693,10 @@ impl Pump {
             Ok(started) => {
                 *run = started;
                 self.usage = UsageTracker::default();
+                *self.continued.borrow_mut() = Some(Continuation {
+                    earlier: fallback.resumed,
+                    why: failure.to_owned(),
+                });
                 Ok(())
             }
             Err(error) => Err(format!(
@@ -2804,7 +2834,13 @@ impl Pump {
         }
     }
 
-    fn send(&self, run_id: Option<&RunId>, events: Vec<AssistantEvent>) {
+    fn send(&self, run_id: Option<&RunId>, mut events: Vec<AssistantEvent>) {
+        // First of the events: the earlier Run stays on record beside the new one.
+        if let Some(continued) = self.continued.borrow_mut().take() {
+            let mut event = AssistantEvent::new(EVENT_CONTINUED, Some(continued.why));
+            event.continues = Some(continued.earlier);
+            events.insert(0, event);
+        }
         let run = AssistantRun {
             account: accounts::held(&self.state, &self.run_name),
             model: self.model.clone(),
@@ -4302,6 +4338,7 @@ mod tests {
             mcp_token: "conversation-token-".repeat(3),
             token_expires_at: unix_now() + 3_600.0,
             run_id: None,
+            continues: None,
             close: false,
             interrupt: false,
             person_id: None,
@@ -5877,6 +5914,82 @@ auth_token = { secret = "gateway-key" }
         assert!(reason("c-8").contains("as many"), "{}", reason("c-8"));
         drop(reports);
         fixture.desk.close_all();
+    }
+
+    /// The `continued` events the Station reported for `conversation`: the earlier Run each
+    /// names and the reason it gives.
+    fn continuations(fixture: &Fixture, conversation: &str) -> Vec<(Option<String>, String)> {
+        fixture
+            .reports
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|report| report.conversation_id == conversation)
+            .flat_map(|report| report.events.iter())
+            .filter(|event| event.kind == EVENT_CONTINUED)
+            .map(|event| {
+                (
+                    event.continues.clone(),
+                    event.text.clone().unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_failed_resume_keeps_the_previous_run_id() {
+        let fixture = fixture(false, IDLE);
+        let mut resumed = job("c-kept", "hello again");
+        resumed.run_id = Some("gone".to_owned());
+        fixture.desk.handle(resumed).await;
+        until(|| kinds(&fixture, "c-kept").contains(&EVENT_COMPLETED.to_owned())).await;
+        let continued = continuations(&fixture, "c-kept");
+        assert_eq!(continued.len(), 1, "the failed resume is its own entry");
+        assert_eq!(continued[0].0.as_deref(), Some("gone"));
+        assert!(
+            continued[0].1.contains("resuming it failed"),
+            "{continued:?}"
+        );
+        let reports = fixture.reports.lock().unwrap();
+        assert!(
+            reports
+                .iter()
+                .filter(|report| report.conversation_id == "c-kept")
+                .all(|report| report.run_id.as_deref() != Some("gone")),
+            "the new Run is reported under its own ID"
+        );
+        let order: Vec<&str> = reports
+            .iter()
+            .filter(|report| report.conversation_id == "c-kept")
+            .flat_map(|report| report.events.iter().map(|event| event.kind.as_str()))
+            .collect();
+        let said = order
+            .iter()
+            .position(|kind| *kind == EVENT_CONTINUED)
+            .unwrap();
+        let answered = order
+            .iter()
+            .position(|kind| *kind == EVENT_COMPLETED)
+            .unwrap();
+        assert!(said < answered, "{order:?}");
+    }
+
+    #[tokio::test]
+    async fn a_job_that_continues_a_run_resumes_none_and_names_it() {
+        let fixture = fixture(true, IDLE);
+        let mut elsewhere = job("c-moved", "hello again");
+        elsewhere.continues = Some("provider-earlier".to_owned());
+        fixture.desk.handle(elsewhere).await;
+        until(|| kinds(&fixture, "c-moved").contains(&EVENT_COMPLETED.to_owned())).await;
+        {
+            let asked = fixture.asked.lock().unwrap();
+            assert_eq!(asked.starts.len(), 1);
+            assert!(asked.resumes.is_empty(), "its context is not here");
+        }
+        let continued = continuations(&fixture, "c-moved");
+        assert_eq!(continued.len(), 1);
+        assert_eq!(continued[0].0.as_deref(), Some("provider-earlier"));
+        assert!(continued[0].1.contains("another Station"), "{continued:?}");
     }
 
     #[tokio::test]

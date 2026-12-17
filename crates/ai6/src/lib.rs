@@ -330,9 +330,9 @@ pub use directorates::section_00::assistant::{
     AssistantCommit, AssistantEvent, AssistantImage, AssistantJob, AssistantPageFile,
     AssistantReach, AssistantReport, AssistantRun, AssistantSharedBase, AssistantWorkspace,
     EVENT_ACCEPTED, EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, EVENT_CLOSED, EVENT_COMMANDS,
-    EVENT_COMPLETED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE, EVENT_REJECTED,
-    EVENT_TEXT, EVENT_TOOL, SCRIPT_ENVIRONMENT, credential_dir_var, host_pattern, interpreter_name,
-    page_call_digest,
+    EVENT_COMPLETED, EVENT_CONTINUED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE,
+    EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, SCRIPT_ENVIRONMENT, credential_dir_var, host_pattern,
+    interpreter_name, page_call_digest,
 };
 pub use directorates::section_00::content::{MessageContent, MessageImage};
 pub use directorates::section_00::loadout::{

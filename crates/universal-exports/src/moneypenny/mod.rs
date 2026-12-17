@@ -64,8 +64,8 @@ use ai6::{
     AssistantChange, AssistantCommand, AssistantCommit, AssistantEvent, AssistantGatewayLimits,
     AssistantJob, AssistantLimits, AssistantReach, AssistantReport, AssistantSettings,
     AssistantWorkspace, EVENT_ACCEPTED, EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, EVENT_CLOSED,
-    EVENT_COMMANDS, EVENT_COMPLETED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE,
-    EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, Limit, Seconds,
+    EVENT_COMMANDS, EVENT_COMPLETED, EVENT_CONTINUED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT,
+    EVENT_NOTICE, EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, Limit, Seconds,
 };
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
@@ -376,6 +376,7 @@ fn control_job(
         mcp_token: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
         token_expires_at: now() + 60.0,
         run_id: conversation.run_id.clone(),
+        continues: None,
         route: conversation.route.clone(),
         close: *control == Control::Close,
         interrupt: *control == Control::Interrupt,
@@ -1255,6 +1256,7 @@ impl Assistant {
                 mcp_token: String::new(),
                 token_expires_at: 0.0,
                 run_id: conversation.run_id.clone(),
+                continues: None,
                 route: conversation.route.clone(),
                 close: false,
                 interrupt: false,
@@ -1444,9 +1446,19 @@ impl Assistant {
                 let Some(conversation) = desk.store.conversations.get_mut(conversation_id) else {
                     return;
                 };
+                // A resume is asked only of the Station that reported the Run: its provider
+                // holds the native context. Another Station is given the earlier Run as the one
+                // to continue, and starts a new Run from the recap.
+                let held_here = conversation
+                    .run_station
+                    .as_deref()
+                    .is_none_or(|holder| holder == station);
+                let earlier = conversation.run_id.clone();
                 let Some(pending) = conversation.pending.as_mut() else {
                     return;
                 };
+                pending.job.run_id = earlier.clone().filter(|_| held_here);
+                pending.job.continues = earlier.filter(|_| !held_here);
                 pending.job.mcp_token = token;
                 pending.job.token_expires_at = expires_at;
                 pending.station = Some(station);
@@ -1721,6 +1733,7 @@ impl Assistant {
                 .filter(|id| ai6::directorates::section_00::assistant::valid_identity(id))
             {
                 conversation.run_id = Some(run_id);
+                conversation.run_station = Some(report.station_id.clone());
                 conversation.route = report.route.clone();
             }
             for event in report
@@ -2899,6 +2912,25 @@ pub(crate) fn apply_event(
         EVENT_NOTICE if !text.trim().is_empty() => {
             conversation.notes.push(format!("[Station: {text}]"));
             conversation.push(entry(Role::Notice, text), max_entries);
+        }
+        // A new Run carries the conversation on from its recap; the Run it did not resume and
+        // why stay on record apart from it.
+        EVENT_CONTINUED => {
+            if let Some(earlier) = event.continues.clone() {
+                let why = if text.trim().is_empty() {
+                    "its context is not available here".to_owned()
+                } else {
+                    text.clone()
+                };
+                conversation.push(
+                    entry(
+                        Role::Notice,
+                        format!("Continued from earlier Run {earlier} ({why})."),
+                    ),
+                    max_entries,
+                );
+                conversation.continues = Some(earlier);
+            }
         }
         // Only the answer being given can be the one stopped; a later message is not.
         EVENT_INTERRUPTED if conversation.busy && conversation.pending.is_none() => {

@@ -1316,6 +1316,124 @@ async fn a_refused_or_unanswered_job_goes_to_another_station_and_stations_are_ch
 }
 
 #[tokio::test]
+async fn a_conversation_on_another_station_continues_without_replaying_the_old_session() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, _) = open(&served, &served.operator).await;
+    say(&mut app, "hello", None).await;
+    let first = take(&served, "hq").await;
+    assert_eq!(first.run_id, None);
+    assert_eq!(
+        report(
+            &served,
+            "hq",
+            &first,
+            Some(&first.job_id),
+            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        report(
+            &served,
+            "hq",
+            &first,
+            None,
+            vec![AssistantEvent::new(
+                EVENT_COMPLETED,
+                Some("Hello.".to_owned())
+            )]
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    receive_until(&mut app, |frame| {
+        frame["type"] == "busy" && frame["busy"] == false
+    })
+    .await;
+
+    // The Station that holds the Run is asked to resume it.
+    say(&mut app, "again", None).await;
+    let second = take(&served, "hq").await;
+    assert_eq!(second.run_id.as_deref(), Some("provider-assistant-1"));
+    assert_eq!(second.continues, None);
+
+    // It refuses, so the job goes to a Station whose provider has never seen that session.
+    assert_eq!(
+        report(
+            &served,
+            "hq",
+            &second,
+            Some(&second.job_id),
+            vec![AssistantEvent::new(EVENT_REJECTED, Some("busy".to_owned()))]
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    let moved = take(&served, "worker").await;
+    assert_eq!(moved.job_id, second.job_id);
+    assert_eq!(moved.run_id, None, "the old session is not replayed there");
+    assert_eq!(moved.continues.as_deref(), Some("provider-assistant-1"));
+    assert!(moved.recap.is_some(), "the new Run starts from the recap");
+
+    // The worker starts a new Run that continues the old one; the old one stays on record.
+    let mut continued = AssistantEvent::new(
+        EVENT_CONTINUED,
+        Some("its native context is on another Station".to_owned()),
+    );
+    continued.continues = moved.continues.clone();
+    let from_worker = |job_id: Option<&str>, events: Vec<AssistantEvent>| AssistantReport {
+        route: None,
+        run: None,
+        station_id: "worker".to_owned(),
+        conversation_id: moved.conversation_id.clone(),
+        job_id: job_id.map(str::to_owned),
+        run_id: Some("provider-worker-1".to_owned()),
+        events,
+    };
+    let client = reqwest::Client::new();
+    for sent in [
+        from_worker(
+            Some(&moved.job_id),
+            vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        ),
+        from_worker(
+            None,
+            vec![
+                continued,
+                AssistantEvent::new(EVENT_COMPLETED, Some("Again.".to_owned())),
+            ],
+        ),
+    ] {
+        let status = client
+            .post(format!("{}/v1/station/assistant/reports", served.base))
+            .bearer_auth(STATION_TOKEN)
+            .json(&sent)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "busy" && frame["busy"] == false
+    })
+    .await;
+    let notice = frames
+        .iter()
+        .find(|frame| frame["type"] == "entry" && frame["entry"]["role"] == "notice")
+        .expect("the continuation is its own entry");
+    let text = notice["entry"]["text"].as_str().unwrap();
+    assert!(text.contains("provider-assistant-1"), "{text}");
+
+    // The next message resumes the new Run on the Station that holds it.
+    say(&mut app, "and again", None).await;
+    let third = take(&served, "worker").await;
+    assert_eq!(third.run_id.as_deref(), Some("provider-worker-1"));
+    assert_eq!(third.continues, None);
+}
+
+#[tokio::test]
 async fn a_socket_needs_a_valid_hello_and_one_message_at_a_time() {
     let served = served(AssistantConfig::default()).await;
     let url = format!(

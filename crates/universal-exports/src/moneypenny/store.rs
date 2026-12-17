@@ -239,6 +239,12 @@ pub(crate) struct Conversation {
     pub(crate) station: Option<String>,
     /// The Run of the harness, for a resume.
     pub(crate) run_id: Option<String>,
+    /// The Station that reported `run_id`: the only one whose provider holds its native
+    /// context, so the only one a resume is asked of.
+    pub(crate) run_station: Option<String>,
+    /// The earlier Run the current one continues from the conversation's recap, kept as it
+    /// was when its context was not resumable where the conversation went.
+    pub(crate) continues: Option<String>,
     /// The route that Run runs on, when the assistant Agent has routes.
     pub(crate) route: Option<ai6::RouteRef>,
     /// A message is being answered.
@@ -358,6 +364,8 @@ impl Conversation {
             entries: VecDeque::new(),
             station: None,
             run_id: None,
+            run_station: None,
+            continues: None,
             route: None,
             busy: false,
             answered: false,
