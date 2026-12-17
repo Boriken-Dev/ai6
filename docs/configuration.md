@@ -173,8 +173,8 @@ else `$XDG_STATE_HOME/AI6` or `~/.local/state/AI6`.
 
 `ai6 serve` takes these flags over the file: `--config`, `--provider`, `--registry`,
 `--state-dir`, `--station`, `--listen`, `--plugin-path` (adds to `[station.plugins] paths`) and
-`--plugin-profile`. `ai6 identity`, `peer`, `sleeper`, `quarantine`, `theater provision` and
-`config` take `--config`. The bootstrap file is read at start only.
+`--plugin-profile`. `ai6 identity`, `peer`, `sleeper`, `quarantine`, `theater provision`,
+`theater serve`, `theater grant`, `theater grants` and `config` take `--config`. The bootstrap file is read at start only.
 
 `[unex.pages] origin` names a second listener that holds only page routes (no `/v1`); the API
 listener then serves none. Pages on the API's own origin are by design and log nothing. A
@@ -1970,6 +1970,28 @@ Station's peer listener loop itself without restarting the Station.
 | `require_approval` | `false` | **Approve successor certificates.** Whether a peer's successor certificate waits for an operator here before it is accepted, instead of being promoted by the first handshake that proves it. |
 | `switch_without_peers` | `false` | **Switch without unreached peers.** Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. A weakening: that peer then refuses the Station until an operator pairs it again. |
 <!-- schema:record.station.peers:end -->
+
+`[node]`: the [Bohío node](stations.md#the-stations-bohio-node) this Station's host serves
+(`ai6 theater serve`, or the Station itself when no service holds the node lock): where it listens,
+which nodes it dials (`headquarters`, or a Station ID), the service units and the release
+directory the repair commands act on, how often it reads the grants in the Registry, and how much
+audit it spools while the Registry is dark. The node reads the table when it starts and keeps the
+last good copy in `<state>/node/settings.json`, so it starts when the configuration provider is
+dark; a change applies at its restart.
+
+<!-- schema:record.station.node:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | `tcp://0.0.0.0:17630` | **Node listeners.** The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials. |
+| `dial` | none | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
+| `station_unit` | none | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the platform's usual name, `ai6-station.service` or `AI6 Station`. |
+| `node_unit` | none | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. None: the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
+| `install_dir` | none | **Release directory.** The directory that holds the Station's releases, `current` and `node`; none leaves installing and rolling back a release unsupported on this host. |
+| `releases_keep` | 3 | **Releases kept.** How many releases stay installed, besides the ones `current` and `node` name. |
+| `health_wait` | 120 | **Release health wait.** Seconds a new release has to show its Station up and checking in before it is rolled back. |
+| `refresh` | 30 | **Grant refresh.** Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark. |
+| `spool_max` | 10 MiB | **Audit spool.** Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all. |
+<!-- schema:record.station.node:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
 `max_fanout` (Agent Runs one broadcast may reach, default 100), `sender_rate` and

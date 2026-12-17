@@ -2404,6 +2404,116 @@ restricted. Write every secret through this module; `q::sealing::create_private_
 file on Windows, and on Unix also matches the directory's owner when run as root.
 
 
+## The Station's Bohío node (`ai6::station::node`, feature `host-node`, part of `daemon`; `ai6::directorates::registry::node_grants`)
+
+The Bohío library linked into `ai6`, served by `ai6 theater serve` (or by `ai6 serve` on its own threads when no
+process holds the node lock) with AI6's settings, key and grants; no Bohío file is read. Needs `bohio` at the
+revision `agentic-host-bohio` and `bohio-provider-ssh` build with (`cargo tree -p ai6 -i bohio` shows one).
+
+```rust
+// station::node
+pub struct NodeError;                       // Display, Error; names a path or an endpoint, never key material
+pub const HOSTING_IN_PROCESS: &str;         // "in-process": the check-in's `node.hosting`
+
+pub mod settings {                          // the `[node]` table and its last good copy
+    pub const DIR: &str;                    // "node", under the state directory
+    pub const SETTINGS_FILE: &str;          // "settings.json"
+    pub fn dir(state_dir: &Path) -> PathBuf;
+    pub enum Source { Record, Cache, Defaults }
+    pub struct Settings { pub limits: NodeLimits, pub source: Source }
+    pub fn resolve(state_dir: &Path, record: Option<NodeLimits>) -> Result<Settings, NodeError>;
+        // the record (kept, after NodeLimits::validate), else the copy kept, else the defaults; Err only for a record that cannot work
+}
+pub mod key {                               // <state>/node.key: a Noise identity, made at first start owner-only
+    pub const KEY_FILE: &str;
+    pub fn path(state_dir: &Path) -> PathBuf;
+    pub fn open(state_dir: &Path) -> Result<cabuya::auth::Identity, NodeError>;
+    pub fn id(state_dir: &Path) -> Result<coqui_peer::PeerId, NodeError>;   // `ai6 theater serve id`
+}
+pub mod lock {                              // <state>/node.lock, File::try_lock
+    pub struct NodeLock;                    // held until dropped or the process ends
+    impl NodeLock { pub fn acquire(state_dir: &Path) -> io::Result<Option<NodeLock>>; pub fn path(&self) -> &Path; }   // None: another holder
+}
+pub mod grant {                             // Bohío's permissions as AI6 stores them
+    pub fn permission(name: &str) -> Result<bohio::policy::Permission, String>;    // an unknown name is refused
+    pub fn permission_names() -> Vec<&'static str>;
+    pub fn build(allow: &[String], fs_roots: &[String], programs: &[String]) -> Result<bohio::policy::Grant, String>;
+    pub fn union<'a>(grants: impl IntoIterator<Item = &'a Grant>) -> Grant;        // programs: any if any grant lists none
+    pub fn parse_span(text: &str) -> Result<Duration, String>;                    // "90", "30s", "10m", "2h", "7d"
+}
+pub mod local {                             // grants made on the host: <state>/node/local-grants.json (private)
+    pub struct LocalGrant { pub peer, allow, fs_roots, programs, expires_at: Option<f64>, issued_at: f64, audited: bool }
+    impl LocalGrant { pub fn new(peer, allow: Vec<String>, now: f64) -> Self; pub fn live(&self, now: f64) -> bool; pub fn grant(&self) -> Result<Grant, String>; }
+    pub struct LocalGrants;                 // read at every question; an unreadable file is an error, so the question fails closed
+    impl LocalGrants { pub fn new(state_dir) -> Self; pub fn all(&self) -> io::Result<Vec<LocalGrant>>; pub fn grant_of(&self, peer: &str, now: f64) -> io::Result<Option<Grant>>;
+        pub fn add(&self, LocalGrant) -> Result<(), NodeError>; pub fn revoke(&self, peer: &str) -> Result<bool, NodeError>; pub fn mark_audited(&self, peers: &[String]) -> Result<(), NodeError>; }
+    pub struct LocalTrust;                  // Keys + Grants from the local file alone
+    pub fn peer_id(text: &str) -> Result<PeerId, NodeError>;
+    pub fn unix_now() -> f64;
+}
+pub mod serve {
+    pub struct NodeParts { /* state_dir, limits: NodeLimits, keys, grants, events, config: bohio NodeConfig */ }   // NodeParts::new(state_dir, limits, keys, grants).events(..).config(..)
+    pub struct Running;                     // stopped and joined on drop: id(), endpoints() (as bound), tcp_address(), node(), spawn(|stop| ..), stop()
+    pub fn start(parts: NodeParts) -> Result<Running, NodeError>;      // key made, every `listen` bound, a thread per listener; nothing runs on Err
+    pub enum Hosting { Serving(Running, NodeLock), Elsewhere }
+    pub fn host_unless_held(state_dir: &Path, make: impl FnOnce() -> Result<Running, NodeError>) -> Result<Hosting, NodeError>;
+}
+pub mod trust {                             // who may connect and what each may do
+    pub const CACHE_FILE: &str;             // "grants.json" (private): the last good Snapshot
+    pub const STRANGERS_KEPT: usize;        // 64
+    pub const LOCAL_GRANT_ACTION: &str;     // "station.host.grant.local"
+    pub struct Snapshot { pub taken_at: f64, pub nodes: Vec<StationNode> /* verified */, pub grants: Vec<NodeGrant>, pub headquarters: Option<String> /* holder of a live lease when read */ }
+    pub trait Source { fn snapshot(&self, now: f64) -> io::Result<Snapshot>; fn publish(&self) -> io::Result<()>; fn seed(&self, &NodeGrant) -> io::Result<()>; fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>; }
+    pub struct RegistrySource;              // ::new(registry, Option<Described>, Option<Signer>): reads, verifies each node record, publishes the node's own
+    pub struct TrustConfig;                 // ::new(state_dir, station, source).default_roots(..).clock(..)
+    pub struct Trust;                       // Keys + Grants (bohio::node): Trust::new(config) -> Arc<Trust> starts from the kept snapshot
+    impl Trust { pub fn refresh(&self) -> io::Result<()>; pub fn dark(&self) -> bool; pub fn current(&self) -> Option<Arc<Snapshot>>;
+        pub fn grant_of(&self, peer: &PeerId) -> io::Result<Option<Grant>>; pub fn local(&self) -> &LocalGrants; pub fn strangers(&self) -> Vec<Stranger>; }
+}
+pub mod dial { pub const HEADQUARTERS: &str; pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target>; pub struct Dialer; }
+pub mod refresh { pub fn keep_fresh(running: &mut Running, trust: Arc<Trust>, every: Duration, dial: Vec<String>, station: String); }
+pub mod run {                               // what `ai6 theater serve` and `ai6 serve` run
+    pub type OpenRegistry = Arc<dyn Fn() -> io::Result<Arc<dyn RegistryBackend>> + Send + Sync>;   // opened again after a failure
+    pub struct RunConfig;                   // ::new(state_dir, limits).station(id).registry(open).signer(signer).default_roots(roots)
+    pub fn advertised(listen: &[String], host: &str) -> Vec<String>;   // a wildcard address becomes the host's name
+    pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError>;
+    pub fn start_node(config: &RunConfig) -> Result<Running, NodeError>;   // trust, listeners, the refresh and dial thread
+    pub fn run(config: RunConfig, stop: &AtomicBool, ready: impl FnOnce(&Running)) -> Result<(), NodeError>;   // holds the lock; Err when another process holds it
+}
+
+// registry::node_grants (FactorStore families `station_nodes` and `node_grants`; every Registry)
+pub struct StationNode { pub station, node_id: String, endpoints: Vec<String>, account, version: String, signed_at: f64, certificate: String, scheme: u16, signature: String }
+pub enum NodeScope { Every, Station(String) }                   // "*", "station:<id>"
+pub enum NodeSubject { Headquarters, Station(String), Person(String) }   // "headquarters", "station:<id>", "person:<id>"
+pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs: Vec<String>, expires_at: Option<f64>, issued_by: String, issued_at: f64 }
+pub trait NodeGrantStore: FactorStore {                         // every Registry backend
+    fn station_node(&self, station: &str) -> io::Result<Option<StationNode>>;  fn station_nodes(&self) -> io::Result<Vec<StationNode>>;
+    fn publish_station_node(&self, &StationNode) -> io::Result<()>;
+    fn node_grants(&self) -> io::Result<Vec<NodeGrant>>;  fn node_grant(&self, id: &str) -> io::Result<Option<NodeGrant>>;
+    fn put_node_grant_once(&self, &NodeGrant) -> io::Result<bool>;   // false when the ID was ever used, by a grant or by one taken away
+    fn revoke_node_grant(&self, id: &str, by: &str, at: f64) -> io::Result<bool>;   // leaves a tombstone
+}
+// station::identity: sign_station_node(&Identity, StationNode) -> Result<StationNode, String>; check_station_node(&StationNode, Option<&str> fingerprint) -> Result<(), ()>
+```
+
+`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (`["tcp://0.0.0.0:17630"]`), `dial` (none), `station_unit`
+and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
+`ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
+`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB; `validate()`. A change applies at the node's restart
+(`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
+the node itself.
+
+Gotchas: a question the node cannot answer is refused (an unreadable local grants file, no snapshot and no cache); a grant
+removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node record is verified by its
+own signature only: the Registry's write access decides which Station may name a node (no pin is wired). The default grant
+`default:<station>` is made once; deleting it leaves a tombstone. `headquarters` is the lease holder when the snapshot was read;
+a dark Registry keeps the last holder.
+With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
+workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
+beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the
+library's tests link. Until that crate stops exporting it when linked as a library, a test run leaves the `ai6-safehouse-git`
+dev-dependency out.
+
 ## SQL Registry (`ai6::directorates::registry::sql`, features `sqlite` or `postgres`)
 
 ```rust

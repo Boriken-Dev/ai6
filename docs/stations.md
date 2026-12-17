@@ -869,6 +869,79 @@ the answer returns the same way. What waits for answers (a pairing request's pla
 attach grants, and the certificate check are requests, not work the gateway hands a Station, or
 need the Station's worker threads rather than one agent; they stay on the routes above.
 
+## The Station's Bohío node
+
+Every Station's host can serve a [Bohío](https://github.com/Boriken-Dev/bohio) node: the way in for
+other Stations (a Theater on this host), for Headquarters (M can read a dark Station's logs and
+repair it) and for people. The node is the Bohío library linked into `ai6`; its settings, its key
+and its grants are AI6's own, and it reads no Bohío configuration file.
+
+```toml
+# the station record
+[node]
+listen = ["tcp://0.0.0.0:17630"]   # none: a node that only dials
+dial = ["headquarters"]            # a Station ID, or the Station that holds the lease now
+refresh = 30                       # seconds between reads of the grants in the Registry
+```
+
+The `[node]` table is documented with the other `station` tables in
+[configuration](configuration.md). The node reads it when it starts and keeps the last good copy
+in `<state>/node/settings.json`, so it starts when the configuration provider is dark; a change
+applies at its restart.
+
+### Serving
+
+`ai6 theater serve` runs the node as a process of its own, as the Station's account. It holds
+`node.lock` in the state directory for as long as it runs, so it outlives the Station: a Station
+that is down or crash-looping can still be reached. `ai6 theater serve id` prints the node's id
+(`sha256:` and 64 hex digits), which a client pins.
+
+`ai6 serve` serves the node on its own threads only when no such process holds the lock (a
+development Station, a host without the service). It says `serving the Bohío node in-process; it
+stops with the Station`, and its check-in carries `node.hosting = "in-process"`: a node that does
+not outlive its Station.
+
+The node has its own key, `node.key` in the state directory, a Noise identity made at first start
+with no access but its owner's (mode 0600, or on Windows an access list of its own). It is not the
+Station's certificate. The Station binds the two in the Registry: `station_nodes/<station>` holds
+the node's id, endpoints, account and version, signed by the Station's identity the way its sealing
+key is published. A record whose signature does not hold is ignored. A Station that only dials
+(`listen = []`) publishes no endpoint, and Headquarters reaches it through the link it dials.
+
+### Who may connect
+
+Every connection and every stream is decided from AI6's grants, and refused when they cannot be
+read and no copy was kept.
+
+A grant is a Registry record (`node_grants`): the node (`station:<id>`, or `*` for every Station),
+the subject (`headquarters`, which is the Station that holds the Headquarters lease now and so
+follows M wherever it runs; `station:<id>`; `person:<id>`), Bohío's permission names (`info`,
+`fs.read`, `fs.write`, `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`,
+...), the directories file operations are confined to, the programs `exec` and `shell` may start,
+an expiry and who made it. A name Bohío does not know is refused where the grant is written. A peer
+holds the union of the live grants that name its subjects on this node. Headquarters' key is the
+node key in the signed record of the lease holder, so a Station that took the lease over is let
+in and the one that lost it is not.
+
+The node reads the Registry again every `[node] refresh` seconds and Bohío asks it at every proof,
+every stream's open and every `[link] recheck`, so a grant taken away ends a running stream within
+a refresh and a re-check. The last good copy is kept in `<state>/node/grants.json` (private): a
+dark Registry answers from it, and a node that starts dark starts from it. With neither, nothing
+the Registry grants is allowed.
+
+Each node gives Headquarters, once, the default grant `default:<station>`: `info`, `fs.read`,
+`fs.write`, `exec`, `shell` and `session`, with file operations confined to the Station's state and
+configuration directories (and `install_dir`). It is ordinary data: a person can narrow or delete
+it, and a deleted one leaves a tombstone, so the node does not make it again.
+
+On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--expires 2h]`
+adds a grant that needs no Registry (the way in for bootstrap and for a Station whose Registry is
+out of reach), `ai6 theater grants` lists them with the Registry's, and
+`ai6 theater serve revoke PEER` takes the host's grants to a peer away. They are in
+`<state>/node/local-grants.json`, read at every question, and merged with the Registry's. The node
+tells the Registry of each one the next time it reads it (the audit action
+`station.host.grant.local`).
+
 ## Provider libraries: pins and publishers
 
 A Station runs every provider library it loads with its own privileges, so it checks them
