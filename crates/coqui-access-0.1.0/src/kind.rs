@@ -2,8 +2,8 @@ use guatiao::library::ProviderError;
 
 use crate::model::{
     AccountInfo, AccountPut, Attempt, AuthorizationDecision, AuthorizationRequest, Challenge,
-    ChallengeRequest, Description, Lookup, Person, PutOutcome, SignInContext, SignInDecision,
-    Verdict, Waiting,
+    ChallengeRequest, Description, Lookup, Negotiation, NegotiationStep, Person, PutOutcome,
+    SignInContext, SignInDecision, Verdict, Waiting,
 };
 
 /// Checks credentials and returns only a [`Lookup`] reference.
@@ -95,4 +95,20 @@ pub trait Challenger: Send + Sync {
     /// does not challenge, `GUATIAO_ERR_NOT_FOUND` for a named account it cannot challenge, and
     /// [`error::busy`](crate::error::busy) when the source holds too many already.
     fn challenge(&self, request: ChallengeRequest) -> Result<Challenge, ProviderError>;
+}
+
+/// Checks a Kerberos or SPNEGO token, the HTTP `Negotiate` scheme's credential, which takes one or
+/// more legs and answers a token of its own.
+///
+/// A separate kind because an exchange is several calls and [`Authenticator::authenticate`] is
+/// one, and because appending a method to that kind would refuse every provider already built. A
+/// provider offering this kind also offers [`Authenticator`], whose `describe` says
+/// [`takes::NEGOTIATE`](crate::takes::NEGOTIATE) and whose `authenticate` answers
+/// [`Verdict::Unknown`]. A consumer builds one instance per kind, so a pending exchange is kept
+/// by the provider, in a form the next call finds, never by the consumer.
+#[guatiao::kind(name = "coqui_negotiator")]
+pub trait Negotiator: Send + Sync {
+    /// Takes the client's next token. `Err` means the provider could not find out; it is never a
+    /// verdict, and a consumer then refuses.
+    fn negotiate(&self, negotiation: Negotiation) -> Result<NegotiationStep, ProviderError>;
 }

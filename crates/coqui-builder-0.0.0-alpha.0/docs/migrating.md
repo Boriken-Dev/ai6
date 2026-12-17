@@ -202,15 +202,37 @@ impl TryFrom<ServerParts<'_>> for Built<ServerConfig> {
   the built type has generic arguments. A
   constructor argument becomes an input (`.identity(&id)`) or, when its type has a text form and
   it belongs in a file, a required key of the settings.
-- **Generic inputs are inferred.** An input whose type is exactly a type parameter of the
-  parts struct (`channel: C`) has a setter taking `C` itself, so
+- **Generic inputs are inferred.** An input whose type is a type parameter of the parts struct
+  (`channel: C`) — or `Option<C>` of one — has a setter taking `C` itself, so
   `ChannelBuilder::new().port(1).channel(Framing)` needs no turbofish. Any other input takes
-  `impl Into<T>`, an `Option<C>` among them (name the parameters when nothing else fixes them). A
+  `impl Into<T>`, a `Vec<C>` or `C::Item` among them (name the parameters when nothing else fixes them). A
   caller that named the parameter and passed a value converting into it now converts it first.
+- **An accumulating setter.** A builder method that pushed one item onto a list it held
+  (`header(name, value)` onto a `Vec<(String, String)>`) is an input with `each`:
+
+  ```rust
+  #[builder(input, each = header_pair)]
+  headers: Vec<(String, String)>,
+
+  impl DialerBuilder {
+      pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self {
+          self.header_pair((name.into(), value.into()))
+      }
+  }
+  ```
+
+  `each` writes `header_pair(item)` beside `headers(whole)`: the whole setter replaces what was
+  added, and `header_pair` after it appends. An input with `each` is never missing; unset, it is
+  `Default` plus the items. The generated method needs a name of its own, so the two-argument form
+  is written by hand over it, with the item as a tuple. It works for any `Default + Extend<Item>`
+  collection (`Vec`, `BTreeSet`, a map, whose item is `(K, V)`); the item is the type argument of
+  `Vec`, `VecDeque`, `BTreeSet`, `HashSet`, `BinaryHeap` and `LinkedList`, else the collection's
+  `IntoIterator::Item`, so a collection whose items are not that (`String`) cannot take `each`.
 - **A second terminal.** `parts()` gives the parts struct with the settings built, or the same
   `Missing` that `build` gives, and `build` is `parts()` followed by the conversion. A
-  `build_async()` or a `configs()` that gives two values is a method written over it. A builder is
-  not `Clone`.
+  `build_async()` or a `configs()` that gives two values is a method written over it.
+- **Cloning.** A builder implements `Clone` when every input type and the settings'
+  `Describe::Fill` implement `Clone`.
 - **Layers.** `settings(s)` becomes `fill(Partial::from(s))`; a file, the environment and flags
   are `fill(partial)` and `fill_from(&mut source)`; the last write of a key wins, whichever way it
   was written, setters included.

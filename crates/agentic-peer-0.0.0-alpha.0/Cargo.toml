@@ -1,4 +1,4 @@
-# agentic-peer/crates/agentic-peer at f3bb255c36138e745e3fc61d3edd99893bc2cdd1, with what it inherits written out.
+# agentic-peer/crates/agentic-peer at 685baf49b58360f66c2b5a9aacb2586b4c7237d8, with what it inherits written out.
 [package]
 name = "agentic-peer"
 description = "What an agent needs around a proven link: a home for the identity, finding a peer, the browser companion, MCP offered to a program"
@@ -19,14 +19,14 @@ serde_json = "1"
 url = "2.5"
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "88c09432431c306ec137acfa0e7faf7a7bfa2808"
+rev = "040660e08d0f0971dda51492e5eedbe00639aa13"
 features = ["sealed"]
 [dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
-rev = "23b104f51181a5f8ddd5f1a63b4adcc68e9bf624"
+rev = "aeddc23835da3946f52d6ffbbe243a6352bfac55"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "3eb6ba03b4b9dbc1020d6847ab6452bc19d5019a"
+rev = "0474d3d1942c94d53f4ebf80f074faf66cb61c12"
 default-features = false
 [lints]
 [lints.rust]

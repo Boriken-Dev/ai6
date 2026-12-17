@@ -13,6 +13,7 @@
 //! | [`Accounts`] | `coqui_accounts` | Optional: list, put and remove accounts, list unaccepted peers. |
 //! | [`SignInPolicy`] | `coqui_sign_in_policy` | Which methods may this sign-in use, and what does it still need? |
 //! | [`Challenger`] | `coqui_challenger` | Optional: the challenge a method's answer is bound to (a passkey's). |
+//! | [`Negotiator`] | `coqui_negotiator` | Optional: a Kerberos or SPNEGO token, over one or more legs. |
 //!
 //! Every method is synchronous; a host calls a provider from a blocking thread. Kind names
 //! and their floor hashes are an ABI, pinned by this crate's contract test: a provider built
@@ -35,14 +36,15 @@ mod subject;
 
 pub use kind::{
     Accounts, AccountsVtable, Authenticator, AuthenticatorVtable, Authorizer, AuthorizerVtable,
-    Challenger, ChallengerVtable, Directory, DirectoryVtable, SignInPolicy, SignInPolicyVtable,
+    Challenger, ChallengerVtable, Directory, DirectoryVtable, Negotiator, NegotiatorVtable,
+    SignInPolicy, SignInPolicyVtable,
 };
 pub use limit::Limit;
 pub use model::{
     AccountInfo, AccountPut, Attempt, AuthorizationDecision, AuthorizationRequest, Challenge,
-    ChallengeRequest, Claims, CredentialInfo, Description, Factor, Lookup, Offer, Person,
-    PutOutcome, SignInContext, SignInDecision, Verdict, Waiting, attributes, clients, purposes,
-    takes,
+    ChallengeRequest, Claims, Continuation, CredentialInfo, Description, Factor, Lookup,
+    Negotiated, Negotiation, NegotiationStep, Offer, Person, PutOutcome, SignInContext,
+    SignInDecision, Verdict, Waiting, attributes, clients, purposes, takes,
 };
 pub use subject::{Subject, SubjectError};
 

@@ -17,6 +17,8 @@ unless the operator allows otherwise; search filters escape user-supplied values
 - **Groups** — from `memberOf`, from a group search, or nested with Active Directory's
   matching rule; an Active Directory account's primary group (`primaryGroupID`, normally
   Domain Users), which `memberOf` leaves out, is added.
+- **Bounded** — every step (connect, TLS, bind, search) has a limit, and a login that runs out of one fails with an error that names
+  the directory and the step; the search account's connections are a pool of a fixed size, checked before reuse and closed when idle.
 - **Private CA** — an optional PEM file as the only trusted roots.
 - **Bind methods** — the search account binds with a password, Kerberos (`gssapi`), NTLM
   (`ntlm`) or a TLS client certificate or `ldapi://` socket (`external`); a person's password is
@@ -42,6 +44,23 @@ bind_password = "..."
 # user_filter = "(sAMAccountName={name})"
 # nested_groups = true
 ```
+
+## Timeouts and the pool
+
+```toml
+timeout_seconds = 10          # the limit of every step below unless it has its own
+# connect_timeout_seconds = 10   # resolving the host and the TCP connection
+# tls_timeout_seconds = 10       # the TLS handshake (and StartTLS)
+# bind_timeout_seconds = 10      # a bind, every leg of a SASL bind
+# search_timeout_seconds = 10    # the wait for each answer to a search
+pool_size = 4                 # connections of the search account at once
+# pool_wait_seconds = 10         # the wait for a free one; default timeout_seconds
+pool_idle_seconds = 60        # an unused connection is closed after this; 0 keeps none
+```
+
+A step that runs out of its time fails the call with `directory <host>: <step> timed out after <n> s`
+(`connect`, `tls`, `bind`, `search` or `pool`), never an empty success. Each connection of the pool is read-checked before it
+is reused and replaced if it does not answer.
 
 ## Bind methods
 
@@ -71,7 +90,7 @@ requirements and costs.
 | Item | Purpose |
 | --- | --- |
 | `LdapAccounts` | The provider: `new(config)`, `Authenticator` and `Directory`. |
-| `LdapAccountsConfig` | The Guatiao configuration. |
+| `LdapAccountsConfig` | The Guatiao configuration: the directory, the bind methods, the step limits and the pool. |
 | `BindMethod`, `UserBind` | How the search account and a person bind. |
 | `NonDefault` | A setting that admits more than the defaults do: a TLS option past the default policy, a clear-text password, NTLM without TLS. |
 | `search` | Filter and result helpers that need no directory. |

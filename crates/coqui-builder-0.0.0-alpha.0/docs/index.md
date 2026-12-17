@@ -104,7 +104,8 @@ impl ServerBuilder {
 }
 ```
 
-A builder is not `Clone`: an input need not be.
+A builder implements `Clone` when every input type and the settings' `Describe::Fill` do.
+Each copy can be filled further and built independently.
 
 A key below the top level is set with `Partial::put("limits.total", 5u32)` through
 `partial_mut()` (a method of `coqui_builder::builder::Holds`, so import it). The built type's `Configured` view gives `non_defaults()` and lets a `Profile`

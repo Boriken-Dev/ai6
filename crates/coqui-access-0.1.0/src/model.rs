@@ -18,6 +18,9 @@ pub mod takes {
     /// A passkey's signed answer to a challenge the same provider issued
     /// ([`Challenger`](crate::Challenger)), presented with [`Attempt::challenge`](crate::Attempt::challenge).
     pub const PASSKEY: &str = "passkey";
+    /// A Kerberos or SPNEGO token the client's operating system made for this service, as the
+    /// HTTP `Negotiate` scheme carries it, answered by a [`Negotiator`](crate::Negotiator).
+    pub const NEGOTIATE: &str = "negotiate";
 }
 
 /// Why a sign-in policy is asked, as [`SignInContext::purpose`] says.
@@ -563,4 +566,120 @@ pub struct SignInDecision {
     /// Limits for the session, such as a lifetime; provider-defined.
     #[map(default, skip_serializing_if = BTreeMap::is_empty)]
     pub limits: BTreeMap<String, Value>,
+}
+
+/// One token of a Kerberos or SPNEGO exchange, as the HTTP `Negotiate` scheme carries it, and what
+/// the consumer knows of the request it came in.
+///
+/// `Debug` shows lengths and `secure` only.
+#[derive(Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::guatiao)]
+pub struct Negotiation {
+    /// The client's token, decoded from the header's base64.
+    pub token: guatiao::Bytes,
+    /// The [`Continuation::context`] a [`NegotiationStep::Continue`] returned, with the client's
+    /// next token; `None` starts an exchange.
+    pub context: Option<String>,
+    /// The remote peer's address when available.
+    pub peer: Option<String>,
+    /// Whether the request arrived over a protected transport.
+    pub secure: Option<bool>,
+    /// The channel binding application data of the connection the token arrived on: for TLS,
+    /// `tls-server-end-point:` followed by the certificate hash (RFC 5929 section 4.1). `None`
+    /// when the consumer cannot say, which the provider's settings then judge.
+    pub channel_binding: Option<guatiao::Bytes>,
+}
+
+impl fmt::Debug for Negotiation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Negotiation")
+            .field("token", &self.token.0.len())
+            .field("context", &self.context.as_ref().map(|_| "…"))
+            .field("peer", &self.peer.as_ref().map(|_| "…"))
+            .field("secure", &self.secure)
+            .field(
+                "channel_binding",
+                &self.channel_binding.as_ref().map(|bytes| bytes.0.len()),
+            )
+            .finish()
+    }
+}
+
+/// An exchange that needs another leg: the token to send the client, and the key to return with
+/// its answer.
+///
+/// `Debug` shows the token's length.
+#[derive(Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::guatiao)]
+pub struct Continuation {
+    /// The token for the client, to send back as `WWW-Authenticate: Negotiate <base64>`.
+    pub token: guatiao::Bytes,
+    /// The pending exchange, which the consumer returns in [`Negotiation::context`]. It stops
+    /// being taken after a short time and names nothing a client could use on its own.
+    pub context: String,
+}
+
+impl fmt::Debug for Continuation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Continuation")
+            .field("token", &self.token.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// How an exchange ended.
+#[derive(Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::guatiao)]
+pub struct Negotiated {
+    /// What the exchange proved: `Valid` names who, `Invalid` is a refused token, `Unknown` is
+    /// "not this provider's" (the client used a mechanism it does not take).
+    pub verdict: Verdict,
+    /// The last token for the client, when the mechanism has one (mutual authentication), to be
+    /// sent with the success.
+    pub token: Option<guatiao::Bytes>,
+    /// When the security context ends, in seconds since the Unix epoch, when known.
+    pub expires_unix: Option<i64>,
+}
+
+impl Negotiated {
+    /// An exchange that proves nothing and is nobody's.
+    pub fn unknown() -> Self {
+        Self {
+            verdict: Verdict::Unknown,
+            token: None,
+            expires_unix: None,
+        }
+    }
+
+    /// An exchange that ended in `verdict`, with no token for the client and no expiry.
+    pub fn of(verdict: Verdict) -> Self {
+        Self {
+            verdict,
+            token: None,
+            expires_unix: None,
+        }
+    }
+}
+
+impl fmt::Debug for Negotiated {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Negotiated")
+            .field("verdict", &self.verdict)
+            .field("token", &self.token.as_ref().map(|bytes| bytes.0.len()))
+            .field("expires_unix", &self.expires_unix)
+            .finish()
+    }
+}
+
+/// One step of a negotiated sign-in: another leg, or the end.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::guatiao, tag = "kind", rename_all = "snake_case")]
+pub enum NegotiationStep {
+    /// The client must answer with another token.
+    Continue(Continuation),
+    /// The exchange is over.
+    Done(Negotiated),
 }

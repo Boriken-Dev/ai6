@@ -11,7 +11,9 @@
 //!
 //! The first rule whose subject and scope match is decisive: when its role lacks the
 //! requested action, access is denied. With no matching rule access is denied. A child
-//! narrows its parent's grant with a rule placed before the parent's.
+//! narrows its parent's grant with a rule placed before the parent's. The table is evaluated
+//! by `coqui-access-acl` in [`Mode::FirstMatch`], the default; the policy's `mode` selects
+//! another of that crate's modes, which read the same rules as an access control list.
 //!
 //! ```
 //! use coqui_roles::{RoleAuthorizer, Rule};
@@ -34,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use coqui_access_acl::{Acl, Context, Entry, Limits, Options, Principal, Rights, RightsSchema};
 use coqui_builder::Describe;
 use guatiao_builder::Described;
 
@@ -42,6 +45,8 @@ use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
     AuthorizationDecision, AuthorizationRequest, Authorizer, Limit, Subject, error,
 };
+
+pub use coqui_access_acl::Mode;
 
 /// Bounds on a policy, each a [`Limit`] the caller can change or lift ([`Limit::UNBOUNDED`]).
 ///
@@ -206,7 +211,7 @@ impl Rule {
 }
 
 /// A role policy as plain data: what [`RoleAuthorizer::new`] checks and compiles.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Describe)]
+#[derive(Debug, Clone, PartialEq, Eq, Describe)]
 #[map(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct RolePolicy {
@@ -220,9 +225,28 @@ pub struct RolePolicy {
     /// The rules, in the order they are tried.
     #[map(default)]
     pub rules: Vec<Rule>,
+    /// How the rules that apply to a request combine. Default [`Mode::FirstMatch`]: the
+    /// first rule whose subject and scope match decides the request. Another mode reads the
+    /// rules as the entries of an access control list (`deny_overrides` and `additive`
+    /// union the roles of every matching rule), and a policy a mode cannot hold is refused
+    /// when it builds.
+    #[map(default = Mode::FirstMatch)]
+    pub mode: Mode,
     /// Bounds on the policy's size; [`RoleLimits::default`] when absent.
     #[map(default)]
     pub limits: RoleLimits,
+}
+
+impl Default for RolePolicy {
+    fn default() -> Self {
+        Self {
+            scope_kinds: Vec::new(),
+            roles: Vec::new(),
+            rules: Vec::new(),
+            mode: Mode::FirstMatch,
+            limits: RoleLimits::default(),
+        }
+    }
 }
 
 impl RolePolicy {
@@ -264,6 +288,13 @@ impl RoleAuthorizerBuilder {
         self
     }
 
+    /// Selects how the rules that apply to a request combine. Default [`Mode::FirstMatch`].
+    #[must_use]
+    pub fn mode(mut self, mode: Mode) -> Self {
+        self.policy.mode = mode;
+        self
+    }
+
     /// Bounds the policy's size. Default [`RoleLimits::default`].
     #[must_use]
     pub fn limits(mut self, limits: RoleLimits) -> Self {
@@ -281,6 +312,12 @@ impl RoleAuthorizerBuilder {
     }
 }
 
+/// The prefix of an action's right in the compiled schema.
+const ACTION: &str = "action:";
+/// The prefix of a role's alias in the compiled schema, so a role and an action of one name
+/// never collide.
+const ROLE: &str = "role:";
+
 /// First-match role authorizer, and the `coqui_roles` provider, configured with a
 /// [`RolePolicy`].
 #[derive(Clone, Provider)]
@@ -292,8 +329,15 @@ impl RoleAuthorizerBuilder {
     crate = ::coqui_access::guatiao
 )]
 pub struct RoleAuthorizer {
-    roles: BTreeMap<String, BTreeSet<String>>,
-    rules: Vec<CompiledRule>,
+    schema: RightsSchema,
+    mode: Mode,
+    /// One allow entry per rule, in rule order.
+    entries: Vec<Entry>,
+    /// The rules of each scope but `*`, as (rule, propagates).
+    scopes: BTreeMap<String, Vec<(usize, bool)>>,
+    /// The rules whose scope is `*`.
+    everywhere: Vec<usize>,
+    roles: usize,
     ancestors: Limit,
 }
 
@@ -301,19 +345,15 @@ pub struct RoleAuthorizer {
 impl Default for RoleAuthorizer {
     fn default() -> Self {
         Self {
-            roles: BTreeMap::new(),
-            rules: Vec::new(),
+            schema: RightsSchema::default(),
+            mode: Mode::FirstMatch,
+            entries: Vec::new(),
+            scopes: BTreeMap::new(),
+            everywhere: Vec::new(),
+            roles: 0,
             ancestors: RoleLimits::default().ancestors,
         }
     }
-}
-
-#[derive(Clone)]
-struct CompiledRule {
-    subject: Subject,
-    scope: String,
-    role: String,
-    propagate: bool,
 }
 
 /// An invalid role policy.
@@ -356,8 +396,8 @@ impl fmt::Debug for RoleAuthorizer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RoleAuthorizer")
-            .field("roles", &self.roles.len())
-            .field("rules", &self.rules.len())
+            .field("roles", &self.roles)
+            .field("rules", &self.entries.len())
             .finish()
     }
 }
@@ -368,13 +408,14 @@ impl RoleAuthorizer {
         RoleAuthorizerBuilder::default()
     }
 
-    /// Checks `policy` and compiles it.
+    /// Checks `policy` and compiles it: every action is a right of one schema, every role an
+    /// alias over its actions, every rule an allow entry for its role.
     ///
     /// # Errors
     ///
     /// Returns an error for unknown roles, duplicate role names or actions, malformed
-    /// subjects or scopes, a scope kind that is not allowed, or a policy past its
-    /// [`RoleLimits`].
+    /// subjects or scopes, a scope kind that is not allowed, a policy past its
+    /// [`RoleLimits`], or rules the policy's [`Mode`] cannot hold.
     pub fn new(policy: RolePolicy) -> Result<Self, RolePolicyError> {
         let fail = |message: &str| RolePolicyError(message.to_owned());
         let limits = policy.limits;
@@ -416,8 +457,24 @@ impl RoleAuthorizer {
             }
         }
 
-        let mut rules = Vec::with_capacity(policy.rules.len());
-        for rule in policy.rules {
+        let mut schema = RightsSchema::builder().limits(Limits::unbounded());
+        for action in roles.values().flatten().collect::<BTreeSet<_>>() {
+            schema = schema.right(format!("{ACTION}{action}"));
+        }
+        for (role, actions) in &roles {
+            schema = schema.alias(
+                format!("{ROLE}{role}"),
+                actions.iter().map(|action| format!("{ACTION}{action}")),
+            );
+        }
+        let schema = schema
+            .build()
+            .map_err(|error| RolePolicyError(error.to_string()))?;
+
+        let mut entries = Vec::with_capacity(policy.rules.len());
+        let mut scopes: BTreeMap<String, Vec<(usize, bool)>> = BTreeMap::new();
+        let mut everywhere = Vec::new();
+        for (at, rule) in policy.rules.into_iter().enumerate() {
             let subject: Subject = rule.subject.parse().map_err(|_| {
                 if rule.subject.starts_with("any:") {
                     fail("the only any: subject is any:signed-in")
@@ -450,16 +507,35 @@ impl RoleAuthorizer {
                     rule.role
                 )));
             }
-            rules.push(CompiledRule {
-                subject,
-                scope: rule.scope,
-                role: rule.role,
-                propagate: rule.propagate,
-            });
+
+            entries.push(Entry::allow(
+                Principal::Subject(subject),
+                [format!("{ROLE}{}", rule.role)],
+            ));
+            if rule.scope == "*" {
+                everywhere.push(at);
+            } else {
+                scopes
+                    .entry(rule.scope)
+                    .or_default()
+                    .push((at, rule.propagate));
+            }
         }
+        let mut acl = Acl::new(policy.mode);
+        acl.extend(entries);
+        acl.validate(&schema, &Options::new().limits(Limits::unbounded()))
+            .map_err(|error| {
+                RolePolicyError(format!(
+                    "the policy's mode cannot hold these rules: {error}"
+                ))
+            })?;
         Ok(Self {
-            roles,
-            rules,
+            schema,
+            mode: policy.mode,
+            entries: acl.entries,
+            scopes,
+            everywhere,
+            roles: roles.len(),
             ancestors: limits.ancestors,
         })
     }
@@ -473,24 +549,41 @@ impl RoleAuthorizer {
                 "the request names more ancestors than the policy's limits allow",
             ));
         }
-        let allowed = self
-            .rules
-            .iter()
-            .find(|rule| {
-                (rule.scope == "*"
-                    || rule.scope == request.resource
-                    || (rule.propagate && request.ancestors.contains(&rule.scope)))
-                    && rule.subject.matches(&request.person)
+        let verdict = |allowed| {
+            Ok(AuthorizationDecision {
+                allowed,
+                limits: BTreeMap::new(),
             })
-            .is_some_and(|rule| {
-                self.roles
-                    .get(&rule.role)
-                    .is_some_and(|actions| actions.contains(&request.action))
-            });
-        Ok(AuthorizationDecision {
-            allowed,
-            limits: BTreeMap::new(),
-        })
+        };
+        let Some(bit) = self.schema.bit(&format!("{ACTION}{}", request.action)) else {
+            return verdict(false);
+        };
+        // The rules whose scope applies, in rule order.
+        let mut applying = self.everywhere.clone();
+        if let Some(rules) = self.scopes.get(&request.resource) {
+            applying.extend(rules.iter().map(|(at, _)| *at));
+        }
+        for ancestor in &request.ancestors {
+            if let Some(rules) = self.scopes.get(ancestor) {
+                applying.extend(
+                    rules
+                        .iter()
+                        .filter(|(_, propagate)| *propagate)
+                        .map(|(at, _)| *at),
+                );
+            }
+        }
+        applying.sort_unstable();
+        applying.dedup();
+        let mut acl = Acl::new(self.mode);
+        acl.extend(applying.into_iter().map(|at| self.entries[at].clone()));
+        let context = Context::new(&self.schema)
+            .person(&request.person)
+            .options(Options::new().limits(Limits::unbounded()));
+        let decision = acl
+            .check(&context, &Rights::from_iter([bit]))
+            .map_err(|error| error::internal(&error.to_string()))?;
+        verdict(decision.allowed)
     }
 }
 

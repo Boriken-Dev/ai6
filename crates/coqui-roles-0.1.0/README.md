@@ -6,7 +6,7 @@
 [![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://boriken-dev.github.io/coqui-access/rust/coqui_roles/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/coqui-access/test.yml)](https://github.com/Boriken-Dev/coqui-access/actions/workflows/test.yml)
 
-A **first-match role authorizer**: named roles list actions, ordered rules bind an account,
+A **first-match role authorizer** on `coqui-access-acl`: named roles list actions, ordered rules bind an account,
 person or group to a role at a scope, and anything not allowed is denied. Scope kinds such as
 `site` or `project` are configured by the deployment; the crate has no vocabulary of its own.
 
@@ -14,6 +14,8 @@ person or group to a role at a scope, and anything not allowed is denied. Scope 
 
 - **Code first** - a builder, or a plain-data `RolePolicy`; it never parses a format.
 - **Configurable scopes** - `*` or `<kind>:<id>` for the kinds you allow, or any kind.
+- **Evaluated by `coqui-access-acl`** - the rules are the entries of an access control list, in
+  `first_match` mode by default; the policy's `mode` selects another (`deny_overrides`, `additive`, ...).
 - **Hierarchies** - a request names the scopes its resource sits under (`ancestors`), and a
   grant on a parent reaches its children unless the rule sets `propagate = false`.
 - **Bounded** - at most 256 roles, 256 actions per role, 10 000 rules, 64 scope kinds and
@@ -55,7 +57,7 @@ The plugin takes `{ "scope_kinds": ["site"], "roles": [{ "name": "viewer", "acti
 | Item | Purpose |
 | --- | --- |
 | `RoleAuthorizer` | `builder()`, `new(policy)`; implements `Authorizer`. |
-| `RoleAuthorizerBuilder` | `scope_kinds`, `role`, `rule`, `build`. |
+| `RoleAuthorizerBuilder` | `scope_kinds`, `role`, `rule`, `mode`, `limits`, `build`. |
 | `RolePolicy`, `Role`, `Rule` | The policy as plain data and provider configuration; `Describe`. |
 | `RolePolicyError` | An invalid policy. |
 | `RoleLimits` | The bounds, each a `coqui_access::Limit` the caller changes or lifts. |

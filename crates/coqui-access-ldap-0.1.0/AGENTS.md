@@ -35,7 +35,14 @@ pub struct LdapAccountsConfig {            // coqui_builder::Describe; the provi
     pub group_filter: Option<String>,     // template with {dn}
     pub group_base: Option<String>,       // default base
     pub nested_groups: bool,              // default false; AD matching rule
-    pub timeout_seconds: u32,             // default 10; at least 1 is used
+    pub timeout_seconds: u32,             // default 10; the limit of every step below unless it has its own; at least 1 is used
+    pub connect_timeout_seconds: Option<u32>,  // resolving the host and the TCP connection; default timeout_seconds
+    pub tls_timeout_seconds: Option<u32>,      // the TLS handshake, and the StartTLS exchange before it; default timeout_seconds
+    pub bind_timeout_seconds: Option<u32>,     // a bind, every leg of a SASL bind; default timeout_seconds
+    pub search_timeout_seconds: Option<u32>,   // the wait for each answer to a search; default timeout_seconds
+    pub pool_size: u32,                   // default 4; most connections of the search account at once; at least 1 is used
+    pub pool_wait_seconds: Option<u32>,   // the wait for a free pooled connection; default timeout_seconds
+    pub pool_idle_seconds: u32,           // default 60; an unused pooled connection is closed after it; 0 keeps none
 }
 pub struct LdapAccounts;                  // provider id "coqui_access_ldap"
 impl LdapAccounts {
@@ -48,7 +55,8 @@ impl LdapAccounts {
 pub enum BindMethod { Simple, Gssapi, Ntlm, External }   // #[non_exhaustive]; parse(&str), as_str(), feature(), built()
 pub enum UserBind { Simple, Ntlm }                        // #[non_exhaustive]; parse, as_str, built
 pub enum NonDefault { Tls(coqui_peer_tls::NonDefault), CleartextPassword, UnprotectedNtlm } // #[non_exhaustive]; Display
-// module bind: ntlm_name(&str) -> Result<(), String>, url_host(&str), is_address(&str), is_socket(&str)
+// module bind: ntlm_name(&str) -> Result<(), String>, url_host(&str), url_endpoint(&str) (host, optional port),
+//   url_name(&str) (what an error calls the directory), is_address(&str), is_socket(&str)
 impl Authenticator for LdapAccounts { /* takes name + secret */ }
 impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter" */ }
 ```
@@ -109,6 +117,29 @@ impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter"
   Active Directory's computer accounts. Any other `by` is `None`.
 - Debug output redacts the URL and bind password.
 
+## Timeouts and the connection pool
+
+- **Every step has a limit**, each a setting that defaults to `timeout_seconds` (10): `connect_timeout_seconds` (resolving the host and
+  opening the TCP connection, which the provider does itself so the limit is its own), `tls_timeout_seconds` (the handshake and, for
+  `ldap://` with `start_tls`, the exchange before it), `bind_timeout_seconds` (a bind of any method; a SASL bind's every leg, held by a
+  watchdog that closes the socket at the limit) and `search_timeout_seconds` (the wait for each answer, so a search is not cut off while
+  entries keep arriving). A value below one is one second. An `ldapi://` socket has no connect or TLS step to wait on.
+- **A step that runs out fails the call, never an empty success.** The error is `GUATIAO_ERR_INTERNAL` ("could not find out", never
+  "denied") and its message names the directory, that is the URL's host (an `ldapi://` URL's socket; never the user information, the
+  path or a secret), and the step: `directory dc.example.org: bind timed out after 10 s`. A step that failed another way reads
+  `directory dc.example.org: tls failed: <reason>`. The steps are `connect`, `tls`, `bind`, `search` and `pool`. The provider logs
+  nothing; the host logs the error it is given.
+- **The search account's connections are a pool** (`authenticate` and every `lookup` take one). At most `pool_size` (4) exist at once,
+  open or in use. A connection taken from the idle ones first answers a read of the root entry (within the search limit) and is replaced if it
+  does not, so a directory that closed it, a restart or a firewall's idle timeout costs one new connection and no failed login. A
+  connection unused for `pool_idle_seconds` (60) is closed by a reaper thread and by the next caller; `0` keeps none (every call opens
+  and closes its own). A call that finds all connections in use waits `pool_wait_seconds` (default `timeout_seconds`) and then fails
+  with `directory <host>: pool timed out after <n> s`.
+- **A person's simple bind** runs on the leased connection (a sealed GSSAPI layer protects the password only there) and the connection
+  is then bound as the search account again (a simple bind, anonymous when no `bind` is set) before it returns to the pool. A connection
+  whose search account binds by `gssapi`, `ntlm` or `external`, or whose rebind failed, is closed instead of kept, so a connection bound
+  as a person is never reused. An NTLM bind of a person uses a connection of its own outside the pool, bounded by the same limits.
+
 ## `search` module
 
 `IN_CHAIN`, `below(dn, base)`, `display_name(display, given, initials, surname)`, `escaped(value)` (coqui-access-kit's `escape_filter_value`: metacharacters, controls and
@@ -124,6 +155,12 @@ the `wsl.exe` session that started them: run the whole `cargo test` in one sessi
 `tests/live_domain.rs` (`--features gssapi,ntlm`, `--ignored`) binds to a domain controller read-only: `COQUI_TEST_DC=1`,
 `COQUI_TEST_DC_URL`, `_BASE`, `_USER`, optional `_CA` and `_START_TLS=1`; its NTLM test also needs `COQUI_TEST_DC_NTLM_PASSWORD`
 and `COQUI_TEST_DC_NTLM_WRONG_PASSWORD` (a wrong password counts against the account's lockout).
+
+`tests/timeouts.rs` and `tests/pool.rs` run the provider against a loopback stand-in (`tests/support/mod.rs`) that speaks just enough
+LDAP to answer a bind and a search (empty, or one account) or to stay silent, and that counts connections: a bind, a search or a TLS
+handshake that is never answered times out within its setting and names the step; the pool never holds more than `pool_size`
+connections under concurrent logins; a closed connection is replaced; a login after the pool idled works; a connection a person bound
+on is bound as the search account again. They need no container and run everywhere.
 
 ### Live test
 

@@ -196,6 +196,30 @@
           "doc": "Makes a challenge for one sign-in. `GUATIAO_ERR_UNSUPPORTED` for a method the provider\ndoes not challenge, `GUATIAO_ERR_NOT_FOUND` for a named account it cannot challenge, and\n[`error::busy`](crate::error::busy) when the source holds too many already."
         }
       ]
+    },
+    {
+      "name": "coqui_negotiator",
+      "floor_hash": 3503062249,
+      "object": false,
+      "doc": "Checks a Kerberos or SPNEGO token, the HTTP `Negotiate` scheme's credential, which takes one or\nmore legs and answers a token of its own.\n\nA separate kind because an exchange is several calls and [`Authenticator::authenticate`] is\none, and because appending a method to that kind would refuse every provider already built. A\nprovider offering this kind also offers [`Authenticator`], whose `describe` says\n[`takes::NEGOTIATE`](crate::takes::NEGOTIATE) and whose `authenticate` answers\n[`Verdict::Unknown`]. A consumer builds one instance per kind, so a pending exchange is kept\nby the provider, in a form the next call finds, never by the consumer.",
+      "slots": [
+        {
+          "name": "negotiate",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "negotiation",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Takes the client's next token. `Err` means the provider could not find out; it is never a\nverdict, and a consumer then refuses."
+        }
+      ]
     }
   ]
 }

@@ -5,8 +5,10 @@
 #![warn(missing_docs)]
 
 pub mod bind;
+mod pool;
 mod primary;
 pub mod search;
+mod session;
 
 pub use bind::{BindMethod, UserBind};
 
@@ -21,7 +23,9 @@ use coqui_access_kit::{CacheOptions, CacheSetting, Cached};
 use coqui_builder::{Describe, Secret};
 use coqui_peer_tls::{ClientBuilder, Identity, Policy, Roots, Trust};
 use guatiao_builder::Described;
-use ldap3::{LdapConn, LdapConnSettings, LdapResult, Scope, SearchEntry};
+use ldap3::{LdapConn, LdapConnSettings, LdapResult, Scope, SearchEntry, StdStream};
+use pool::{Lease, Pool, Refused};
+use session::{Limits, Session, Step, Target};
 
 /// A setting that admits more than the defaults do. Reported, never refused: the host
 /// decides what to do about it.
@@ -132,9 +136,30 @@ pub struct LdapAccountsConfig {
     /// Read nested groups with Active Directory's matching rule.
     #[map(default = false)]
     pub nested_groups: bool,
-    /// Connection and operation timeout in seconds; values below one become one.
+    /// How long each step of reaching and asking the directory may take, in seconds, unless
+    /// its own setting below says otherwise; values below one become one. A step that runs out
+    /// of its time fails the login with an error that names the directory and the step.
     #[map(default = 10)]
     pub timeout_seconds: u32,
+    /// Resolving the host and opening the TCP connection. Default: `timeout_seconds`.
+    pub connect_timeout_seconds: Option<u32>,
+    /// The TLS handshake (and the StartTLS exchange before it). Default: `timeout_seconds`.
+    pub tls_timeout_seconds: Option<u32>,
+    /// A bind, whatever its method, with every leg of a SASL bind. Default: `timeout_seconds`.
+    pub bind_timeout_seconds: Option<u32>,
+    /// A search: the wait for each answer. Default: `timeout_seconds`.
+    pub search_timeout_seconds: Option<u32>,
+    /// The most connections the search account holds open at once, in use or idle; a login
+    /// that finds all of them in use waits for one. Values below one become one.
+    #[map(default = 4)]
+    pub pool_size: u32,
+    /// How long a login waits for a free pooled connection before it fails, in seconds.
+    /// Default: `timeout_seconds`.
+    pub pool_wait_seconds: Option<u32>,
+    /// How long a pooled connection may sit unused before it is closed, in seconds. Zero keeps
+    /// none: every login opens its own connection and closes it.
+    #[map(default = 60)]
+    pub pool_idle_seconds: u32,
     /// Lookups kept for a few seconds, to absorb bursts: `true` (5 s, 1 s for "not found",
     /// 10 000 entries), `false`, or `{ "ttl", "negative_ttl", "max_entries" }` (durations read
     /// `5`, `1.5`, `5s` or `250ms`). Passwords are always checked at the directory.
@@ -170,6 +195,13 @@ impl fmt::Debug for LdapAccountsConfig {
             .field("group_base", &self.group_base)
             .field("nested_groups", &self.nested_groups)
             .field("timeout_seconds", &self.timeout_seconds)
+            .field("connect_timeout_seconds", &self.connect_timeout_seconds)
+            .field("tls_timeout_seconds", &self.tls_timeout_seconds)
+            .field("bind_timeout_seconds", &self.bind_timeout_seconds)
+            .field("search_timeout_seconds", &self.search_timeout_seconds)
+            .field("pool_size", &self.pool_size)
+            .field("pool_wait_seconds", &self.pool_wait_seconds)
+            .field("pool_idle_seconds", &self.pool_idle_seconds)
             .finish()
     }
 }
@@ -258,6 +290,10 @@ struct Ldap {
     user: UserBind,
     /// The name `ldap/<name>` is asked for, for `gssapi`.
     server_fqdn: Option<String>,
+    /// The name messages give the directory, and what each step may take.
+    target: Target,
+    /// The connections bound as the search account.
+    pool: Pool<Session>,
     primary_groups: primary::GroupCache,
 }
 
@@ -267,6 +303,7 @@ impl fmt::Debug for Ldap {
             .debug_struct("Ldap")
             .field("config", &"[REDACTED]")
             .field("custom_ca", &self.trusted.is_some())
+            .field("pool", &self.pool)
             .finish()
     }
 }
@@ -403,8 +440,28 @@ impl Ldap {
             }
             None => None,
         };
+        let seconds = |step: Option<u32>| {
+            Duration::from_secs(u64::from(step.unwrap_or(config.timeout_seconds).max(1)))
+        };
+        let target = Target {
+            name: bind::url_name(&config.url),
+            limits: Limits {
+                connect: seconds(config.connect_timeout_seconds),
+                tls: seconds(config.tls_timeout_seconds),
+                bind: seconds(config.bind_timeout_seconds),
+                search: seconds(config.search_timeout_seconds),
+                pool: seconds(config.pool_wait_seconds),
+            },
+        };
+        let pool = Pool::new(pool::Options {
+            size: usize::try_from(config.pool_size.max(1)).unwrap_or(usize::MAX),
+            wait: target.limits.pool,
+            idle: Duration::from_secs(u64::from(config.pool_idle_seconds)),
+        });
         Ok(Self {
             primary_groups: primary::GroupCache::new(config.cache.options()),
+            target,
+            pool,
             config,
             trusted,
             non_defaults,
@@ -414,63 +471,113 @@ impl Ldap {
         })
     }
 
-    /// A connection to the directory, bound to nobody.
-    fn connect(&self) -> Result<LdapConn, ProviderError> {
-        let timeout = self.timeout();
+    /// A connection to the directory, bound to nobody. The TCP connection is opened here, so
+    /// that its limit is its own; ldap3's connection limit then covers the TLS handshake.
+    fn connect(&self) -> Result<Session, ProviderError> {
+        let target = &self.target;
+        let url = &self.config.url;
+        let socket = bind::is_socket(url);
+        let tls = url.starts_with("ldaps://") || (self.config.start_tls && !socket);
         let mut settings = LdapConnSettings::new()
-            .set_conn_timeout(timeout)
+            .set_conn_timeout(target.limits.tls)
             .set_starttls(self.config.start_tls);
         if let Some(trusted) = &self.trusted {
             settings = settings.set_config(Arc::clone(trusted));
         }
-        let mut connection =
-            LdapConn::with_settings(settings, &self.config.url).map_err(|error| {
-                coqui_access::error::internal(&format!("directory connection failed: {error}"))
-            })?;
-        connection.with_timeout(timeout);
-        Ok(connection)
+        let mut watched = None;
+        if !socket {
+            let scheme_port = if url.starts_with("ldaps://") {
+                636
+            } else {
+                389
+            };
+            let stream = match bind::url_endpoint(url) {
+                Some((host, port)) => session::dial(target, host, port.unwrap_or(scheme_port))?,
+                None => return Err(target.failure(Step::Connect, false, &"the URL has no host")),
+            };
+            watched = stream.try_clone().ok();
+            settings = settings.set_std_stream(StdStream::Tcp(stream));
+        }
+        let step = if tls { Step::Tls } else { Step::Connect };
+        let connection = LdapConn::with_settings(settings, url).map_err(|error| {
+            let timed_out = matches!(error, ldap3::LdapError::Timeout { .. });
+            target.failure(step, timed_out, &error)
+        })?;
+        Ok(Session::new(connection, target.clone(), watched))
     }
 
     /// A connection bound as the search account, by the configured method.
-    fn searching(&self) -> Result<LdapConn, ProviderError> {
+    fn searching(&self) -> Result<Session, ProviderError> {
         let mut connection = self.connect()?;
         if let Some(result) = self.bind_service(&mut connection)? {
             result.success().map_err(|_| {
-                coqui_access::error::internal("directory refused its configured search account")
+                coqui_access::error::internal(&format!(
+                    "directory {}: refused the configured search account",
+                    self.target.name
+                ))
             })?;
         }
         Ok(connection)
     }
 
-    /// Binds the search account; `None` for an anonymous simple bind, which sends nothing.
-    fn bind_service(&self, connection: &mut LdapConn) -> Result<Option<LdapResult>, ProviderError> {
-        let failed = |error: ldap3::LdapError| {
-            coqui_access::error::internal(&format!("directory bind failed: {error}"))
+    /// A pooled connection bound as the search account: one that answered a check just now,
+    /// or a new one if the pool has room, or the next one put back within `pool_wait_seconds`.
+    fn leased(&self) -> Result<Lease<Session>, ProviderError> {
+        self.pool
+            .lease(|| self.searching())
+            .map_err(|refused| match refused {
+                Refused::Open(error) => error,
+                Refused::Waited => self.target.failure(
+                    Step::Pool,
+                    true,
+                    &format_args!(
+                        "all {} connections are in use",
+                        self.config.pool_size.max(1)
+                    ),
+                ),
+            })
+    }
+
+    /// Binds the connection as the search account again after a person's bind on it, so it can
+    /// go back in the pool. Only a simple bind is repeated: a connection whose search account
+    /// bound by SASL carries a layer that is not rebound, and is closed instead.
+    fn restore(&self, session: &mut Session) {
+        let restored = match self.service {
+            BindMethod::Simple => {
+                let (dn, password) = match (&self.config.bind, &self.config.bind_password) {
+                    (Some(dn), Some(password)) => (dn.as_str(), password.expose().as_str()),
+                    _ => ("", ""),
+                };
+                session
+                    .bind(|connection| connection.simple_bind(dn, password))
+                    .is_ok_and(|result| result.rc == 0)
+            }
+            BindMethod::Gssapi | BindMethod::Ntlm | BindMethod::External => false,
         };
+        session.set_fit(restored);
+    }
+
+    /// Binds the search account; `None` for an anonymous simple bind, which sends nothing.
+    fn bind_service(&self, session: &mut Session) -> Result<Option<LdapResult>, ProviderError> {
         let result = match self.service {
             BindMethod::Simple => match (&self.config.bind, &self.config.bind_password) {
-                (Some(bind), Some(password)) => connection
-                    .simple_bind(bind, password.expose())
-                    .map_err(failed)?,
-                _ => return Ok(None),
-            },
-            BindMethod::Gssapi => {
-                gssapi_bind(connection, self.server_fqdn.as_deref().unwrap_or_default())
-                    .map_err(failed)?
-            }
-            BindMethod::Ntlm => match (&self.config.bind, &self.config.bind_password) {
                 (Some(bind), Some(password)) => {
-                    ntlm_bind(connection, bind, password.expose()).map_err(failed)?
+                    session.bind(|connection| connection.simple_bind(bind, password.expose()))?
                 }
                 _ => return Ok(None),
             },
-            BindMethod::External => connection.sasl_external_bind().map_err(failed)?,
+            BindMethod::Gssapi => session.bind(|connection| {
+                gssapi_bind(connection, self.server_fqdn.as_deref().unwrap_or_default())
+            })?,
+            BindMethod::Ntlm => match (&self.config.bind, &self.config.bind_password) {
+                (Some(bind), Some(password)) => {
+                    session.bind(|connection| ntlm_bind(connection, bind, password.expose()))?
+                }
+                _ => return Ok(None),
+            },
+            BindMethod::External => session.bind(LdapConn::sasl_external_bind)?,
         };
         Ok(Some(result))
-    }
-
-    fn timeout(&self) -> Duration {
-        Duration::from_secs(u64::from(self.config.timeout_seconds.max(1)))
     }
 
     fn found(
@@ -749,34 +856,6 @@ trait Entries {
     ) -> Result<Vec<SearchEntry>, ProviderError>;
 }
 
-impl Entries for LdapConn {
-    fn search(
-        &mut self,
-        base: &str,
-        scope: Scope,
-        filter: &str,
-        attributes: &[&str],
-    ) -> Result<Vec<SearchEntry>, ProviderError> {
-        let single = matches!(scope, Scope::Base);
-        let result =
-            LdapConn::search(self, base, scope, filter, attributes.to_vec()).map_err(|error| {
-                coqui_access::error::internal(&format!("directory search failed: {error}"))
-            })?;
-        match result.success() {
-            Ok((entries, _)) => Ok(entries.into_iter().map(SearchEntry::construct).collect()),
-            // noSuchObject and invalidDNSyntax on a base read mean "no such account".
-            Err(ldap3::LdapError::LdapResult { result })
-                if single && matches!(result.rc, 32 | 34) =>
-            {
-                Ok(Vec::new())
-            }
-            Err(error) => Err(coqui_access::error::internal(&format!(
-                "directory search failed: {error}"
-            ))),
-        }
-    }
-}
-
 impl TryFrom<LdapAccountsConfig> for LdapAccounts {
     type Error = ProviderError;
 
@@ -798,38 +877,38 @@ impl Authenticator for Ldap {
         let (Some(name), Some(password)) = (attempt.name, attempt.secret) else {
             return Ok(Verdict::Unknown);
         };
-        let mut connection = self.searching()?;
-        let Some(found) = self.found(&mut connection, &name)? else {
-            let _ = connection.unbind();
+        let mut connection = self.leased()?;
+        let Some(found) = self.found(&mut *connection, &name)? else {
             return Ok(Verdict::Unknown);
         };
         if password.is_empty() || found.disabled {
-            let _ = connection.unbind();
             return Ok(Verdict::Invalid);
         }
         let result = match self.user {
             // The search account's own connection, so a sealed GSSAPI layer protects the
             // password too: ldap3 keeps wrapping after a rebind and Active Directory and
-            // OpenLDAP keep unwrapping.
+            // OpenLDAP keep unwrapping. The connection is the person's until it is bound as
+            // the search account again, so it is not kept unless that worked.
             UserBind::Simple => {
-                connection.with_timeout(self.timeout());
-                let result = connection.simple_bind(&found.dn, &password);
-                let _ = connection.unbind();
+                connection.set_fit(false);
+                let result = connection.bind(|bound| bound.simple_bind(&found.dn, &password));
+                if result.is_ok() {
+                    self.restore(&mut connection);
+                }
                 result
             }
             UserBind::Ntlm => {
-                let _ = connection.unbind();
+                drop(connection);
                 // A name ldap3 cannot parse is not an account.
                 if bind::ntlm_name(&name).is_err() {
                     return Ok(Verdict::Invalid);
                 }
                 let mut own = self.connect()?;
-                let result = ntlm_bind(&mut own, &name, &password);
-                let _ = own.unbind();
+                let result = own.bind(|bound| ntlm_bind(bound, &name, &password));
+                own.close();
                 result
             }
-        }
-        .map_err(|error| coqui_access::error::internal(&format!("account bind failed: {error}")))?;
+        }?;
         match result.rc {
             0 => Ok(Verdict::Valid(Lookup {
                 by: "name".to_owned(),
@@ -837,9 +916,10 @@ impl Authenticator for Ldap {
                 ..Lookup::default()
             })),
             INVALID_CREDENTIALS => Ok(Verdict::Invalid),
-            _ => Err(coqui_access::error::internal(
-                "directory could not verify the account",
-            )),
+            _ => Err(coqui_access::error::internal(&format!(
+                "directory {}: could not verify the account (result {})",
+                self.target.name, result.rc
+            ))),
         }
     }
 }
@@ -902,18 +982,14 @@ impl Directory for Ldap {
                     "a filter lookup is one parenthesised filter",
                 ));
             }
-            let mut connection = self.searching()?;
-            let found = self.lookup_filter(&mut connection, &lookup.value);
-            let _ = connection.unbind();
-            return found;
+            let mut connection = self.leased()?;
+            return self.lookup_filter(&mut *connection, &lookup.value);
         }
         if lookup.by != "name" && lookup.by != "id" {
             return Ok(None);
         }
-        let mut connection = self.searching()?;
-        let found = self.resolve(&mut connection, &lookup);
-        let _ = connection.unbind();
-        found
+        let mut connection = self.leased()?;
+        self.resolve(&mut *connection, &lookup)
     }
 }
 
@@ -946,6 +1022,13 @@ mod tests {
             group_base: None,
             nested_groups: false,
             timeout_seconds: 10,
+            connect_timeout_seconds: None,
+            tls_timeout_seconds: None,
+            bind_timeout_seconds: None,
+            search_timeout_seconds: None,
+            pool_size: 4,
+            pool_wait_seconds: None,
+            pool_idle_seconds: 60,
             cache: CacheSetting::default(),
         }
     }

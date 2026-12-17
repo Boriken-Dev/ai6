@@ -52,6 +52,11 @@ pub trait SignInPolicy: Send + Sync {
 pub trait Challenger: Send + Sync {
     fn challenge(&self, request: ChallengeRequest) -> Result<Challenge, ProviderError>;
 }
+
+#[guatiao::kind(name = "coqui_negotiator")]     // floor hash 0xd0cc7ce9
+pub trait Negotiator: Send + Sync {
+    fn negotiate(&self, negotiation: Negotiation) -> Result<NegotiationStep, ProviderError>;
+}
 ```
 
 - `authenticate` returns `Err` only when it could not find out; a host treats that as "could
@@ -67,6 +72,11 @@ pub trait Challenger: Send + Sync {
   challenge, `NOT_FOUND` for a named account it cannot challenge, `error::busy()` when the source holds too many already. The
   answer goes through `Authenticator::authenticate` with `Attempt::challenge` set to `Challenge::challenge`. A host builds one
   instance per kind, so a challenge one instance issued must be found by the other: keep it in a table both read, never in memory.
+- `negotiate` takes one token of a Kerberos or SPNEGO exchange (the HTTP `Negotiate` scheme) and answers `NegotiationStep::Continue`
+  (another leg) or `Done`. `Err` means it could not find out and a consumer refuses. It is a kind of its own, not a method of
+  `Authenticator`, because appending to a kind that exists refuses every provider built before. A provider that offers it also
+  offers `Authenticator`, whose `describe` says `takes::NEGOTIATE` and whose `authenticate` answers `Unknown`. The provider keeps
+  the pending exchange itself, so the instance a later call reaches finds it.
 - A provider offers the kinds it implements: `#[provider(Authenticator, Directory, Accounts,
   crate = ::coqui_access::guatiao)]`.
 - `KIND_PREFIX` is `"coqui_"`: a host scanning libraries keeps those that declare a kind
@@ -86,13 +96,17 @@ fields. Unknown keys are skipped when reading.
 | `Person` | `id`, `name`, `groups`, `attributes: BTreeMap<String, Value>`, `display_name?`, `email?` |
 | `AuthorizationRequest` | `person`, `action`, `resource`, `ancestors: Vec<String>` (the resources `resource` sits under, nearest first; empty by default and then not written) |
 | `AuthorizationDecision` | `allowed`, `limits: BTreeMap<String, Value>` |
-| `Description` | `name?`, `takes?` (one of `takes::PASSWORD`, `KEY`, `REQUEST`, `OTP`, `PASSKEY`) |
+| `Description` | `name?`, `takes?` (one of `takes::PASSWORD`, `KEY`, `REQUEST`, `OTP`, `PASSKEY`, `NEGOTIATE`) |
 | `AccountInfo` | `id`, `name`, `groups`, `disabled?`, `made_unix?`, `expires_unix?`, `reset?` (an administrator reset the account; only the one-time code provider keeps it), `unlocked_unix?` (when an administrator last cleared its failure counts), `credentials?: Vec<CredentialInfo>` (an account that holds several, a passkey's) |
 | `AccountPut` | `name`, `secret?`, `groups?`, `disabled?`, `expires_unix?`, `display_name?` (the label an enrolment shows; providers keeping none ignore it), `reset` (bool, default false, not written when false: an administrator's reset, the provider takes the account's factor away and keeps a mark; a provider with none refuses it as unsupported), `unlock` (bool, same: clears the failure count and any delay and notes when; refused as unsupported by a provider that counts no failures), `proved_current` (bool, default false, not written when false: the caller checked the account's current secret in this request; the one-time code provider refuses a rotation without it, the others ignore it) |
 | `ChallengeRequest` | `method?` (`None` is the provider's own), `name?` (the account an earlier step named; `None` asks for any, a usernameless sign-in), `peer?` (so a provider can bound what one source holds); `Debug` shows the method only |
 | `Challenge` | `challenge` (the key the consumer keeps and returns in `Attempt::challenge`; base64url for a passkey), `options` (the method's wire text, for a passkey the JSON for `navigator.credentials.get`, passed on unread), `expires_unix`; `Debug` shows the expiry only |
 | `CredentialInfo` | `id`, `label?`, `made_unix?`, `used_unix?`, `synced?`, `disabled?`; `Debug` hides the id and label |
 | `PutOutcome` | `secret?`, `codes?: Vec<String>` (one-time recovery codes, said once) |
+| `Negotiation` | `token: Bytes`, `context?` (the `Continuation::context` of the leg before; `None` starts), `peer?`, `secure?`, `channel_binding?: Bytes` (for TLS `tls-server-end-point:` and the certificate hash, RFC 5929 section 4.1; `None` when the consumer cannot say); `Debug` shows lengths and `secure` |
+| `Continuation` | `token: Bytes` (for the client), `context` (returned with its answer); `Debug` shows the token's length |
+| `Negotiated` | `verdict`, `token?` (the last token for the client), `expires_unix?`; `Negotiated::unknown()` and `Negotiated::of(verdict)` |
+| `NegotiationStep` | enum tagged by `kind`: `Continue(Continuation)`, `Done(Negotiated)` |
 | `Waiting` | `shown`, `peer?`, `seen_unix?` |
 | `Factor` | `method`, `provider?` (the id that accepted the step), `person?` (the `Person::id` it named; `Debug` hides it) |
 | `SignInContext` | `purpose`, `done: Vec<Factor>`, `address?` (the client's IP as text, no port; `None` when unknown), `client?` (from the endpoint the request arrived on, never from what the client says; a consumer that does that sets `attributes[attributes::CLIENT_VERIFIED]` to `true` with `with_verified_client()`, and `client_is_verified()` reads it, so a policy may treat any other `client` as a claim), `service?`, `time_unix?`, `person?`, `attributes` (empty is not written) |
@@ -121,12 +135,12 @@ authenticator names the account in `by`/`value` and has no claims.
 ## Words (`methods`, `purposes`, `clients`)
 
 ```rust
-pub mod methods { pub const PASSWORD, CERTIFICATE, PROXY, KEY, TOTP, RECOVERY_CODE, PASSKEY: &str;
+pub mod methods { pub const PASSWORD, CERTIFICATE, PROXY, KEY, TOTP, RECOVERY_CODE, PASSKEY, NEGOTIATE: &str;
                   pub const NEEDS_ACCOUNT: &[&str]; }     // [TOTP, RECOVERY_CODE]
 pub mod purposes { pub const SIGN_IN, RESUME, ENROL: &str; }   // "sign_in" | "resume" | "enrol"
 pub mod clients  { pub const BROWSER, APP, API: &str; }         // "browser" | "app" | "api"
 pub mod attributes { pub const CLIENT_VERIFIED: &str; }          // "client_verified"
-pub mod takes    { /* PASSWORD, KEY, REQUEST, */ pub const OTP, PASSKEY: &str; }   // "otp", "passkey"
+pub mod takes    { /* PASSWORD, KEY, REQUEST, */ pub const OTP, PASSKEY, NEGOTIATE: &str; }   // "otp", "passkey", "negotiate"
 ```
 
 - A method in `NEEDS_ACCOUNT` checks a code against an account an earlier step already named, so

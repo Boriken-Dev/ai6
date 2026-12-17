@@ -19,6 +19,9 @@ pub const RECOVERY_CODE: &str = "recovery_code";
 /// A passkey (WebAuthn): a signed answer to a challenge the provider issued. It names its own
 /// account, so it is offered before any step has named someone.
 pub const PASSKEY: &str = "passkey";
+/// A Kerberos or SPNEGO ticket the client's operating system made for this service. It names its
+/// own account, so it is offered before any step has named someone.
+pub const NEGOTIATE: &str = "negotiate";
 
 /// Methods that check a code against an account already named, so nothing is offered of them
 /// until an earlier step has named someone.

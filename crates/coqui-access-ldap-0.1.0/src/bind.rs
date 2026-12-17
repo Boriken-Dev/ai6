@@ -153,17 +153,45 @@ pub fn ntlm_name(name: &str) -> Result<(), String> {
 
 /// The host of an `ldap://` or `ldaps://` URL, without port or brackets.
 pub fn url_host(url: &str) -> Option<&str> {
+    url_endpoint(url).map(|(host, _)| host)
+}
+
+/// The host and the port, if the URL gives one, of an `ldap://` or `ldaps://` URL, without
+/// brackets or the user information a URL may carry.
+pub fn url_endpoint(url: &str) -> Option<(&str, Option<u16>)> {
     let rest = url
         .strip_prefix("ldap://")
         .or_else(|| url.strip_prefix("ldaps://"))?;
     let authority = rest.split(['/', '?']).next()?;
-    let host = match authority.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next()?,
-        None => authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, _)| host),
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, after) = bracketed.split_once(']')?;
+            (host, after.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
     };
-    (!host.is_empty()).then_some(host)
+    let port = match port {
+        Some("") | None => None,
+        Some(text) => Some(text.parse().ok()?),
+    };
+    (!host.is_empty()).then_some((host, port))
+}
+
+/// What names the directory in a message: the URL's host, or for an `ldapi://` URL its
+/// socket. Never the user information or the path of an `ldap://` URL.
+pub fn url_name(url: &str) -> String {
+    match url_host(url) {
+        Some(host) => host.to_owned(),
+        None => url
+            .strip_prefix("ldapi://")
+            .map_or_else(|| "(no host)".to_owned(), |socket| socket.to_owned()),
+    }
 }
 
 /// Whether `host` is an address, which names no Kerberos service.
@@ -235,6 +263,18 @@ mod tests {
         assert_eq!(url_host("ldap://[::1]:389"), Some("::1"));
         assert_eq!(url_host("ldapi://%2Frun%2Fldapi"), None);
         assert_eq!(url_host("ldap://"), None);
+        assert_eq!(
+            url_host("ldaps://user:secret@dc.example.org:636"),
+            Some("dc.example.org")
+        );
+        assert_eq!(
+            url_endpoint("ldaps://dc.example.org"),
+            Some(("dc.example.org", None))
+        );
+        assert_eq!(url_endpoint("ldap://[::1]:1389"), Some(("::1", Some(1389))));
+        assert_eq!(url_endpoint("ldap://dc.example.org:x"), None);
+        assert_eq!(url_name("ldapi://%2Frun%2Fldapi"), "%2Frun%2Fldapi");
+        assert_eq!(url_name("ldaps://a:b@dc.example.org/x"), "dc.example.org");
         assert!(is_address("::1") && is_address("10.0.0.1") && !is_address("dc.example.org"));
     }
 }

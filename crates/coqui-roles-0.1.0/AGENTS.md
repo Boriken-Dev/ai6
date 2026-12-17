@@ -5,8 +5,8 @@ signature, contract and gotchas, so the crate can be used without reading its so
 ships inside the package and is self-contained. Development documentation lives with the
 source at <https://github.com/Boriken-Dev/coqui-access>.
 
-MSRV Rust 1.89. No Cargo features. Depends on `coqui-access`, `coqui-builder` and `guatiao-builder`: no format crate, no `unsafe`
-code. Everything is at the crate root. `RoleAuthorizer` is the Guatiao provider `coqui_roles`
+MSRV Rust 1.89. No Cargo features. Depends on `coqui-access`, `coqui-access-acl` (it evaluates the rules), `coqui-builder` and `guatiao-builder`: no format crate, no `unsafe`
+code. Everything is at the crate root, with `Mode` re-exported from `coqui-access-acl`. `RoleAuthorizer` is the Guatiao provider `coqui_roles`
 (`#[derive(Provider)]`, configured with `guatiao_builder::Described<RolePolicy>`); `coqui-roles-plugin` (a `cdylib`) is its
 one `providers!` line.
 
@@ -32,8 +32,8 @@ impl Rule {
     #[must_use] pub fn propagate(self, propagate: bool) -> Self;
 }
 pub struct RolePolicy { pub scope_kinds: Vec<String>, pub roles: Vec<Role>, pub rules: Vec<Rule>,
-                        pub limits: RoleLimits }
-                                                // non_exhaustive, Default; RolePolicy::new()
+                        pub mode: Mode, pub limits: RoleLimits }
+                                                // non_exhaustive, Default (mode FirstMatch); RolePolicy::new()
 // Role, Rule and RolePolicy derive coqui_builder::Describe (deny_unknown_fields; the
 // policy's three lists default to empty).
 pub struct RoleAuthorizerBuilder;               // Clone, Default
@@ -41,6 +41,7 @@ impl RoleAuthorizerBuilder {
     pub fn scope_kinds(self, kinds: impl IntoIterator<Item = impl Into<String>>) -> Self;
     pub fn role(self, name: impl Into<String>, actions: impl IntoIterator<Item = impl Into<String>>) -> Self;
     pub fn rule(self, rule: Rule) -> Self;       // rules are tried in the order added
+    pub fn mode(self, mode: Mode) -> Self;       // default Mode::FirstMatch
     pub fn limits(self, limits: RoleLimits) -> Self;   // default RoleLimits::default()
     pub fn build(self) -> Result<RoleAuthorizer, RolePolicyError>;
 }
@@ -75,8 +76,12 @@ impl From<RolePolicyError> for ProviderError;   // GUATIAO_ERR_BAD_VALUE
   reaches direct and `*` rules only. A child narrows a parent's grant with a rule placed
   before the parent's; there is no "deepest level decides". Subjects match `Person::name` (`account`), `Person::id` (`person`) or membership
   in `Person::groups` (`group`).
-- The first rule whose subject and scope match is decisive: if its role lacks the action the
-  answer is deny. No matching rule is deny. `limits` is always empty.
+- In the default `Mode::FirstMatch` the first rule whose subject and scope match is decisive: if its
+  role lacks the action the answer is deny. No matching rule is deny. `limits` is always empty.
+- `mode` (policy key `mode`, default `first_match`) selects how the matching rules combine, any `coqui_access_acl::Mode`:
+  `first_match`, or `ordered`, `deny_overrides`, `additive`, `posix`, `most_specific` (the rules are allow entries of
+  their role, in rule order, so `deny_overrides`, `additive` and `ordered` union the roles of every matching rule).
+  A policy the chosen mode refuses is `RolePolicyError` when it builds. Existing policies without the key are unchanged.
 - `authorize` returns `GUATIAO_ERR_BAD_VALUE` for a request naming more `ancestors` than
   `limits.ancestors` (64 by default): an error, never a denial.
 - `build`/`new` refuse: a policy past its `limits`, a role with no actions, a repeated role or
@@ -90,8 +95,34 @@ impl From<RolePolicyError> for ProviderError;   // GUATIAO_ERR_BAD_VALUE
 
 `RoleAuthorizer` derives `Provider`: id `coqui_roles`, name `Role authorizer`, kind
 `Authorizer`, config `Described<RolePolicy>`, built with `TryFrom` (from the policy too). `coqui-roles-plugin` exports it.
-Config: `limits` (`{ roles, actions_per_role, rules, scope_kinds, name_bytes, ancestors }`,
+Config: `mode` (`first_match` by default), `limits` (`{ roles, actions_per_role, rules, scope_kinds, name_bytes, ancestors }`,
 each a count or `none`, each defaulting), `scope_kinds: [string]`,
 `roles: [{ name, actions: [string] }]`, `rules: [{ subject, scope, role, propagate? }]`
 (`propagate` defaults to `true`), all optional
 (default: deny everything). An invalid policy is `GUATIAO_ERR_BAD_VALUE` at build time.
+
+## Semantics
+
+The role table is first-match, and stays so (decided 2026-12-16): the first rule whose
+subject and scope match decides the whole request, and when its role lacks the action the
+answer is deny. A later rule never rescues it, and a child narrows its parent's grant with a
+rule placed before the parent's. No `most_specific` walk: "the deeper level replaces" would
+change who may act under a policy written for first-match.
+
+It is evaluated by `coqui-access-acl` in `Mode::FirstMatch` (the first applicable entry
+decides every right; an allow grants the rights it names and refuses the rest), the policy's
+default `mode`; another mode is the policy's `mode` key. A policy
+compiles once, at `build`/`new`:
+
+- one `RightsSchema`: every distinct action of every role is a right, every role an alias over
+  its actions (names are prefixed so a role and an action of one name never collide);
+- one allow `Entry` per rule, in rule order, its principal the rule's subject, its rights the
+  role's alias.
+
+A request compiles to the entries whose scope applies, kept in rule order: `*`, the
+request's `resource` as an exact string, or (when the rule propagates) one of its
+`ancestors`. The wanted right is the request's action; an action no role names is a right the
+schema lacks, so it is denied. `ancestors` beyond `limits.ancestors` stay an error, never a denial.
+
+Why `Mode::Ordered` does not do it alone: it decides each right by the first entry naming
+it, so a rule whose role lacks the action does not stop a later rule from granting it.
