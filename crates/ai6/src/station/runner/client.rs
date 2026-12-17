@@ -18,9 +18,10 @@ use guatiao::library::{Object, ProviderError};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
-use super::{Launch, RunReport, RunnerHandoff, SETTINGS_FILE};
+use super::{Launch, RunReport, RunnerHandoff, RunnerIdentity, SETTINGS_FILE};
 use crate::directorates::m::identity::RunId;
-use crate::directorates::m::theaters::{RunnerSettings, Theater, TheaterAccess};
+use crate::directorates::m::policies::{EffectivePolicy, SettingFinding};
+use crate::directorates::m::theaters::{RunnerBuildMatch, RunnerSettings, Theater, TheaterAccess};
 use crate::directorates::q::terminal::{STREAM_COLS, Spec, TerminalRun};
 use crate::directorates::q::transport::{RunSpec, TransportClient, describe};
 use crate::directorates::section_00::acp::{
@@ -41,6 +42,9 @@ pub(crate) const READY_LINE: &str = "ai6-runner-connect-ready";
 
 /// The JSON-RPC code of a resource that was not found.
 const NOT_FOUND: i32 = -32002;
+
+/// The JSON-RPC code of a method the peer does not have.
+const METHOD_NOT_FOUND: i32 = -32601;
 
 /// How the Station reaches the runner.
 enum Reach {
@@ -89,6 +93,10 @@ pub(crate) struct RunnerLink {
     settings: RunnerHandoff,
     /// This Station's ID, which it names to the runner at each launch and attach.
     station: Option<String>,
+    /// The Theater the runner serves, which the check of its build names.
+    theater: String,
+    /// Whether a build other than this Station's own is reported.
+    accepts: RunnerBuildMatch,
 }
 
 /// Why a request got no answer from the runner: the link is down, or no runner serves.
@@ -155,7 +163,10 @@ impl RunnerLink {
                 state_dir: settings.state_dir.clone(),
             },
         };
-        Ok(Some(Self::with_reach(reach, settings)))
+        let mut link = Self::with_reach(reach, settings);
+        link.theater.clone_from(&theater.id);
+        link.accepts = theater.runner_build;
+        Ok(Some(link))
     }
 
     /// A runner on this host serving `state_dir`, started (if ever) with `command`.
@@ -176,7 +187,17 @@ impl RunnerLink {
             pins: None,
             settings: RunnerHandoff::default(),
             station: None,
+            theater: String::new(),
+            accepts: RunnerBuildMatch::default(),
         }
+    }
+
+    /// Names the Theater the link serves and what it accepts of the runner's build.
+    #[cfg(test)]
+    pub(crate) fn serving(mut self, theater: &str, accepts: RunnerBuildMatch) -> Self {
+        theater.clone_into(&mut self.theater);
+        self.accepts = accepts;
+        self
     }
 
     /// Names this Station to the runner, which binds each Run to the Station that launched or
@@ -330,6 +351,75 @@ impl RunnerLink {
     /// Whether a runner answers.
     pub(crate) fn probe(&self) -> Result<(), Unreachable> {
         self.exchange::<(), IgnoredAny>(None).map(drop)
+    }
+
+    /// What the runner is: its wire and build; `None` for a runner that predates the report,
+    /// which has no such method.
+    pub(crate) fn identity(&self) -> Result<Option<RunnerIdentity>, String> {
+        let answer = self
+            .exchange::<_, RunnerIdentity>(Some(("_ai6/runner_build", NoParams {})))
+            .map_err(|Unreachable(why)| why)?;
+        match answer {
+            Some(Ok(identity)) => Ok(Some(identity)),
+            Some(Err(RpcFailure { code, .. })) if code == METHOD_NOT_FOUND => Ok(None),
+            Some(Err(failure)) => Err(format!("the runner refused: {}", failure.message)),
+            None => Err("the runner gave no answer".to_owned()),
+        }
+    }
+
+    /// Checks the runner against this binary's own wire and build, as [`Self::verify_against`].
+    pub(crate) fn verify(
+        &self,
+        policy: &EffectivePolicy,
+    ) -> Result<Option<SettingFinding>, String> {
+        self.verify_against(policy, &RunnerIdentity::this())
+    }
+
+    /// Checks the runner against `station`, before a Run goes to it. A runner that speaks another
+    /// wire cannot work with this Station and is refused, naming the command that installs the
+    /// Station's own. A build that differs on the same wire is judged by `policy` as
+    /// `facts.runner.other_build`, unless the Theater accepts any build; the finding is what
+    /// the policy in force makes of it, and a policy that refuses it is an error.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, or why the runner could not be asked.
+    pub(crate) fn verify_against(
+        &self,
+        policy: &EffectivePolicy,
+        station: &RunnerIdentity,
+    ) -> Result<Option<SettingFinding>, String> {
+        let runner = self.identity()?;
+        let theater = &self.theater;
+        if let Some(runner) = &runner
+            && runner.wire != station.wire
+        {
+            return Err(format!(
+                "the runner on Theater {theater:?} speaks wire {} and this Station speaks wire {}: \
+                 run `ai6 theater provision {theater}` to install this Station's runner",
+                runner.wire, station.wire
+            ));
+        }
+        if self.accepts == RunnerBuildMatch::Any {
+            return Ok(None);
+        }
+        let found = match &runner {
+            Some(runner) if runner.build == station.build && runner.version == station.version => {
+                return Ok(None);
+            }
+            Some(runner) => format!(
+                "the runner on Theater {theater:?} is {}; this Station is {}",
+                runner.describe(),
+                station.describe()
+            ),
+            None => format!(
+                "the runner on Theater {theater:?} predates build reports; this Station is {}",
+                station.describe()
+            ),
+        };
+        policy
+            .judge_runner_build(&found)
+            .map_err(|refusal| format!("{refusal}: run `ai6 theater provision {theater}`"))
     }
 
     /// Starts the runner unless one already answers.
@@ -903,6 +993,10 @@ pub(crate) fn authenticated_stream(
 struct RunKey<'a> {
     key: &'a str,
 }
+
+/// The parameters of `_ai6/runner_build`: none.
+#[derive(serde::Serialize)]
+struct NoParams {}
 
 /// The parameters of `_ai6/cable_probe`.
 #[derive(serde::Serialize)]

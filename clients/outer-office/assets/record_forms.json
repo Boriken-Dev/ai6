@@ -7599,6 +7599,21 @@
           "description": "Whether a Run here must reach its Cable endpoint.",
           "x-advanced": true,
           "default": "required"
+        },
+        "runner_build": {
+          "type": "string",
+          "enum": [
+            "same",
+            "any"
+          ],
+          "x-enum-labels": {
+            "same": "Same build: a different one is reported",
+            "any": "Any build that speaks the wire"
+          },
+          "title": "Runner build",
+          "description": "Whether a runner of another build than this Station's own is accepted.",
+          "x-advanced": true,
+          "default": "same"
         }
       },
       "additionalProperties": false,

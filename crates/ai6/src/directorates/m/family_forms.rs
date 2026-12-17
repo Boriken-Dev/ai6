@@ -117,6 +117,21 @@ pub(crate) enum CableReachForm {
     Optional,
 }
 
+/// Whether a runner of another build than the Station's own is accepted.
+#[derive(Debug, Clone, Copy, Default, ToValue, FromValue, Schema)]
+pub(crate) enum RunnerBuildForm {
+    /// The runner should be this Station's own build: a different one is reported against the
+    /// policy in force, which may refuse it.
+    #[default]
+    #[map(rename = "same")]
+    #[schema(label = "Same build: a different one is reported")]
+    Same,
+    /// Any build that speaks the wire is accepted, and none is reported.
+    #[map(rename = "any")]
+    #[schema(label = "Any build that speaks the wire")]
+    Any,
+}
+
 /// The runner that supervises harnesses on a Theater.
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -221,6 +236,10 @@ pub(crate) struct TheaterForm {
     #[schema(title = "Cable endpoint", advanced)]
     #[map(default)]
     cables: CableReachForm,
+    /// Whether a runner of another build than this Station's own is accepted.
+    #[schema(title = "Runner build", advanced)]
+    #[map(default)]
+    runner_build: RunnerBuildForm,
 }
 
 /// An Agent's loadout: the keys of a `[loadout.<agent>]` table.

@@ -368,6 +368,48 @@ impl CableReach {
     }
 }
 
+/// Whether a Station accepts a runner built from something other than its own build, when both
+/// speak the same wire.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
+)]
+#[serde(rename_all = "kebab-case")]
+#[map(rename_all = "kebab-case")]
+pub enum RunnerBuildMatch {
+    /// The runner should be this Station's own build: a different one is reported against the
+    /// policy in force, which may refuse it.
+    #[default]
+    Same,
+    /// Any build that speaks the wire is accepted, and none is reported.
+    Any,
+}
+
+impl RunnerBuildMatch {
+    /// The name used in configuration and on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Any => "any",
+        }
+    }
+
+    fn is_same(&self) -> bool {
+        *self == Self::Same
+    }
+}
+
 /// How a Theater reaches the provider's API.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,6 +570,10 @@ pub struct Theater {
     /// Whether a Run here must reach its Cable endpoint.
     #[serde(default, skip_serializing_if = "CableReach::is_required")]
     pub cables: CableReach,
+    /// Whether a runner built from something other than this Station's own build is accepted
+    /// when it speaks the same wire; a different wire is always refused.
+    #[serde(default, skip_serializing_if = "RunnerBuildMatch::is_same")]
+    pub runner_build: RunnerBuildMatch,
 }
 
 impl Theater {
@@ -545,6 +591,7 @@ impl Theater {
             requires: None,
             provision: None,
             cables: CableReach::default(),
+            runner_build: RunnerBuildMatch::default(),
         }
     }
 
@@ -608,6 +655,13 @@ impl Theater {
     #[must_use]
     pub fn cables(mut self, cables: CableReach) -> Self {
         self.cables = cables;
+        self
+    }
+
+    /// Sets whether a runner of another build than the Station's own is accepted.
+    #[must_use]
+    pub fn runner_build(mut self, runner_build: RunnerBuildMatch) -> Self {
+        self.runner_build = runner_build;
         self
     }
 
@@ -994,6 +1048,8 @@ impl Theaters {
             provision: Option<ProvisionSpec>,
             #[serde(default)]
             cables: CableReach,
+            #[serde(default)]
+            runner_build: RunnerBuildMatch,
         }
         let document: Document =
             guatiao_serde::adapt::from_value(document).map_err(|e| TheaterError(e.to_string()))?;
@@ -1011,6 +1067,7 @@ impl Theaters {
                 requires: definition.requires,
                 provision: definition.provision,
                 cables: definition.cables,
+                runner_build: definition.runner_build,
             })?;
         }
         Ok(theaters)

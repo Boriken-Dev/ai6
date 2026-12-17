@@ -333,3 +333,35 @@ fn a_record_rule_at_a_key_the_system_file_holds_is_dropped_at_the_station_not_a_
     assert!(findings.refused().next().is_none(), "{findings:?}");
     assert_eq!(dropped.len(), 1);
 }
+
+/// The profile `strict`, derived from `default` as a `policies` record layer, which refuses
+/// what the standing or moment fact `key` lists, where `default` only reports it.
+pub(super) fn refusing_fact(key: &str) -> crate::directorates::m::policies::EffectivePolicy {
+    use crate::directorates::m::policies::{
+        Install, OnUnmet, PoliciesRecord, PolicyLayers, PolicyRecord, PolicyRule, RuleKind,
+    };
+    let mut strict = PolicyRecord {
+        base: Some("default".to_owned()),
+        ..PolicyRecord::default()
+    };
+    strict.rules.insert(
+        "facts".to_owned(),
+        [(
+            key.to_owned(),
+            PolicyRule {
+                values: Some(Vec::new()),
+                on_unmet: Some(OnUnmet::Refuse),
+                ..PolicyRule::new(RuleKind::ItemsEqual)
+            },
+        )]
+        .into(),
+    );
+    let record = PoliciesRecord {
+        using: "strict".to_owned(),
+        policy: [("strict".to_owned(), strict)].into(),
+    };
+    PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
+        .unwrap()
+        .effective()
+        .unwrap()
+}

@@ -597,7 +597,8 @@ fn family_example(record: ConfigRecord) -> Value {
                 "install": {"git": "apt-get install -y git"},
                 "install_timeout_secs": 600
             },
-            "cables": "optional"
+            "cables": "optional",
+            "runner_build": "any"
         }),
         ConfigRecord::Loadout => json!({
             "sandbox": "strict",

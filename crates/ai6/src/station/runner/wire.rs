@@ -18,7 +18,7 @@ use agent_client_protocol::{
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{CableProbed, Hosted, Launch, RunReport, Runner, cable, lock_of};
+use super::{CableProbed, Hosted, Launch, RunReport, Runner, RunnerIdentity, cable, lock_of};
 use crate::directorates::section_00::acp::{
     AcpMeta, EVENT_NOTIFICATION, EventAck, EventNotice, InitializeReply, LaunchMeta,
     RUNNER_TOKEN_METHOD, ResumeMeta, UNBOUNDED_LINE_BYTES, ends_turn, initialize_reply, launch_of,
@@ -37,6 +37,7 @@ enum RunnerReply {
     Close(CloseSessionResponse),
     Status(RunReport),
     Probe(CableProbed),
+    Identity(RunnerIdentity),
 }
 
 /// The parameters of `_ai6/cable_probe`.
@@ -326,6 +327,8 @@ fn dispatch(
     }
     let runner = &connection.runner;
     Some(match message.method() {
+        // What a Station checks at connect: the wire and the build this runner is.
+        "_ai6/runner_build" => Ok(RunnerReply::Identity(RunnerIdentity::this())),
         "_ai6/run_status" => (|| {
             let RunReference {
                 session_id: key, ..

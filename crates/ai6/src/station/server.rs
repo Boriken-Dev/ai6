@@ -68,6 +68,8 @@ mod retention;
 mod review;
 mod routes;
 #[cfg(test)]
+mod runner_build_tests;
+#[cfg(test)]
 mod secret_prompt_tests;
 mod secret_prompts;
 mod session_variables;
@@ -3526,6 +3528,16 @@ fn runner_link(state: &DaemonState, theater_id: &str) -> Result<Option<Arc<Runne
             None => link,
         })
         .map(Arc::new))
+}
+
+/// Checks a Theater's runner against this Station's build before a Run goes to it: a runner on
+/// another wire is refused, naming the command that installs this Station's, and one of another
+/// build is reported as the policy in force says, or refused by a policy that refuses it.
+fn verify_runner(state: &DaemonState, link: &RunnerLink) -> Result<(), String> {
+    if let Some(finding) = link.verify(&state.config.effective_policy())? {
+        tracing::warn!("{}", finding.line());
+    }
+    Ok(())
 }
 
 /// The working directory of a Mission whose harness runs on a Theater other than the
@@ -6989,6 +7001,7 @@ async fn start_mission(
             let worker_reach = reach.clone();
             tokio::task::spawn_blocking(move || {
                 link.ensure()?;
+                verify_runner(&worker_state, &link)?;
                 if let Some(stale) = stale_runner_run {
                     let _ = link.close_run(&stale);
                 }
@@ -8229,6 +8242,7 @@ async fn resume_mission(
                 let expected_run_id = resume_request.run_id.clone();
                 if !reattaching {
                     link.ensure()?;
+                    verify_runner(&worker_state, &link)?;
                     let (report, started) = link.launch(
                         &key,
                         &handler,

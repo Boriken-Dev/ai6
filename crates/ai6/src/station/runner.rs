@@ -118,6 +118,52 @@ impl RunnerInfo {
     }
 }
 
+/// The version of the wire a Station and a runner speak: the methods and shapes each answers.
+/// It rises only with a change an older peer cannot answer, so two builds with the same wire
+/// work together whatever else differs between them.
+pub const RUNNER_WIRE: u32 = 1;
+
+/// What a runner or a Station is: the wire it speaks, the AI6 version and the build it was made
+/// from, which a Station reads from a runner at connect.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunnerIdentity {
+    /// The [`RUNNER_WIRE`] it speaks.
+    pub wire: u32,
+    /// The AI6 version.
+    pub version: String,
+    /// What it was built from: the commit when the build knew one, else the version.
+    pub build: String,
+}
+
+impl RunnerIdentity {
+    /// This binary's.
+    #[must_use]
+    pub fn this() -> Self {
+        Self {
+            wire: RUNNER_WIRE,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: env!("AI6_BUILD").to_owned(),
+        }
+    }
+
+    /// One with `wire`, `version` and `build`.
+    #[must_use]
+    pub fn new(wire: u32, version: impl Into<String>, build: impl Into<String>) -> Self {
+        Self {
+            wire,
+            version: version.into(),
+            build: build.into(),
+        }
+    }
+
+    /// How a person reads it: `version build (wire N)`.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!("{} {} (wire {})", self.version, self.build, self.wire)
+    }
+}
+
 /// What a Station hands a runner it starts: the `[runner]` table and the `[providers.<id>]`
 /// tables of its `station` record. `ai6 runner serve --settings PATH` reads it as JSON; a key
 /// it does not name keeps its default.
