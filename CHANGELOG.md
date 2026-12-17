@@ -98,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `ai6 plugins check` prints, as `ai6 plugins pin` does, what the policy in force says of the pin set: a publisher's signature that admits its libraries with no digest beside it.
+- A timed-out setup step and a wrapped harness on a Debian host end with everything they started: the step script and the detached wrapper kill the whole process group with `kill -s TERM -- -PID`, the form dash accepts, where `kill -TERM -- -PID` was refused there and left the step's children running.
 - Outer Office's web sign-in page no longer logs `RenderBox was not laid out`. The browser reports the page's focus as soon as the engine starts, which can be after the first build and before the first layout; the selection area's focus node was then read for its size. It is now skipped by focus traversal, and a tap in the area still focuses it.
 
 ### Added

@@ -145,16 +145,16 @@ if [ "$ai6_limit" -gt 0 ]; then
     sleep "$ai6_limit" &
     ai6_sleep=$!
     wait "$ai6_sleep"
-    kill -TERM -- "-$ai6_pid" 2>/dev/null || kill -TERM "$ai6_pid" 2>/dev/null
+    kill -s TERM -- "-$ai6_pid" 2>/dev/null || kill -TERM "$ai6_pid" 2>/dev/null
     sleep 2
-    kill -KILL -- "-$ai6_pid" 2>/dev/null
+    kill -s KILL -- "-$ai6_pid" 2>/dev/null
   ) >/dev/null 2>&1 &
   ai6_charge=$!
 fi
 wait "$ai6_pid"
 ai6_code=$?
 [ -n "$ai6_charge" ] && kill "$ai6_charge" 2>/dev/null
-kill -TERM -- "-$ai6_pid" 2>/dev/null
+kill -s TERM -- "-$ai6_pid" 2>/dev/null
 exit "$ai6_code"
 "#;
 
@@ -897,6 +897,42 @@ pub(super) fn store_tree_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The step's script ends what a step started at its time limit under every POSIX shell a
+    /// Theater may call `sh`: Debian's `dash` takes `kill -s TERM -- -PID` and not `kill -TERM -- -PID`.
+    #[cfg(unix)]
+    #[test]
+    fn the_group_script_ends_what_a_step_started_at_its_time_limit_under_each_shell() {
+        let mut tried = 0;
+        for shell in ["/bin/sh", "/bin/dash", "/bin/bash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            tried += 1;
+            let started = Instant::now();
+            // The output pipe stays open while anything the step started runs.
+            let output = Command::new(shell)
+                .args([
+                    "-c",
+                    IN_A_GROUP,
+                    "sh",
+                    "1",
+                    "/bin/sh",
+                    "-c",
+                    "(sleep 20 &) ; sleep 20",
+                ])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{shell} left the step running for {:?} ({:?})",
+                started.elapsed(),
+                output.status
+            );
+        }
+        assert!(tried > 0, "no POSIX shell at /bin/sh");
+    }
 
     #[test]
     fn a_listing_is_held_to_every_file_of_the_tree() {

@@ -41,7 +41,7 @@ cd "$1"
 for old in "$2"-*; do
   [ -f "$old/pid" ] && [ ! -f "$old/exit" ] || continue
   pid=$(cat "$old/pid")
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  kill -s TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
 done
 mkdir "$3"
 cd "$3"
@@ -88,7 +88,7 @@ const ALIVE: &str = r#"[ -f "$1/exit" ] || kill -0 "$2" 2>/dev/null
 
 /// Ends the harness's run (its process group under `setsid`, else the wrapper).
 const KILL: &str = r#"pid=$(cat "$1/pid") || exit 0
-kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+kill -s TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
 "#;
 
 fn refuse(message: impl std::fmt::Display) -> ProviderError {
