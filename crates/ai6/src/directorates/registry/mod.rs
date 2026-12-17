@@ -34,6 +34,7 @@ pub mod limits;
 pub mod logbook;
 pub mod mission_ids;
 pub mod mission_issues;
+pub mod node_grants;
 pub mod oo_preferences;
 pub mod outcome;
 pub mod pins;

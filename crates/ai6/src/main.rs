@@ -528,6 +528,35 @@ enum TheaterCommand {
         #[command(subcommand)]
         command: Option<NodeCommand>,
     },
+    /// Grant a Bohío peer a right to this host's node, from this host: the way in for bootstrap,
+    /// and when the Registry cannot be reached. It applies at the peer's next request, and the
+    /// Registry is told of it the next time the node reads it.
+    Grant {
+        /// The peer's Bohío id: `sha256:` and 64 hex digits.
+        peer: String,
+        /// What it may do, as Bohío names the permissions (`info`, `fs.read`, `fs.write`, `exec`,
+        /// `shell`, `session`, ...), separated by commas.
+        #[arg(long, value_delimiter = ',', required = true)]
+        allow: Vec<String>,
+        /// A directory its file operations are confined to; repeat for more.
+        #[arg(long = "fs-root", value_name = "DIR")]
+        fs_root: Vec<String>,
+        /// A program `exec` and `shell` may start; repeat for more. None lets them run any.
+        #[arg(long = "program", value_name = "NAME")]
+        program: Vec<String>,
+        /// How long the grant lasts: seconds, or a number and s, m, h or d. Without it, until
+        /// taken away.
+        #[arg(long, value_name = "DURATION")]
+        expires: Option<String>,
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+    },
+    /// List who may reach this host's node: the grants made on this host and, when the Registry
+    /// can be read, the Registry's grants for this node.
+    Grants {
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+    },
     /// Offer a local stdio ACP agent over a gateway's agent link, dialing out so a firewall or
     /// NAT in between is no matter. Proves this machine's key, relays the agent's lines
     /// unread, and dials again after a lost link. Ends with the agent's status, or 2 when the
@@ -541,6 +570,12 @@ enum NodeCommand {
     /// Print this node's id, `sha256:` and 64 hex digits, which a client pins; its key is made
     /// first when there is none.
     Id,
+    /// Take away every grant made on this host to a peer. A grant in the Registry is taken away
+    /// through the gateway.
+    Revoke {
+        /// The peer's Bohío id: `sha256:` and 64 hex digits.
+        peer: String,
+    },
 }
 
 /// The formats `ai6 plugins pin` prints entries in.
@@ -2136,6 +2171,15 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
         TheaterCommand::Dial(args) => dial::run(&args),
         // Served from `main`, which owns the stop signal.
         TheaterCommand::Serve { .. } => ExitCode::FAILURE,
+        TheaterCommand::Grant {
+            peer,
+            allow,
+            fs_root,
+            program,
+            expires,
+            bootstrap,
+        } => theater_grant(&bootstrap, &peer, allow, fs_root, program, expires),
+        TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap),
     }
 }
 
@@ -2150,6 +2194,142 @@ fn node_record(
     let station = station_in(located, state_dir);
     let snapshot = provider.load_degraded(&station).ok()?;
     Some(snapshot.settings.station.limits().node)
+}
+
+/// What the node process runs by: this Station's ID, the Registry it opens, the identity that
+/// signs its record, and the directories its default grant reaches.
+fn node_run_config(
+    station: &str,
+    state_dir: &Path,
+    config_dir: Option<PathBuf>,
+    identity_dir: Option<PathBuf>,
+    limits: ai6::station::limits::NodeLimits,
+    open: ai6::station::node::run::OpenRegistry,
+) -> ai6::station::node::run::RunConfig {
+    let mut roots = vec![state_dir.display().to_string()];
+    roots.extend(config_dir.map(|dir| dir.display().to_string()));
+    roots.extend(limits.install_dir.clone());
+    let mut config = ai6::station::node::run::RunConfig::new(state_dir, limits)
+        .station(station)
+        .registry(open)
+        .default_roots(roots);
+    if let Some(dir) = identity_dir
+        && let Ok(station_identity) = identity::open_identity(&dir)
+    {
+        let station_identity = Arc::new(station_identity);
+        config = config.signer(Arc::new(move |node| {
+            identity::sign_station_node(&station_identity, node)
+        }));
+    }
+    config
+}
+
+/// Runs `ai6 theater grant`.
+fn theater_grant(
+    bootstrap: &BootstrapArg,
+    peer: &str,
+    allow: Vec<String>,
+    fs_roots: Vec<String>,
+    programs: Vec<String>,
+    expires: Option<String>,
+) -> ExitCode {
+    use ai6::station::node::local::{LocalGrant, LocalGrants, unix_now};
+    let run = || -> Result<String, String> {
+        let located = load_bootstrap(bootstrap)?;
+        let state_dir = located.state_dir().map_err(|error| error.to_string())?;
+        let now = unix_now();
+        let mut grant = LocalGrant::new(peer, allow, now);
+        grant.fs_roots = fs_roots;
+        grant.programs = programs;
+        if let Some(span) = expires {
+            let span = ai6::station::node::grant::parse_span(&span)?;
+            grant.expires_at = Some(now + span.as_secs_f64());
+        }
+        LocalGrants::new(&state_dir)
+            .add(grant)
+            .map_err(|error| error.to_string())?;
+        Ok(format!("granted {peer} on this host's node\n"))
+    };
+    match run() {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs `ai6 theater grants`.
+fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
+    use ai6::directorates::registry::node_grants::NodeGrantStore as _;
+    use ai6::station::node::local::LocalGrants;
+    let located = match load_bootstrap(bootstrap) {
+        Ok(located) => located,
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let state_dir = match located.state_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let local = match LocalGrants::new(&state_dir).all() {
+        Ok(local) => local,
+        Err(error) => {
+            eprintln!("ai6: the grants made on this host cannot be read: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for held in &local {
+        println!(
+            "local     {}  allow {}{}{}{}",
+            held.peer,
+            held.allow.join(","),
+            if held.fs_roots.is_empty() {
+                String::new()
+            } else {
+                format!("  fs-root {}", held.fs_roots.join(","))
+            },
+            if held.programs.is_empty() {
+                String::new()
+            } else {
+                format!("  program {}", held.programs.join(","))
+            },
+            held.expires_at
+                .map_or_else(String::new, |end| format!("  expires {end:.0}")),
+        );
+    }
+    let station = station_in(&located, &state_dir);
+    match open_registry(&located) {
+        Ok(registry) => match registry.node_grants() {
+            Ok(grants) => {
+                for held in grants
+                    .iter()
+                    .filter(|held| station.is_empty() || held.node.covers(&station))
+                {
+                    println!(
+                        "registry  {}  node {}  to {}  allow {}{}",
+                        held.id,
+                        held.node,
+                        held.subject,
+                        held.allow.join(","),
+                        held.expires_at
+                            .map_or_else(String::new, |end| format!("  expires {end:.0}")),
+                    );
+                }
+            }
+            Err(error) => eprintln!("ai6: the Registry's grants cannot be read: {error}"),
+        },
+        Err(failure) => eprintln!("ai6: the Registry cannot be opened: {}", failure.message),
+    }
+    ExitCode::SUCCESS
 }
 
 /// Runs `ai6 theater serve`.
@@ -2168,17 +2348,37 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
             return ExitCode::FAILURE;
         }
     };
-    if let Some(NodeCommand::Id) = command {
-        return match ai6::station::node::key::id(&state_dir) {
-            Ok(id) => {
-                println!("{id}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("ai6: {error}");
-                ExitCode::FAILURE
-            }
-        };
+    match command {
+        Some(NodeCommand::Id) => {
+            return match ai6::station::node::key::id(&state_dir) {
+                Ok(id) => {
+                    println!("{id}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Some(NodeCommand::Revoke { peer }) => {
+            let local = ai6::station::node::local::LocalGrants::new(&state_dir);
+            return match local.revoke(&peer) {
+                Ok(true) => {
+                    println!("revoked the grants made on this host to {peer}");
+                    ExitCode::SUCCESS
+                }
+                Ok(false) => {
+                    println!("no grant was made on this host to {peer}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        None => {}
     }
     let record = node_record(&located, &state_dir);
     let settings = match ai6::station::node::settings::resolve(&state_dir, record) {
@@ -2205,7 +2405,19 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         })
     };
-    let config = ai6::station::node::run::RunConfig::new(state_dir, settings.limits);
+    let config = node_run_config(
+        &station_in(&located, &state_dir),
+        &state_dir,
+        located.dir().map(Path::to_path_buf),
+        located.identity_dir().ok(),
+        settings.limits,
+        {
+            let located = Arc::new(located);
+            Arc::new(move || {
+                open_registry(&located).map_err(|failure| std::io::Error::other(failure.message))
+            })
+        },
+    );
     let served = {
         let stop = Arc::clone(&stop);
         tokio::task::spawn_blocking(move || {
@@ -2247,17 +2459,17 @@ fn host_node_in_process(
             return None;
         }
     };
-    let trust = Arc::new(ai6::station::node::local::LocalTrust::new(
+    let registry = Arc::clone(&opened.registry);
+    let config = node_run_config(
+        &station_in(located, &opened.state_dir),
         &opened.state_dir,
-    ));
-    let parts = ai6::station::node::serve::NodeParts::new(
-        &opened.state_dir,
+        Some(opened.config_dir.clone()),
+        Some(opened.identity_dir.clone()),
         settings.limits,
-        trust.clone(),
-        trust,
+        Arc::new(move || Ok(Arc::clone(&registry))),
     );
     match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
-        ai6::station::node::serve::start(parts)
+        ai6::station::node::run::start_node(&config)
     }) {
         Ok(hosting @ ai6::station::node::serve::Hosting::Serving(..)) => {
             eprintln!("ai6: info: serving the Bohío node in-process; it stops with the Station");

@@ -1,0 +1,532 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Who may reach a Station's Bohío node, kept in the Registry so every Station and gateway that
+//! shares it reads the same answer.
+//!
+//! Two families of documents, in the factor store both Registries already keep:
+//!
+//! * `station_nodes`, one per Station: the node's id and endpoints, signed by the Station's own
+//!   identity ([`StationNode`]), so a grant to a Station names the Station and follows its node
+//!   through a change of key.
+//! * `node_grants`, one per grant ([`NodeGrant`]): which node, which subject (Headquarters, a
+//!   Station or a person), which Bohío permissions, which directories and programs, until when.
+//!   A grant taken away leaves a tombstone, so a grant a Station makes for itself once (the
+//!   default one) is not made again.
+//!
+//! A grant names Bohío's permissions as text; the node refuses a name its Bohío revision does not
+//! know where the grant is written and leaves it out where it is read.
+
+use std::fmt;
+use std::io;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use super::factors::{FactorChange, FactorStore};
+
+/// The family a Station's signed node record is kept in; each key is a Station ID.
+const NODES: &str = "station_nodes";
+
+/// The family the grants are kept in; each key is a grant's ID.
+const GRANTS: &str = "node_grants";
+
+/// A Station's Bohío node, as the Station signed it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationNode {
+    /// The Station.
+    pub station: String,
+    /// The node's id, `sha256:` and 64 hex digits: what a client pins.
+    pub node_id: String,
+    /// Where the node can be reached; none for a node that only dials.
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    /// The account the node runs as.
+    pub account: String,
+    /// The AI6 version that serves it.
+    pub version: String,
+    /// When the record was signed, as Unix seconds.
+    pub signed_at: f64,
+    /// The signing identity's certificate (DER, base64).
+    pub certificate: String,
+    /// The signature scheme of `signature`, as TLS numbers it.
+    pub scheme: u16,
+    /// The identity's signature over every field above, base64.
+    pub signature: String,
+}
+
+impl StationNode {
+    /// The record this Station's identity is to sign: everything but the signature.
+    #[must_use]
+    pub fn unsigned(
+        station: impl Into<String>,
+        node_id: impl Into<String>,
+        endpoints: Vec<String>,
+        account: impl Into<String>,
+        version: impl Into<String>,
+        signed_at: f64,
+    ) -> Self {
+        Self {
+            station: station.into(),
+            node_id: node_id.into(),
+            endpoints,
+            account: account.into(),
+            version: version.into(),
+            signed_at,
+            certificate: String::new(),
+            scheme: 0,
+            signature: String::new(),
+        }
+    }
+
+    /// This record with its signature.
+    #[must_use]
+    pub fn signed(
+        mut self,
+        certificate: impl Into<String>,
+        scheme: u16,
+        signature: impl Into<String>,
+    ) -> Self {
+        self.certificate = certificate.into();
+        self.scheme = scheme;
+        self.signature = signature.into();
+        self
+    }
+
+    /// Whether `other` says the same thing about the node, whenever it was signed.
+    #[must_use]
+    pub fn same_node(&self, other: &Self) -> bool {
+        self.station == other.station
+            && self.node_id == other.node_id
+            && self.endpoints == other.endpoints
+            && self.account == other.account
+            && self.version == other.version
+    }
+}
+
+/// Which node a grant is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeScope {
+    /// The node of every Station.
+    Every,
+    /// The node of one Station.
+    Station(String),
+}
+
+impl NodeScope {
+    /// Whether this scope names the node of `station`.
+    #[must_use]
+    pub fn covers(&self, station: &str) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Station(own) => own == station,
+        }
+    }
+}
+
+impl fmt::Display for NodeScope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Every => formatter.write_str("*"),
+            Self::Station(id) => write!(formatter, "station:{id}"),
+        }
+    }
+}
+
+impl FromStr for NodeScope {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match (text, text.strip_prefix("station:")) {
+            ("*", _) => Ok(Self::Every),
+            (_, Some(id)) if !id.is_empty() => Ok(Self::Station(id.to_owned())),
+            _ => Err("a node is `*` or `station:<id>`".to_owned()),
+        }
+    }
+}
+
+/// Who a grant is to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeSubject {
+    /// The Station that holds the Headquarters lease now, so M wherever it runs.
+    Headquarters,
+    /// A Station's node.
+    Station(String),
+    /// A person, through a Bohío client key they enrolled.
+    Person(String),
+}
+
+impl fmt::Display for NodeSubject {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Headquarters => formatter.write_str("headquarters"),
+            Self::Station(id) => write!(formatter, "station:{id}"),
+            Self::Person(id) => write!(formatter, "person:{id}"),
+        }
+    }
+}
+
+impl FromStr for NodeSubject {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        if text == "headquarters" {
+            return Ok(Self::Headquarters);
+        }
+        match (text.strip_prefix("station:"), text.strip_prefix("person:")) {
+            (Some(id), _) if !id.is_empty() => Ok(Self::Station(id.to_owned())),
+            (_, Some(id)) if !id.is_empty() => Ok(Self::Person(id.to_owned())),
+            _ => Err("a subject is `headquarters`, `station:<id>` or `person:<id>`".to_owned()),
+        }
+    }
+}
+
+macro_rules! text_serde {
+    ($($kind:ty),+) => {$(
+        impl Serialize for $kind {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(self)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $kind {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                text.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    )+};
+}
+
+text_serde!(NodeScope, NodeSubject);
+
+/// A right to a node.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeGrant {
+    /// The grant's ID.
+    pub id: String,
+    /// The node it is for.
+    pub node: NodeScope,
+    /// Who it is to.
+    pub subject: NodeSubject,
+    /// Bohío's permission names.
+    pub allow: Vec<String>,
+    /// The directories file operations are confined to; none allows no file operation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fs_roots: Vec<String>,
+    /// The programs `exec` and `shell` may start; none lets them run any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    /// When the grant ends, as Unix seconds; none does not end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<f64>,
+    /// Who made it: a person, `station:<id>`, or `local` for one made on the host.
+    pub issued_by: String,
+    /// When it was made, as Unix seconds.
+    pub issued_at: f64,
+}
+
+impl NodeGrant {
+    /// A grant of `allow` on `node` to `subject`.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        node: NodeScope,
+        subject: NodeSubject,
+        allow: Vec<String>,
+        issued_by: impl Into<String>,
+        issued_at: f64,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            node,
+            subject,
+            allow,
+            fs_roots: Vec::new(),
+            programs: Vec::new(),
+            expires_at: None,
+            issued_by: issued_by.into(),
+            issued_at,
+        }
+    }
+
+    /// Whether the grant still holds at `now`.
+    #[must_use]
+    pub fn live(&self, now: f64) -> bool {
+        self.expires_at.is_none_or(|end| now < end)
+    }
+}
+
+/// What is kept under a grant's ID.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum Document {
+    Live(NodeGrant),
+    Deleted { by: String, at: f64 },
+}
+
+fn read_document(text: &str) -> io::Result<Document> {
+    serde_json::from_str(text)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a node grant is unreadable"))
+}
+
+fn write_document(document: &Document) -> io::Result<String> {
+    serde_json::to_string(document).map_err(io::Error::other)
+}
+
+/// The signed node records and the grants the Registry keeps.
+pub trait NodeGrantStore: FactorStore {
+    /// `station`'s signed node record; none when it published none.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    fn station_node(&self, station: &str) -> io::Result<Option<StationNode>> {
+        self.factor_get(NODES, station)?
+            .map(|text| decode_node(&text))
+            .transpose()
+    }
+
+    /// Every Station's signed node record.
+    ///
+    /// # Errors
+    ///
+    /// As [`station_node`](Self::station_node).
+    fn station_nodes(&self) -> io::Result<Vec<StationNode>> {
+        self.factor_documents(NODES)?
+            .into_iter()
+            .map(|(_, text)| decode_node(&text))
+            .collect()
+    }
+
+    /// Keeps `node` as its Station's record, replacing the one held.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a Station ID the Registry does not take; the store's own errors.
+    fn publish_station_node(&self, node: &StationNode) -> io::Result<()> {
+        super::store::validate_station_id(&node.station)?;
+        let text = serde_json::to_string(node).map_err(io::Error::other)?;
+        self.factor_update(NODES, &node.station, &mut |_| {
+            Ok(FactorChange::Put(text.clone()))
+        })
+    }
+
+    /// Every grant that has not been taken away.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    fn node_grants(&self) -> io::Result<Vec<NodeGrant>> {
+        let mut grants = Vec::new();
+        for (_, text) in self.factor_documents(GRANTS)? {
+            if let Document::Live(grant) = read_document(&text)? {
+                grants.push(grant);
+            }
+        }
+        Ok(grants)
+    }
+
+    /// The grant `id`, when it is held and has not been taken away.
+    ///
+    /// # Errors
+    ///
+    /// As [`node_grants`](Self::node_grants).
+    fn node_grant(&self, id: &str) -> io::Result<Option<NodeGrant>> {
+        match self.factor_get(GRANTS, id)? {
+            Some(text) => match read_document(&text)? {
+                Document::Live(grant) => Ok(Some(grant)),
+                Document::Deleted { .. } => Ok(None),
+            },
+            None => Ok(None),
+        }
+    }
+
+    /// Makes `grant` unless its ID was ever used, by a grant or by one taken away; whether it
+    /// was made.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an ID or Station the Registry does not take or a grant that allows
+    /// nothing; the store's own errors.
+    fn put_node_grant_once(&self, grant: &NodeGrant) -> io::Result<bool> {
+        if grant.allow.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a node grant must allow something",
+            ));
+        }
+        let text = write_document(&Document::Live(grant.clone()))?;
+        let mut made = false;
+        self.factor_update(GRANTS, &grant.id, &mut |held| {
+            made = held.is_none();
+            Ok(if made {
+                FactorChange::Put(text.clone())
+            } else {
+                FactorChange::Keep
+            })
+        })?;
+        Ok(made)
+    }
+
+    /// Takes the grant `id` away, leaving a tombstone that keeps the ID from being used again;
+    /// whether a grant was there.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn revoke_node_grant(&self, id: &str, by: &str, at: f64) -> io::Result<bool> {
+        let text = write_document(&Document::Deleted {
+            by: by.to_owned(),
+            at,
+        })?;
+        let mut was_live = false;
+        self.factor_update(GRANTS, id, &mut |held| {
+            was_live =
+                held.is_some_and(|text| matches!(read_document(text), Ok(Document::Live(_))));
+            Ok(if was_live {
+                FactorChange::Put(text.clone())
+            } else {
+                FactorChange::Keep
+            })
+        })?;
+        Ok(was_live)
+    }
+}
+
+impl<T: FactorStore + ?Sized> NodeGrantStore for T {}
+
+fn decode_node(text: &str) -> io::Result<StationNode> {
+    serde_json::from_str(text).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a Station node record is unreadable",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directorates::registry::suite::{Store, backend_tests};
+
+    backend_tests!(
+        a_station_node_is_published_and_replaced,
+        a_grant_taken_away_leaves_a_tombstone_that_keeps_its_id,
+        a_second_handle_reads_the_grants_the_first_made
+    );
+
+    fn node(station: &str, id: &str) -> StationNode {
+        StationNode::unsigned(
+            station,
+            id,
+            vec!["tcp://host:17630".to_owned()],
+            "ai6",
+            "1",
+            10.0,
+        )
+        .signed("cert", 1027, "sig")
+    }
+
+    fn grant(id: &str) -> NodeGrant {
+        NodeGrant::new(
+            id,
+            NodeScope::Every,
+            NodeSubject::Headquarters,
+            vec!["info".to_owned()],
+            "local",
+            1.0,
+        )
+    }
+
+    fn a_station_node_is_published_and_replaced(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(registry.station_node("a").unwrap(), None);
+        registry
+            .publish_station_node(&node("a", "sha256:1"))
+            .unwrap();
+        registry
+            .publish_station_node(&node("b", "sha256:2"))
+            .unwrap();
+        registry
+            .publish_station_node(&node("a", "sha256:3"))
+            .unwrap();
+        assert_eq!(
+            registry.station_node("a").unwrap().unwrap().node_id,
+            "sha256:3"
+        );
+        assert_eq!(registry.station_nodes().unwrap().len(), 2);
+        assert!(
+            registry
+                .publish_station_node(&node("", "sha256:4"))
+                .is_err()
+        );
+    }
+
+    fn a_grant_taken_away_leaves_a_tombstone_that_keeps_its_id(store: &dyn Store) {
+        let registry = store.handle();
+        assert!(registry.put_node_grant_once(&grant("default:a")).unwrap());
+        assert!(!registry.put_node_grant_once(&grant("default:a")).unwrap());
+        assert!(
+            registry
+                .revoke_node_grant("default:a", "person:p", 2.0)
+                .unwrap()
+        );
+        assert!(registry.node_grants().unwrap().is_empty());
+        assert_eq!(registry.node_grant("default:a").unwrap(), None);
+        assert!(
+            !registry.put_node_grant_once(&grant("default:a")).unwrap(),
+            "a grant taken away was made again"
+        );
+        assert!(
+            !registry
+                .revoke_node_grant("default:a", "person:p", 3.0)
+                .unwrap()
+        );
+        assert!(
+            !registry
+                .revoke_node_grant("never-made", "person:p", 3.0)
+                .unwrap()
+        );
+        let nothing = NodeGrant::new(
+            "empty",
+            NodeScope::Every,
+            NodeSubject::Headquarters,
+            Vec::new(),
+            "local",
+            1.0,
+        );
+        assert!(registry.put_node_grant_once(&nothing).is_err());
+    }
+
+    fn a_second_handle_reads_the_grants_the_first_made(store: &dyn Store) {
+        let mut one = grant("g1");
+        one.subject = NodeSubject::Station("b".to_owned());
+        one.node = NodeScope::Station("a".to_owned());
+        one.expires_at = Some(99.0);
+        store.handle().put_node_grant_once(&one).unwrap();
+        assert_eq!(store.handle().node_grants().unwrap(), [one]);
+    }
+
+    #[test]
+    fn scopes_and_subjects_read_back_as_written() {
+        for text in ["*", "station:a"] {
+            assert_eq!(text.parse::<NodeScope>().unwrap().to_string(), text);
+        }
+        for text in ["headquarters", "station:a", "person:p"] {
+            assert_eq!(text.parse::<NodeSubject>().unwrap().to_string(), text);
+        }
+        for text in ["", "station:", "person:", "everyone"] {
+            assert!(text.parse::<NodeSubject>().is_err(), "{text}");
+        }
+        assert!("station:".parse::<NodeScope>().is_err());
+        assert!(NodeScope::Every.covers("x"));
+        assert!(NodeScope::Station("x".to_owned()).covers("x"));
+        assert!(!NodeScope::Station("x".to_owned()).covers("y"));
+    }
+}

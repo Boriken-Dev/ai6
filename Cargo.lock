@@ -236,6 +236,7 @@ dependencies = [
  "base64 0.22.1",
  "bohio",
  "bohio-client",
+ "bohio-proto",
  "bohio-provider-ssh",
  "cabuya",
  "clap",

@@ -14,17 +14,23 @@
 //! * [`key`]: the node's Noise key, made at first start with no access but its owner's.
 //! * [`lock`]: the one holder of the node in a state directory.
 //! * [`local`]: grants made on the host, which need no Registry.
+//! * [`trust`]: who may connect and what each may do, from the Registry's grants and the signed
+//!   records of the Stations' nodes, with the last good copy kept for a dark Registry.
+//! * [`dial`] and [`refresh`]: the links the node keeps up, and the reads that keep it current.
 //! * [`serve`]: the listeners and the node's threads.
 
 use std::fmt;
 
+pub mod dial;
 pub mod grant;
 pub mod key;
 pub mod local;
 pub mod lock;
+pub mod refresh;
 pub mod run;
 pub mod serve;
 pub mod settings;
+pub mod trust;
 
 /// Why the node could not start or answer. The text names a path or an endpoint, never key
 /// material.

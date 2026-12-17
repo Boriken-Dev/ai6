@@ -45,6 +45,31 @@ fn runs_programs(grant: &Grant) -> bool {
     grant.allows(Permission::Exec) || grant.allows(Permission::Shell)
 }
 
+/// A length of time as a person writes it: seconds, or a number and `s`, `m`, `h` or `d`.
+///
+/// # Errors
+///
+/// `text` is not a positive length of time.
+pub fn parse_span(text: &str) -> Result<std::time::Duration, String> {
+    let text = text.trim();
+    let (digits, unit) = match text.char_indices().last() {
+        Some((at, 's' | 'm' | 'h' | 'd')) => (&text[..at], &text[at..]),
+        _ => (text, "s"),
+    };
+    let count: u64 = digits
+        .parse()
+        .map_err(|_| format!("{text:?} is not a length of time (30s, 10m, 2h, 7d)"))?;
+    let seconds = match unit {
+        "m" => count.checked_mul(60),
+        "h" => count.checked_mul(3600),
+        "d" => count.checked_mul(86_400),
+        _ => Some(count),
+    }
+    .filter(|seconds| *seconds > 0)
+    .ok_or_else(|| format!("{text:?} is not a positive length of time"))?;
+    Ok(std::time::Duration::from_secs(seconds))
+}
+
 /// The one grant a peer holds when each of `grants` applies to it: every permission and root of
 /// each, and the programs of each. A grant that lists no programs lets its peer run any, so the
 /// union runs any; otherwise it runs those the grants name between them.

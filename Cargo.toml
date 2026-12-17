@@ -180,6 +180,8 @@ bohio-provider-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "475f
 bohio = { git = "https://github.com/Boriken-Dev/bohio", rev = "475f3e8e6c4e22a055509b465002cd5aead8f90c", default-features = false, features = ["node"] }
 # The client side of the same revision: the tests read a node's `info` over a loopback link.
 bohio-client = { git = "https://github.com/Boriken-Dev/bohio", rev = "475f3e8e6c4e22a055509b465002cd5aead8f90c" }
+# The wire types of the same revision: the tests start a program over a loopback link.
+bohio-proto = { git = "https://github.com/Boriken-Dev/bohio", rev = "475f3e8e6c4e22a055509b465002cd5aead8f90c" }
 # The ways an agent's work acts in an environment: served, as tools and by taking over the agent's own tools. Codex's
 # native way is in coqui-acp-codex, at the same revision as coqui-acp.
 coqui-acp-env = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4c62a2db589950a69d8a719b2c3bd35f8c85b916" }

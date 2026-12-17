@@ -48,6 +48,11 @@ name = "settings_reference"
 required-features = ["cli"]
 
 [[test]]
+name = "station_node"
+path = "tests/station_node.rs"
+required-features = ["host-node"]
+
+[[test]]
 name = "acp_wire"
 path = "tests/acp_wire.rs"
 required-features = ["acp"]
@@ -202,6 +207,7 @@ coqui-acp-litellm = { workspace = true, features = ["standin"] }
 coqui-acp-openwebui = { workspace = true, features = ["standin"] }
 coqui-aos = { workspace = true, features = ["test-support"] }
 bohio-client.workspace = true
+bohio-proto.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio.workspace = true
 rcgen.workspace = true
