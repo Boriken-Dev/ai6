@@ -495,7 +495,7 @@ pub(super) struct CertifiedStation {
 }
 
 /// The roots a Station trusts, and how far it accepts what no root vouches for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Trust {
     roots: Vec<PublicKey>,
     unsigned: bool,
@@ -513,6 +513,22 @@ pub struct Trust {
 impl Default for Trust {
     fn default() -> Self {
         Self::strict(Vec::new())
+    }
+}
+
+/// Two Trusts are equal when they trust the same roots the same way. The policy handle each holds
+/// is the program's shared reference, not part of what is trusted, so it is not compared.
+impl PartialEq for Trust {
+    fn eq(&self, other: &Self) -> bool {
+        self.roots == other.roots
+            && self.unsigned == other.unsigned
+            && self.uncertified_stations == other.uncertified_stations
+            && self.skew == other.skew
+            && self.request_lifetime_max == other.request_lifetime_max
+            && self.device_lifetime_max == other.device_lifetime_max
+            && self.ignore_revocations == other.ignore_revocations
+            && self.revocation_refresh == other.revocation_refresh
+            && self.revoked == other.revoked
     }
 }
 
