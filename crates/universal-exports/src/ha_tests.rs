@@ -6296,3 +6296,81 @@ async fn ha_login_with_the_registry_unwritable_is_refused() {
         assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
     }
 }
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_station_proof_accepted_at_one_gateway_is_refused_at_the_other() {
+    use crate::station_link_tests::certified;
+    use ai6::directorates::q::sealing::STATION_PROOF_HEADER;
+    use reqwest::{Method, StatusCode};
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    let target = "/v1/station/credential";
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = serve_node(pair.a.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let b = serve_node(pair.b.gateway.clone().secret_trust(certified::trust(&root))).await;
+        let first = certified::request(&a.base, &owner, Method::GET, target)
+            .build()
+            .unwrap();
+        let proof = first.headers().get(STATION_PROOF_HEADER).unwrap().clone();
+        let client = reqwest::Client::new();
+        assert_eq!(
+            client.execute(first).await.unwrap().status(),
+            StatusCode::OK,
+            "{name}: the proof is taken at A"
+        );
+        let replayed = client
+            .get(format!("{}{target}", b.base))
+            .header(STATION_PROOF_HEADER, proof.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            replayed.status(),
+            StatusCode::UNAUTHORIZED,
+            "{name}: the same proof at B"
+        );
+        let again = client
+            .get(format!("{}{target}", a.base))
+            .header(STATION_PROOF_HEADER, proof)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::UNAUTHORIZED, "{name}: and at A");
+        assert_eq!(
+            certified::request(&b.base, &owner, Method::GET, target)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK,
+            "{name}: a proof of its own is taken at B"
+        );
+    }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_station_proof_is_refused_when_the_registry_cannot_keep_its_nonce() {
+    use crate::station_link_tests::certified;
+    use reqwest::{Method, StatusCode};
+
+    let root = certified::root();
+    let owner = certified::credential(&root, "x", 1);
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let a = serve_node(pair.a.gateway.clone().secret_trust(certified::trust(&root))).await;
+        pair.a.relay().writes_fail.store(true, Ordering::SeqCst);
+        assert_eq!(
+            certified::request(&a.base, &owner, Method::GET, "/v1/station/credential")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{name}"
+        );
+    }
+}

@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use ai6::directorates::registry::factors::FactorChange;
 use axum::extract::{Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderValue, StatusCode};
@@ -211,7 +212,66 @@ impl StationAuth {
     }
 }
 
+/// The family of the proof nonces the gateways of one Registry have accepted.
+pub(crate) const PROOF_FAMILY: &str = "station-proof";
+
+/// A proof nonce kept until `expires`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProofDoc {
+    expires: f64,
+}
+
 impl Gateway {
+    /// Takes the proof's nonce in the Registry too, so a proof one gateway accepted is refused at
+    /// every other: the document `station-proof/<sha256(nonce)>` is written only when none that
+    /// has not expired is there. A replayed nonce answers `401`; a Registry that cannot be written
+    /// answers `503`, since a proof that may have been used cannot be believed. A gateway with no
+    /// relay key counts for itself alone, as it does without a Registry.
+    async fn take_proof_at_site(&self, nonce: &str, expires: f64) -> Result<(), ApiError> {
+        let Some(relay) = self.relay.clone().filter(|relay| relay.shares()) else {
+            return Ok(());
+        };
+        let key = crate::run_share::digest(nonce);
+        let taken = tokio::task::spawn_blocking(move || {
+            let now = crate::relay::unix_now();
+            let mut fresh = false;
+            relay.doc_update(PROOF_FAMILY, &key, &mut |held| {
+                let standing = held
+                    .and_then(|text| serde_json::from_str::<ProofDoc>(text).ok())
+                    .is_some_and(|doc| doc.expires > now);
+                fresh = !standing;
+                if standing {
+                    return Ok(FactorChange::Keep);
+                }
+                serde_json::to_string(&ProofDoc { expires })
+                    .map(FactorChange::Put)
+                    .map_err(std::io::Error::other)
+            })?;
+            Ok::<_, crate::relay::RelayError>(fresh)
+        })
+        .await;
+        match taken {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => {
+                tracing::info!(
+                    "a Station's proof was refused: a proof is used once, and another \
+                     gateway of this site took this one"
+                );
+                Err(ApiError::unauthorized())
+            }
+            failed => {
+                tracing::warn!(
+                    "a Station's proof was refused: the Registry cannot keep its nonce: {}",
+                    match failed {
+                        Ok(Err(error)) => error.to_string(),
+                        _ => "the take did not finish".to_owned(),
+                    }
+                );
+                Err(ApiError::unavailable())
+            }
+        }
+    }
+
     /// How the gateway treats the shared Station token, and how many proof nonces it keeps (each
     /// for twice the clock skew; a proof is refused when they are all in use). The default is
     /// [`SharedStationToken::Auto`] and [`DEFAULT_REPLAY_ENTRIES`].
@@ -307,6 +367,8 @@ impl Gateway {
                 );
                 return Err(ApiError::unauthorized());
             }
+            self.take_proof_at_site(&verified.nonce, now + 2.0 * skew)
+                .await?;
             return Ok(StationCaller::Station {
                 id: verified.station,
                 serial: verified.serial,

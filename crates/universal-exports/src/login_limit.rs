@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::relay::{Driver, Relay, RelayError, unix_now};
 use crate::run_share::digest;
 
-/// The family of the Registry's counts of tries.
+/// The family of the Registry's counts of tries and proof nonces.
 pub(crate) const TRIES_FAMILY: &str = "login-tries";
 
 /// One address's or one name's tries in the window that began at `window_start`.
@@ -96,7 +96,7 @@ pub(crate) struct Sweep {
 
 impl Sweep {
     /// The families this sweep keeps.
-    const FAMILIES: [&'static str; 1] = [TRIES_FAMILY];
+    const FAMILIES: [&'static str; 2] = [TRIES_FAMILY, crate::station_auth::PROOF_FAMILY];
 
     pub(crate) fn start(relay: &Arc<Relay>) {
         relay.attach(Arc::new(Self {
