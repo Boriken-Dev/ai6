@@ -1495,7 +1495,9 @@ fn hold_link(
 struct Site {
     a: Gateway,
     b: Gateway,
-    listener_a: LinkListener,
+    liaison_a: Liaison,
+    liaison_b: Liaison,
+    listener_a: Option<LinkListener>,
     _listener_b: LinkListener,
     echo: Echo,
     accepted: Arc<AtomicUsize>,
@@ -1506,8 +1508,15 @@ struct Site {
     _peer: JoinHandle<()>,
 }
 
+/// A Cable sent to the peer.
+struct Sent {
+    relay: CableRelay,
+    principal: CablePrincipal,
+    id: String,
+}
+
 impl Site {
-    fn new(pair: &crate::ha_tests::Pair, pause: Duration) -> Self {
+    fn new(pair: &crate::ha_tests::Pair, pause: Duration, poll: Duration) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let peer_key = identity(directory.path(), "acme");
         let (key_a, key_b) = (
@@ -1548,7 +1557,7 @@ impl Site {
                 a2a: true,
                 url: Some(format!("ws://{address}/link").parse().unwrap()),
             });
-            config.poll = Duration::from_millis(50);
+            config.poll = poll;
             config.recheck = Duration::from_millis(100);
             config
         };
@@ -1569,21 +1578,24 @@ impl Site {
                 ))
                 .roster(provider.clone())
                 .liaison_config(config());
+            let liaison = gateway.liaison().unwrap();
             let listener = LinkListener::start(
-                &gateway.liaison().unwrap(),
+                &liaison,
                 "127.0.0.1:0".parse().unwrap(),
                 None,
                 &directory.path().join(key),
             )
             .unwrap();
-            (gateway, listener)
+            (gateway, liaison, listener)
         };
-        let (a, listener_a) = at(&pair.a.gateway, "gateway-a");
-        let (b, listener_b) = at(&pair.b.gateway, "gateway-b");
+        let (a, liaison_a, listener_a) = at(&pair.a.gateway, "gateway-a");
+        let (b, liaison_b, listener_b) = at(&pair.b.gateway, "gateway-b");
         Self {
             a,
             b,
-            listener_a,
+            liaison_a,
+            liaison_b,
+            listener_a: Some(listener_a),
             _listener_b: listener_b,
             echo,
             accepted,
@@ -1598,11 +1610,12 @@ impl Site {
     /// Has the stand-in hold a link open to the first gateway; the flag says when it is up.
     fn link_at_a(&self) -> (JoinHandle<()>, Arc<AtomicBool>) {
         let up = Arc::new(AtomicBool::new(false));
+        let listener = self.listener_a.as_ref().unwrap();
         let held = hold_link(
-            format!("ws://{}/link", self.listener_a.local_addr())
+            format!("ws://{}/link", listener.local_addr())
                 .parse()
                 .unwrap(),
-            self.listener_a.peer_id().to_owned(),
+            listener.peer_id().to_owned(),
             self.peer_key.clone(),
             self.echo.clone(),
             up.clone(),
@@ -1610,26 +1623,56 @@ impl Site {
         (held, up)
     }
 
-    /// Sends one Cable to the peer from Agent 007 and waits for its reply Cable.
-    fn send_and_wait_for_the_reply(&self) {
+    /// Sends one Cable to the peer from Agent 007.
+    fn send(&self) -> Sent {
         let (relay, principal) = station_relay_on(self.registry.clone(), "run-ha");
-        let sent = relay
+        let id = relay
             .send(
                 &principal,
                 CableSendRequest::new(
                     CableTarget::try_new(CableScope::Agent, Some("a2a:acme".to_owned())).unwrap(),
                     "hello".to_owned(),
-                    "ha-out-1".to_owned(),
+                    format!("ha-out-{}", uuid::Uuid::new_v4()),
                 ),
             )
-            .unwrap();
-        wait_until("the peer's reply Cable", || {
-            relay
-                .inbox(&principal, 50)
+            .unwrap()
+            .id()
+            .to_owned();
+        Sent {
+            relay,
+            principal,
+            id,
+        }
+    }
+
+    /// Whether the peer's reply Cable arrives within `seconds`.
+    fn replied(&self, sent: &Sent, seconds: u64) -> bool {
+        let until = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < until {
+            if sent
+                .relay
+                .inbox(&sent.principal, 50)
                 .unwrap()
                 .into_iter()
-                .any(|delivery| delivery.reply_to.as_deref() == Some(sent.id()))
-        });
+                .any(|delivery| delivery.reply_to.as_deref() == Some(sent.id.as_str()))
+            {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// How many times the peer was sent a Cable.
+    fn sent_to_peer(&self) -> usize {
+        self.echo.got.lock().unwrap().len()
+    }
+
+    /// The text the Registry holds under the peer's `liaison-link` note, when there is one.
+    fn note(&self) -> Option<String> {
+        let relay = self.a.relay().unwrap();
+        let name = relay.doc_name(super::LINK_FAMILY, &["acme"]).unwrap();
+        relay.doc_get(super::LINK_FAMILY, &name).unwrap()
     }
 }
 
@@ -1638,6 +1681,8 @@ impl Drop for Site {
         self.stop.store(true, Ordering::SeqCst);
     }
 }
+
+const FAST: Duration = Duration::from_millis(50);
 
 fn station_relay_on(registry: Arc<dyn RegistryBackend>, run: &str) -> (CableRelay, CablePrincipal) {
     let endpoint = CableEndpoint::try_new(
@@ -1667,22 +1712,38 @@ fn station_relay_on(registry: Arc<dyn RegistryBackend>, run: &str) -> (CableRela
     (relay, principal)
 }
 
+/// A document of `family` for `parts`, planted as the Registry's writer with the gateways' key.
+fn plant(
+    relay: &Arc<crate::relay::Relay>,
+    family: &str,
+    parts: &[&str],
+    text: String,
+) -> std::io::Result<()> {
+    let name = relay.doc_name(family, parts).unwrap();
+    relay
+        .doc_update(family, &name, &mut |_| {
+            Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                text.clone(),
+            ))
+        })
+        .map_err(std::io::Error::other)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_liaison_a_cable_for_a_peer_linked_at_one_gateway_reaches_it_once_while_the_others_dialer_runs()
  {
     for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
         let name = format!("{:?}", pair.backing);
         // The peer is slow to answer, so the other gateway lists the Cable while this one carries it.
-        let site = Site::new(&pair, Duration::from_millis(600));
+        let mut site = Site::new(&pair, Duration::from_millis(600), FAST);
         let (_held, up) = site.link_at_a();
         wait_until("the stand-in's link", || up.load(Ordering::SeqCst));
-        // Gateway A has taken the link up and noted it in the Registry by now.
-        thread::sleep(Duration::from_millis(500));
-        let relay_a = site.a.relay().unwrap().clone();
-        site.send_and_wait_for_the_reply();
+        wait_until("the note of the peer's link", || site.note().is_some());
+        let first = site.send();
+        assert!(site.replied(&first, 20), "{name}: the first reply");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(
-            site.echo.got.lock().unwrap().len(),
+            site.sent_to_peer(),
             1,
             "{name}: the peer was sent the Cable once"
         );
@@ -1692,14 +1753,21 @@ async fn ha_liaison_a_cable_for_a_peer_linked_at_one_gateway_reaches_it_once_whi
             "{name}: the dialer of the other gateway left the peer to its link"
         );
         assert!(
-            site.b.relay().unwrap().is_up(relay_a.instance()),
+            site.b
+                .relay()
+                .unwrap()
+                .is_up(site.a.relay().unwrap().instance()),
             "{name}: B sees A up"
         );
+        // The control: the link ends, its note goes, and the other gateway dials and delivers.
+        drop(site.listener_a.take());
+        wait_until("the note of the ended link to go", || site.note().is_none());
+        let second = site.send();
+        assert!(site.replied(&second, 20), "{name}: the second reply");
+        assert_eq!(site.sent_to_peer(), 2, "{name}: and delivered once more");
         assert!(
-            relay_a
-                .doc_get(super::LINK_FAMILY, &crate::run_share::digest("acme"))
-                .is_ok_and(|held| held.is_some()),
-            "{name}: A noted the peer's link in the Registry"
+            site.accepted.load(Ordering::SeqCst) >= 1,
+            "{name}: by dialing"
         );
     }
 }
@@ -1710,14 +1778,172 @@ async fn ha_liaison_two_dialers_reaching_for_one_cable_carry_it_once() {
         let name = format!("{:?}", pair.backing);
         // The peer is slow to answer, so both gateways have listed the Cable before either has
         // answered it.
-        let site = Site::new(&pair, Duration::from_millis(600));
-        site.send_and_wait_for_the_reply();
+        let site = Site::new(&pair, Duration::from_millis(600), FAST);
+        let sent = site.send();
+        assert!(site.replied(&sent, 20), "{name}");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(
-            site.echo.got.lock().unwrap().len(),
+            site.sent_to_peer(),
             1,
             "{name}: the peer was sent the Cable once"
         );
+        assert_eq!(
+            site.accepted.load(Ordering::SeqCst),
+            2,
+            "{name}: both gateways dialed, and one of them lost the claim"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_nothing_is_carried_while_the_registry_cannot_be_written_and_the_cable_once_it_can()
+ {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        for relay in [site.a.relay().unwrap(), site.b.relay().unwrap()] {
+            relay.writes_fail.store(true, Ordering::SeqCst);
+        }
+        let sent = site.send();
+        assert!(!site.replied(&sent, 2), "{name}: nothing was carried");
+        assert_eq!(site.sent_to_peer(), 0, "{name}");
+        for relay in [site.a.relay().unwrap(), site.b.relay().unwrap()] {
+            relay.writes_fail.store(false, Ordering::SeqCst);
+        }
+        assert!(site.replied(&sent, 20), "{name}: carried once it can");
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(site.sent_to_peer(), 1, "{name}: once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_claim_of_a_gateway_that_is_gone_does_not_hold_the_cable() {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        // The dialers look once a second, so the claim is planted before either looks.
+        let site = Site::new(&pair, Duration::ZERO, Duration::from_secs(1));
+        let sent = site.send();
+        let relay = site.a.relay().unwrap();
+        let far = relay.store_now().unwrap() + 3_600.0;
+        let key = crate::run_share::digest(&format!("{}|acme", sent.id));
+        relay
+            .doc_update(super::CARRY_FAMILY, &key, &mut |_| {
+                Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                    format!(r#"{{"gateway":"a-gateway-that-died","expires":{far}}}"#),
+                ))
+            })
+            .unwrap();
+        assert!(
+            site.replied(&sent, 20),
+            "{name}: the Cable was carried although a dead gateway claimed it"
+        );
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(site.sent_to_peer(), 1, "{name}: once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_an_answer_that_could_not_be_written_is_written_again_and_the_cable_is_not_sent_again()
+ {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        for liaison in [&site.liaison_a, &site.liaison_b] {
+            liaison.inner.answer_fails.store(1, Ordering::SeqCst);
+        }
+        let sent = site.send();
+        assert!(site.replied(&sent, 20), "{name}: the reply arrived");
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            site.sent_to_peer(),
+            1,
+            "{name}: the peer was sent the Cable once"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_gateway_that_cannot_list_the_cables_does_not_hold_the_others_off() {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        site.liaison_a
+            .inner
+            .listing_fails
+            .store(true, Ordering::SeqCst);
+        let (_held, up) = site.link_at_a();
+        wait_until("the stand-in's link", || up.load(Ordering::SeqCst));
+        thread::sleep(Duration::from_millis(300));
+        assert!(site.note().is_none(), "{name}: no note after no listing");
+        let sent = site.send();
+        assert!(site.replied(&sent, 20), "{name}: the other gateway dialed");
+        assert_eq!(site.sent_to_peer(), 1, "{name}");
         assert!(site.accepted.load(Ordering::SeqCst) >= 1, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_cable_the_linked_gateway_leaves_unclaimed_is_dialed_for_after_a_bound() {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        // A lists without error and finds nothing (other grants, say), and says so in its note.
+        site.liaison_a
+            .inner
+            .listing_empty
+            .store(true, Ordering::SeqCst);
+        let (_held, up) = site.link_at_a();
+        wait_until("the stand-in's link", || up.load(Ordering::SeqCst));
+        wait_until("the note of the peer's link", || site.note().is_some());
+        let started = Instant::now();
+        let sent = site.send();
+        assert!(site.replied(&sent, 30), "{name}: delivered after all");
+        // Twice the presence_ttl of the cases (2 s), less a poll's slack.
+        assert!(
+            started.elapsed() >= Duration::from_secs(3),
+            "{name}: not before the bound: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(site.sent_to_peer(), 1, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_note_of_a_gateway_that_is_gone_leaves_the_peer_to_the_dialer() {
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        let relay = site.a.relay().unwrap();
+        let far = relay.store_now().unwrap() + 3_600.0;
+        plant(
+            relay,
+            super::LINK_FAMILY,
+            &["acme"],
+            format!(r#"{{"gateway":"a-gateway-that-died","listed_at":0,"expires":{far}}}"#),
+        )
+        .unwrap();
+        let sent = site.send();
+        assert!(site.replied(&sent, 20), "{name}");
+        assert_eq!(site.sent_to_peer(), 1, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_gateway_with_another_relay_key_carries_nothing_and_the_cable_goes_once() {
+    for pair in crate::ha_tests::pairs_keyed(crate::ha_tests::test_limits(), 9).await {
+        let name = format!("{:?}", pair.backing);
+        // The first gateway to look writes the check; the other is the one at fault.
+        let odd = if pair.a.relay().check_key().is_ok() {
+            assert!(pair.b.relay().check_key().is_err(), "{name}");
+            &pair.b
+        } else {
+            &pair.a
+        };
+        let site = Site::new(&pair, Duration::from_millis(300), FAST);
+        let sent = site.send();
+        assert!(site.replied(&sent, 20), "{name}");
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(site.sent_to_peer(), 1, "{name}: once");
+        assert!(odd.relay().key_fault().is_some(), "{name}");
     }
 }

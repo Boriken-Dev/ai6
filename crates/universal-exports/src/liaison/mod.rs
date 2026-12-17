@@ -302,6 +302,15 @@ pub struct Liaison {
 struct Inner {
     gateway: Gateway,
     config: Arc<LiaisonConfig>,
+    /// Makes the listing of a peer's Cables fail, for a test.
+    #[cfg(test)]
+    listing_fails: std::sync::atomic::AtomicBool,
+    /// Makes the listing succeed and find nothing, as one that reads other grants would.
+    #[cfg(test)]
+    listing_empty: std::sync::atomic::AtomicBool,
+    /// How many of the next answers to a peer's Cables fail, for a test.
+    #[cfg(test)]
+    answer_fails: std::sync::atomic::AtomicUsize,
 }
 
 impl fmt::Debug for Liaison {
@@ -332,7 +341,16 @@ impl Liaison {
 
     pub(crate) fn shared(gateway: Gateway, config: Arc<LiaisonConfig>) -> Self {
         Self {
-            inner: Arc::new(Inner { gateway, config }),
+            inner: Arc::new(Inner {
+                gateway,
+                config,
+                #[cfg(test)]
+                listing_fails: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                listing_empty: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                answer_fails: std::sync::atomic::AtomicUsize::new(0),
+            }),
         }
     }
 

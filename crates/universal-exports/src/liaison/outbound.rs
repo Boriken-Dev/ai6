@@ -19,11 +19,14 @@ use coqui_transport_web::{Channel, Dialer as _, Kind};
 
 use super::metadata::Members;
 use super::{Liaison, LiaisonPeer, now};
-use crate::relay::Relay;
+use crate::relay::{Relay, RelayError};
 use crate::run_share::digest;
 
 /// The time a dial and its proof have.
 const DIAL_WAIT: Duration = Duration::from_secs(10);
+
+/// How many times the answer to a Cable is tried again, a poll apart, when it could not be written.
+const ANSWER_RETRIES: u32 = 30;
 
 /// The family of the claims on Cables being carried: one document per Cable and peer, so the
 /// gateways of one Registry carry each once.
@@ -39,12 +42,38 @@ struct CarryDoc {
     expires: f64,
 }
 
-/// A gateway's note that a peer's link is up there, as of `seen`, and fresh until `expires`.
+/// A gateway's note that a peer's link is up there and that it listed the peer's Cables at
+/// `listed_at`, fresh until `expires`. Both are on the Registry's clock.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LinkDoc {
     gateway: String,
-    seen: f64,
+    listed_at: f64,
     expires: f64,
+}
+
+/// What was last said of each kind of failure, so a Registry that stays down is said once and not
+/// at every poll.
+#[derive(Default)]
+struct Said(Mutex<BTreeMap<&'static str, String>>);
+
+impl Said {
+    /// Says `what` unless it is what was last said of `kind`; true when it was said.
+    fn failed(&self, kind: &'static str, what: &str) -> bool {
+        let mut said = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.get(kind).is_none_or(|last| last != what) {
+            tracing::warn!("{what}");
+            said.insert(kind, what.to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn well(&self, kind: &'static str) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(kind);
+    }
 }
 
 /// What the outbound side shares between the links peers hold and the dialer.
@@ -55,6 +84,7 @@ pub(super) struct Outbound {
     carrying: Mutex<BTreeSet<String>>,
     /// Peers holding a link open to the gateway, by name: the dialer leaves them to it.
     linked: Mutex<BTreeMap<String, usize>>,
+    said: Said,
 }
 
 impl Outbound {
@@ -64,6 +94,7 @@ impl Outbound {
             identity,
             carrying: Mutex::new(BTreeSet::new()),
             linked: Mutex::new(BTreeMap::new()),
+            said: Said::default(),
         })
     }
 
@@ -75,9 +106,13 @@ impl Outbound {
         *self.linked().entry(peer.name.clone()).or_default() += 1;
         let mut noted: Option<Instant> = None;
         while matches!(mux.link_state(), LinkState::Up) && !stop.load(Ordering::SeqCst) {
-            self.note_link(&peer, &mut noted);
-            for delivery in self.waiting(&peer) {
-                self.carry(&peer, mux, delivery);
+            // The note says the link is up and that its Cables were read, so it is written only
+            // after a listing that worked.
+            if let Ok(deliveries) = self.waiting_checked(&peer) {
+                self.note_link(&peer, &mut noted);
+                for delivery in deliveries {
+                    self.carry(&peer, mux, delivery);
+                }
             }
             std::thread::sleep(self.liaison.inner.config.poll);
         }
@@ -101,7 +136,9 @@ impl Outbound {
                     continue;
                 }
                 let waiting = self.waiting(peer);
-                if waiting.is_empty() || self.linked_elsewhere(peer) {
+                if waiting.is_empty()
+                    || (self.linked_elsewhere(peer) && !self.overdue_unclaimed(peer, &waiting))
+                {
                     continue;
                 }
                 if let Err(error) = self.dial(peer, waiting) {
@@ -127,53 +164,84 @@ impl Outbound {
             .cloned()
     }
 
+    /// The gateway's name for a document of the peer's: an HMAC under the relay key, so the
+    /// Registry does not hold the peer's name in a guessable form.
+    fn peer_doc(&self, relay: &Relay, family: &str, peer: &LiaisonPeer) -> Option<String> {
+        relay.doc_name(family, &[&peer.name]).ok()
+    }
+
+    /// Whether another gateway's claim, or this gateway's, stands at `at` (the Registry's time): it
+    /// has not lapsed and its gateway is up. A claimer that died holds nothing.
+    fn claim_stands(relay: &Relay, text: &str, at: f64) -> bool {
+        serde_json::from_str::<CarryDoc>(text)
+            .is_ok_and(|doc| doc.expires > at && relay.is_up(&doc.gateway))
+    }
+
+    /// Whether a claim on the Cable under `key` stands now.
+    fn held_claim(relay: &Relay, key: &str) -> Result<bool, RelayError> {
+        let Some(held) = relay.doc_get(CARRY_FAMILY, key)? else {
+            return Ok(false);
+        };
+        Ok(Self::claim_stands(relay, &held, relay.store_now()?))
+    }
+
     /// Takes the claim on carrying `delivery` to `peer`, so that of the gateways sharing a
     /// Registry only one carries it. The claim stands until the dial, the send and the wait for
-    /// the answer could have ended, and is not given back: a gateway that listed the Cable a
-    /// moment before it was answered finds the claim there. False when another gateway holds it,
-    /// or when the Registry cannot say (the next look tries again).
+    /// the answer could have ended, as long as its gateway is up: the gateway that took it retries
+    /// only the answer, and one that died leaves its Cables to the others, which send the Cable
+    /// again under the same message ID (its `cable_id`) for the peer to drop a repeat. A claim is
+    /// not given back when the Cable is answered: a gateway that listed it a moment before finds
+    /// the claim there. False when a claim stands, or when the Registry cannot say (the next look
+    /// tries again).
     fn claim(&self, peer: &LiaisonPeer, delivery: &CableDelivery) -> bool {
         let Some(relay) = self.site() else {
             return true;
         };
         let key = digest(&format!("{}|{}", delivery.cable_id, peer.name));
-        let at = crate::relay::unix_now();
-        let standing =
-            |text: &str| serde_json::from_str::<CarryDoc>(text).is_ok_and(|doc| doc.expires > at);
-        match relay.doc_get(CARRY_FAMILY, &key) {
-            Ok(Some(held)) if standing(&held) => return false,
-            Ok(_) => {}
+        match Self::held_claim(&relay, &key) {
+            Ok(true) => return false,
+            Ok(false) => {}
             Err(error) => {
-                tracing::warn!("Liaison cannot read its claims on Cables: {error}");
+                self.said.failed(
+                    "claim",
+                    &format!("Liaison cannot read its claims on Cables: {error}"),
+                );
                 return false;
             }
         }
         let left = (delivery.expires_at - now()).max(0.0);
-        let claim = CarryDoc {
-            gateway: relay.instance().to_owned(),
-            expires: at + DIAL_WAIT.as_secs_f64() + left,
-        };
+        let own = relay.instance().to_owned();
         let mut won = false;
-        let result = relay.doc_update(CARRY_FAMILY, &key, &mut |held| {
-            won = !held.is_some_and(standing);
+        let result = relay.doc_update_timed(CARRY_FAMILY, &key, &mut |held, at| {
+            won = !held.is_some_and(|text| Self::claim_stands(&relay, text, at));
             if !won {
                 return Ok(FactorChange::Keep);
             }
-            serde_json::to_string(&claim)
-                .map(FactorChange::Put)
-                .map_err(std::io::Error::other)
+            serde_json::to_string(&CarryDoc {
+                gateway: own.clone(),
+                expires: at + DIAL_WAIT.as_secs_f64() + left,
+            })
+            .map(FactorChange::Put)
+            .map_err(std::io::Error::other)
         });
         match result {
-            Ok(()) => won,
+            Ok(()) => {
+                self.said.well("claim");
+                won
+            }
             Err(error) => {
-                tracing::warn!("Liaison cannot claim a Cable to carry: {error}");
+                self.said.failed(
+                    "claim",
+                    &format!("Liaison cannot claim a Cable to carry: {error}"),
+                );
                 false
             }
         }
     }
 
-    /// Says in the Registry that `peer`'s link is up here, again once the last note is a presence
-    /// interval old, so a dialer at another gateway leaves the peer to this link.
+    /// Says in the Registry that `peer`'s link is up here and that its Cables were just listed,
+    /// again once the last note is a presence interval old, so a dialer at another gateway leaves
+    /// the peer to this link.
     fn note_link(&self, peer: &LiaisonPeer, noted: &mut Option<Instant>) {
         let Some(relay) = self.site() else {
             return;
@@ -182,20 +250,30 @@ impl Outbound {
         if noted.is_some_and(|at| at.elapsed() < limits.presence_every.0) {
             return;
         }
-        let at = crate::relay::unix_now();
-        let note = LinkDoc {
-            gateway: relay.instance().to_owned(),
-            seen: at,
-            expires: at + limits.presence_ttl.0.as_secs_f64(),
+        let Some(name) = self.peer_doc(&relay, LINK_FAMILY, peer) else {
+            return;
         };
-        let written = relay.doc_update(LINK_FAMILY, &digest(&peer.name), &mut |_| {
-            serde_json::to_string(&note)
-                .map(FactorChange::Put)
-                .map_err(std::io::Error::other)
+        let own = relay.instance().to_owned();
+        let written = relay.doc_update_timed(LINK_FAMILY, &name, &mut |_, at| {
+            serde_json::to_string(&LinkDoc {
+                gateway: own.clone(),
+                listed_at: at,
+                expires: at + limits.presence_ttl.0.as_secs_f64(),
+            })
+            .map(FactorChange::Put)
+            .map_err(std::io::Error::other)
         });
         match written {
-            Ok(()) => *noted = Some(Instant::now()),
-            Err(error) => tracing::warn!("Liaison cannot note a peer's link: {error}"),
+            Ok(()) => {
+                self.said.well("note");
+                *noted = Some(Instant::now());
+            }
+            Err(error) => {
+                self.said.failed(
+                    "note",
+                    &format!("Liaison cannot note a peer's link: {error}"),
+                );
+            }
         }
     }
 
@@ -204,8 +282,11 @@ impl Outbound {
         let Some(relay) = self.site() else {
             return;
         };
+        let Some(name) = self.peer_doc(&relay, LINK_FAMILY, peer) else {
+            return;
+        };
         let own = relay.instance().to_owned();
-        let removed = relay.doc_update(LINK_FAMILY, &digest(&peer.name), &mut |held| {
+        let removed = relay.doc_update(LINK_FAMILY, &name, &mut |held| {
             let ours = held
                 .and_then(|text| serde_json::from_str::<LinkDoc>(text).ok())
                 .is_some_and(|note| note.gateway == own);
@@ -216,24 +297,47 @@ impl Outbound {
             })
         });
         if let Err(error) = removed {
-            tracing::warn!("Liaison cannot take away its note of a peer's link: {error}");
+            self.said.failed(
+                "forget",
+                &format!("Liaison cannot take away its note of a peer's link: {error}"),
+            );
         }
     }
 
-    /// Whether another gateway, one that is up, has said within its freshness that `peer`'s link
-    /// is up there: the dialer leaves the peer to that link. A Registry that does not answer says
-    /// no, and the claim on each Cable still holds a double delivery off.
+    /// Whether another gateway, one that is up, listed `peer`'s Cables over its link within
+    /// `presence_ttl` (on the Registry's clock): the dialer leaves the peer to that link. A
+    /// Registry that does not answer says no, and the claim on each Cable still holds a double
+    /// send off.
     fn linked_elsewhere(&self, peer: &LiaisonPeer) -> bool {
         let Some(relay) = self.site() else {
             return false;
         };
-        let Ok(Some(held)) = relay.doc_get(LINK_FAMILY, &digest(&peer.name)) else {
+        let Some(name) = self.peer_doc(&relay, LINK_FAMILY, peer) else {
+            return false;
+        };
+        let (Ok(Some(held)), Ok(at)) = (relay.doc_get(LINK_FAMILY, &name), relay.store_now())
+        else {
             return false;
         };
         serde_json::from_str::<LinkDoc>(&held).is_ok_and(|note| {
-            note.gateway != relay.instance()
-                && note.expires > crate::relay::unix_now()
-                && relay.is_up(&note.gateway)
+            note.gateway != relay.instance() && note.expires > at && relay.is_up(&note.gateway)
+        })
+    }
+
+    /// Whether any of `waiting` has waited longer than twice `presence_ttl` with no claim on it:
+    /// the gateway that holds the peer's link is not carrying it, so this one dials anyway.
+    fn overdue_unclaimed(&self, peer: &LiaisonPeer, waiting: &[CableDelivery]) -> bool {
+        let Some(relay) = self.site() else {
+            return false;
+        };
+        let bound = 2.0 * relay.limits().relay.presence_ttl.0.as_secs_f64();
+        waiting.iter().any(|delivery| {
+            now() - delivery.created_at > bound
+                && !Self::held_claim(
+                    &relay,
+                    &digest(&format!("{}|{}", delivery.cable_id, peer.name)),
+                )
+                .unwrap_or(true)
         })
     }
 
@@ -280,12 +384,26 @@ impl Outbound {
 
     /// The Cables waiting for `peer`, from each Operation where its principal may read them.
     fn waiting(&self, peer: &LiaisonPeer) -> Vec<CableDelivery> {
+        self.waiting_checked(peer).unwrap_or_default()
+    }
+
+    /// The Cables waiting for `peer`, or `Err` when they could not be listed (a Registry, a
+    /// configuration or a grant that did not read), which is not the same as none waiting.
+    fn waiting_checked(&self, peer: &LiaisonPeer) -> Result<Vec<CableDelivery>, ()> {
         let liaison = &self.liaison;
+        #[cfg(test)]
+        if liaison.inner.listing_fails.load(Ordering::SeqCst) {
+            return Err(());
+        }
+        #[cfg(test)]
+        if liaison.inner.listing_empty.load(Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
         let (Ok(registry), Ok(snapshot)) = (liaison.registry(), liaison.snapshot()) else {
-            return Vec::new();
+            return Err(());
         };
         let Ok(relay) = liaison.relay(&snapshot, Vec::new()) else {
-            return Vec::new();
+            return Err(());
         };
         let page = registry.limits().cables.page.or_max();
         let carrying = self
@@ -303,7 +421,7 @@ impl Outbound {
                 continue;
             };
             let Ok(deliveries) = relay.inbox_from(&principal, &operation, page) else {
-                continue;
+                return Err(());
             };
             waiting.extend(deliveries.into_iter().filter(|delivery| {
                 !carrying.contains(&delivery.cable_id)
@@ -315,7 +433,7 @@ impl Outbound {
                         .is_some_and(|(name, _)| name == peer.name)
             }));
         }
-        waiting
+        Ok(waiting)
     }
 
     /// Sends one Cable to the peer as an A2A message and answers its sender with what came back.
@@ -340,7 +458,16 @@ impl Outbound {
             Ok(text) => (text, "answered"),
             Err(text) => (text, "failed"),
         };
-        let answered = self.answer(peer, &delivery, text);
+        // Only the answer is retried, never the send: the Cable was sent once, and what came back
+        // is kept until it is written or the Cable ends.
+        let (mut answered, mut acknowledged) = self.answer(peer, &delivery, text.clone());
+        for _ in 0..ANSWER_RETRIES {
+            if (answered && acknowledged) || now() >= delivery.expires_at {
+                break;
+            }
+            std::thread::sleep(self.liaison.inner.config.poll);
+            (answered, acknowledged) = self.answer(peer, &delivery, text.clone());
+        }
         self.liaison.audit(
             peer,
             "outbound",
@@ -441,10 +568,26 @@ impl Outbound {
     }
 
     /// Replies to the Cable's sender as the peer, and takes the Cable off the peer's inbox.
-    fn answer(&self, peer: &LiaisonPeer, delivery: &CableDelivery, text: String) -> bool {
+    fn answer(&self, peer: &LiaisonPeer, delivery: &CableDelivery, text: String) -> (bool, bool) {
         let liaison = &self.liaison;
+        #[cfg(test)]
+        loop {
+            let left = liaison.inner.answer_fails.load(Ordering::SeqCst);
+            if left == 0 {
+                break;
+            }
+            let taken = liaison.inner.answer_fails.compare_exchange(
+                left,
+                left - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+            if taken.is_ok() {
+                return (false, false);
+            }
+        }
         let Ok(snapshot) = liaison.snapshot() else {
-            return false;
+            return (false, false);
         };
         let Ok(sender) = CableEndpoint::try_new(
             delivery.from_agent.clone(),
@@ -454,13 +597,13 @@ impl Outbound {
             delivery.run_id.clone(),
             delivery.mission_id.clone(),
         ) else {
-            return false;
+            return (false, false);
         };
         let (Ok(relay), Ok(principal)) = (
             liaison.relay(&snapshot, vec![sender]),
             Liaison::principal_for(peer, &proof_of(peer), &delivery.from_operation, None),
         ) else {
-            return false;
+            return (false, false);
         };
         let text = if text.trim().is_empty() {
             "[Liaison] the peer's answer held no text".to_owned()
@@ -483,8 +626,8 @@ impl Outbound {
                 format!("a2a-reply-{}", delivery.cable_id),
             )
             .is_ok();
-        let _ = relay.acknowledge(&principal, &delivery.cable_id);
-        replied
+        let acknowledged = relay.acknowledge(&principal, &delivery.cable_id).is_ok();
+        (replied, acknowledged)
     }
 }
 
@@ -510,4 +653,26 @@ fn public_roots() -> Result<Arc<rustls::ClientConfig>, String> {
 /// What a peer's Cables are stamped with when Liaison carries them: its key, else its principal.
 fn proof_of(peer: &LiaisonPeer) -> String {
     peer.id.clone().unwrap_or_else(|| peer.principal.clone())
+}
+
+#[cfg(test)]
+mod said_tests {
+    use super::Said;
+
+    #[test]
+    fn a_failure_is_said_once_until_it_changes_or_clears() {
+        let said = Said::default();
+        assert!(said.failed("claim", "the Registry is down"));
+        assert!(
+            !said.failed("claim", "the Registry is down"),
+            "not at every poll"
+        );
+        assert!(said.failed("note", "the Registry is down"), "another kind");
+        assert!(said.failed("claim", "the Registry says no"), "a change");
+        said.well("claim");
+        assert!(
+            said.failed("claim", "the Registry says no"),
+            "after it was well"
+        );
+    }
 }
