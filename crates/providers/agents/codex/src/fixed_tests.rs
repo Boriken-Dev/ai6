@@ -276,6 +276,7 @@ fn the_events_of_a_run_of_messages_are_fixed() {
             reports_commands,
             std::path::PathBuf::from("/work"),
             Arc::new(Link::default()),
+            false,
         );
         shared.compaction_asked();
         text.push_str(&format!("== {name}\n"));

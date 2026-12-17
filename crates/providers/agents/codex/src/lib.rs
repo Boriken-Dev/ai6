@@ -37,7 +37,7 @@ use ai6::directorates::section_00::ledger_seed::{
     CODEX, SeedRequest, discard_transcript, new_session_id, write_transcript,
 };
 use ai6::directorates::section_00::listing;
-use ai6::directorates::section_00::loadout::LoadoutSupport;
+use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
@@ -190,6 +190,22 @@ fn start_options_of(models: Answer<Vec<ModelInfo>>, sessions: Answer<SessionList
     }
 }
 
+/// What the handler answers a command or file change approval request of a Run whose loadout sets
+/// a sandbox (`escalation_under_sandbox`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::ai6::guatiao, rename_all = "snake_case")]
+pub enum EscalationUnderSandbox {
+    /// The request is declined before green ink is asked, and the timeline records it.
+    #[default]
+    #[schema(label = "Refuse: decline the request")]
+    Refuse,
+    /// The request goes to green ink as it does with no sandbox; an approved command or file
+    /// change runs outside the loadout's sandbox.
+    #[schema(label = "Allow: ask green ink; an approved command runs outside the sandbox")]
+    Allow,
+}
+
 /// Codex app-server AgentHandler configuration.
 #[derive(Debug, Clone, ToValue, FromValue, Schema)]
 #[map(crate = ::ai6::guatiao)]
@@ -249,6 +265,12 @@ pub struct CodexConfig {
     /// Milliseconds one of the tool check's commands may run. Default 120000.
     #[map(default = 120_000)]
     pub tool_command_timeout_ms: u64,
+    /// What a command or file change approval request of a Run whose loadout sets a sandbox
+    /// (write roots or network limits) gets: `refuse` (the default) declines it before green
+    /// ink is asked and records `codex.escalation_declined` on the timeline; `allow` asks
+    /// green ink, and what it approves runs outside that sandbox.
+    #[map(default)]
+    pub escalation_under_sandbox: EscalationUnderSandbox,
 }
 
 impl Default for CodexConfig {
@@ -270,6 +292,7 @@ impl Default for CodexConfig {
             tree_scans: 32,
             tool_check_lifetime_secs: 900,
             tool_command_timeout_ms: 120_000,
+            escalation_under_sandbox: EscalationUnderSandbox::default(),
         }
     }
 }
@@ -277,6 +300,12 @@ impl Default for CodexConfig {
 impl CodexConfig {
     fn millis(&self, ms: u64) -> Duration {
         Duration::from_millis(ms)
+    }
+
+    /// Whether a Run with `loadout` is refused the approval of a command or file change: the
+    /// setting says `refuse` and the loadout sets a sandbox.
+    fn refuses_escalation(&self, loadout: &RunLoadout) -> bool {
+        self.escalation_under_sandbox == EscalationUnderSandbox::Refuse && loadout.sandbox.is_some()
     }
 }
 
@@ -459,6 +488,22 @@ impl AgentHandler for CodexHandler {
         Ok(loadout::support())
     }
 
+    /// The settings the Station reports against the default profile: `escalation_under_sandbox`
+    /// at `allow`, where the default is `refuse`.
+    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(
+            (self.config.escalation_under_sandbox == EscalationUnderSandbox::Allow)
+                .then(|| {
+                    "escalation_under_sandbox is allow (the default profile accepts refuse): a \
+                     command or file change green ink approves for a Run whose loadout sets a \
+                     sandbox runs outside that sandbox"
+                        .to_owned()
+                })
+                .into_iter()
+                .collect(),
+        )
+    }
+
     fn start(
         &self,
         request: AgentStart,
@@ -530,6 +575,7 @@ impl AgentHandler for CodexHandler {
             ),
             profile: profile.as_ref(),
             loadout_overrides,
+            escalation_refused: self.config.refuses_escalation(&request.loadout),
             home,
         })?;
         if let Some(message) = request.message
@@ -644,6 +690,7 @@ impl CodexHandler {
             ),
             profile: profile.as_ref(),
             loadout_overrides,
+            escalation_refused: self.config.refuses_escalation(&request.loadout),
             home,
         });
         let forget = |written: &Option<(String, std::path::PathBuf)>| {
@@ -918,6 +965,9 @@ struct Opening<'a> {
     profile: Option<&'a sandbox::Profile>,
     /// App-server arguments for the Mission's loadout MCP servers and tool filters.
     loadout_overrides: Vec<String>,
+    /// Whether a command or file change approval request is declined without asking green ink:
+    /// the loadout sets a sandbox and `escalation_under_sandbox` is `refuse`.
+    escalation_refused: bool,
     /// The home an answer-only thread runs with, released when the Run closes.
     home: Option<home::AnswerOnlyHome>,
 }
@@ -939,6 +989,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         restriction,
         profile,
         loadout_overrides,
+        escalation_refused,
         home,
     } = opening;
     let scripts = Scripts::of(mode.assistant);
@@ -979,6 +1030,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         scripts != Scripts::None,
         Path::new(cwd).to_path_buf(),
         Arc::clone(&link),
+        escalation_refused,
     ));
     shared.weakened(weakening);
 
@@ -1117,6 +1169,9 @@ struct Shared {
     working_directory: std::path::PathBuf,
     /// Set once the end of the app server was reported as a `failed` event.
     ended_reported: AtomicBool,
+    /// Whether a command or file change approval request is declined before green ink is asked
+    /// (`escalation_under_sandbox` is `refuse` and the loadout sets a sandbox).
+    escalation_refused: bool,
     link: Arc<Link>,
     session: Mutex<Weak<AppServer>>,
     /// The thread's context size as the app server last said it, and what a compaction in
@@ -1157,6 +1212,7 @@ impl Shared {
         reports_commands: bool,
         working_directory: std::path::PathBuf,
         link: Arc<Link>,
+        escalation_refused: bool,
     ) -> Self {
         Self {
             gate,
@@ -1172,6 +1228,7 @@ impl Shared {
             started_changes: Mutex::default(),
             working_directory,
             ended_reported: AtomicBool::new(false),
+            escalation_refused,
             link,
             session: Mutex::new(Weak::new()),
             context: Mutex::default(),
@@ -1428,6 +1485,28 @@ impl Shared {
         GateVerdict::Hold(reason.to_owned())
     }
 
+    /// An approval request of a Run whose loadout sets a sandbox, with `escalation_under_sandbox`
+    /// at `refuse`: Codex runs what is approved outside its sandbox, so the request is declined
+    /// without asking green ink. `what` is the command or the paths, named on the timeline as
+    /// the event `codex.escalation_declined` and in the reason steered into the turn.
+    fn escalation_declined(&self, what: &str) -> GateVerdict {
+        let reason = format!(
+            "Escalation declined: {what}. An approved command or file change runs outside this \
+             Run's sandbox, and this Agent's escalation_under_sandbox is refuse. Work inside the \
+             sandbox."
+        );
+        eprintln!("ai6: {reason}");
+        self.push(AgentEvent {
+            kind: ESCALATION_DECLINED_EVENT.to_owned(),
+            text: Some(reason.clone()),
+            data: None,
+            limit: None,
+            tools: Vec::new(),
+            report: None,
+        });
+        GateVerdict::Hold(reason)
+    }
+
     /// Answers a command approval with the green ink gate: `accept` unless the gate holds the
     /// command, then `decline`, and the reason is steered into the running turn so the Agent
     /// knows to ask for green ink. With a gate, these are declined without asking it: input to
@@ -1446,6 +1525,11 @@ impl Shared {
             .map(|input| input.0)
             .unwrap_or_default();
         let command = input.command().filter(|command| !command.is_empty());
+        if self.escalation_refused {
+            let verdict = self.escalation_declined(command.unwrap_or("a command"));
+            self.answer_approval(request, verdict);
+            return;
+        }
         let cwd = input.cwd().map(Path::new);
         let details = details_of(&request);
         let kind = details.kind();
@@ -1493,6 +1577,17 @@ impl Shared {
         let paths = details
             .item_id()
             .and_then(|item| self.started_changes.lock().ok()?.get(item).cloned());
+        if self.escalation_refused {
+            let named = paths.as_deref().map(|paths| paths.join(", "));
+            let verdict = self.escalation_declined(
+                named
+                    .as_deref()
+                    .filter(|named| !named.is_empty())
+                    .unwrap_or("a file change"),
+            );
+            self.answer_approval(request, verdict);
+            return;
+        }
         let granted = details.grants_a_root();
         let judged = self.gate.is_some()
             || self
@@ -1563,6 +1658,9 @@ struct CodexRun {
     /// The home an answer-only thread runs with.
     home: Option<home::AnswerOnlyHome>,
 }
+
+/// The kind of the event that records an approval request declined under a loadout sandbox.
+const ESCALATION_DECLINED_EVENT: &str = "codex.escalation_declined";
 
 /// The tool name a scripts thread's command executions are reported under.
 const COMMAND_TOOL: &str = "exec_command";
@@ -3559,6 +3657,155 @@ mod tests {
         assert_eq!(decision, "decline", "no item started");
     }
 
+    /// A loadout whose sandbox writes only in the worktree and has no network.
+    fn sandboxed_loadout() -> RunLoadout {
+        RunLoadout {
+            sandbox: Some(ai6::directorates::section_00::loadout::LoadoutSandbox {
+                name: "tight".to_owned(),
+                read_write: vec!["$WORKTREE".to_owned()],
+                read_only: Vec::new(),
+                network: Vec::new(),
+            }),
+            ..RunLoadout::default()
+        }
+    }
+
+    /// What a gated run of `config` with `loadout` answers to `stream`: the decision, what was
+    /// written back, and the events.
+    fn answered_under(
+        config: &CodexConfig,
+        loadout: &RunLoadout,
+        stream: &str,
+        directory: &str,
+    ) -> (Value, String, Vec<AgentEvent>) {
+        let (run, writes) = scripted_run_under(
+            stream.as_bytes(),
+            directory,
+            approvals_gate(Arc::new(Mutex::new(Vec::new()))),
+            None,
+            config.refuses_escalation(loadout),
+        );
+        let events = events_until_quiet(&run);
+        let (decision, written) = written_decision(&writes).expect("the approval was answered");
+        (decision, written, events)
+    }
+
+    #[test]
+    fn an_escalation_under_a_loadout_sandbox_is_declined_by_default() {
+        let config = CodexConfig::default();
+        assert_eq!(
+            config.escalation_under_sandbox,
+            EscalationUnderSandbox::Refuse
+        );
+        assert!(!config.refuses_escalation(&RunLoadout::default()));
+
+        let command = format!(
+            "{}\r\n{}\r\n",
+            started("cargo test"),
+            approval("cargo test")
+        );
+        let (decision, written, events) =
+            answered_under(&config, &RunLoadout::default(), &command, "/work");
+        assert_eq!(decision, "accept", "no sandbox: green ink decides");
+        assert!(
+            events
+                .iter()
+                .all(|event| event.kind != "codex.escalation_declined")
+        );
+        assert!(!written.contains("turn/steer"), "{written}");
+
+        let (decision, written, events) =
+            answered_under(&config, &sandboxed_loadout(), &command, "/work");
+        assert_eq!(decision, "decline", "a command green ink would allow");
+        let recorded = events
+            .iter()
+            .find(|event| event.kind == "codex.escalation_declined")
+            .and_then(|event| event.text.clone())
+            .expect("the timeline records the declined escalation");
+        assert!(recorded.contains("cargo test"), "{recorded}");
+        assert!(
+            written.contains("turn/steer"),
+            "the Agent is told: {written}"
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let inside = work.join("p.md").to_string_lossy().into_owned();
+        let change = file_change(&inside, Value::Null);
+        let directory = work.to_string_lossy().into_owned();
+        let (decision, _, _) = answered_under(&config, &RunLoadout::default(), &change, &directory);
+        assert_eq!(
+            decision, "accept",
+            "no sandbox: an edit inside the directory"
+        );
+        let (decision, _, events) =
+            answered_under(&config, &sandboxed_loadout(), &change, &directory);
+        assert_eq!(decision, "decline", "a file change under the sandbox");
+        assert!(events.iter().any(|event| {
+            event.kind == "codex.escalation_declined"
+                && event
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("p.md"))
+        }));
+    }
+
+    #[test]
+    fn escalation_under_sandbox_allow_asks_green_ink() {
+        let config = CodexConfig {
+            escalation_under_sandbox: EscalationUnderSandbox::Allow,
+            ..CodexConfig::default()
+        };
+        assert!(!config.refuses_escalation(&sandboxed_loadout()));
+        let handler = CodexHandler::try_from(config.clone()).unwrap();
+        let reported = handler.weakenings().unwrap();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("escalation_under_sandbox is allow"));
+        assert!(
+            CodexHandler::try_from(CodexConfig::default())
+                .unwrap()
+                .weakenings()
+                .unwrap()
+                .is_empty()
+        );
+
+        let allowed = format!(
+            "{}\r\n{}\r\n",
+            started("cargo test"),
+            approval("cargo test")
+        );
+        let (decision, _, events) =
+            answered_under(&config, &sandboxed_loadout(), &allowed, "/work");
+        assert_eq!(decision, "accept", "green ink allows it");
+        assert!(
+            events
+                .iter()
+                .all(|event| event.kind != "codex.escalation_declined")
+        );
+
+        let push = format!(
+            "{}\r\n{}\r\n",
+            started("git push origin main"),
+            approval("git push origin main")
+        );
+        let (decision, written, events) =
+            answered_under(&config, &sandboxed_loadout(), &push, "/work");
+        assert_eq!(
+            decision, "decline",
+            "green ink holds a push it has no approval for"
+        );
+        assert!(
+            written.contains("request_approval"),
+            "green ink was asked: {written}"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event.kind != "codex.escalation_declined")
+        );
+    }
+
     /// What a `desk` run working in `directory`, without a gate, answers to `stream`.
     fn answered_at_desk(directory: &Path, stream: &str) -> Value {
         let (run, writes) = scripted_run(
@@ -4390,6 +4637,17 @@ mod tests {
         gate: Option<Gate>,
         restriction: Option<Restriction>,
     ) -> (CodexRun, Arc<Mutex<Vec<u8>>>) {
+        scripted_run_under(stream, directory, gate, restriction, false)
+    }
+
+    /// [`scripted_run`] on a thread whose approval requests are `escalation_refused` or not.
+    fn scripted_run_under(
+        stream: &[u8],
+        directory: &str,
+        gate: Option<Gate>,
+        restriction: Option<Restriction>,
+        escalation_refused: bool,
+    ) -> (CodexRun, Arc<Mutex<Vec<u8>>>) {
         let mut turn = b"{\"id\":4,\"result\":{\"turn\":{\"id\":\"u\"}}}\n".to_vec();
         turn.extend_from_slice(stream);
         let terminal = ScriptedTerminal::new(
@@ -4426,6 +4684,7 @@ mod tests {
             restriction,
             profile: None,
             loadout_overrides: Vec::new(),
+            escalation_refused,
             home: None,
         })
         .unwrap();
@@ -4473,6 +4732,7 @@ mod tests {
             restriction: None,
             profile: None,
             loadout_overrides: Vec::new(),
+            escalation_refused: false,
             home: None,
         })
     }
@@ -6893,6 +7153,7 @@ mod tests {
             restriction: None,
             profile: None,
             loadout_overrides,
+            escalation_refused: false,
             home: None,
         })
     }
