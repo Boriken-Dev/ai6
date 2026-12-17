@@ -2386,6 +2386,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
             }
         }
         recovery::report_gone_verifying(state);
+        recovery::report_stuck_verifying(state);
     }
 
     let Ok(leases) = state.intake.leases() else {

@@ -330,7 +330,12 @@ async fn a_claim_with_no_live_run_is_reported_not_renewed_and_given_back_once_it
 
 /// A brief another Station (`away`) claimed and left, its claim run out, with the Run that
 /// Station opened for it reporting `result`, closed when `ended`.
-fn left_behind(state: &DaemonState, name: &str, result: RunResult, ended: bool) -> String {
+pub(super) fn left_behind(
+    state: &DaemonState,
+    name: &str,
+    result: RunResult,
+    ended: bool,
+) -> String {
     let brief = pinned_brief(&format!("sweep-{name}-{}", std::process::id()), &[]);
     let key = brief.key();
     state.intake.submit_brief(&brief).unwrap();

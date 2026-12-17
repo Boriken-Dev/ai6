@@ -1482,6 +1482,13 @@ pub struct StationLimits {
     #[map(default = StationLimits::default().verifying_gone_after)]
     #[builder(rank = "descending")]
     pub verifying_gone_after: TimeLimit,
+    /// Seconds a Mission may stay verifying, on any Station, before the Headquarters Station files
+    /// a Report for a person naming it, since when, its Operation's charge's last turn and that
+    /// charge's Agent. The Mission is never failed by it; `none` never reports one.
+    #[schema(title = "A Mission verifying too long is reported after")]
+    #[map(default = StationLimits::default().verifying_report_after)]
+    #[builder(rank = "descending")]
+    pub verifying_report_after: TimeLimit,
 }
 
 impl Default for StationLimits {
@@ -1493,6 +1500,7 @@ impl Default for StationLimits {
             mission_capacity: Limit::at(1_024),
             gone_dark_after: Seconds::new(180),
             verifying_gone_after: TimeLimit::secs(6 * 3_600),
+            verifying_report_after: TimeLimit::secs(24 * 3_600),
         }
     }
 }

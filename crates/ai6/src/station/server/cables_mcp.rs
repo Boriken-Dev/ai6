@@ -3,7 +3,7 @@
 //! Cable tools, acting for the person of one conversation ([`AssistantEndpoint`]).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
@@ -154,6 +154,8 @@ pub(super) struct Endpoint {
     area_desk: Arc<OnceLock<AreaDesk>>,
     triage_desk: Arc<OnceLock<TriageDesk>>,
     context_instructions: Arc<OnceLock<()>>,
+    /// Tool calls the server has answered since it started, for whoever asks if a turn acted.
+    answered: Arc<AtomicU64>,
     exposure: ExposureGate,
     proposals: bool,
 }
@@ -198,6 +200,7 @@ impl Endpoint {
         let area_desk = Arc::new(OnceLock::new());
         let triage_desk = Arc::new(OnceLock::new());
         let context_instructions = Arc::new(OnceLock::new());
+        let answered = Arc::new(AtomicU64::new(0));
         let token = Uuid::new_v4().to_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -222,6 +225,7 @@ impl Endpoint {
                 let triage_desk = triage_desk.clone();
                 let context_instructions = context_instructions.clone();
                 let identity = identity.clone();
+                let answered = answered.clone();
                 move || {
                     Ok(CableTools::new(
                         relay.clone(),
@@ -244,7 +248,8 @@ impl Endpoint {
                         area_desk.clone(),
                         triage_desk.clone(),
                         context_instructions.clone(),
-                    ))
+                    )
+                    .counting(answered.clone()))
                 }
             },
             Arc::new(LocalSessionManager::default()),
@@ -279,9 +284,16 @@ impl Endpoint {
             area_desk,
             triage_desk,
             context_instructions,
+            answered,
             exposure,
             proposals: allow_mission_proposals,
         })
+    }
+
+    /// How many tool calls this endpoint has answered since it started: a refusal a tool gives
+    /// counts, a call the server could not route does not.
+    pub(super) fn answered(&self) -> u64 {
+        self.answered.load(Ordering::Acquire)
     }
 
     /// Says the Run's own context carries the [`instructions`] already: the endpoint then offers
@@ -2208,6 +2220,8 @@ struct CableTools {
     triage_desk: Arc<OnceLock<TriageDesk>>,
     /// Set when the Run's context carries the [`instructions`], which the server then leaves out.
     context_instructions: Arc<OnceLock<()>>,
+    /// Tool calls the router has answered, counted by the endpoint that serves this one.
+    answered: Arc<AtomicU64>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -2260,6 +2274,7 @@ impl CableTools {
                 area_desk,
                 triage_desk,
                 context_instructions,
+                answered: Arc::default(),
                 tool_router: Self::verdict_router(),
             };
         }
@@ -2286,6 +2301,7 @@ impl CableTools {
                 area_desk,
                 triage_desk,
                 context_instructions,
+                answered: Arc::default(),
                 tool_router: Self::plan_router(),
             };
         }
@@ -2312,6 +2328,7 @@ impl CableTools {
                 area_desk,
                 triage_desk,
                 context_instructions,
+                answered: Arc::default(),
                 tool_router: Self::triage_router(),
             };
         }
@@ -2375,8 +2392,15 @@ impl CableTools {
             area_desk,
             triage_desk,
             context_instructions,
+            answered: Arc::default(),
             tool_router,
         }
+    }
+
+    /// Counts into `answered` the calls this server answers.
+    fn counting(mut self, answered: Arc<AtomicU64>) -> Self {
+        self.answered = answered;
+        self
     }
 
     fn principal(&self) -> Result<CablePrincipal, &'static str> {
@@ -2420,7 +2444,11 @@ impl ServerHandler for CableTools {
             );
         }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        self.tool_router.call(call).await
+        let answered = self.tool_router.call(call).await;
+        if answered.is_ok() {
+            self.answered.fetch_add(1, Ordering::AcqRel);
+        }
+        answered
     }
 
     async fn list_tools(

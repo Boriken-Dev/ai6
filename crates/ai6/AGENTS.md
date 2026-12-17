@@ -2325,6 +2325,8 @@ impl QuarantineLimits { pub fn history_bytes(&self) -> Limit; }   // 16 × recor
 // where a Station or Universal Exports judges a check-in dark.
 // StationLimits::verifying_gone_after is a TimeLimit (6 h; none never reports; no floor): the Headquarters Station
 // files a `verifying_gone` Report for a Mission verifying on a Station dark that long; it never fails it.
+// StationLimits::verifying_report_after is a TimeLimit (24 h; none never reports; no floor): the Headquarters
+// Station files one `verifying_stuck` Report per Mission verifying that long on any Station.
 ```
 
 ## Bounds (`ai6::bounds`, also at the crate root)

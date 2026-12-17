@@ -18678,6 +18678,28 @@
                   "title": "A verifying Mission's Station is gone after",
                   "description": "Seconds after its last check-in that a Station which holds a verifying Mission counts as gone for it: the Headquarters Station then files a Report for a person. The Mission is never failed by it; `none` never reports one, and a Station counts only once it is dark as well.",
                   "default": 21600.0
+                },
+                "verifying_report_after": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "A Mission verifying too long is reported after",
+                  "description": "Seconds a Mission may stay verifying, on any Station, before the Headquarters Station files a Report for a person naming it, since when, its Operation's charge's last turn and that charge's Agent. The Mission is never failed by it; `none` never reports one.",
+                  "default": 86400.0
                 }
               },
               "additionalProperties": false,
@@ -18689,7 +18711,8 @@
                 "settings_bytes": 4096,
                 "mission_capacity": 1024,
                 "gone_dark_after": 180.0,
-                "verifying_gone_after": 21600.0
+                "verifying_gone_after": 21600.0,
+                "verifying_report_after": 86400.0
               }
             },
             "timeline": {
@@ -19247,7 +19270,8 @@
               "settings_bytes": 4096,
               "mission_capacity": 1024,
               "gone_dark_after": 180.0,
-              "verifying_gone_after": 21600.0
+              "verifying_gone_after": 21600.0,
+              "verifying_report_after": 86400.0
             },
             "timeline": {
               "records": 10000,

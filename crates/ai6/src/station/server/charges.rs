@@ -243,6 +243,9 @@ pub(super) struct Live {
     /// Keys of events handed to a turn that the record may not show as seen yet, so a scan of an
     /// older record does not wake the charge for them again.
     told: Mutex<BTreeSet<String>>,
+    /// How many calls its tool endpoint had answered when its last turn ended.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    answered_mark: AtomicU64,
     /// Events dropped for room since the logbook last said so.
     dropped: AtomicU64,
     /// When its turns of the last hour began.
@@ -622,6 +625,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             last_failure: Mutex::default(),
             waiting: Mutex::new(VecDeque::new()),
             told: Mutex::default(),
+            answered_mark: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             turns: Mutex::new(record.turns.clone()),
             last_wake: Mutex::new(record.last_wake),
@@ -1408,6 +1412,9 @@ async fn write(
     }
 }
 
+/// The kinds of event only the charge's tools can settle: a turn that used none leaves them unseen.
+const NEEDS_A_TOOL: &[&str] = &["verifying", "stuck", "health"];
+
 /// What a wake tells the charge: the lead, then the events as JSON.
 fn render(scope: &ChargeScope, events: &[ChargeEvent], orders: &str) -> String {
     let untrusted = events.iter().any(|event| event.untrusted);
@@ -1670,7 +1677,43 @@ async fn run_turn(
         )
         .by(&agent),
     );
-    let failed = outcome.failed();
+    // A wake about a Mission verifying, a charge stuck or a Station's health is acted on only
+    // through the charge's tools: a turn whose tools answered no call, or that ended on a limit,
+    // leaves those events to the next wake and counts as failed.
+    let unacted = !outcome.acted
+        && events
+            .iter()
+            .any(|event| NEEDS_A_TOOL.contains(&event.kind));
+    let ended = if unacted && !outcome.failed() {
+        format!("{} with none of its tools answering a call", outcome.ended)
+    } else {
+        outcome.ended.clone()
+    };
+    let failed = outcome.failed() || unacted;
+    if unacted {
+        update = update.log(
+            ChargeLogEntry::new(
+                "unacted",
+                "none of its tools answered a call, or the turn ended on a limit: its verifying, \
+                 stuck and health events wait for the next wake",
+                now,
+            )
+            .by(&agent),
+        );
+    }
+    let events = if unacted {
+        let (open, rest): (Vec<_>, Vec<_>) = events
+            .into_iter()
+            .partition(|event| NEEDS_A_TOOL.contains(&event.kind));
+        if let Ok(mut waiting) = live.waiting.lock() {
+            for event in open.into_iter().rev() {
+                waiting.push_front(event);
+            }
+        }
+        rest
+    } else {
+        events
+    };
     if let Some((handler, run)) = outcome.run {
         update = update.run(handler, run);
     }
@@ -1686,7 +1729,7 @@ async fn run_turn(
             .filter_map(|event| event.control.clone())
             .collect(),
     );
-    note_turn(state, live, failed, &outcome.ended);
+    note_turn(state, live, failed, &ended);
     if failed && let Ok(mut retry) = live.retry_at.lock() {
         *retry = now
             + state

@@ -1144,6 +1144,103 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
     }
 }
 
+/// A Mission that has stayed verifying longer than `[registry.limits.stations]
+/// verifying_report_after`, on whichever Station holds it, is put in front of a person in a Report
+/// naming it, since when, its Operation's charge's Agent and that charge's last turn. Nothing is
+/// failed or given up by it. One Report per Mission, so a sweep seen again files nothing.
+pub(super) fn report_stuck_verifying(state: &DaemonState) {
+    let after = state.intake.limits().stations.verifying_report_after;
+    let Some(bound) = after.get() else {
+        return;
+    };
+    let Ok(leases) = state.intake.leases() else {
+        return;
+    };
+    let now = unix_now();
+    for lease in &leases {
+        let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
+        let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+            continue;
+        };
+        let Some(result) = record
+            .result
+            .as_ref()
+            .filter(|result| result.state == "verifying")
+        else {
+            continue;
+        };
+        let Some(since) = result.since.map(|since| since as f64) else {
+            continue;
+        };
+        if after.allows_secs(now - since) {
+            continue;
+        }
+        let Some(operation) = lease
+            .meta()
+            .operation
+            .as_deref()
+            .or(record.operation.as_deref())
+        else {
+            continue;
+        };
+        let filer = ReportFiler::Watchdog;
+        if super::observations::observed(state, operation, &filer, STUCK_VERIFYING, mission_id) {
+            continue;
+        }
+        let charge = state
+            .intake
+            .charge(&format!("operation:{operation}"))
+            .ok()
+            .flatten();
+        let charge_said = match &charge {
+            Some(charge) => {
+                let last = charge.logbook.iter().rev().find(|entry| {
+                    matches!(entry.kind.as_str(), "turn" | "turn-refused" | "unacted")
+                });
+                let last = match last {
+                    Some(entry) => format!(
+                        "its last turn, at {}: {}",
+                        utc_text(Some(entry.at)),
+                        entry.text
+                    ),
+                    None => "it has recorded no turn".to_owned(),
+                };
+                format!(
+                    "The Operation's charge is kept by Agent {:?}; {last}.",
+                    charge.agent
+                )
+            }
+            None => "The Operation has no charge on record.".to_owned(),
+        };
+        super::observations::observe(
+            state,
+            super::observations::Observed {
+                operation,
+                filer,
+                kind: STUCK_VERIFYING,
+                severity: Severity::Warning,
+                about: mission_id,
+                title: format!(
+                    "Mission {mission_id} has been verifying for more than {} seconds",
+                    bound.as_secs()
+                ),
+                text: format!(
+                    "Mission {mission_id} of Operation {operation} is verifying since {} (Run {}),                      held by Station {:?}, longer than `verifying_report_after` ({} seconds). {charge_said}                      The Mission was not failed and its Run was not given up: it holds its                      Operation's place until a verdict is written.",
+                    utc_text(Some(since)),
+                    record.id,
+                    lease.station(),
+                    bound.as_secs(),
+                ),
+                mission: Some(mission_id),
+                links: Vec::new(),
+            },
+        );
+    }
+}
+
+/// The kind of Report that names a Mission verifying longer than `verifying_report_after`.
+const STUCK_VERIFYING: &str = "verifying_stuck";
+
 /// `at` as an RFC 3339 time, or `-` when there is none.
 fn utc_text(at: Option<f64>) -> String {
     at.and_then(|at| time::OffsetDateTime::from_unix_timestamp(at as i64).ok())
@@ -2706,5 +2803,88 @@ mod tests {
             short.record(&event("text", Some(&format!("line {index}")), &[]));
         }
         assert_eq!(short.lines, ["text: line 3", "text: line 4"]);
+    }
+
+    #[tokio::test]
+    async fn a_mission_verifying_past_the_limit_on_a_live_station_files_one_report() {
+        use super::super::lease_tests::left_behind;
+        use crate::bounds::TimeLimit;
+        use crate::directorates::registry::charges::{ChargeLogEntry, ChargeUpdate};
+        use crate::directorates::registry::limits::RegistryLimits;
+        use crate::directorates::registry::reports::ReportFilter;
+        use crate::directorates::registry::runs::RunResult;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut state = super::super::placement_tests::empty_book(root.path(), "");
+        let registry = |after: TimeLimit| -> Arc<FileRegistry> {
+            let mut limits = RegistryLimits::default();
+            limits.stations.verifying_report_after = after;
+            Arc::new(
+                FileRegistry::builder(root.path().join("registry"))
+                    .limits(limits)
+                    .build(),
+            )
+        };
+        state.intake = registry(TimeLimit::secs(3_600));
+        let key = left_behind(&state, "stuck", RunResult::new("verifying"), false);
+        // The Station that holds it is up: it checks in, so it is not gone.
+        state.intake.check_in("away", Default::default()).unwrap();
+        let charge = state
+            .intake
+            .claim_charge("operation:G", "0014", "away", Duration::from_secs(600))
+            .unwrap();
+        state
+            .intake
+            .update_charge(
+                "operation:G",
+                "away",
+                charge.fence,
+                None,
+                ChargeUpdate::default().log(
+                    ChargeLogEntry::new(
+                        "turn",
+                        "woke for verifying; the turn ended completed. It said: the tool host is unavailable",
+                        1.0,
+                    )
+                    .by("0014"),
+                ),
+            )
+            .unwrap();
+        let reports = |state: &DaemonState| {
+            state
+                .intake
+                .reports(&ReportFilter::default())
+                .unwrap()
+                .into_iter()
+                .filter(|report| report.kind == "verifying_stuck")
+                .collect::<Vec<_>>()
+        };
+
+        // Verifying for less than the setting says.
+        schedule_intake_once(&state);
+        assert!(reports(&state).is_empty());
+
+        state.intake = registry(TimeLimit::secs(0));
+        schedule_intake_once(&state);
+        let found = reports(&state);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let text = &found[0].text;
+        assert!(found[0].title.contains(&key), "{}", found[0].title);
+        assert!(text.contains("verifying since"), "{text}");
+        assert!(text.contains("the tool host is unavailable"), "{text}");
+        assert!(text.contains("0014"), "{text}");
+        schedule_intake_once(&state);
+        assert_eq!(reports(&state).len(), 1, "one Report for the Mission");
+        let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "claimed", "never failed by the report");
+
+        // And `none` files none.
+        let other = left_behind(&state, "never", RunResult::new("verifying"), false);
+        state.intake = registry(TimeLimit::UNBOUNDED);
+        schedule_intake_once(&state);
+        assert_eq!(reports(&state).len(), 1, "{other} was not reported");
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 }

@@ -135,6 +135,9 @@ pub(super) struct Outcome {
     pub(super) context_tokens: Option<u64>,
     /// What the Run that took the turn was started on.
     pub(super) ran_on: Option<RanOn>,
+    /// Whether its tools answered at least one call during the turn and it did not end on a
+    /// limit: a turn that could not act on what it was woken for did neither.
+    pub(super) acted: bool,
 }
 
 impl Outcome {
@@ -154,8 +157,31 @@ impl Outcome {
             log: Vec::new(),
             context_tokens: None,
             ran_on: None,
+            acted: false,
         }
     }
+}
+
+/// Whether the tools of the Agent in `seat` answered a call since the last turn of `live` was
+/// counted, and the turn that ended `ended` did not end on a limit. A charge with no tool
+/// endpoint has none to answer, so its turns are not judged by it.
+fn acted(live: &Live, seat: Seat, ended: &str) -> bool {
+    if ended.starts_with(LIMIT_EVENT) {
+        return false;
+    }
+    #[cfg(feature = "cables-mcp")]
+    if seat == Seat::Charge
+        && let Ok(endpoint) = live.endpoint.lock()
+        && let Some(endpoint) = endpoint.as_ref()
+    {
+        let total = endpoint.answered();
+        let before = live
+            .answered_mark
+            .swap(total, std::sync::atomic::Ordering::AcqRel);
+        return total > before;
+    }
+    let _ = (live, seat);
+    true
 }
 
 /// What the charge is told of itself, at every start and resume.
@@ -1143,8 +1169,10 @@ fn take_unmasked(
         close_harness(harness.take());
     }
     let ran_on = harness.as_ref().and_then(|kept| kept.ran_on.clone());
+    let acted = acted(live, seat, &read.ended);
     Outcome {
         ran: true,
+        acted,
         ended: read.ended,
         said: cut(read.said.trim().to_owned(), SAID_BYTES),
         run,

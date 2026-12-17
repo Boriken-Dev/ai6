@@ -277,6 +277,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.stations.settings_bytes" = { expect = "at_least", value = "4096", note = "Largest Station settings record: a value above 4096, or no bound, lets more through than the default does" }
 "limits.stations.mission_capacity" = { expect = "at_least", value = "1024", note = "Most Missions a Station may run at once: a value above 1024, or no bound, lets more through than the default does" }
 "limits.stations.verifying_gone_after" = { expect = "at_least", value = "6h", note = "A verifying Mission's Station is gone after: a value above 6h, or no bound, reports a verifying Mission on a Station that never returns later than the default does" }
+"limits.stations.verifying_report_after" = { expect = "at_least", value = "24h", note = "A verifying Mission is reported to a person after: a value above 24h, or no bound, reports a Mission that stays verifying later than the default does" }
 "limits.stations.gone_dark_after" = { expect = "at_least", value = "180s", note = "A Station goes dark after: a value above 180s, or no bound, lets more through than the default does" }
 "limits.timeline.records" = { expect = "at_least", value = "10000", note = "Events kept: a value above 10000, or no bound, lets more through than the default does" }
 "limits.timeline.record_bytes" = { expect = "at_least", value = "8192", note = "Largest event: a value above 8192, or no bound, lets more through than the default does" }

@@ -292,3 +292,101 @@ async fn a_verifying_mission_with_no_brief_is_shown_as_recorded() {
     assert!(text.contains("\"brief\": null"), "{text}");
     crate::golden::check("charge_events_verifying_bare.txt", &masked(&text));
 }
+
+/// A Mission of `tag`'s Operation whose Run reported `verifying`, on Station `test`.
+fn verifying_run(state: &DaemonState, tag: &str, mission: &str) {
+    let operation = names(tag).0;
+    state
+        .intake
+        .submit_brief(&brief(&operation, mission, "the brief"))
+        .unwrap();
+    seed(state, &operation, "test", mission, "verifying");
+}
+
+/// The keys of the verifying events the charge of `tag` has been told of.
+fn told_verifying(state: &DaemonState, tag: &str) -> usize {
+    record(state, tag)
+        .seen
+        .iter()
+        .filter(|seen| seen.starts_with("verifying:"))
+        .count()
+}
+
+/// How many wakes of the charge `tag` carried a verifying event.
+fn wakes_with_verifying(tag: &str) -> usize {
+    calls(&key(tag))
+        .iter()
+        .filter(|call| call.text.contains("\"kind\": \"verifying\""))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_called_no_charge_tool_leaves_its_verifying_event_unseen() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "u1";
+    let state = station(root.path(), tag, "test", "", "");
+    verifying_run(&state, tag, "ver-u1");
+    charges::tend(&state, false, true).await;
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    // The stand-in answered `completed` and called none of the charge's tools.
+    assert_eq!(
+        told_verifying(&state, tag),
+        0,
+        "{:?}",
+        record(&state, tag).seen
+    );
+    // So the next wake offers it again.
+    tend_until(&state, "the event offered again", || {
+        wakes_with_verifying(tag) >= 2
+    })
+    .await;
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_ended_on_a_limit_leaves_its_events_unseen() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "u2";
+    ENDINGS.lock().unwrap().insert(
+        key(tag),
+        AgentEvent::new("limit", Some("You've hit your usage limit".to_owned())),
+    );
+    // The charge reaches its tools, and the turn still ends on the limit.
+    super::station::acting(key(tag), |tools, _| {
+        super::station::call(tools, &key("u2"), "operation_missions", json!({}));
+    });
+    let state = station(root.path(), tag, "test", "", "");
+    verifying_run(&state, tag, "ver-u2");
+    charges::tend(&state, false, true).await;
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    assert!(
+        !super::station::answered(&key(tag), "operation_missions").is_empty(),
+        "its tools answered"
+    );
+    assert_eq!(
+        told_verifying(&state, tag),
+        0,
+        "{:?}",
+        record(&state, tag).seen
+    );
+    tend_until(&state, "the event offered again", || {
+        wakes_with_verifying(tag) >= 2
+    })
+    .await;
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_less_turns_report_the_charge_degraded() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "u3";
+    let state = station(root.path(), tag, "test", "failing_after = 2\n", "");
+    verifying_run(&state, tag, "ver-u3");
+    charges::tend(&state, false, true).await;
+    tend_until(&state, "two turns", || turns(&state, tag) >= 2).await;
+    let found = charge_degradations(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].subject, scope(tag));
+    charges::close_all(&state).await;
+}
