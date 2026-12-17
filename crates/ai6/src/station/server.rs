@@ -80,6 +80,8 @@ mod sign_in;
 #[cfg(feature = "publisher")]
 mod source_reads;
 mod standing;
+#[cfg(test)]
+mod start_held_tests;
 mod stewardship;
 #[cfg(test)]
 mod stream_tests;
@@ -4863,6 +4865,12 @@ fn finish_intake_claim(
     finished.then_some(())
 }
 
+/// Says on `mission`, and once on its Operation's timeline, which step holds a claimed Mission
+/// that has no Run yet, so a person is told and not left to read a Station that logged nothing.
+fn note_start_held(state: &DaemonState, mission: &Mission, step: &str, why: &str) {
+    agents::note_waiting(state, mission, Some(format!("{step}: {why}")));
+}
+
 async fn schedule_queued_once(state: &DaemonState) {
     if !state.station.roles.contains(&StationRole::Execution) {
         return;
@@ -4925,7 +4933,8 @@ async fn schedule_queued_once(state: &DaemonState) {
         !queued_ids.contains(mission_id) && !recovery_ids.contains(mission_id)
     });
 
-    for mission in ready {
+    let mut ready = ready.into_iter();
+    while let Some(mission) = ready.next() {
         if state.stopping.load(Ordering::Acquire) {
             break;
         }
@@ -4950,9 +4959,22 @@ async fn schedule_queued_once(state: &DaemonState) {
                     retries.remove(&mission_id);
                 }
                 forget_start_failures(state, |id| id == mission_id);
+                if mission.waiting.is_some() {
+                    agents::note_waiting(state, &mission, None);
+                }
             }
-            Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, _)) => break,
-            Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
+            // No place on this Station is free: this Mission and every one queued behind it wait
+            // for one, and say so.
+            Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, Json(error))) => {
+                for held in std::iter::once(mission).chain(ready.by_ref()) {
+                    note_start_held(state, &held, "waiting for a place to start", &error.error);
+                }
+                break;
+            }
+            Err(ApiErrorResponse(StatusCode::LOCKED, Json(error))) => {
+                note_start_held(state, &mission, "held before it starts", &error.error);
+                continue;
+            }
             // Trying again finds the same: the Mission fails, and its brief with it.
             Err(ApiErrorResponse(StatusCode::UNPROCESSABLE_ENTITY, Json(error))) => {
                 tracing::warn!(
