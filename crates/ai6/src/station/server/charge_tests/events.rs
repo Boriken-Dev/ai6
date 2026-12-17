@@ -390,3 +390,138 @@ async fn tool_less_turns_report_the_charge_degraded() {
     assert_eq!(found[0].subject, scope(tag));
     charges::close_all(&state).await;
 }
+
+/// A request for `kind` of `target` in `operation` that a person approved at once, for an hour.
+fn approved(state: &DaemonState, operation: &str, key: &str, kind: &str, target: &str) -> String {
+    use crate::directorates::m::approvals::ActionScope;
+    use crate::directorates::registry::approvals::{ApprovalRequest, Ruling};
+    use crate::{MissionId, RunId};
+    let now = state.clock.now() as f64;
+    let request = ApprovalRequest::try_new(
+        operation,
+        MissionId::try_new(format!("mission-{key}")).unwrap(),
+        RunId::try_new(format!("run-{key}")).unwrap(),
+        "007",
+        ActionScope::try_new(kind, target).unwrap(),
+        "the release is green",
+        key,
+        &Default::default(),
+    )
+    .unwrap()
+    .expiring(now, Duration::from_secs(3_600));
+    state.intake.request_approval(&request).unwrap();
+    state
+        .intake
+        .decide_approval(
+            operation,
+            &request.id,
+            &Ruling::approve("person-1", now, now + 3_600.0).note("go ahead"),
+        )
+        .unwrap();
+    request.id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_decided_approval_is_offered_to_the_next_turn() {
+    use crate::directorates::registry::approvals::{Revocation, Ruling};
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("e6", "stn-e6");
+    let state = kit(root.path(), tag, station, ("", false), "");
+    let operation = names_of(tag);
+    let waiting = approved(&state, &operation, "e6-waiting", "push", "origin:main");
+    let taken = approved(&state, &operation, "e6-taken", "push", "origin:other");
+    let revoked = approved(&state, &operation, "e6-revoked", "merge", "pr-7");
+    let now = state.clock.now() as f64;
+    state
+        .intake
+        .mark_approval_used(&operation, &taken, now)
+        .unwrap();
+    state
+        .intake
+        .revoke_approval(
+            &operation,
+            &revoked,
+            &Revocation::new("person-2", now, None),
+        )
+        .unwrap();
+    // A refusal is no approval to enact.
+    let refused = {
+        use crate::directorates::registry::approvals::ApprovalRequest;
+        let request = ApprovalRequest::try_new(
+            operation.as_str(),
+            crate::MissionId::try_new("mission-e6-no").unwrap(),
+            crate::RunId::try_new("run-e6-no").unwrap(),
+            "007",
+            crate::directorates::m::approvals::ActionScope::try_new("push", "origin:no").unwrap(),
+            "again",
+            "e6-no",
+            &Default::default(),
+        )
+        .unwrap()
+        .expiring(now, Duration::from_secs(3_600));
+        state.intake.request_approval(&request).unwrap();
+        state
+            .intake
+            .decide_approval(
+                &operation,
+                &request.id,
+                &Ruling::reject("person-1", now, None),
+            )
+            .unwrap();
+        request.id
+    };
+
+    let text = charges::wake_text(&state, &scope(tag)).await;
+    assert!(text.contains("\"approval_decided\""), "{text}");
+    assert!(text.contains(&waiting), "{text}");
+    for left_out in [&taken, &revoked, &refused] {
+        assert!(!text.contains(left_out.as_str()), "{left_out}: {text}");
+    }
+    assert!(text.contains("go ahead"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_unused_after_two_wakes_is_a_health_event() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "e7";
+    let state = station(root.path(), tag, "test", "", "");
+    let operation = names_of(tag);
+    let id = approved(&state, &operation, "e7", "push", "origin:main");
+
+    // The charge is claimed by its first look; the first wake offers the approval, which is not a
+    // health matter yet.
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    // The second wake finds it still unused.
+    control(&state, tag, "second");
+    tend_until(&state, "the second turn", || turns(&state, tag) >= 2).await;
+    // The scan after two wakes tells the charge.
+    tend_until(&state, "the health event", || {
+        calls(&key(tag))
+            .iter()
+            .any(|call| call.text.contains("approval-unconsumed"))
+    })
+    .await;
+    let told = calls(&key(tag));
+    charges::close_all(&state).await;
+
+    assert!(
+        told[0].text.contains("\"approval_decided\""),
+        "{}",
+        told[0].text
+    );
+    assert!(told[0].text.contains(&id), "{}", told[0].text);
+    assert!(
+        told.iter()
+            .take(2)
+            .all(|call| !call.text.contains("approval-unconsumed")),
+        "not told before the second wake has passed"
+    );
+    let health = told
+        .iter()
+        .find(|call| call.text.contains("approval-unconsumed"))
+        .unwrap();
+    assert!(health.text.contains("\"wakes\": 2"), "{}", health.text);
+    assert!(health.text.contains(&id), "{}", health.text);
+}

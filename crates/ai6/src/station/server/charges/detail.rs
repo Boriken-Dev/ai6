@@ -29,6 +29,8 @@ pub(in crate::station::server) enum Detail {
     Control(Control),
     /// A Mission that entered `verifying`.
     Verifying(RunDetail),
+    /// A person's approval of a Mission's step that nothing has taken up.
+    ApprovalDecided(ApprovalDecided),
     /// A Mission, or a charge, judged stuck.
     Stuck(StuckDetail),
     /// A condition of the Station, the Sources or an Agent.
@@ -70,6 +72,23 @@ pub(in crate::station::server) enum Control {
         note: String,
         asked_at: f64,
     },
+}
+
+/// An approval a person signed whose step is still to be taken: the charge enacts it, or says why
+/// it cannot with `approval_not_enacted`.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct ApprovalDecided {
+    pub(super) request: String,
+    pub(super) mission: String,
+    pub(super) agent: String,
+    pub(super) kind: String,
+    pub(super) target: String,
+    pub(super) signer: String,
+    pub(super) decided_at: f64,
+    pub(super) expires_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) note: Option<String>,
+    pub(super) tool: &'static str,
 }
 
 /// A Run as a charge reads it to verify: its brief and final report (untrusted text), what it was
@@ -131,6 +150,15 @@ pub(in crate::station::server) enum Health {
         source: String,
         since: f64,
         why: String,
+        tool: &'static str,
+    },
+    /// An approval a person signed that is still unused after the charge's wakes.
+    ApprovalUnconsumed {
+        request: String,
+        mission: String,
+        operation: String,
+        wakes: u32,
+        expires_at: Option<f64>,
         tool: &'static str,
     },
     /// An Agent held back.

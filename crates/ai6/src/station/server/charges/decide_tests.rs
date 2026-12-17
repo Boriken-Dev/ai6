@@ -136,3 +136,91 @@ fn the_decision_tools_answer_as_recorded() {
         &crate::golden::mask(&text, &["at"]),
     );
 }
+
+#[test]
+fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
+    use crate::directorates::m::approvals::ActionScope;
+    use crate::directorates::registry::approvals::{ApprovalRequest, Ruling};
+    use crate::directorates::registry::reports::{
+        ReportFiler, ReportFilter, ReportLinkKind, ReportScope,
+    };
+    use crate::{MissionId, RunId};
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    let own = desk(&state, "007");
+    let now = state.clock.now() as f64;
+    let request = ApprovalRequest::try_new(
+        "G",
+        MissionId::try_new("G-1").unwrap(),
+        RunId::try_new("run-G-1").unwrap(),
+        "007",
+        ActionScope::try_new("push", "origin:main").unwrap(),
+        "the release is green",
+        "k1",
+        &Default::default(),
+    )
+    .unwrap()
+    .expiring(now, Duration::from_secs(3_600));
+    state.intake.request_approval(&request).unwrap();
+
+    // A request nobody decided is not an approval to enact.
+    let refused = own.approval_not_enacted(&request.id, "the branch is gone");
+    assert!(refused.is_err(), "{refused:?}");
+    state
+        .intake
+        .decide_approval(
+            "G",
+            &request.id,
+            &Ruling::approve("person-1", now, now + 3_600.0),
+        )
+        .unwrap();
+    assert!(own.approval_not_enacted(&request.id, " ").is_err());
+    assert!(
+        desk(&state, "007")
+            .approval_not_enacted("green-ink-unknown", "why")
+            .is_err()
+    );
+
+    let answer = own
+        .approval_not_enacted(&request.id, "the branch it names no longer exists")
+        .unwrap();
+    assert!(answer.contains("\"filed\":true"), "{answer}");
+    let reports = state
+        .intake
+        .reports(&ReportFilter::all().in_scope(ReportScope::Operation("G".to_owned())))
+        .unwrap();
+    let [report] = reports.as_slice() else {
+        panic!("one Report: {reports:?}");
+    };
+    assert_eq!(report.kind, "approval-not-enacted");
+    assert!(report.text.contains("no longer exists"), "{}", report.text);
+    assert!(matches!(&report.filer, ReportFiler::Charge { scope, .. } if scope == "operation:G"));
+    let linked: Vec<_> = report
+        .links
+        .iter()
+        .map(|link| (link.kind, link.id.as_str()))
+        .collect();
+    assert_eq!(
+        linked,
+        [
+            (ReportLinkKind::Decision, request.id.as_str()),
+            (ReportLinkKind::Mission, "G-1"),
+        ]
+    );
+    // The approval is left as it stands.
+    assert!(
+        state
+            .intake
+            .live_approval("G", "G-1", &request.scope, now)
+            .unwrap()
+            .is_some()
+    );
+    let audited = state
+        .intake
+        .audit_records()
+        .unwrap()
+        .iter()
+        .filter(|record| record.action == "approval.not_enacted")
+        .count();
+    assert_eq!(audited, 1);
+}

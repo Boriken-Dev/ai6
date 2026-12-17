@@ -10,7 +10,8 @@ use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
     Decision, Reading, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
     first_open_decision, match_class_approval, never_used, newest_expired, newest_rejected,
-    pending_for_amendment, rearmed, ruled, validate_note, validate_rearming, validate_ruling,
+    pending_for_amendment, rearmed, ruled, still_unused, validate_note, validate_rearming,
+    validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
@@ -736,6 +737,24 @@ impl ApprovalStore for SqlRegistry {
                 }
             }
             Ok(never_used(decided, since, now))
+        })
+    }
+
+    fn unused_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<Approval>> {
+        validate_registry_key(operation)?;
+        self.read_lone(|tx| {
+            let mut decided = Vec::new();
+            for row in tx.query(
+                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
+                &[operation.into()],
+            )? {
+                if let Ok(approval) = serde_json::from_str::<Approval>(&row.text(0)?)
+                    && approval.request.operation == operation
+                {
+                    decided.push(approval);
+                }
+            }
+            Ok(still_unused(decided, now))
         })
     }
 

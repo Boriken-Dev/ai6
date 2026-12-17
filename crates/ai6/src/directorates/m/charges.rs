@@ -229,6 +229,12 @@ pub struct ChargeDefinition {
     #[schema(title = "Charge stuck after")]
     #[map(default = ChargeDefinition::DEFAULTS.stuck_charge_after)]
     pub stuck_charge_after: TimeLimit,
+    /// For an Operation's charge: wakes a decided, unused approval of its Missions may stand
+    /// through, after the wake that offered it, before the charge is told it is unconsumed
+    /// (condition `approval-unconsumed`); `none` never flags one.
+    #[schema(title = "Approval unconsumed after wakes")]
+    #[map(default = ChargeDefinition::DEFAULTS.approval_unconsumed_wakes)]
+    pub approval_unconsumed_wakes: Limit,
     /// Open Reports a charge is given to assess in one turn, oldest first; it decides each with
     /// `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report.
     #[schema(title = "Reports assessed a turn")]
@@ -275,6 +281,7 @@ impl ChargeDefinition {
         stuck_queued_after: TimeLimit::secs(900),
         stuck_blocked_after: TimeLimit::secs(3_600),
         stuck_charge_after: TimeLimit::secs(600),
+        approval_unconsumed_wakes: Limit::at(2),
         max_reports_per_turn: Limit::at(10),
         failing_after: Limit::at(3),
         max_text_chars: Limit::at(500),

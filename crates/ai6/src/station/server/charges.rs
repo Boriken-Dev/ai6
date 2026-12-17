@@ -43,7 +43,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use self::detail::{
-    BriefText, Control, Delivered, Detail, Health, Lane, Retry, RunDetail, Timer, Triage,
+    ApprovalDecided, BriefText, Control, Delivered, Detail, Health, Lane, Retry, RunDetail, Timer,
+    Triage,
 };
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
@@ -229,6 +230,9 @@ pub(super) struct Live {
     first_seen: Mutex<BTreeMap<String, f64>>,
     /// When each Sleeper with an unfired window was first seen so, for M's charge.
     sleepers_seen: Mutex<BTreeMap<String, f64>>,
+    /// For an Operation's charge: the approvals the last look found decided and unused, each with
+    /// the turns it has stood through.
+    approval_wakes: Mutex<BTreeMap<String, u32>>,
     /// Set when it stops: its tools refuse from then on.
     closing: AtomicBool,
     /// Before this time (Unix seconds) no turn starts: its harness last failed to start.
@@ -299,6 +303,25 @@ impl Live {
             .lock()
             .map(|charge| charge.clone())
             .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+
+    /// The approvals the last look found decided and unused.
+    fn unused_approvals(&self) -> Vec<String> {
+        self.approval_wakes
+            .lock()
+            .map(|wakes| wakes.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Counts a turn that ran against each of `offered` that is still unused.
+    fn count_wake(&self, offered: &[String]) {
+        if let Ok(mut wakes) = self.approval_wakes.lock() {
+            for id in offered {
+                if let Some(stood) = wakes.get_mut(id) {
+                    *stood = stood.saturating_add(1);
+                }
+            }
+        }
     }
 
     /// Whether a turn begun at `now` fits the hour's quota.
@@ -618,6 +641,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             summary: Mutex::new(None),
             first_seen: Mutex::new(BTreeMap::new()),
             sleepers_seen: Mutex::new(BTreeMap::new()),
+            approval_wakes: Mutex::new(BTreeMap::new()),
             closing: AtomicBool::new(false),
             retry_at: Mutex::new(0.0),
             failed_turns: AtomicU32::new(record.failed_turns),
@@ -943,6 +967,68 @@ fn unsettled_sleepers(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .collect()
 }
 
+/// The approvals a person signed in the charge's Operation whose step nothing has taken up: each
+/// is offered once, and one that stands through `approval_unconsumed_wakes` turns is told again as
+/// a health event. Blocks on the Registry.
+fn decided_approvals(state: &DaemonState, live: &Live, operation: &str) -> Vec<ChargeEvent> {
+    let now = state.clock.now() as f64;
+    let unused = match state.intake.unused_approvals(operation, now) {
+        Ok(unused) => unused,
+        Err(error) => {
+            tracing::warn!("charge {}: approvals unreadable: {error}", live.scope);
+            return Vec::new();
+        }
+    };
+    let after = live.settings().settings.approval_unconsumed_wakes.get();
+    let Ok(mut wakes) = live.approval_wakes.lock() else {
+        return Vec::new();
+    };
+    wakes.retain(|id, _| unused.iter().any(|approval| &approval.request.id == id));
+    let mut found = Vec::new();
+    for approval in unused {
+        let request = &approval.request;
+        let stood = *wakes.entry(request.id.clone()).or_insert(0);
+        found.push(
+            // The step's target and the signer's note are text written by people and Agents.
+            ChargeEvent::new(
+                "approval_decided",
+                true,
+                Detail::ApprovalDecided(ApprovalDecided {
+                    request: request.id.clone(),
+                    mission: request.mission.to_string(),
+                    agent: request.agent.clone(),
+                    kind: request.scope.kind.clone(),
+                    target: request.scope.target.clone(),
+                    signer: approval.signer.clone(),
+                    decided_at: approval.at,
+                    expires_at: approval.expires_at,
+                    note: approval.note.clone(),
+                    tool: "approval_not_enacted",
+                }),
+            )
+            .keyed(format!("approval:{}", request.id)),
+        );
+        if after.is_some_and(|after| u64::from(stood) >= after) {
+            found.push(
+                ChargeEvent::new(
+                    "health",
+                    false,
+                    Detail::Health(Health::ApprovalUnconsumed {
+                        request: request.id.clone(),
+                        mission: request.mission.to_string(),
+                        operation: operation.to_owned(),
+                        wakes: stood,
+                        expires_at: approval.expires_at,
+                        tool: "approval_not_enacted",
+                    }),
+                )
+                .keyed(format!("approval-unconsumed:{}", request.id)),
+            );
+        }
+    }
+    found
+}
+
 /// The tracker instances that do not take writes, told once each from when the failure began; a
 /// check that passes again clears it, and a later failure is told afresh.
 fn failing_writes(state: &DaemonState) -> Vec<ChargeEvent> {
@@ -1073,6 +1159,9 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         }
     }
     found.extend(look_at_area(state, live));
+    if let ChargeScope::Operation(operation) = &live.scope {
+        found.extend(decided_approvals(state, live, operation));
+    }
     if let Ok(quarantines) = state.intake.quarantines() {
         for quarantine in quarantines {
             let ours = match &live.scope {
@@ -1586,6 +1675,7 @@ async fn run_turn(
     let _ = write(state, live, ChargeUpdate::default().running(now)).await;
     let agent = live.settings().settings.agent;
     let prompt = render(&live.scope, &events, &live.settings().settings.orders);
+    let offered = live.unused_approvals();
     live.room.publish_prompt("station", &prompt);
     live.room.turn(true, "station");
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
@@ -1729,6 +1819,7 @@ async fn run_turn(
             .filter_map(|event| event.control.clone())
             .collect(),
     );
+    live.count_wake(&offered);
     note_turn(state, live, failed, &ended);
     if failed && let Ok(mut retry) = live.retry_at.lock() {
         *retry = now

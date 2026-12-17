@@ -7148,6 +7148,26 @@
           "description": "For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one.",
           "default": 600.0
         },
+        "approval_unconsumed_wakes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "title": "Approval unconsumed after wakes",
+          "description": "For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one.",
+          "default": 2
+        },
         "max_reports_per_turn": {
           "anyOf": [
             {

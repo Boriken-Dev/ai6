@@ -3888,6 +3888,8 @@ pub trait ApprovalStore {
     fn supersede_approval(&self, operation, id, run: &str) -> io::Result<()>;   // the Mission resolved without a step under it; first time only
     fn lapsed_approvals(&self, operation, since: f64, now: f64) -> io::Result<Vec<Approval>>;
         // approved, not revoked, never used or spent, expired in (since, now]; oldest first
+    fn unused_approvals(&self, operation, now: f64) -> io::Result<Vec<Approval>>;
+        // approved, not revoked, not expired at `now`, never used, spent or superseded, no questions; oldest decision first
     fn mark_rearming_told(&self, operation, id, at: f64) -> io::Result<()>;
     fn mark_approval_notified(&self, operation, id, at: f64) -> io::Result<()>;
     fn spend_approval(&self, operation, id, at: f64) -> io::Result<bool>;   // true once; false if spent or not live
@@ -4502,6 +4504,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub stuck_queued_after: TimeLimit,    // 900; queued this long with no Station taking it
     pub stuck_blocked_after: TimeLimit,   // 3600; blocked or held this long
     pub stuck_charge_after: TimeLimit,    // 600; M's charge: another charge whose lease lapsed, or whose last turn did not run, this long
+    pub approval_unconsumed_wakes: Limit, // 2; an Operation's charge: a decided, unused approval that stood through this many of its turns is told again (`approval-unconsumed`); none: never
     pub max_reports_per_turn: Limit,      // 10; open Reports an M or Operation charge is given to assess in a turn, oldest first; none: all
     pub failing_after: Limit,             // 3; turns in a row that fail before the Station is degraded naming the charge; 0: the first; none: never
     pub max_text_chars: Limit,            // 500; characters of text one act records in the audit log and timeline; none: whole
@@ -6477,7 +6480,11 @@ Operation's 00 (`request`, with the Station's own `check`), M's of Source polls 
 (`health`, flag `source-poll-frozen`, `poll_frozen_after`) and of Sleepers whose order stopped firing
 (`health`, flag `sleeper-unsettled`, `sleeper_unsettled_after`), a Station's of tracker instances whose write
 check failed (`health`, flag `source-write-failing`, keyed by failure; `station_report` `source_writes`), and an Operation's of a Station's answers
-(`resources`). Stopping closes every charge's harness.
+(`resources`). An Operation's charge is also told once of each approval a person signed whose step nothing
+has taken up (`approval_decided`, keyed by request) and of one that stood through
+`approval_unconsumed_wakes` of its turns (`health`, flag `approval-unconsumed`); its tool
+`approval_not_enacted { approval, reason }` files a Report of kind `approval-not-enacted` linked to the
+approval and its Mission. Stopping closes every charge's harness.
 
 ## Assessing Reports (`ai6::directorates::registry::assessments`)
 

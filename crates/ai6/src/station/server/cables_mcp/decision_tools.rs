@@ -88,6 +88,14 @@ struct AssessArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct NotEnactedArgs {
+    /// The approval's request ID, from the approval_decided or approval-unconsumed event.
+    approval: String,
+    /// Why the approved step cannot be taken now, from what you read.
+    reason: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct ReopenArgs {
     /// The report's ID.
     report: String,
@@ -291,6 +299,15 @@ impl CableTools {
             confidence: args.confidence,
         };
         self.with_decisions(move |desk| desk.assess(call)).await
+    }
+
+    /// Say why an approved step is not taken.
+    #[tool(
+        description = "Record why you cannot enact an approval a person signed for one of your Operation's Missions (an approval_decided event, or an approval-unconsumed health event): a report of your Operation, linked to the approval and its Mission, reaches the people who decided it through the attention feed. It changes nothing: the approval still covers its step until it lapses. Enact the step first when you can, by the tools you have for the Mission; give your reason only when you cannot."
+    )]
+    async fn approval_not_enacted(&self, Parameters(args): Parameters<NotEnactedArgs>) -> String {
+        self.with_decisions(move |desk| desk.approval_not_enacted(&args.approval, &args.reason))
+            .await
     }
 
     /// Open a report again.

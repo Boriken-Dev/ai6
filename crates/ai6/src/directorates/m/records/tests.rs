@@ -336,6 +336,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "stuck_queued_after": 0,
             "stuck_blocked_after": 1800,
             "stuck_charge_after": 120,
+            "approval_unconsumed_wakes": 3,
             "max_reports_per_turn": 5,
             "failing_after": 2,
             "max_text_chars": 200

@@ -19,10 +19,13 @@ use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::mission::MissionState;
+use crate::directorates::m::reports::ReportFiling;
 use crate::directorates::medical::exposure::ExposureGate;
+use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::decisions::{self, VerifyingDecision};
 use crate::directorates::registry::reports::{
-    Report, ReportAssessment, ReportFiler, ReportFilter, ReportLink, ReportScope, ReportState,
+    Report, ReportAssessment, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope,
+    ReportState,
 };
 use crate::directorates::registry::runs::{Evidence, OutcomeVerdict, ProbeResult, RunRecord};
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
@@ -460,6 +463,84 @@ impl DecisionDesk {
         ReportDesk::new(self.state.clone()).reopen(&self.reader(), id, why, &self.by())
     }
 
+    /// Files a Report to the Operation, linked to the person's approval and its Mission, saying
+    /// why the charge cannot enact the approved step. The approval is left as it is: it still
+    /// covers the step until it lapses.
+    pub(in crate::station::server) fn approval_not_enacted(
+        &self,
+        approval: &str,
+        why: &str,
+    ) -> Result<String, String> {
+        self.operation_only()?;
+        if why.trim().is_empty() {
+            return Err("say why the approval cannot be enacted".to_owned());
+        }
+        let now = unix_seconds();
+        let Some(ApprovalStatus::Decided(decided)) = self
+            .state
+            .intake
+            .approval(&self.operation, approval, now)
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("that is no decided approval of your Operation".to_owned());
+        };
+        if !decided.is_live(now) || decided.used_at.is_some() || decided.spent_at.is_some() {
+            return Err("that approval is no longer waiting to be enacted".to_owned());
+        }
+        let request = &decided.request;
+        let state = &self.state;
+        let report = ReportFiling {
+            title: format!(
+                "Approved {} of {} is not enacted",
+                request.scope.kind, request.scope.target
+            ),
+            text: why.to_owned(),
+            severity: Some("warning".to_owned()),
+            kind: Some("approval-not-enacted".to_owned()),
+            ..ReportFiling::default()
+        }
+        .into_report(
+            ReportScope::Operation(self.operation.clone()),
+            ReportFiler::Charge {
+                agent: self.agent.clone(),
+                scope: format!("operation:{}", self.operation),
+                run: self.key.clone(),
+            },
+            [
+                ReportLink::new(ReportLinkKind::Decision, &request.id),
+                ReportLink::mission(request.mission.as_str()),
+            ],
+            now,
+            &state.intake.limits().reports,
+            &state
+                .config
+                .report_settings()
+                .unwrap_or_else(|_| state.roster.settings().reports.clone()),
+        )?;
+        state
+            .intake
+            .file_report(&report)
+            .map_err(|error| format!("the report was not filed: {error}"))?;
+        let audit = AuditRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            actor: self.by(),
+            action: "approval.not_enacted".to_owned(),
+            operation: self.operation.clone(),
+            resource: Some(format!("mission:{}", request.mission)),
+            target: request.id.clone(),
+            at: now,
+        };
+        state
+            .intake
+            .record_audit(&audit)
+            .map_err(|error| error.to_string())?;
+        reply(&Filed {
+            filed: true,
+            report: report.id,
+            approval: request.id.clone(),
+        })
+    }
+
     /// The charge as a reader of its own Operation's Reports.
     fn reader(&self) -> Reader {
         Reader {
@@ -533,6 +614,14 @@ struct Recommended<'a> {
     recommended: &'a str,
     settled: bool,
     note: &'static str,
+}
+
+/// A Report filed for an approval the charge did not enact.
+#[derive(Serialize)]
+struct Filed {
+    filed: bool,
+    report: String,
+    approval: String,
 }
 
 /// A decision taken.

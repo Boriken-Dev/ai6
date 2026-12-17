@@ -1690,6 +1690,16 @@ pub trait ApprovalStore {
     /// Unreadable records are skipped.
     fn lapsed_approvals(&self, operation: &str, since: f64, now: f64) -> io::Result<Vec<Approval>>;
 
+    /// The Operation's approvals that still cover their step at `now` and that nothing has taken
+    /// up: approved, not revoked, not expired, never used, spent or superseded; questions are
+    /// left out. Oldest decision first.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an Operation that is not a Registry key; I/O errors otherwise.
+    /// Unreadable records are skipped.
+    fn unused_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<Approval>>;
+
     /// Approves a new request with the first live class authorisation that covers it, counting
     /// one use. `None` when none covers it, or when the request is already stored.
     ///
@@ -2144,6 +2154,20 @@ impl ApprovalStore for FileRegistry {
         Ok(never_used(found, since, now))
     }
 
+    fn unused_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<Approval>> {
+        validate_registry_key(operation)?;
+        let _lock = self.lock()?;
+        let mut found = Vec::new();
+        for path in json_files(&self.approvals_dir("decided", operation))? {
+            if let Ok(Some(approval)) = self.read_json::<Approval>(&path)
+                && approval.request.operation == operation
+            {
+                found.push(approval);
+            }
+        }
+        Ok(still_unused(found, now))
+    }
+
     fn approve_by_class(
         &self,
         request: &ApprovalRequest,
@@ -2350,6 +2374,28 @@ pub(super) fn rearmed(
     request.expires_at = expires_at;
     request.rearmed = Some(rearming.clone());
     request
+}
+
+/// Of the decided `approvals`, the live ones of a step that no gate, lease or other Run has
+/// taken up, oldest decision first.
+pub(super) fn still_unused(approvals: Vec<Approval>, now: f64) -> Vec<Approval> {
+    let mut unused: Vec<Approval> = approvals
+        .into_iter()
+        .filter(|approval| {
+            !approval.request.question
+                && approval.is_live(now)
+                && approval.spent_at.is_none()
+                && approval.used_at.is_none()
+                && approval.superseded_by.is_none()
+        })
+        .collect();
+    unused.sort_by(|left, right| {
+        left.at
+            .partial_cmp(&right.at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.request.id.cmp(&right.request.id))
+    });
+    unused
 }
 
 /// Of the decided `approvals`, those that lapsed in `(since, now]` unused, oldest first.
@@ -2837,6 +2883,7 @@ mod tests {
         only_an_expired_undecided_request_is_rearmed,
         requests_are_listed_by_the_kind_of_step,
         a_revocation_keeps_its_note,
+        an_unused_approval_is_listed_until_a_step_takes_it_up_or_it_lapses,
         a_request_with_links_round_trips,
         a_request_is_sent_back_talked_over_and_asked_again,
         a_request_with_options_picks_one_and_covers_only_it,
@@ -3575,6 +3622,89 @@ mod tests {
                 .expiring(NOW, HOUR)
                 .validate(&limits)
                 .is_err()
+        );
+    }
+
+    fn an_unused_approval_is_listed_until_a_step_takes_it_up_or_it_lapses(store: &dyn Store) {
+        let registry = store.handle();
+        let mut ids = std::collections::BTreeMap::new();
+        for (key, target) in [
+            ("unused-a", "tag a"),
+            ("unused-b", "tag b"),
+            ("unused-c", "tag c"),
+            ("unused-d", "tag d"),
+            ("unused-e", "tag e"),
+        ] {
+            let asked = request(key, "release", target);
+            registry.request_approval(&asked).unwrap();
+            ids.insert(key, asked.id);
+        }
+        let id = |key: &str| ids[key].clone();
+        // Not decided yet: not listed.
+        assert!(
+            registry
+                .unused_approvals("G", NOW + 1.0)
+                .unwrap()
+                .is_empty()
+        );
+        registry
+            .decide_approval(
+                "G",
+                &id("unused-a"),
+                &Ruling::approve("m", NOW + 5.0, NOW + 600.0),
+            )
+            .unwrap();
+        registry
+            .decide_approval(
+                "G",
+                &id("unused-b"),
+                &Ruling::approve("m", NOW + 3.0, NOW + 600.0),
+            )
+            .unwrap();
+        registry
+            .decide_approval(
+                "G",
+                &id("unused-c"),
+                &Ruling::approve("m", NOW + 4.0, NOW + 600.0),
+            )
+            .unwrap();
+        registry
+            .decide_approval(
+                "G",
+                &id("unused-d"),
+                &Ruling::approve("m", NOW + 4.5, NOW + 20.0),
+            )
+            .unwrap();
+        registry
+            .decide_approval(
+                "G",
+                &id("unused-e"),
+                &Ruling::approve("m", NOW + 6.0, NOW + 600.0),
+            )
+            .unwrap();
+        // One a step took up, one that lapsed and one a person revoked are not listed; the rest
+        // come oldest decision first.
+        assert!(
+            registry
+                .spend_approval("G", &id("unused-c"), NOW + 7.0)
+                .unwrap()
+        );
+        registry
+            .revoke_approval("G", &id("unused-e"), &Revocation::new("m", NOW + 8.0, None))
+            .unwrap();
+        let listed: Vec<String> = registry
+            .unused_approvals("G", NOW + 30.0)
+            .unwrap()
+            .into_iter()
+            .map(|approval| approval.request.id)
+            .collect();
+        assert_eq!(listed, vec![id("unused-b"), id("unused-a")]);
+        assert!(
+            registry
+                .unused_approvals("other", NOW + 30.0)
+                .unwrap()
+                .is_empty(),
+            "another Operation's approvals are not listed"
         );
     }
 
