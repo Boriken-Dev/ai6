@@ -24,6 +24,7 @@ use super::store::{
     Brief, FileRegistry, Reentry, hex_digest, invalid_data, safe_component, unix_time,
     validate_station_id,
 };
+use super::sweeps::{self, SweepDelta};
 use super::timeline::{TimelineEvent, record_event_locked};
 use crate::directorates::registry::backend::*;
 
@@ -105,6 +106,13 @@ pub struct Sleeper {
     #[schema(title = "Resume the last run's Run")]
     #[map(default)]
     pub resume: bool,
+    /// The Source whose items each brief lists: those that changed since the last window that
+    /// settled `done`, oldest first and bounded by `[registry.limits.sleepers] sweep_items`, with
+    /// how many were left out. It is the name of a Source of the Operation, whose items its
+    /// Reports hold; a schedule runs it, not an event (`on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(title = "Source to sweep")]
+    pub sweep: Option<String>,
 }
 
 /// Leaves an unset flag out of a definition, so its fingerprint, and the approval that names
@@ -136,6 +144,14 @@ impl Sleeper {
         }
         if self.resume && !self.standing {
             return Err("resume needs standing = true".to_owned());
+        }
+        if let Some(source) = &self.sweep {
+            if source.trim().is_empty() {
+                return Err("sweep must name a Source".to_owned());
+            }
+            if self.on.is_some() {
+                return Err("sweep needs a schedule, not an event (on)".to_owned());
+            }
         }
         if let Some(station) = self
             .stations
@@ -565,6 +581,7 @@ pub fn sleeper_brief(operation: &str, name: &str, sleeper: &Sleeper, window: i64
         sleeper,
         &window_label(window),
         Started::Schedule,
+        None,
     )
 }
 
@@ -576,12 +593,14 @@ fn labelled_brief(
     sleeper: &Sleeper,
     label: &str,
     started: Started<'_>,
+    sweep: Option<&SweepDelta>,
 ) -> Brief {
     let label = label.to_owned();
     let mut origin = SleeperOrigin {
         definition: None,
         event: None,
         manual: None,
+        sweep: None,
         name: name.to_owned(),
         operation: operation.to_owned(),
         resume: sleeper.resume,
@@ -591,6 +610,11 @@ fn labelled_brief(
     let mut body = sleeper.prompt.clone();
     if let Started::Manual(by) = started {
         origin.manual = Some(OriginManual { by: by.to_owned() });
+    }
+    if let Some(delta) = sweep {
+        origin.sweep = Some(delta.origin());
+        body.push_str("\n\n");
+        body.push_str(&delta.text());
     }
     if let Started::Event(event) = started {
         let one_line = |text: &str| -> String {
@@ -902,7 +926,7 @@ pub fn window_of(brief: &Brief) -> Option<&str> {
 }
 
 /// Queues one window of a sleeper in `registry`, as [`SleeperStore::fire_sleeper`] says.
-pub(super) fn fire_round<R: BriefStore + ?Sized>(
+pub(super) fn fire_round<R: RegistryBackend + ?Sized>(
     registry: &R,
     ids: (&str, &str, &Sleeper),
     window: i64,
@@ -918,7 +942,7 @@ pub(super) fn fire_round<R: BriefStore + ?Sized>(
 }
 
 /// Queues one event of a sleeper in `registry`, as [`SleeperStore::fire_sleeper_event`] says.
-pub(super) fn fire_event_round<R: BriefStore + ?Sized>(
+pub(super) fn fire_event_round<R: RegistryBackend + ?Sized>(
     registry: &R,
     ids: (&str, &str, &Sleeper),
     event: &SleeperEvent,
@@ -935,7 +959,7 @@ pub(super) fn fire_event_round<R: BriefStore + ?Sized>(
 
 /// Queues one window an operator ran by hand in `registry`, as [`SleeperStore::fire_sleeper_manual`]
 /// says.
-pub(super) fn fire_manual_round<R: BriefStore + ?Sized>(
+pub(super) fn fire_manual_round<R: RegistryBackend + ?Sized>(
     registry: &R,
     ids: (&str, &str, &Sleeper),
     (label, by): (&str, &str),
@@ -986,17 +1010,37 @@ fn retarget_queued<R: BriefStore + ?Sized>(
     registry.retarget_queued_brief(&queued, entry)
 }
 
-fn fire_labelled<R: BriefStore + ?Sized>(
+fn fire_labelled<R: RegistryBackend + ?Sized>(
     registry: &R,
     (operation, name, sleeper): (&str, &str, &Sleeper),
     label: &str,
     started: Started<'_>,
     received_by: &str,
 ) -> io::Result<Fire> {
-    let brief = fired_brief(operation, name, sleeper, label, started, received_by);
+    // A scheduled or hand-run window of a sweep lists its Source's items since the settled cursor.
+    let delta = match (&sleeper.sweep, started) {
+        (Some(source), Started::Schedule | Started::Manual(_)) => {
+            Some(sweeps::delta(registry, (operation, name), source)?)
+        }
+        _ => None,
+    };
+    let brief = fired_brief(
+        (operation, name, sleeper),
+        label,
+        started,
+        received_by,
+        delta.as_ref(),
+    );
     let entry = round_entry(operation, name, sleeper, label);
+    let queued = |queued: &Brief| -> io::Result<Fire> {
+        confirm_queued(registry, queued)?;
+        if let Some(delta) = &delta {
+            sweeps::wait_on(registry, (operation, name), (&queued.key(), label), delta)?;
+        }
+        Ok(Fire::Queued)
+    };
     let enter = || match registry.enter_brief(&brief, &entry) {
-        Ok(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
+        Ok(entered) => queued(&entered),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Fire::AlreadyFired),
         Err(error) => Err(error),
     };
@@ -1006,7 +1050,7 @@ fn fire_labelled<R: BriefStore + ?Sized>(
     retarget_queued(registry, &brief, &entry, (name, sleeper, received_by))?;
     let this_window = |filed: &Brief| window_of(filed) == Some(label);
     match registry.reenter_brief(&brief, &entry, &|filed| !this_window(filed))? {
-        Reentry::Queued(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
+        Reentry::Queued(entered) => queued(&entered),
         Reentry::Unchanged(filed)
             if this_window(&filed.brief) || matches!(filed.state.as_str(), "done" | "failed") =>
         {
@@ -1040,14 +1084,13 @@ pub(super) fn confirm_queued<R: BriefStore + ?Sized>(
 
 /// The brief a sleeper queues for one window, with its provenance.
 pub(super) fn fired_brief(
-    operation: &str,
-    name: &str,
-    sleeper: &Sleeper,
+    (operation, name, sleeper): (&str, &str, &Sleeper),
     label: &str,
     started: Started<'_>,
     received_by: &str,
+    sweep: Option<&SweepDelta>,
 ) -> Brief {
-    let mut brief = labelled_brief(operation, name, sleeper, label, started);
+    let mut brief = labelled_brief(operation, name, sleeper, label, started, sweep);
     if let Some(origin) = brief.data.sleeper.as_mut() {
         origin.definition = Some(sleeper.fingerprint());
     }
@@ -1236,7 +1279,271 @@ pub(super) mod tests {
         an_event_fires_once_per_revision_and_a_standing_order_runs_each_in_turn,
         an_order_run_now_is_a_manual_window_that_leaves_the_schedule_alone,
         a_standing_order_run_now_names_its_run_in_flight_and_may_supersede_a_claimed_one,
+        a_sweep_brief_lists_items_since_the_settled_cursor,
+        a_failed_window_leaves_the_cursor,
+        a_sweep_brief_says_how_many_items_the_bound_left_out,
     );
+
+    fn sweep_item(id: &str, updated: &str) -> crate::SourceItem {
+        crate::SourceItem {
+            id: id.to_owned(),
+            title: format!("Title of {id}"),
+            body: format!("Body of {id} nobody lists"),
+            url: Some(format!("https://example.invalid/{id}")),
+            labels: Vec::new(),
+            author: None,
+            updated: updated.to_owned(),
+            code: None,
+            code_tag: None,
+            event: None,
+        }
+    }
+
+    fn sweeping() -> Sleeper {
+        Sleeper {
+            sweep: Some("gh".to_owned()),
+            ..nightly()
+        }
+    }
+
+    /// Files the item as the Source `gh` of Operation `G` polled it.
+    fn polled(registry: &dyn RegistryBackend, id: &str, updated: &str) {
+        crate::directorates::registry::source_items::offer(
+            registry,
+            "G",
+            "gh",
+            &sweep_item(id, updated),
+            100.0,
+        )
+        .unwrap();
+    }
+
+    /// Takes the one queued brief and settles it: `done`, or failed.
+    fn settle_queued(registry: &dyn RegistryBackend, done: bool) {
+        let lease = registry
+            .claim_with_lease(
+                None,
+                "hq",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+        let outcome = if done {
+            crate::MissionOutcome::bare(true)
+        } else {
+            crate::MissionOutcome::failed("the sweep did not finish")
+        };
+        registry
+            .finish(&claimed, &outcome, done, None, None)
+            .unwrap();
+    }
+
+    fn sweep_day(day: i64) -> i64 {
+        at("2026-10-25") + 3 * 3600 + day * 86_400
+    }
+
+    fn mark(id: &str, updated: &str) -> crate::SweepMark {
+        crate::SweepMark {
+            updated: updated.to_owned(),
+            item: id.to_owned(),
+        }
+    }
+
+    fn a_sweep_brief_lists_items_since_the_settled_cursor(store: &dyn Store) {
+        let registry = store.handle();
+        let sleeper = sweeping();
+        polled(registry.as_ref(), "o/r#1", "2026-01-01T00:00:00Z");
+        polled(registry.as_ref(), "o/r#2", "2026-01-02T00:00:00Z");
+        polled(registry.as_ref(), "o/r#3", "2026-01-03T00:00:00Z");
+        // An item of another Source is not the sweep's.
+        crate::directorates::registry::source_items::offer(
+            registry.as_ref(),
+            "G",
+            "other",
+            &sweep_item("x/y#9", "2026-01-09T00:00:00Z"),
+            100.0,
+        )
+        .unwrap();
+        let fire = |day: i64| {
+            registry
+                .fire_sleeper("G", "deps", &sleeper, sweep_day(day), "hq")
+                .unwrap()
+        };
+
+        assert_eq!(fire(0), Fire::Queued);
+        let first = registry.list_new().unwrap().remove(0);
+        for id in ["o/r#1", "o/r#2", "o/r#3"] {
+            assert!(first.body.contains(id), "{id} is listed: {}", first.body);
+        }
+        assert!(first.body.contains("Title of o/r#2"), "{}", first.body);
+        assert!(
+            first.body.contains("https://example.invalid/o/r#2"),
+            "{}",
+            first.body
+        );
+        assert!(
+            first.body.contains("2026-01-02T00:00:00Z"),
+            "{}",
+            first.body
+        );
+        assert!(!first.body.contains("x/y#9"), "another Source's item");
+        assert!(!first.body.contains("nobody lists"), "no item body");
+        let listed = first.data.sleeper.as_ref().unwrap().sweep.as_ref().unwrap();
+        assert_eq!((listed.listed, listed.left_out), (3, 0));
+        assert_eq!(
+            listed.through,
+            Some(mark("o/r#3", "2026-01-03T00:00:00Z")),
+            "the last item listed"
+        );
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            None,
+            "listed is not settled"
+        );
+
+        settle_queued(registry.as_ref(), true);
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            Some(mark("o/r#3", "2026-01-03T00:00:00Z")),
+            "a window settled done moves the cursor to its last item"
+        );
+
+        // One item is new and one changed; the older ones are not listed again.
+        polled(registry.as_ref(), "o/r#4", "2026-01-04T00:00:00Z");
+        polled(registry.as_ref(), "o/r#1", "2026-01-05T00:00:00Z");
+        assert_eq!(fire(1), Fire::Queued);
+        let second = registry.list_new().unwrap().remove(0);
+        assert!(second.body.contains("o/r#4"), "{}", second.body);
+        assert!(second.body.contains("o/r#1\t"), "{}", second.body);
+        assert!(!second.body.contains("o/r#2"), "{}", second.body);
+        assert!(!second.body.contains("o/r#3"), "{}", second.body);
+        let listed = second
+            .data
+            .sleeper
+            .as_ref()
+            .unwrap()
+            .sweep
+            .as_ref()
+            .unwrap();
+        assert_eq!(listed.listed, 2);
+        let positions = |text: &str| (text.find("o/r#4").unwrap(), text.find("o/r#1\t").unwrap());
+        let (four, one) = positions(&second.body);
+        assert!(four < one, "oldest change first: {}", second.body);
+    }
+
+    fn a_failed_window_leaves_the_cursor(store: &dyn Store) {
+        let registry = store.handle();
+        let sleeper = sweeping();
+        polled(registry.as_ref(), "o/r#1", "2026-01-01T00:00:00Z");
+        polled(registry.as_ref(), "o/r#2", "2026-01-02T00:00:00Z");
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &sleeper, sweep_day(0), "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+        settle_queued(registry.as_ref(), false);
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            None,
+            "a failed window moves nothing"
+        );
+
+        polled(registry.as_ref(), "o/r#3", "2026-01-03T00:00:00Z");
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &sleeper, sweep_day(1), "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+        let retry = registry.list_new().unwrap().remove(0);
+        for id in ["o/r#1", "o/r#2", "o/r#3"] {
+            assert!(
+                retry.body.contains(id),
+                "{id} is listed again: {}",
+                retry.body
+            );
+        }
+        settle_queued(registry.as_ref(), true);
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            Some(mark("o/r#3", "2026-01-03T00:00:00Z"))
+        );
+
+        // A window still in flight has moved nothing either.
+        polled(registry.as_ref(), "o/r#4", "2026-01-04T00:00:00Z");
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &sleeper, sweep_day(2), "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            Some(mark("o/r#3", "2026-01-03T00:00:00Z")),
+            "the listed item is not settled until its window is"
+        );
+    }
+
+    fn a_sweep_brief_says_how_many_items_the_bound_left_out(store: &dyn Store) {
+        let registry = store.handle_with(crate::directorates::registry::limits::RegistryLimits {
+            sleepers: SleeperLimits {
+                sweep_items: crate::bounds::Limit::at(2),
+                ..SleeperLimits::default()
+            },
+            ..Default::default()
+        });
+        let sleeper = sweeping();
+        for (id, day) in [
+            ("o/r#1", "01"),
+            ("o/r#2", "02"),
+            ("o/r#3", "03"),
+            ("o/r#4", "04"),
+        ] {
+            polled(registry.as_ref(), id, &format!("2026-01-{day}T00:00:00Z"));
+        }
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &sleeper, sweep_day(0), "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+        let brief = registry.list_new().unwrap().remove(0);
+        let listed = brief.data.sleeper.as_ref().unwrap().sweep.as_ref().unwrap();
+        assert_eq!((listed.listed, listed.left_out), (2, 2));
+        assert!(brief.body.contains("o/r#2"), "{}", brief.body);
+        assert!(!brief.body.contains("o/r#3"), "{}", brief.body);
+        assert!(
+            brief.body.contains("2 more were left out"),
+            "{}",
+            brief.body
+        );
+        settle_queued(registry.as_ref(), true);
+        assert_eq!(
+            sweeps::sweep_cursor(registry.as_ref(), "G", "deps").unwrap(),
+            Some(mark("o/r#2", "2026-01-02T00:00:00Z")),
+            "the next sweep begins where this one ended"
+        );
+    }
+
+    #[test]
+    fn a_sweep_names_a_source_and_a_schedule() {
+        assert!(sweeping().validate().is_ok());
+        let blank = Sleeper {
+            sweep: Some(" ".to_owned()),
+            ..nightly()
+        };
+        assert!(blank.validate().unwrap_err().contains("sweep"));
+        let on_event = Sleeper {
+            schedule: String::new(),
+            on: Some("source:github:check_failed".to_owned()),
+            ..sweeping()
+        };
+        assert!(on_event.validate().unwrap_err().contains("sweep"));
+        assert_ne!(sweeping().fingerprint(), nightly().fingerprint());
+    }
 
     /// 2026-10-25T10:00:00Z
     const NOW: i64 = 1_792_922_400;
@@ -1909,6 +2216,7 @@ pub(super) mod tests {
             standing: false,
             resume: false,
             on: None,
+            sweep: None,
         }
     }
 

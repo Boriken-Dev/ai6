@@ -59,6 +59,7 @@ mod stored_rows;
 pub mod subtree;
 #[cfg(test)]
 pub(crate) mod suite;
+pub mod sweeps;
 pub mod timeline;
 pub mod tracker;
 pub mod trials;

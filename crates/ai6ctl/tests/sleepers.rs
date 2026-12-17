@@ -62,6 +62,7 @@ fn sleeper(standing: bool) -> Sleeper {
         standing,
         resume: false,
         on: None,
+        sweep: None,
     }
 }
 

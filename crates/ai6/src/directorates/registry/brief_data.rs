@@ -199,6 +199,33 @@ pub struct SleeperOrigin {
     /// The fingerprint of the Sleeper's definition the brief was made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<String>,
+    /// The Source items its brief lists, for a Sleeper that sweeps a Source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<OriginSweep>,
+}
+
+/// What a sweep brief lists of its Source: the cursor it moves to when its window settles `done`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OriginSweep {
+    /// The Source instance whose items it lists.
+    pub source: String,
+    /// How many items it lists.
+    pub listed: usize,
+    /// How many items after the settled cursor it left out, for the sweep bound.
+    pub left_out: usize,
+    /// The last item listed, which the settled cursor becomes; none when it lists nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<SweepMark>,
+}
+
+/// A place in a Source's items: the change time the provider spelled and the item's ID, which
+/// orders the items that changed together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepMark {
+    /// When the Source last changed the item, as the provider spelled it.
+    pub updated: String,
+    /// The item's ID at its Source.
+    pub item: String,
 }
 
 fn is_false(flag: &bool) -> bool {

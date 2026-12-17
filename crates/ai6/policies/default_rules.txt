@@ -356,6 +356,7 @@ registry limits.sleepers.catch_up
 registry limits.sleepers.lookback_days
 registry limits.sleepers.prompt_bytes
 registry limits.sleepers.skipped_events
+registry limits.sleepers.sweep_items
 registry limits.sources.item_text_bytes
 registry limits.sources.name_bytes
 registry limits.sources.report_attempts

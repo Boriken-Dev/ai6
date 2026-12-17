@@ -645,6 +645,7 @@ it.
 | `prompt_bytes` | 16 KiB | **Longest Sleeper prompt.** Bytes of a Sleeper's prompt. |
 | `lookback_days` | 366 | **Days searched back for a window.** Days a schedule is searched back for its latest window. |
 | `skipped_events` | 64 | **Skipped windows named one by one.** Skipped windows the timeline names one by one when a later window comes; any older ones are one event. |
+| `sweep_items` | 50 | **Source items a sweep brief lists.** Source items a sweep brief lists, oldest change first. The brief says how many it left out, and the next sweep lists them once this one has settled. |
 <!-- schema:record.registry.limits.sleepers:end -->
 
 `[registry.limits.issues]`

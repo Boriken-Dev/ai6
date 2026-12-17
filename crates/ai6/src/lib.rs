@@ -237,7 +237,8 @@ pub use directorates::registry::bona_fides::{
     SignatureCheck, library_pin, record_digest,
 };
 pub use directorates::registry::brief_data::{
-    BriefData, FollowUp, LeaseMeta, Opaque, OriginEvent, OriginManual, SleeperOrigin, SourceOrigin,
+    BriefData, FollowUp, LeaseMeta, Opaque, OriginEvent, OriginManual, OriginSweep, SleeperOrigin,
+    SourceOrigin, SweepMark,
 };
 pub use directorates::registry::cables::{
     Cable, CableAction, CableAuditRecord, CableConfig, CableDelivery, CableDraft, CableEndpoint,
@@ -303,6 +304,7 @@ pub use directorates::registry::store::{
     FileRegistry, FileRegistryBuilder, FiledBrief, HeadquartersLease, Lease, LeaseRecovery,
     MissionProposal, Reentry, StationRecord, StationSettings, StationSettingsBuilder,
 };
+pub use directorates::registry::sweeps::{SweepDelta, SweepEntry, sweep_cursor};
 pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
 pub use directorates::registry::tracker::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,

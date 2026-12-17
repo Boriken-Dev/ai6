@@ -269,6 +269,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.sleepers.prompt_bytes" = { expect = "at_least", value = "16384", note = "Longest Sleeper prompt: a value above 16384, or no bound, lets more through than the default does" }
 "limits.sleepers.lookback_days" = { expect = "at_least", value = "366", note = "Days searched back for a window: a value above 366, or no bound, lets more through than the default does" }
 "limits.sleepers.skipped_events" = { expect = "at_least", value = "64", note = "Skipped windows named one by one: a value above 64, or no bound, lets more through than the default does" }
+"limits.sleepers.sweep_items" = { expect = "at_least", value = "50", note = "Source items a sweep brief lists: a value above 50, or no bound, lets more through than the default does" }
 "limits.sources.item_text_bytes" = { expect = "at_least", value = "65536", note = "Longest Source item text: a value above 65536, or no bound, lets more through than the default does" }
 "limits.sources.report_attempts" = { expect = "at_least", value = "5", note = "Tries to report a finished brief: a value above 5, or no bound, lets more through than the default does" }
 "limits.sources.name_bytes" = { expect = "at_least", value = "256", note = "Longest name beside a Mission ID: a value above 256, or no bound, lets more through than the default does" }

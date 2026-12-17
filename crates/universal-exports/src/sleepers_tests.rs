@@ -22,6 +22,7 @@ fn nightly() -> Sleeper {
         standing: false,
         resume: false,
         on: None,
+        sweep: None,
     }
 }
 

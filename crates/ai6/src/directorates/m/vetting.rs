@@ -1742,6 +1742,7 @@ mod tests {
             standing: false,
             resume: false,
             on: None,
+            sweep: None,
         };
         let window = |name: &str, at: i64| {
             let mut brief = sleeper_brief("G", name, &nightly, at);
@@ -1799,6 +1800,7 @@ mod tests {
             standing: true,
             resume: false,
             on: None,
+            sweep: None,
         };
         let window = |agent: &str, at: i64| {
             let mut brief = sleeper_brief("G", "deps", &standing(agent), at);

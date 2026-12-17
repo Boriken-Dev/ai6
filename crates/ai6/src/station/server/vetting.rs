@@ -1916,6 +1916,7 @@ mod tests {
             standing: false,
             resume: false,
             on: None,
+            sweep: None,
         };
         let mut placed = Vec::new();
         for window in [1_792_897_200, 1_792_983_600] {

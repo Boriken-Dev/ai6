@@ -1355,6 +1355,12 @@ pub struct SleeperLimits {
     #[map(default = SleeperLimits::default().skipped_events)]
     #[builder(rank = "descending")]
     pub skipped_events: Limit,
+    /// Source items a sweep brief lists, oldest change first. The brief says how many it left out,
+    /// and the next sweep lists them once this one has settled.
+    #[schema(title = "Source items a sweep brief lists")]
+    #[map(default = SleeperLimits::default().sweep_items)]
+    #[builder(rank = "descending")]
+    pub sweep_items: Limit,
 }
 
 impl Default for SleeperLimits {
@@ -1364,6 +1370,7 @@ impl Default for SleeperLimits {
             prompt_bytes: Limit::at(16 * KIB),
             lookback_days: 366,
             skipped_events: Limit::at(64),
+            sweep_items: Limit::at(50),
         }
     }
 }

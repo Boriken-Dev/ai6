@@ -2096,6 +2096,14 @@
                 "title": "Resume the last run's Run",
                 "description": "Each window's run resumes the last run's Run when its handler can and that run did not fail, else starts a new one, as it does when the resume is refused. Needs `standing`.",
                 "default": false
+              },
+              "sweep": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "title": "Source to sweep",
+                "description": "The Source whose items each brief lists: those that changed since the last window that settled `done`, oldest first and bounded by `[registry.limits.sleepers] sweep_items`, with how many were left out. It is the name of a Source of the Operation, whose items its Reports hold; a schedule runs it, not an event (`on`)."
               }
             },
             "additionalProperties": false,
@@ -18509,6 +18517,26 @@
                   "title": "Skipped windows named one by one",
                   "description": "Skipped windows the timeline names one by one when a later window comes; any older ones are one event.",
                   "default": 64
+                },
+                "sweep_items": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Source items a sweep brief lists",
+                  "description": "Source items a sweep brief lists, oldest change first. The brief says how many it left out, and the next sweep lists them once this one has settled.",
+                  "default": 50
                 }
               },
               "additionalProperties": false,
@@ -18517,7 +18545,8 @@
               "default": {
                 "prompt_bytes": 16384,
                 "lookback_days": 366,
-                "skipped_events": 64
+                "skipped_events": 64,
+                "sweep_items": 50
               }
             },
             "sources": {
@@ -19288,7 +19317,8 @@
             "sleepers": {
               "prompt_bytes": 16384,
               "lookback_days": 366,
-              "skipped_events": 64
+              "skipped_events": 64,
+              "sweep_items": 50
             },
             "sources": {
               "item_text_bytes": 65536,
