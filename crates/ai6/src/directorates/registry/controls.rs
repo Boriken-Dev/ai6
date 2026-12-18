@@ -509,6 +509,9 @@ mod tests {
                         let mut won = false;
                         handle
                             .update_control("c1", &mut |held| {
+                                // An SQL backend decides on a read, then asks again inside its
+                                // write: only the last answer says whether this claimant won.
+                                won = false;
                                 let held = held.unwrap();
                                 if held.status != "queued" {
                                     return Ok(ControlChange::Keep);
