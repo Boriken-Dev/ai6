@@ -38,7 +38,8 @@ pub struct ControlRecord {
     pub message: Option<String>,
     /// The Station asked to act.
     pub station: String,
-    /// `queued`, `delivered`, `applied`, `rejected` or `expired`.
+    /// `queued`, `delivered`, `applied`, `rejected`, `expired_undelivered` or
+    /// `expired_unanswered`.
     pub status: String,
     /// The Mission's state the Station reported afterwards.
     #[serde(default)]
@@ -53,6 +54,13 @@ pub struct ControlRecord {
     /// When it was applied, rejected or expired.
     #[serde(default)]
     pub finished_at: Option<f64>,
+    /// When the Station took it; `None` while it is queued, and again once a restart handed it
+    /// back to the queue.
+    #[serde(default)]
+    pub delivered_at: Option<f64>,
+    /// When the Station reported it applied.
+    #[serde(default)]
+    pub applied_at: Option<f64>,
     /// The requester's idempotency key.
     pub idempotency_key: String,
     /// The requester as the gateway identifies them, the scope of the idempotency key.
@@ -65,6 +73,51 @@ impl ControlRecord {
         is_open_status(&self.status)
     }
 
+    /// This control as it stands once it waited out `[controls] ttl` at `at`, or `None` when a
+    /// Station has finished it already. A control still `queued` was never taken
+    /// (`expired_undelivered`, naming the Station and when it last checked in, `station_seen`);
+    /// one `delivered` was taken and never answered (`expired_unanswered`). Decide it from the
+    /// record the Registry holds, inside the change that writes it, so a control taken at
+    /// another gateway is not called undelivered.
+    pub fn expired(&self, at: f64, station_seen: Option<f64>) -> Option<ControlRecord> {
+        use crate::wire::controls::{EXPIRED_UNANSWERED, EXPIRED_UNDELIVERED};
+        if !self.is_open() {
+            return None;
+        }
+        let (status, reason) = if self.status == "queued" {
+            let seen = station_seen.map_or_else(
+                || "it has no check-in on record".to_owned(),
+                |seen| {
+                    format!(
+                        "its last check-in was {:.0} s before it expired",
+                        (at - seen).max(0.0)
+                    )
+                },
+            );
+            (
+                EXPIRED_UNDELIVERED,
+                format!("Station {} never took it; {seen}", self.station),
+            )
+        } else {
+            let after = self.delivered_at.map_or_else(String::new, |taken| {
+                format!(
+                    " {:.0} s after it was asked",
+                    (taken - self.requested_at).max(0.0)
+                )
+            });
+            (
+                EXPIRED_UNANSWERED,
+                format!("Station {} took it{after} and never answered", self.station),
+            )
+        };
+        Some(ControlRecord {
+            status: status.to_owned(),
+            reason: Some(reason),
+            finished_at: Some(at),
+            ..self.clone()
+        })
+    }
+
     /// Checks the record is storable.
     ///
     /// # Errors
@@ -73,7 +126,11 @@ impl ControlRecord {
     /// finite.
     pub fn validate(&self) -> io::Result<()> {
         validate_registry_key(&self.control_id)?;
-        if !self.requested_at.is_finite() || self.finished_at.is_some_and(|at| !at.is_finite()) {
+        if !self.requested_at.is_finite()
+            || self.finished_at.is_some_and(|at| !at.is_finite())
+            || self.delivered_at.is_some_and(|at| !at.is_finite())
+            || self.applied_at.is_some_and(|at| !at.is_finite())
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a control needs finite times",
@@ -352,6 +409,7 @@ mod tests {
         a_control_is_kept_until_finished_and_then_forgotten,
         controls_are_read_by_revision_and_a_status_changes_by_compare,
         of_many_claimants_of_one_control_exactly_one_wins,
+        a_control_expires_as_the_registry_holds_it_when_the_write_is_made,
         an_unreadable_control_is_refused_by_the_parser
     );
 
@@ -372,6 +430,8 @@ mod tests {
             requested_by: "ada".to_owned(),
             requested_at: at,
             finished_at: (!is_open_status(status)).then_some(at + 1.0),
+            delivered_at: None,
+            applied_at: None,
             idempotency_key: format!("key-{id}"),
             actor: "person:ada".to_owned(),
         }
@@ -530,6 +590,65 @@ mod tests {
         });
         assert_eq!(wins, 1);
         assert_eq!(registry.control("c1").unwrap().unwrap().status, "delivered");
+    }
+
+    fn a_control_expires_as_the_registry_holds_it_when_the_write_is_made(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .put_control(&control("never", "worker", "queued", 10.0))
+            .unwrap();
+        let mut taken = control("taken", "worker", "queued", 10.0);
+        registry.put_control(&taken).unwrap();
+        let expire = |id: &str, seen: Option<f64>| {
+            registry
+                .update_control(id, &mut |held| {
+                    Ok(match held.and_then(|held| held.expired(200.0, seen)) {
+                        Some(expired) => ControlChange::Put(Box::new(expired)),
+                        None => ControlChange::Keep,
+                    })
+                })
+                .unwrap()
+                .unwrap()
+                .0
+        };
+
+        // Nobody took it: it says which Station, and when that Station last checked in.
+        let never = expire("never", Some(80.0));
+        assert_eq!(never.status, "expired_undelivered");
+        assert_eq!(never.finished_at, Some(200.0));
+        let reason = never.reason.unwrap();
+        assert!(reason.contains("Station worker never took it"), "{reason}");
+        assert!(reason.contains("120 s before it expired"), "{reason}");
+        assert_eq!(
+            registry.control("never").unwrap().unwrap().status,
+            "expired_undelivered"
+        );
+
+        // A copy that read it queued is decided by what is held when the write is made: another
+        // gateway handed it over between.
+        taken.status = "delivered".to_owned();
+        taken.delivered_at = Some(15.0);
+        registry.put_control(&taken).unwrap();
+        let unanswered = expire("taken", None);
+        assert_eq!(unanswered.status, "expired_unanswered");
+        assert_eq!(unanswered.delivered_at, Some(15.0));
+        let reason = unanswered.reason.unwrap();
+        assert!(
+            reason.contains("took it 5 s after it was asked"),
+            "{reason}"
+        );
+        assert!(reason.contains("never answered"), "{reason}");
+
+        // One a Station finished is left as it is, and no write is made.
+        registry
+            .put_control(&control("done", "worker", "applied", 10.0))
+            .unwrap();
+        let before = registry.control("done").unwrap().unwrap();
+        assert_eq!(expire("done", None), before);
+        let none_seen = control("lost", "worker", "queued", 10.0)
+            .expired(200.0, None)
+            .unwrap();
+        assert!(none_seen.reason.unwrap().contains("no check-in on record"));
     }
 
     #[test]

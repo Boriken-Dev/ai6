@@ -2315,6 +2315,8 @@ async fn ha_a_restarted_station_is_handed_again_what_the_registry_says_it_was_ha
                 .unwrap()
                 .as_secs_f64(),
             finished_at: None,
+            delivered_at: None,
+            applied_at: None,
             idempotency_key: "k".to_owned(),
             actor: "person:operator-007".to_owned(),
         };

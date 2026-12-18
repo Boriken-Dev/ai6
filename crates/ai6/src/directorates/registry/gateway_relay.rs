@@ -975,6 +975,8 @@ mod tests {
             requested_by: "ada".to_owned(),
             requested_at: 1.0,
             finished_at: None,
+            delivered_at: None,
+            applied_at: None,
             idempotency_key: "k".to_owned(),
             actor: "person:ada".to_owned(),
         };

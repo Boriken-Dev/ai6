@@ -130,6 +130,8 @@ impl ControlBook {
             requested_by: status.requested_by.clone(),
             requested_at: status.requested_at,
             finished_at: status.finished_at,
+            delivered_at: status.delivered_at,
+            applied_at: status.applied_at,
             idempotency_key: entry.key.key.clone(),
             actor: entry.key.actor.clone(),
         })
@@ -176,6 +178,8 @@ impl ControlBook {
         entry.status.state = record.state;
         entry.status.reason = record.reason;
         entry.status.finished_at = record.finished_at;
+        entry.status.delivered_at = record.delivered_at;
+        entry.status.applied_at = record.applied_at;
         let now = entry.status.status.clone();
         if was != now {
             let queue = self.pending.entry(station).or_default();
@@ -215,14 +219,27 @@ impl ControlBook {
         }
     }
 
-    /// Marks controls no Station finished in time as expired.
+    /// Marks controls no Station finished in time as expired: `expired_undelivered` when none took
+    /// it, `expired_unanswered` when one did.
     fn expire(&mut self, now: Instant, wall: f64) -> Vec<ControlRecord> {
         let mut expired = Vec::new();
-        for entry in self.entries.values_mut() {
-            if entry.status.is_open() && now.duration_since(entry.created) > self.limits.ttl.0 {
-                entry.status.status = "expired".to_owned();
-                entry.status.finished_at = Some(wall);
-                expired.push(entry.status.control_id.clone());
+        let waited: Vec<String> = self
+            .entries
+            .values()
+            .filter(|entry| {
+                entry.status.is_open() && now.duration_since(entry.created) > self.limits.ttl.0
+            })
+            .map(|entry| entry.status.control_id.clone())
+            .collect();
+        for id in waited {
+            let Some(done) = self.record(&id).and_then(|open| open.expired(wall, None)) else {
+                continue;
+            };
+            if let Some(entry) = self.entries.get_mut(&id) {
+                entry.status.status = done.status.clone();
+                entry.status.reason = done.reason.clone();
+                entry.status.finished_at = done.finished_at;
+                expired.push(id);
             }
         }
         for queue in self.pending.values_mut() {
@@ -307,6 +324,7 @@ impl ControlBook {
         for id in back {
             if let Some(entry) = self.entries.get_mut(&id) {
                 entry.status.status = "queued".to_owned();
+                entry.status.delivered_at = None;
             }
             records.extend(self.record(&id));
             self.pending
@@ -325,6 +343,7 @@ impl ControlBook {
                 && entry.status.status == "queued"
             {
                 entry.status.status = "delivered".to_owned();
+                entry.status.delivered_at = unix_timestamp().ok();
                 return Some(entry.control.clone());
             }
         }
@@ -352,6 +371,7 @@ impl ControlBook {
         entry.status.state = report.state.clone();
         entry.status.reason = report.reason.clone();
         entry.status.finished_at = Some(wall);
+        entry.status.applied_at = (report.outcome == "applied").then_some(wall);
         if let Some(queue) = self.pending.get_mut(station) {
             queue.retain(|id| id != control_id);
         }
@@ -489,20 +509,24 @@ impl Gateway {
     }
 
     /// Expires `record` in the Registry unless it is no longer open there, and takes up what the
-    /// Registry then holds.
+    /// Registry then holds. Whether it was ever taken is what the Registry holds when the write is
+    /// made, not what this gateway's copy says: another gateway may have handed it over.
     fn expire_control(&self, book: &mut ControlBook, record: ControlRecord, wall: f64) {
         let Some(registry) = &self.registry else {
             return;
         };
         let id = record.control_id.clone();
+        // A Station that is not on record has never checked in.
+        let seen = registry.stations(Duration::MAX).ok().and_then(|stations| {
+            stations
+                .iter()
+                .find(|known| known.station() == record.station)
+                .map(ai6::StationRecord::seen)
+        });
         let written = registry.update_control(&id, &mut |held| {
-            Ok(match held {
-                Some(held) if held.is_open() => ControlChange::Put(Box::new(ControlRecord {
-                    status: record.status.clone(),
-                    finished_at: record.finished_at,
-                    ..held.clone()
-                })),
-                _ => ControlChange::Keep,
+            Ok(match held.and_then(|held| held.expired(wall, seen)) {
+                Some(expired) => ControlChange::Put(Box::new(expired)),
+                None => ControlChange::Keep,
             })
         });
         match written {
@@ -611,6 +635,7 @@ impl Gateway {
     /// Takes the control `id`, queued for `station`, from the Registry: of every gateway asking at
     /// once, one wins.
     fn claim_control(&self, id: &str, station: &str) -> Result<Claim, ApiError> {
+        let at = unix_timestamp()?;
         let mut won = false;
         self.change_control(id, &mut |held| {
             won = false;
@@ -619,6 +644,7 @@ impl Gateway {
                     won = true;
                     ControlChange::Put(Box::new(ControlRecord {
                         status: "delivered".to_owned(),
+                        delivered_at: Some(at),
                         ..held.clone()
                     }))
                 }
@@ -706,6 +732,7 @@ impl Gateway {
                         } else {
                             ControlRecord {
                                 status: "queued".to_owned(),
+                                delivered_at: None,
                                 ..held.clone()
                             }
                         }))
@@ -1145,6 +1172,8 @@ pub(crate) async fn request_control(
             requested_by: person.id.clone(),
             requested_at: withdrawn.at,
             finished_at: Some(withdrawn.at),
+            delivered_at: None,
+            applied_at: Some(withdrawn.at),
             expires_at: withdrawn.at,
             station_seen: None,
             queued_ahead: 0,
@@ -1240,6 +1269,8 @@ pub(crate) async fn request_control(
                 requested_by: person.id.clone(),
                 requested_at: at,
                 finished_at: Some(at),
+                delivered_at: None,
+                applied_at: Some(at),
                 expires_at: at,
                 station_seen: None,
                 queued_ahead: 0,
@@ -1341,6 +1372,8 @@ pub(crate) async fn request_control(
         requested_by: person.id,
         requested_at,
         finished_at: None,
+        delivered_at: None,
+        applied_at: None,
         expires_at: requested_at + gateway.config.unex().controls.ttl.0.as_secs_f64(),
         station_seen: None,
         queued_ahead: 0,
@@ -1552,6 +1585,7 @@ impl Gateway {
                 state: report.state.clone(),
                 reason: report.reason.clone(),
                 finished_at: Some(wall),
+                applied_at: (report.outcome == "applied").then_some(wall),
                 ..held.clone()
             })))
         })?;
@@ -1625,6 +1659,8 @@ fn status_of(record: ControlRecord, ttl: Duration) -> ControlStatus {
         requested_by: record.requested_by,
         requested_at: record.requested_at,
         finished_at: record.finished_at,
+        delivered_at: record.delivered_at,
+        applied_at: record.applied_at,
         expires_at: record.requested_at + ttl.as_secs_f64(),
         station_seen: None,
         queued_ahead: 0,
@@ -2288,6 +2324,141 @@ pub(crate) mod tests {
         assert_eq!(status(&served, second).await["queued_ahead"], 0);
     }
 
+    /// Limits under which an open control expires after a second.
+    fn quick_expiry() -> ai6::UnexLimits {
+        let mut limits = ai6::UnexLimits::default();
+        limits.controls.ttl = ai6::Seconds(Duration::from_secs(1));
+        limits
+    }
+
+    async fn ask_cancel(served: &Served, key: &str) -> serde_json::Value {
+        let asked = ask(
+            served,
+            &served.operator,
+            "G",
+            "mission-g",
+            serde_json::json!({"action": "cancel", "idempotency_key": key}),
+        )
+        .await;
+        assert_eq!(asked.status(), StatusCode::ACCEPTED);
+        asked.json().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_undelivered_control_expires_as_undelivered_naming_the_station() {
+        let served = served_with_unex(ROLES, None, Some(quick_expiry())).await;
+        let queued = ask_cancel(&served, "undelivered").await;
+        let id = queued["control_id"].as_str().unwrap().to_owned();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+        let expired = status(&served, &id).await;
+        assert_eq!(expired["status"], "expired_undelivered", "{expired}");
+        let reason = expired["reason"].as_str().unwrap();
+        assert!(reason.contains("worker"), "{reason}");
+        assert!(reason.contains("never took it"), "{reason}");
+        assert!(reason.contains("last check-in"), "{reason}");
+        assert!(expired["delivered_at"].is_null(), "{expired}");
+        assert!(expired["applied_at"].is_null(), "{expired}");
+        assert!(expired["finished_at"].as_f64().is_some(), "{expired}");
+        let held = served.registry.control(&id).unwrap().unwrap();
+        assert_eq!(held.status, "expired_undelivered");
+        assert!(held.reason.unwrap().contains("worker"));
+        assert!(
+            take(&served, "worker").await.is_none(),
+            "an expired control is not handed out"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delivered_unanswered_control_expires_as_unanswered() {
+        let served = served_with_unex(ROLES, None, Some(quick_expiry())).await;
+        let queued = ask_cancel(&served, "unanswered").await;
+        let id = queued["control_id"].as_str().unwrap().to_owned();
+        take(&served, "worker").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+        let expired = status(&served, &id).await;
+        assert_eq!(expired["status"], "expired_unanswered", "{expired}");
+        let reason = expired["reason"].as_str().unwrap();
+        assert!(reason.contains("worker"), "{reason}");
+        assert!(reason.contains("never answered"), "{reason}");
+        assert!(expired["delivered_at"].as_f64().is_some(), "{expired}");
+        assert!(expired["applied_at"].is_null(), "{expired}");
+        let held = served.registry.control(&id).unwrap().unwrap();
+        assert_eq!(held.status, "expired_unanswered");
+    }
+
+    #[tokio::test]
+    async fn a_control_taken_at_another_gateway_expires_as_unanswered_not_undelivered() {
+        let served = served_with_unex(ROLES, None, Some(quick_expiry())).await;
+        let queued = ask_cancel(&served, "elsewhere").await;
+        let id = queued["control_id"].as_str().unwrap().to_owned();
+        // Another gateway hands it to the Station: the Registry says delivered whatever this
+        // gateway's copy still says.
+        served
+            .registry
+            .update_control(&id, &mut |held| {
+                Ok(held.map_or(ControlChange::Keep, |held| {
+                    ControlChange::Put(Box::new(ControlRecord {
+                        status: "delivered".to_owned(),
+                        ..held.clone()
+                    }))
+                }))
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+        let expired = status(&served, &id).await;
+        assert_eq!(expired["status"], "expired_unanswered", "{expired}");
+        let held = served.registry.control(&id).unwrap().unwrap();
+        assert_eq!(held.status, "expired_unanswered");
+    }
+
+    #[tokio::test]
+    async fn a_control_reports_when_it_was_delivered_and_when_it_was_applied() {
+        let served = served().await;
+        let queued = ask_cancel(&served, "times").await;
+        let id = queued["control_id"].as_str().unwrap().to_owned();
+        assert!(queued["delivered_at"].is_null(), "{queued}");
+        assert!(queued["applied_at"].is_null(), "{queued}");
+        let requested = queued["requested_at"].as_f64().unwrap();
+
+        take(&served, "worker").await.unwrap();
+        let delivered = status(&served, &id).await;
+        assert_eq!(delivered["status"], "delivered");
+        let delivered_at = delivered["delivered_at"].as_f64().unwrap();
+        assert!(delivered_at >= requested, "{delivered}");
+        assert!(delivered["applied_at"].is_null(), "{delivered}");
+
+        let reported = report(
+            &served,
+            &id,
+            serde_json::json!({"station": "worker", "outcome": "applied", "state": "abandoned", "reason": null}),
+        )
+        .await;
+        assert_eq!(reported, StatusCode::NO_CONTENT);
+        let applied = status(&served, &id).await;
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(applied["delivered_at"].as_f64().unwrap(), delivered_at);
+        assert!(applied["applied_at"].as_f64().unwrap() >= delivered_at);
+
+        // A rejected control was delivered and never applied.
+        let queued = ask_cancel(&served, "times-rejected").await;
+        let id = queued["control_id"].as_str().unwrap().to_owned();
+        take(&served, "worker").await.unwrap();
+        let reported = report(
+            &served,
+            &id,
+            serde_json::json!({"station": "worker", "outcome": "rejected", "state": null, "reason": "no"}),
+        )
+        .await;
+        assert_eq!(reported, StatusCode::NO_CONTENT);
+        let rejected = status(&served, &id).await;
+        assert_eq!(rejected["status"], "rejected");
+        assert!(rejected["delivered_at"].as_f64().is_some(), "{rejected}");
+        assert!(rejected["applied_at"].is_null(), "{rejected}");
+    }
+
     #[tokio::test]
     async fn a_cancel_of_a_mission_with_an_unreadable_run_record_is_queued() {
         let served = served().await;
@@ -2763,6 +2934,8 @@ pub(crate) mod tests {
                 requested_by: "operator-007".to_owned(),
                 requested_at: 1.0,
                 finished_at: None,
+                delivered_at: None,
+                applied_at: None,
                 expires_at: 121.0,
                 station_seen: None,
                 queued_ahead: 0,
@@ -2887,7 +3060,10 @@ pub(crate) mod tests {
             book.take("station-0").is_none(),
             "expired controls are not handed out"
         );
-        assert_eq!(book.entries["control-0"].status.status, "expired");
+        assert_eq!(
+            book.entries["control-0"].status.status,
+            "expired_undelivered"
+        );
         book.insert(entry(MAX_CONTROLS)).unwrap();
         assert_eq!(book.entries.len(), MAX_CONTROLS);
         assert!(!book.entries.contains_key("control-0"));
@@ -2927,6 +3103,8 @@ pub(crate) mod tests {
             requested_by: "operator-007".to_owned(),
             requested_at: 1.0,
             finished_at: None,
+            delivered_at: None,
+            applied_at: None,
             idempotency_key: format!("key-{id}"),
             actor: "operator-007".to_owned(),
         }

@@ -17,6 +17,7 @@ Future<MissionBoard> signedIn(
   List<String> actions = const ['mission.read', 'mission.control'],
   Map<String, Object?> Function(Map<String, dynamic> body)? control,
   String current = 'working',
+  (int, String)? refuse,
 }) async {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
@@ -28,6 +29,9 @@ Future<MissionBoard> signedIn(
         return http.Response(jsonEncode({'token': 'user-token'}), 201);
       }
       if (path.endsWith('/actions')) {
+        if (refuse case (final code, final text)) {
+          return http.Response(text, code);
+        }
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         return http.Response(jsonEncode(control!(body)), 202);
       }
@@ -274,6 +278,130 @@ void main() {
         'Station "station-beta" holds this Mission\'s Run',
       ),
       findsWidgets,
+    );
+  });
+
+  test('the control status line tells delivery from application', () {
+    ControlStatusSummary read(Map<String, Object?> json) =>
+        ControlStatusSummary.fromJson({
+          ...outcome('cancel', 'queued'),
+          ...json,
+        });
+
+    final queued = read({});
+    expect(queued.describe(), contains('sent to station-alpha'));
+
+    final delivered = read({'status': 'delivered', 'delivered_at': 12.5});
+    expect(delivered.deliveredAt, 12.5);
+    expect(delivered.appliedAt, isNull);
+    expect(
+      delivered.describe(),
+      'Cancel Mission taken by station-alpha · waiting for its outcome',
+    );
+
+    final applied = read({
+      'status': 'applied',
+      'state': 'abandoned',
+      'delivered_at': 12.5,
+      'applied_at': 13.0,
+    });
+    expect(applied.appliedAt, 13.0);
+    expect(applied.describe(), 'Cancel Mission applied · Mission is abandoned');
+    expect(applied.isOpen, isFalse);
+  });
+
+  test('a control no Station took is told from one it took and left', () {
+    ControlStatusSummary expired(String status, String reason) =>
+        ControlStatusSummary.fromJson({
+          ...outcome('cancel', status, reason: reason),
+        });
+
+    final undelivered = expired(
+      'expired_undelivered',
+      'Station station-alpha never took it; its last check-in was 90 s before it expired',
+    );
+    expect(undelivered.isOpen, isFalse);
+    expect(
+      undelivered.describe(),
+      'Cancel Mission expired, never delivered: Station station-alpha never '
+      'took it; its last check-in was 90 s before it expired',
+    );
+
+    final unanswered = expired(
+      'expired_unanswered',
+      'Station station-alpha took it and never answered',
+    );
+    expect(unanswered.isOpen, isFalse);
+    expect(
+      unanswered.describe(),
+      'Cancel Mission expired, delivered but never answered: Station '
+      'station-alpha took it and never answered',
+    );
+  });
+
+  test('an expired control is a refused request', () async {
+    for (final status in ['expired_undelivered', 'expired_unanswered']) {
+      final requests = <http.Request>[];
+      final board = await signedIn(
+        requests,
+        control: (body) => outcome('cancel', status, reason: 'gone'),
+      );
+      addTearDown(board.dispose);
+      await board.requestControl(
+        operationId: 'operation-alpha',
+        missionId: 'mission-007',
+        action: 'cancel',
+        wait: Duration.zero,
+      );
+      expect(
+        board.requests[('operation-alpha', 'mission-007')]?.stage,
+        ControlStage.refused,
+        reason: status,
+      );
+    }
+  });
+
+  test('a 409 says what the gateway answered', () async {
+    for (final answer in [
+      'Run claude-session-001 is not the Mission\'s current Run: the Run it '
+          'was for has ended',
+      'Run run-9 holds verification of this Mission',
+    ]) {
+      final board = await signedIn(<http.Request>[], refuse: (409, answer));
+      addTearDown(board.dispose);
+      await expectLater(
+        board.requestControl(
+          operationId: 'operation-alpha',
+          missionId: 'mission-007',
+          action: 'interrupt',
+          runId: 'claude-session-001',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains(answer),
+          ),
+        ),
+      );
+      expect(board.requests, isEmpty, reason: 'the request is dropped');
+    }
+    // An empty answer still says something.
+    final board = await signedIn(<http.Request>[], refuse: (409, ''));
+    addTearDown(board.dispose);
+    await expectLater(
+      board.requestControl(
+        operationId: 'operation-alpha',
+        missionId: 'mission-007',
+        action: 'cancel',
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('Run'), isNot(contains('moved on'))),
+        ),
+      ),
     );
   });
 

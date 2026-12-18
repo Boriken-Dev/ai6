@@ -1207,7 +1207,9 @@ class MissionBoard extends ChangeNotifier
     });
     final stage = switch (status.status) {
       'applied' => ControlStage.applied,
-      'rejected' || 'expired' => ControlStage.refused,
+      'rejected' ||
+      'expired_undelivered' ||
+      'expired_unanswered' => ControlStage.refused,
       _ => ended ? ControlStage.unknown : ControlStage.accepted,
     };
     requests = Map.unmodifiable({
@@ -1298,7 +1300,7 @@ class MissionBoard extends ChangeNotifier
         403 => 'This account cannot control Missions in this Operation.',
         404 =>
           'Universal Exports does not know this Mission in this Operation.',
-        409 => 'The Mission moved on to another Run; refresh and try again.',
+        409 => _conflictText(response.body),
         503 => 'No Station can take the control now; try again shortly.',
         _ => 'The gateway refused the control.',
       });
@@ -6525,6 +6527,15 @@ class _Sweep<T> {
   final Map<String, String> unread;
 
   int get failed => unread.length;
+}
+
+/// What a 409 on a control says: the gateway's own answer, which names the Run that holds the
+/// Mission or says that the Run the control was for has ended.
+String _conflictText(String answer) {
+  final said = answer.trim();
+  return said.isEmpty
+      ? "The gateway refused the control: it is not for the Mission's current Run."
+      : said;
 }
 
 /// Why a read of an Operation failed, in a few words.

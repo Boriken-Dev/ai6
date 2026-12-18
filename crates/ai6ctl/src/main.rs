@@ -33,7 +33,9 @@ use ai6::guatiao::{Map, TryAsRef};
 use ai6::guatiao_serde::SerdeValue;
 use ai6::wire::agents::LowerClearance;
 use ai6::wire::charges::{ChargeScope, WakeAnswer};
-use ai6::wire::controls::{ControlRequest, ControlStatus, ProbeRequested};
+use ai6::wire::controls::{
+    ControlRequest, ControlStatus, EXPIRED_UNANSWERED, EXPIRED_UNDELIVERED, ProbeRequested,
+};
 use ai6::wire::green_ink::{
     ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest,
 };
@@ -5969,12 +5971,39 @@ fn print_control(status: &ControlStatus) {
             .as_deref()
             .map_or_else(|| "-".to_owned(), plain),
     );
+    if let Some(line) = timing_line(status) {
+        println!("{line}");
+    }
     if matches!(status.status.as_str(), "queued" | "delivered") {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64());
         println!("{}", waiting_line(status, now));
     }
+}
+
+/// When the Station took the control and when it applied it, as seconds after it was asked:
+/// whether it was taken is told apart from whether it took effect. `None` while it is queued.
+fn timing_line(status: &ControlStatus) -> Option<String> {
+    if status.delivered_at.is_none() && status.applied_at.is_none() {
+        return None;
+    }
+    let after = |at: Option<f64>| {
+        at.map_or_else(
+            || "never".to_owned(),
+            |at| {
+                format!(
+                    "{:.0} s after it was asked",
+                    (at - status.requested_at).max(0.0)
+                )
+            },
+        )
+    };
+    Some(format!(
+        "delivered: {}, applied: {}",
+        after(status.delivered_at),
+        after(status.applied_at)
+    ))
 }
 
 /// What an operator needs to tell a control that waits from one that is lost.
@@ -5997,7 +6026,16 @@ fn control_verdict(status: &ControlStatus) -> Result<(), String> {
             "the Station rejected the control: {}",
             status.reason.as_deref().map_or_else(String::new, plain)
         )),
-        "expired" => Err("no Station acted on the control before it expired".to_owned()),
+        // A control no Station took is told from one a Station took and never answered.
+        EXPIRED_UNDELIVERED | EXPIRED_UNANSWERED => Err(format!(
+            "the control expired, {}: {}",
+            if status.status == EXPIRED_UNDELIVERED {
+                "no Station took it"
+            } else {
+                "a Station took it and never answered"
+            },
+            status.reason.as_deref().map_or_else(String::new, plain)
+        )),
         _ => Ok(()),
     }
 }
@@ -6520,6 +6558,56 @@ fn print_sleepers(list: &SleeperList) {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    fn control(status: &str, reason: Option<&str>) -> ControlStatus {
+        ControlStatus {
+            control_id: "c1".to_owned(),
+            station_id: "worker".to_owned(),
+            status: status.to_owned(),
+            reason: reason.map(str::to_owned),
+            requested_at: 100.0,
+            ..ControlStatus::default()
+        }
+    }
+
+    #[test]
+    fn an_expired_control_says_whether_a_station_took_it() {
+        let undelivered = control(
+            "expired_undelivered",
+            Some("Station worker never took it; it has no check-in on record"),
+        );
+        let said = control_verdict(&undelivered).unwrap_err();
+        assert!(said.contains("no Station took it"), "{said}");
+        assert!(said.contains("Station worker never took it"), "{said}");
+        let unanswered = control(
+            "expired_unanswered",
+            Some("Station worker took it and never answered"),
+        );
+        let said = control_verdict(&unanswered).unwrap_err();
+        assert!(
+            said.contains("a Station took it and never answered"),
+            "{said}"
+        );
+        assert!(control_verdict(&control("applied", None)).is_ok());
+    }
+
+    #[test]
+    fn a_control_line_tells_delivery_from_application() {
+        let mut status = control("queued", None);
+        assert_eq!(timing_line(&status), None, "nothing happened yet");
+        status.status = "delivered".to_owned();
+        status.delivered_at = Some(103.0);
+        assert_eq!(
+            timing_line(&status).unwrap(),
+            "delivered: 3 s after it was asked, applied: never"
+        );
+        status.status = "applied".to_owned();
+        status.applied_at = Some(108.0);
+        assert_eq!(
+            timing_line(&status).unwrap(),
+            "delivered: 3 s after it was asked, applied: 8 s after it was asked"
+        );
+    }
 
     #[test]
     fn a_timeout_is_named_with_the_wait_and_the_setting() {

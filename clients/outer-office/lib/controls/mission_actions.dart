@@ -40,6 +40,8 @@ class ControlStatusSummary {
     required this.status,
     this.state,
     this.reason,
+    this.deliveredAt,
+    this.appliedAt,
   });
 
   final String controlId;
@@ -48,12 +50,20 @@ class ControlStatusSummary {
   final String action;
   final String stationId;
 
-  /// `queued`, `delivered`, `applied`, `rejected` or `expired`.
+  /// `queued`, `delivered` (the Station took it), `applied`, `rejected`,
+  /// `expired_undelivered` (no Station took it) or `expired_unanswered` (a Station took
+  /// it and never answered).
   final String status;
 
   /// The Mission state the Station reported afterwards.
   final String? state;
   final String? reason;
+
+  /// When the Station took the control, in Unix seconds; null while it is queued.
+  final double? deliveredAt;
+
+  /// When the Station reported the control applied, in Unix seconds.
+  final double? appliedAt;
 
   bool get isOpen => status == 'queued' || status == 'delivered';
 
@@ -67,6 +77,8 @@ class ControlStatusSummary {
         status: json['status'] as String,
         state: json['state'] as String?,
         reason: json['reason'] as String?,
+        deliveredAt: (json['delivered_at'] as num?)?.toDouble(),
+        appliedAt: (json['applied_at'] as num?)?.toDouble(),
       );
 
   /// One line for the operator: what happened to the control.
@@ -76,7 +88,13 @@ class ControlStatusSummary {
       'applied' => '$label applied · Mission is ${state ?? 'updated'}',
       'rejected' =>
         '$label rejected by $stationId: ${reason ?? 'no reason given'}',
-      'expired' => '$label expired before a Station acted on it',
+      'expired_undelivered' =>
+        '$label expired, never delivered: '
+            '${reason ?? '$stationId did not take it'}',
+      'expired_unanswered' =>
+        '$label expired, delivered but never answered: '
+            '${reason ?? '$stationId took it and never answered'}',
+      'delivered' => '$label taken by $stationId · waiting for its outcome',
       _ => '$label sent to $stationId · waiting for its outcome',
     };
   }

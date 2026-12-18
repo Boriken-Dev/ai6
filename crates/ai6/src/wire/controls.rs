@@ -19,7 +19,9 @@ pub struct ControlStatus {
     pub agent: Option<String>,
     /// The Station asked to act.
     pub station_id: String,
-    /// `queued`, `delivered` (the Station took it), `applied`, `rejected` or `expired`.
+    /// `queued`, `delivered` (the Station took it), `applied`, `rejected`, `expired_undelivered`
+    /// (no Station took it in time) or `expired_unanswered` (a Station took it and never
+    /// answered).
     pub status: String,
     /// The Mission's state the Station reported afterwards.
     pub state: Option<String>,
@@ -33,6 +35,14 @@ pub struct ControlStatus {
     pub requested_at: f64,
     /// When the control was applied, rejected or expired, as Unix seconds.
     pub finished_at: Option<f64>,
+    /// When the Station took the control, as Unix seconds; `None` while it is queued, and after
+    /// a restart handed it back to the queue.
+    #[serde(default)]
+    pub delivered_at: Option<f64>,
+    /// When the Station reported the control applied, as Unix seconds; `None` for one that
+    /// was rejected, expired or is still open.
+    #[serde(default)]
+    pub applied_at: Option<f64>,
     /// When it expires if no Station has acted by then: `requested_at` plus `[controls] ttl`.
     #[serde(default)]
     pub expires_at: f64,
@@ -49,7 +59,21 @@ impl ControlStatus {
     pub fn is_open(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "delivered")
     }
+
+    /// Whether the control expired, taken by a Station or not.
+    pub fn is_expired(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            EXPIRED_UNDELIVERED | EXPIRED_UNANSWERED
+        )
+    }
 }
+
+/// The status of a control no Station took before `[controls] ttl` ran out.
+pub const EXPIRED_UNDELIVERED: &str = "expired_undelivered";
+
+/// The status of a control a Station took and never answered before `[controls] ttl` ran out.
+pub const EXPIRED_UNANSWERED: &str = "expired_unanswered";
 
 /// The body of `POST /v1/user/operations/{operation_id}/missions/{mission_id}/actions`.
 #[derive(Debug, Default, Serialize, Deserialize)]
