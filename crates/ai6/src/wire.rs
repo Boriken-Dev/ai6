@@ -55,8 +55,9 @@ pub(crate) use members::{Items, Soft};
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{
-    AgentClearance, AgentRetirement, ChargeLiveness, CheckIn, ControlLiveness, FailedStart,
-    ModelFound, PollFailure, PollStep, RunLiveness, SourcePollLiveness, SourcePollState,
+    AgentClearance, AgentRetirement, ChargeCoverage, ChargeLiveness, CheckIn, ControlLiveness,
+    CoverageState, FailedStart, ModelFound, PollFailure, PollStep, RunLiveness, SourcePollLiveness,
+    SourcePollState,
 };
 pub(crate) use check_in::{CheckInFields, CheckInWireOverrides};
 

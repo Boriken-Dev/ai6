@@ -4997,6 +4997,14 @@ async fn schedule_queued_once(state: &DaemonState) {
         !queued_ids.contains(mission_id) && !recovery_ids.contains(mission_id)
     });
 
+    // A Station with no Chief of Station that can run takes no new work; what is running goes on.
+    if let Some(why) = state.charges.work_hold() {
+        for held in &ready {
+            note_start_held(state, held, "held before it starts", &why);
+        }
+        return;
+    }
+
     let mut ready = ready.into_iter();
     while let Some(mission) = ready.next() {
         if state.stopping.load(Ordering::Acquire) {

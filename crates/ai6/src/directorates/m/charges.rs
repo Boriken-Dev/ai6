@@ -420,7 +420,10 @@ mod tests {
 
     #[test]
     fn station_star_is_the_template_and_parses_as_every_station() {
-        assert_eq!("station:*".parse::<ChargeScope>(), Ok(ChargeScope::EveryStation));
+        assert_eq!(
+            "station:*".parse::<ChargeScope>(),
+            Ok(ChargeScope::EveryStation)
+        );
         assert_eq!(ChargeScope::EveryStation.to_string(), "station:*");
         assert_eq!(ChargeScope::EveryStation.station(), None);
         // Only the whole word is the template: another name is a Station's.

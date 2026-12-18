@@ -157,6 +157,7 @@ mod tests {
             resources: None,
             limits: Default::default(),
             declined: Vec::new(),
+            charge_gap: None,
         }
     }
 

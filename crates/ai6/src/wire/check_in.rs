@@ -119,6 +119,38 @@ pub struct ChargeLiveness {
     pub age_secs: Option<f64>,
 }
 
+/// Whether a charge that must exist is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoverageState {
+    /// This Station runs the charge, or is about to.
+    Held,
+    /// Another Station holds the charge's lease.
+    HeldElsewhere,
+    /// No record keeps it: no `station:<id>` and no `station:*`, or no `m`.
+    Missing,
+    /// A record keeps it, but its Agent has no handler this Station can start.
+    Unstartable,
+}
+
+/// How a charge every Station and M must have stands on the Station that reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChargeCoverage {
+    /// The charge's scope: `m` (on the Headquarters Station) or `station:<id>` (its own).
+    pub scope: String,
+    /// Whether it is kept.
+    pub state: CoverageState,
+    /// Why it is not, for `missing` and `unstartable`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// The Agent the record names, for `unstartable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The handlers that Agent needs and this Station lacks, for `unstartable`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lacks: Vec<String>,
+}
+
 /// The step of a poll that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -397,6 +429,9 @@ check_in! {
     /// The age of each charge's last turn.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     charges: Vec<ChargeLiveness> => field,
+    /// How the charges every Station and M must have stand here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    charge_coverage: Vec<ChargeCoverage> => entries,
     /// Missions whose states outlived their Runs.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     orphaned: BTreeSet<String> => string_set,

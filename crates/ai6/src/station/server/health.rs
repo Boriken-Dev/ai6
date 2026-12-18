@@ -613,6 +613,24 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["its area being kept by its charge".to_owned()],
         ));
     }
+    for cover in state.charges.coverage() {
+        let kind = match cover.state {
+            crate::wire::CoverageState::Missing => "charge-missing",
+            crate::wire::CoverageState::Unstartable => "charge-unstartable",
+            _ => continue,
+        };
+        let impact = if cover.scope == "m" {
+            "the deployment's supervision"
+        } else {
+            "new Missions on this Station"
+        };
+        found.push(Degradation::new(
+            kind,
+            cover.scope,
+            cover.why,
+            vec![impact.to_owned()],
+        ));
+    }
     for (scope, late) in state.charges.missed_wakes(now) {
         found.push(Degradation::new(
             "charge-wake",
@@ -745,6 +763,7 @@ pub(super) fn check_in_facts(state: &DaemonState, check_in: &mut crate::wire::Ch
             });
     let now = unix_now();
     check_in.charges = state.charges.turn_ages(now);
+    check_in.charge_coverage = state.charges.coverage();
     check_in.orphaned = orphaned(state);
     check_in.declined = declined_here(state, now);
 }
@@ -1157,5 +1176,54 @@ mod tests {
             .control_timeout = crate::bounds::TimeLimit::secs(120);
         control_beat(&state);
         assert!(found(&state).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn headquarters_without_a_startable_m_reports_charge_missing_m_and_keeps_its_duties() {
+        use crate::station::server::{charges, placement_tests, schedule_intake_once};
+        let root = tempfile::tempdir().unwrap();
+        // The Station's own charge is kept; M has no record at all.
+        std::fs::write(
+            root.path().join("charges.toml"),
+            "[charge.\"station:test\"]\nagent = \"chief\"\nwake_every = \"none\"\n",
+        )
+        .unwrap();
+        let state = placement_tests::empty_book(
+            root.path(),
+            "[agent.007]\nhandler = \"mock-agent\"\n\
+             [agent.chief]\nhandler = \"mock-charge\"\nclearance = \"00\"\n",
+        );
+        charges::tend(&state, true, true).await;
+        let found = degradations(&state);
+        let m = found
+            .iter()
+            .find(|found| found.kind == "charge-missing")
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(m.subject, "m");
+        assert_eq!(m.depends, ["the deployment's supervision"]);
+        assert!(
+            found.iter().all(|found| found.subject != "station:test"),
+            "its own charge is kept: {found:?}"
+        );
+
+        // Headquarters duties go on: it still holds the lease and places a brief.
+        crate::station::server::publish_station_check_in(&state);
+        let mut brief = placement_tests::pinned_brief("hq-duty", &[]);
+        brief.agent = Some("007".to_owned());
+        state.intake.submit_brief(&brief).unwrap();
+        assert!(schedule_intake_once(&state), "still the Headquarters");
+        assert!(
+            state
+                .intake
+                .leases()
+                .unwrap()
+                .iter()
+                .any(|lease| lease.key() == brief.key()),
+            "it places work"
+        );
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+        charges::close_all(&state).await;
     }
 }

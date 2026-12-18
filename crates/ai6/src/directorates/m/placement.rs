@@ -219,7 +219,8 @@ impl OperationPolicy {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct Degradation {
-    /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge` or `sessions`.
+    /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge`, `charge-missing`,
+    /// `charge-unstartable` or `sessions`.
     pub kind: String,
     /// What it names: a library's file, a Source's tracker, a charge's scope or the Station's Runs.
     pub subject: String,
@@ -404,6 +405,10 @@ pub struct StationFacts {
     /// The briefs it gave back for making no progress and may not take yet, by Registry key.
     #[serde(default)]
     pub declined: Vec<String>,
+    /// Why it has no Chief of Station that can start (no record keeps it, or its Agent has no
+    /// handler there): it takes no new Missions until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_gap: Option<String>,
 }
 
 impl StationFacts {
@@ -442,6 +447,18 @@ impl StationFacts {
                 .filter(|(_, until)| **until > now)
                 .map(|(key, _)| key.clone())
                 .collect(),
+            charge_gap: check_in
+                .charge_coverage
+                .iter()
+                .find(|cover| cover.scope == format!("station:{}", record.station()))
+                .filter(|cover| {
+                    matches!(
+                        cover.state,
+                        crate::wire::CoverageState::Missing
+                            | crate::wire::CoverageState::Unstartable
+                    )
+                })
+                .map(|cover| cover.why.clone()),
         }
     }
 }
@@ -841,6 +858,9 @@ fn station_rejection(
     {
         return Some("it gave this brief back for making no progress".to_owned());
     }
+    if let Some(why) = &station.charge_gap {
+        return Some(format!("no Chief of Station runs there: {why}"));
+    }
     if station.occupied() >= station.capacity {
         return Some(format!(
             "it is at capacity ({} of {} Missions)",
@@ -1211,6 +1231,7 @@ mod tests {
             resources: None,
             limits: ResourceLimits::default(),
             declined: Vec::new(),
+            charge_gap: None,
         }
     }
 

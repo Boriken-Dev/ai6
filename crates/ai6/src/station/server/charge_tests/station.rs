@@ -1148,3 +1148,165 @@ async fn a_charge_with_no_timer_is_claimed_and_woken_only_by_a_control_and_a_stu
     state.stopping.store(true, Ordering::Release);
     charges::close_all(&state).await;
 }
+
+const BARE_AGENTS: &str = "[agent.007]\nhandler = \"mock-agent\"\n\
+     [agent.chief]\nhandler = \"mock-charge\"\nclearance = \"00\"\n\
+     [agent.chief.env]\nMOCK_CHARGE = \"1\"\n\
+     [agent.ghost]\nhandler = \"no-such-handler\"\nclearance = \"00\"\n";
+
+/// A Station `test` that is the Headquarters, with `charges` as its `charges.toml` when given and
+/// one Mission already queued on it.
+fn bare_station(root: &Path, charges: Option<&str>) -> (DaemonState, String) {
+    use crate::station::server::placement_tests::{empty_book, pinned_brief};
+    if let Some(text) = charges {
+        std::fs::write(root.join("charges.toml"), text).unwrap();
+    }
+    let state = empty_book(root, BARE_AGENTS);
+    let mut brief = pinned_brief("cov-queued", &[]);
+    brief.agent = Some("007".to_owned());
+    state.intake.submit_brief(&brief).unwrap();
+    assert!(crate::station::server::schedule_intake_once(&state));
+    let key = brief.key();
+    assert_eq!(
+        crate::station::server::tests::mission_state(&state, &key).state,
+        MissionState::Queued,
+        "the Mission is queued before the gap is known"
+    );
+    (state, key)
+}
+
+fn gap_kinds(state: &DaemonState) -> Vec<(String, String)> {
+    crate::station::server::health::degradations(state)
+        .into_iter()
+        .filter(|found| found.kind.starts_with("charge-"))
+        .map(|found| (found.kind, found.subject))
+        .collect()
+}
+
+/// A brief `id` submitted after the gap: whether the Headquarters placed it.
+fn placed(state: &DaemonState, id: &str) -> bool {
+    use crate::station::server::placement_tests::pinned_brief;
+    let mut brief = pinned_brief(id, &[]);
+    brief.agent = Some("007".to_owned());
+    state.intake.submit_brief(&brief).unwrap();
+    crate::station::server::schedule_intake_once(state);
+    state
+        .intake
+        .leases()
+        .unwrap()
+        .iter()
+        .any(|lease| lease.key() == brief.key())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_without_a_charge_reports_charge_missing_and_claims_no_new_mission() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, queued) = bare_station(root.path(), None);
+    assert!(
+        placed(&state, "cov-before"),
+        "placed while nothing is known"
+    );
+
+    charges::tend(&state, false, true).await;
+    crate::station::server::publish_station_check_in(&state);
+    assert_eq!(
+        gap_kinds(&state),
+        [("charge-missing".to_owned(), "station:test".to_owned())]
+    );
+    let cover = state.charges.coverage().remove(0);
+    assert_eq!(cover.state, crate::wire::CoverageState::Missing);
+    assert!(cover.why.contains("station:*"), "{}", cover.why);
+
+    // The queued Mission waits, and the Headquarters places nothing more on this Station.
+    crate::station::server::schedule_queued_once(&state).await;
+    assert_eq!(
+        crate::station::server::tests::mission_state(&state, &queued).state,
+        MissionState::Queued
+    );
+    assert!(!placed(&state, "cov-after"), "no new Mission is claimed");
+    let check_in = state.intake.stations(Duration::MAX).unwrap().remove(0);
+    assert_eq!(
+        check_in.check_in().charge_coverage,
+        state.charges.coverage(),
+        "the check-in carries the coverage"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_whose_charge_agent_has_no_handler_here_reports_charge_unstartable_naming_the_handlers()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let (state, queued) = bare_station(
+        root.path(),
+        Some("[charge.\"station:test\"]\nagent = \"ghost\"\nwake_every = \"none\"\n"),
+    );
+    charges::tend(&state, false, true).await;
+    crate::station::server::publish_station_check_in(&state);
+    assert_eq!(
+        gap_kinds(&state),
+        [("charge-unstartable".to_owned(), "station:test".to_owned())]
+    );
+    let cover = state.charges.coverage().remove(0);
+    assert_eq!(cover.agent.as_deref(), Some("ghost"));
+    assert_eq!(cover.lacks, ["no-such-handler"]);
+    assert!(cover.why.contains("no-such-handler"), "{}", cover.why);
+    assert!(
+        !state.charges.is_live("station:test"),
+        "nothing runs for it"
+    );
+    crate::station::server::schedule_queued_once(&state).await;
+    assert_eq!(
+        crate::station::server::tests::mission_state(&state, &queued).state,
+        MissionState::Queued
+    );
+    assert!(!placed(&state, "cov-after"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adding_the_record_lifts_the_hold_at_the_next_poll_with_no_restart() {
+    use crate::directorates::m::config::{ConfigProvider, FileProvider};
+    use crate::station::server::reload::LiveConfig;
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, queued) = bare_station(root.path(), None);
+    let source: Arc<dyn ConfigProvider> = Arc::new(FileProvider::new(root.path()));
+    let snapshot = source.load(&state.station_id).unwrap();
+    state.roster = Arc::new(snapshot.roster.clone());
+    state.config = Arc::new(LiveConfig::new(
+        source,
+        &state.station_id,
+        snapshot,
+        state.roster.clone(),
+        None,
+    ));
+    charges::tend(&state, false, true).await;
+    assert_eq!(gap_kinds(&state).len(), 1);
+    crate::station::server::schedule_queued_once(&state).await;
+    assert_eq!(
+        crate::station::server::tests::mission_state(&state, &queued).state,
+        MissionState::Queued
+    );
+
+    // The template is enough: the person adds `station:*`, the Station reloads and is covered.
+    std::fs::write(
+        root.path().join("charges.toml"),
+        "[charge.\"station:*\"]\nagent = \"chief\"\nwake_every = \"none\"\n",
+    )
+    .unwrap();
+    assert!(crate::station::server::reload::poll(&state), "applied");
+    charges::tend(&state, false, true).await;
+    assert!(gap_kinds(&state).is_empty(), "{:?}", gap_kinds(&state));
+    assert!(
+        state.charges.is_live("station:test"),
+        "kept under its own scope"
+    );
+    assert!(state.charges.work_hold().is_none());
+    crate::station::server::schedule_queued_once(&state).await;
+    assert_ne!(
+        crate::station::server::tests::mission_state(&state, &queued).state,
+        MissionState::Queued,
+        "the queued Mission starts"
+    );
+    state.stopping.store(true, Ordering::Release);
+    charges::close_all(&state).await;
+}

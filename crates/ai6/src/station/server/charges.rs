@@ -48,7 +48,9 @@ use self::detail::{
 };
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
-use crate::directorates::m::charges::{Charge, ChargeScope};
+use crate::directorates::m::charges::{
+    Charge, ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, STATION_PREFIX,
+};
 use crate::directorates::m::placement::unmet_labels;
 use crate::directorates::m::roster::Operation;
 use crate::directorates::medical::exposure::ExposureGate;
@@ -59,6 +61,7 @@ use crate::directorates::registry::charges::{
 use crate::directorates::registry::runs::RunRecord;
 use crate::directorates::section_00::hub::{HubError, RunTarget};
 use crate::station::sources::PollBoard;
+use crate::wire::{ChargeCoverage, CoverageState};
 
 /// How far back M's charge looks for Stations that checked in and went dark, in seconds.
 const DARK_WINDOW_SECS: u64 = 86_400;
@@ -69,9 +72,35 @@ pub(super) struct ChargeDesk {
     live: Mutex<BTreeMap<String, Arc<Live>>>,
     /// How the Source polls this Station runs are going, for M's charge.
     pub(super) polls: Arc<PollBoard>,
+    /// How the charges every Station and M must have stand on this Station, as the last pass of
+    /// [`tend`] found them; empty until it has run.
+    coverage: Mutex<Vec<ChargeCoverage>>,
 }
 
 impl ChargeDesk {
+    /// How the charges this Station must keep stand, as of the last check-in pass.
+    pub(super) fn coverage(&self) -> Vec<ChargeCoverage> {
+        self.coverage
+            .lock()
+            .map(|held| held.clone())
+            .unwrap_or_default()
+    }
+
+    /// Why this Station takes no new Missions: its own charge is missing or cannot be started.
+    /// `None` while it is kept, and before the first pass has looked.
+    pub(super) fn work_hold(&self) -> Option<String> {
+        self.coverage()
+            .into_iter()
+            .find(|cover| {
+                cover.scope.starts_with(STATION_PREFIX)
+                    && matches!(
+                        cover.state,
+                        CoverageState::Missing | CoverageState::Unstartable
+                    )
+            })
+            .map(|cover| format!("no Chief of Station runs here: {}", cover.why))
+    }
+
     /// Whether this Station runs the charge of `scope` now.
     #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
     pub(super) fn is_live(&self, scope: &str) -> bool {
@@ -450,19 +479,99 @@ fn runs_through_a_theater(state: &DaemonState, operation: &Operation) -> bool {
 
 /// Whether the Agent of `charge` has a handler this Station can start.
 fn has_handler(state: &DaemonState, charge: &Charge) -> bool {
+    handlers_lacking(state, charge).is_none()
+}
+
+/// What keeps `charge`'s Agent from starting here: `None` when it can; else the handlers it
+/// needs and this Station does not have (none when the Agent is not on the roster).
+fn handlers_lacking(state: &DaemonState, charge: &Charge) -> Option<Vec<String>> {
     let Ok(agent) = state
         .roster
         .agent(charge.scope.operation(), &charge.settings.agent)
     else {
-        return false;
+        return Some(Vec::new());
     };
     let available = super::available_handlers(state);
     let usable = |handler: &str| available.iter().any(|id| id == handler);
-    if agent.is_routed() {
-        agent.routes.iter().any(|route| usable(&route.handler))
+    let needed: Vec<String> = if agent.is_routed() {
+        agent
+            .routes
+            .iter()
+            .map(|route| route.handler.clone())
+            .collect()
     } else {
-        agent.handler.as_deref().is_some_and(usable)
+        agent.handler.iter().cloned().collect()
+    };
+    (!needed.iter().any(|handler| usable(handler))).then(|| {
+        let mut lacks = needed;
+        lacks.sort();
+        lacks.dedup();
+        lacks
+    })
+}
+
+/// How the charge of `scope` stands here, given the record that keeps it (if any).
+fn cover(state: &DaemonState, scope: &ChargeScope, charge: Option<Charge>) -> ChargeCoverage {
+    let name = scope.to_string();
+    let covered = |state, why: String, agent: Option<String>, lacks| ChargeCoverage {
+        scope: name.clone(),
+        state,
+        why,
+        agent,
+        lacks,
+    };
+    let Some(charge) = charge else {
+        let why = match scope {
+            ChargeScope::Station(_) => {
+                format!("there is no `{name}` record and no `{EVERY_STATION_SCOPE}` template")
+            }
+            _ => format!("there is no `{name}` record"),
+        };
+        return covered(CoverageState::Missing, why, None, Vec::new());
+    };
+    if let Some(lacks) = handlers_lacking(state, &charge) {
+        let agent = charge.settings.agent.clone();
+        let why = if lacks.is_empty() {
+            format!("its Agent {agent} is not on the roster")
+        } else {
+            format!(
+                "its Agent {agent} needs a handler this Station lacks: {}",
+                lacks.join(", ")
+            )
+        };
+        return covered(CoverageState::Unstartable, why, Some(agent), lacks);
     }
+    let elsewhere = !state.charges.is_live(&name)
+        && state
+            .intake
+            .charge(&name)
+            .ok()
+            .flatten()
+            .is_some_and(|held| {
+                held.station != state.station_id && held.lease_expires > unix_now()
+            });
+    let held = if elsewhere {
+        CoverageState::HeldElsewhere
+    } else {
+        CoverageState::Held
+    };
+    covered(held, String::new(), None, Vec::new())
+}
+
+/// How the charges this Station must have stand: its own, and M's when it is the Headquarters.
+fn coverage_now(state: &DaemonState, headquarters: bool) -> Vec<ChargeCoverage> {
+    let mut found = Vec::new();
+    if headquarters {
+        let m = state.roster.charges().get(M_SCOPE).cloned();
+        found.push(cover(state, &ChargeScope::M, m));
+    }
+    let own = ChargeScope::Station(state.station_id.clone());
+    found.push(cover(
+        state,
+        &own,
+        state.roster.station_charge(&state.station_id),
+    ));
+    found
 }
 
 /// The charges of the roster this Station may be asked to keep: every record but the `station:*`
@@ -499,6 +608,22 @@ pub(super) async fn tend(state: &DaemonState, headquarters: bool, check_in: bool
         }
         for charge in wanted {
             post(state, charge).await;
+        }
+        let found = coverage_now(state, headquarters);
+        for cover in &found {
+            if matches!(
+                cover.state,
+                CoverageState::Missing | CoverageState::Unstartable
+            ) {
+                tracing::warn!(
+                    "charge {:?} is not kept on this Station: {}",
+                    cover.scope,
+                    cover.why
+                );
+            }
+        }
+        if let Ok(mut held) = state.charges.coverage.lock() {
+            *held = found;
         }
     }
     for live in state.charges.all() {
