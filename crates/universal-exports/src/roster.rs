@@ -1113,6 +1113,74 @@ pub(crate) async fn refused_by_stored(
     .map_err(|_| ApiError::internal())?
 }
 
+/// The scopes the charge records would leave uncovered once `removing` are gone and `adding` are
+/// stored, that D89 requires covered: `m` and each Station the Registry knows. With `whole` false
+/// only a gap the stored records did not have counts, so a roster that was already short is not
+/// held against the change that removes an Operation's charge; with `whole` true, any gap does.
+/// The rule is structural: neither `force` nor a policy lifts it.
+async fn charge_gaps(
+    gateway: &Gateway,
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    removing: Vec<String>,
+    adding: Vec<String>,
+    whole: bool,
+) -> Result<Vec<String>, ApiError> {
+    let registry = gateway.registry.clone();
+    let source = source.clone();
+    tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+        let Some(roster) = roster_of(source.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        let stations: Vec<String> = match registry {
+            Some(registry) => registry
+                .stations(std::time::Duration::MAX)
+                .map_err(|_| ApiError::unavailable())?
+                .iter()
+                .map(|record| record.station().to_owned())
+                .collect(),
+            None => Vec::new(),
+        };
+        let stored: Vec<String> = roster.charges().keys().cloned().collect();
+        let before = ai6::directorates::m::charges::coverage_gaps(&stored, &stations);
+        let candidate: Vec<String> = stored
+            .into_iter()
+            .filter(|scope| !removing.contains(scope))
+            .chain(adding)
+            .collect();
+        let after = ai6::directorates::m::charges::coverage_gaps(&candidate, &stations);
+        Ok(after
+            .into_iter()
+            .filter(|scope| whole || !before.contains(scope))
+            .collect())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+/// The 422 for a write that would leave `m` or a Station without a charge, audited. `force` does
+/// not lift it.
+async fn refused_for_gap(
+    gateway: &Gateway,
+    person: &Person,
+    resource: &str,
+    target: &str,
+    gaps: &[String],
+) -> Result<Response, ApiError> {
+    let refused = format!(
+        "M and every Station must have a charge: {}",
+        gaps.join(", ")
+    );
+    audit(
+        gateway,
+        person,
+        resource,
+        "roster.refused",
+        &format!("{target}: {refused}"),
+    )
+    .await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
+}
+
 /// The 422 for a write the policy in force refuses, audited, naming each rule's layer.
 pub(crate) async fn refused_by_policy(
     gateway: &Gateway,
@@ -1473,6 +1541,13 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
+    // Nothing leaves `m` or a known Station without a charge (D89); `force` does not lift it.
+    if record == ConfigRecord::Charge {
+        let gaps = charge_gaps(&gateway, &source, vec![key.clone()], Vec::new(), false).await?;
+        if !gaps.is_empty() {
+            return refused_for_gap(&gateway, &person, &family.resource, &target, &gaps).await;
+        }
+    }
     // Without its record the policy is the shipped `default`: what that would refuse of what is
     // stored is refused before the record is removed.
     if record == ConfigRecord::Policies {
@@ -1739,6 +1814,21 @@ pub(crate) async fn apply(
         None => ai6::ConfigScope::Global,
     };
     let source = source(&gateway)?;
+    // An apply that states M's charge or a Station's is a statement about coverage: it leaves none of `m`
+    // and the known Stations without a charge (D89). An Operation's charge alone is judged as a put is.
+    let charge_keys: Vec<String> = records
+        .iter()
+        .filter(|(family, key, _)| {
+            family.record == ConfigRecord::Charge && (key == "m" || key.starts_with("station:"))
+        })
+        .map(|(_, key, _)| key.clone())
+        .collect();
+    if !charge_keys.is_empty() {
+        let gaps = charge_gaps(&gateway, &source, Vec::new(), charge_keys, true).await?;
+        if !gaps.is_empty() {
+            return refused_for_gap(&gateway, &person, "config:charge", "charges", &gaps).await;
+        }
+    }
     // A record read and written back sends `<redacted>` where a credential was: that leaves the stored one as it was.
     for (family, key, definition) in &mut records {
         *definition =
@@ -3074,6 +3164,196 @@ mod tests {
             .send()
             .await
             .unwrap()
+    }
+
+    /// A gateway whose roster holds Operation `G`, Agent `007` and a charge at each of `scopes`;
+    /// its Registry knows Stations `hq` and `worker`.
+    async fn charged(scopes: &[&str]) -> (Served, Arc<ai6::SqlProvider>, tempfile::TempDir) {
+        use ai6::{ConfigProvider, ConfigRecord};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(ai6::SqlProvider::open(&location).unwrap());
+        let global = ai6::ConfigScope::Global;
+        source
+            .put(
+                ConfigRecord::Operation,
+                &global,
+                "G",
+                &crate::rec(json!({"roster": ["007"]})),
+            )
+            .unwrap();
+        source
+            .put(
+                ConfigRecord::Agent,
+                &global,
+                "007",
+                &crate::rec(json!({"handler": "mock-agent", "clearance": "00"})),
+            )
+            .unwrap();
+        for scope in scopes {
+            source
+                .put(
+                    ConfigRecord::Charge,
+                    &global,
+                    scope,
+                    &crate::rec(json!({"agent": "007"})),
+                )
+                .unwrap();
+        }
+        let served = served_with_roster(CONFIG_ROLES, Some(source.clone())).await;
+        (served, source, directory)
+    }
+
+    fn held_charges(source: &ai6::SqlProvider) -> Vec<String> {
+        use ai6::ConfigProvider;
+        source
+            .load("")
+            .unwrap()
+            .roster
+            .charges()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn removing_m_is_refused_audited_and_force_does_not_lift_it() {
+        let (served, source, _directory) = charged(&["m", "station:hq", "station:worker"]).await;
+        for path in ["roster/charges/m", "roster/charges/m?force=true"] {
+            let refused = call(
+                &served,
+                &served.operator,
+                reqwest::Method::DELETE,
+                path,
+                None,
+            )
+            .await;
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+            let body: serde_json::Value = refused.json().await.unwrap();
+            assert_eq!(
+                body["refused"], "M and every Station must have a charge: m",
+                "{path}"
+            );
+        }
+        assert!(held_charges(&source).contains(&"m".to_owned()));
+        let refusals = audits(&served, "roster.refused");
+        assert_eq!(refusals.len(), 2);
+        assert_eq!(refusals[0].resource.as_deref(), Some("config:charge"));
+        assert!(
+            refusals[0]
+                .target
+                .starts_with("charge m: M and every Station")
+        );
+        assert!(audits(&served, "roster.remove").is_empty());
+    }
+
+    #[tokio::test]
+    async fn removing_the_last_cover_of_a_known_station_is_refused_naming_it() {
+        let (served, source, _directory) =
+            charged(&["m", "station:hq", "station:worker", "operation:G"]).await;
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::DELETE,
+            "roster/charges/station:worker?force=true",
+            None,
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(
+            body["refused"],
+            "M and every Station must have a charge: station:worker"
+        );
+        assert!(held_charges(&source).contains(&"station:worker".to_owned()));
+
+        // An Operation's charge stays optional.
+        let removed = call(
+            &served,
+            &served.operator,
+            reqwest::Method::DELETE,
+            "roster/charges/operation:G",
+            None,
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn removing_station_star_while_a_station_relies_on_it_is_refused() {
+        let (served, source, _directory) = charged(&["m", "station:hq", "station:*"]).await;
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::DELETE,
+            "roster/charges/station:*",
+            None,
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(
+            body["refused"],
+            "M and every Station must have a charge: station:worker"
+        );
+        assert!(held_charges(&source).contains(&"station:*".to_owned()));
+
+        // Once the Station has a record of its own the template may go.
+        let own = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/charges/station:worker",
+            Some(json!({"agent": "007"})),
+        )
+        .await;
+        assert_eq!(own.status(), StatusCode::OK);
+        let removed = call(
+            &served,
+            &served.operator,
+            reqwest::Method::DELETE,
+            "roster/charges/station:*",
+            None,
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_apply_that_leaves_a_station_uncovered_stores_nothing() {
+        use ai6::ConfigProvider;
+
+        let (served, source, _directory) = charged(&["m", "station:hq"]).await;
+        let before = source.revision("").unwrap();
+        let apply = |records: serde_json::Value| {
+            call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                "resources/apply",
+                Some(json!({ "records": records })),
+            )
+        };
+        let refused = apply(json!([
+            {"kind": "charge", "key": "station:hq", "definition": {"agent": "007"}}
+        ]))
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(
+            body["refused"],
+            "M and every Station must have a charge: station:worker"
+        );
+        assert_eq!(source.revision("").unwrap(), before);
+
+        let stored = apply(json!([
+            {"kind": "charge", "key": "station:hq", "definition": {"agent": "007"}},
+            {"kind": "charge", "key": "station:worker", "definition": {"agent": "007"}}
+        ]))
+        .await;
+        assert_eq!(stored.status(), StatusCode::OK);
+        assert!(held_charges(&source).contains(&"station:worker".to_owned()));
     }
 
     #[cfg(feature = "cli")]

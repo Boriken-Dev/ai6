@@ -414,6 +414,32 @@ pub fn charges_from_records(
     Ok(charges)
 }
 
+/// The scopes left uncovered when `charges` (their scopes, as `m`, `operation:<codename>`,
+/// `station:<id>` or `station:*`) are the ones there are: `m` when it is absent, and each of
+/// `known_stations` with neither its own `station:<id>` charge nor the `station:*` template.
+/// The write boundary refuses a change that adds one; an Operation's charge stays optional.
+pub fn coverage_gaps<C: AsRef<str>, S: AsRef<str>>(
+    charges: impl IntoIterator<Item = C>,
+    known_stations: impl IntoIterator<Item = S>,
+) -> Vec<String> {
+    let held: std::collections::BTreeSet<String> = charges
+        .into_iter()
+        .map(|scope| scope.as_ref().to_owned())
+        .collect();
+    let mut gaps = Vec::new();
+    if !held.contains(M_SCOPE) {
+        gaps.push(M_SCOPE.to_owned());
+    }
+    let templated = held.contains(EVERY_STATION_SCOPE);
+    for station in known_stations {
+        let scope = format!("{STATION_PREFIX}{}", station.as_ref());
+        if !templated && !held.contains(&scope) && !gaps.contains(&scope) {
+            gaps.push(scope);
+        }
+    }
+    gaps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,5 +519,19 @@ mod tests {
         assert!(settings.validate(&scope).is_ok());
         settings.orders_chars = Limit::at(10);
         assert!(settings.validate(&scope).is_err());
+    }
+
+    #[test]
+    fn coverage_gaps_name_m_and_each_station_with_no_cover() {
+        let gaps = |charges: &[&str], stations: &[&str]| coverage_gaps(charges.iter(), stations);
+        assert_eq!(gaps(&["m", "station:a"], &["a"]), Vec::<String>::new());
+        assert_eq!(gaps(&["station:a"], &["a"]), ["m"]);
+        assert_eq!(gaps(&["m"], &["a", "b"]), ["station:a", "station:b"]);
+        assert_eq!(gaps(&["m", "station:*"], &["a", "b"]), Vec::<String>::new());
+        assert_eq!(
+            gaps(&["m", "operation:G"], &[]),
+            Vec::<String>::new(),
+            "an Operation's charge is optional"
+        );
     }
 }

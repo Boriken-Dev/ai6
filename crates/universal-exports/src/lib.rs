@@ -102,6 +102,7 @@ mod source_reads;
 #[cfg(test)]
 mod source_reads_tests;
 mod station_auth;
+mod station_forget;
 mod station_link;
 #[cfg(test)]
 mod station_link_tests;
@@ -3159,6 +3160,10 @@ impl Gateway {
             .route("/v1/socket/browser/link", get(browser_link::socket))
             .route("/v1/station/link", post(station_link::enrol))
             .route("/v1/links/station", get(station_link::socket))
+            .route(
+                "/v1/user/stations/{station_id}",
+                axum::routing::delete(station_forget::forget),
+            )
             .route(
                 "/v1/user/stations/{station_id}/link",
                 axum::routing::delete(station_link::unlink),

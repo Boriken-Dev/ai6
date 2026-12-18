@@ -1149,6 +1149,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "DELETE",
+        "/v1/user/stations/{station_id}",
+        Cover::Exempt(
+            "it forgets a dark Station's check-in; an operator does it with `ai6ctl stations forget`",
+        ),
+    ),
+    (
+        "DELETE",
         "/v1/user/stations/{station_id}/link",
         Cover::Exempt(
             "it ends a Station's links at once; an operator removes the enrolment with `ai6ctl stations unlink`",

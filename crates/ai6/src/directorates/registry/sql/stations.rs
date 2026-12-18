@@ -110,6 +110,16 @@ impl StationStore for SqlRegistry {
         Ok(stations)
     }
 
+    fn forget_station(&self, station: &str) -> io::Result<bool> {
+        validate_station_id(station)?;
+        self.write(|tx, _| {
+            Ok(tx.execute(
+                "DELETE FROM ai6_stations WHERE station = $1",
+                &[station.into()],
+            )? > 0)
+        })
+    }
+
     fn station_settings(&self, station: &str) -> io::Result<Option<StationSettings>> {
         validate_station_id(station)?;
         let rows = self.read_one(

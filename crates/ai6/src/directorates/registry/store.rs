@@ -2817,6 +2817,15 @@ pub trait StationStore {
     /// Malformed, oversized and stale records are skipped.
     fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>>;
 
+    /// Removes `station`'s check-in record, so it is no longer known; its settings and charge
+    /// records are not touched. `true` when there was one. A Station that checks in again is known
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the station ID is invalid or the Registry cannot be locked or written.
+    fn forget_station(&self, station: &str) -> io::Result<bool>;
+
     /// Returns validated live settings for one Station, when configured.
     fn station_settings(&self, station: &str) -> io::Result<Option<StationSettings>>;
 
@@ -2926,6 +2935,20 @@ impl StationStore for FileRegistry {
             }
         }
         Ok(stations)
+    }
+
+    fn forget_station(&self, station: &str) -> io::Result<bool> {
+        validate_station_id(station)?;
+        let _registry_lock = self.lock()?;
+        let path = self
+            .root
+            .join("stations")
+            .join(format!("{}.json", registry_station_component(station)));
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn station_settings(&self, station: &str) -> io::Result<Option<StationSettings>> {
@@ -4926,6 +4949,7 @@ mod tests {
     backend_tests!(
         operation_agent_role_overrides_are_validated_and_isolated,
         check_ins_replace_reserved_keys_and_list_recent_stations,
+        forget_station_follows_the_registry_record_contract,
         station_check_in_keeps_start_options_models_across_backends,
         headquarters_election_has_one_winner_and_renews_the_winner,
         the_headquarters_term_grows_on_takeover_and_survives_renewal,
@@ -4994,6 +5018,38 @@ mod tests {
             !registry
                 .remove_agent_role("operation-a", "reviewer")
                 .unwrap()
+        );
+    }
+
+    fn forget_station_follows_the_registry_record_contract(store: &dyn Store) {
+        let registry = store.handle();
+        let check_in: crate::wire::CheckIn =
+            serde_json::from_str(r#"{"station_count":1}"#).unwrap();
+        registry.check_in("gone", check_in.clone()).unwrap();
+        registry.check_in("kept", check_in.clone()).unwrap();
+
+        assert!(registry.forget_station("gone").unwrap());
+        assert!(
+            !registry.forget_station("gone").unwrap(),
+            "a second forget finds nothing"
+        );
+        assert!(
+            registry.forget_station("a b").is_err(),
+            "an ID that is no scope is refused"
+        );
+        let known: Vec<String> = registry
+            .stations(DEFAULT_LEASE)
+            .unwrap()
+            .iter()
+            .map(|record| record.station().to_owned())
+            .collect();
+        assert_eq!(known, ["kept"]);
+
+        registry.check_in("gone", check_in).unwrap();
+        assert_eq!(
+            registry.stations(DEFAULT_LEASE).unwrap().len(),
+            2,
+            "a Station that checks in again is known again"
         );
     }
 

@@ -19,6 +19,12 @@ pub(crate) enum StationsCommand {
         /// The Station whose link key is removed.
         station: String,
     },
+    /// Forget a Station that has gone dark (needs station.configure on it); its charge record
+    /// may be removed afterwards. A Station that checks in again is known again.
+    Forget {
+        /// The dark Station to forget.
+        station: String,
+    },
     /// Pair peer Stations through Universal Exports (needs station.enroll on the target Station).
     Pair {
         /// Target Station ID (Headquarters when omitted).
@@ -88,6 +94,19 @@ pub(crate) async fn run_unlink(
     let target = url(server, &["stations", station, "link"])?;
     exchange_unit(client, token, Method::DELETE, target, None::<&()>).await?;
     println!("removed the link key of Station {}", plain(station));
+    Ok(())
+}
+
+/// `ai6ctl stations forget STATION`: forgets a Station that has gone dark.
+pub(crate) async fn run_forget(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    station: &str,
+) -> Result<(), String> {
+    let target = url(server, &["stations", station])?;
+    exchange_unit(client, token, Method::DELETE, target, None::<&()>).await?;
+    println!("forgot Station {}", plain(station));
     Ok(())
 }
 
