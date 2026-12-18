@@ -33,6 +33,7 @@ pub mod local;
 pub mod lock;
 pub mod refresh;
 pub mod repair;
+pub mod roots;
 pub mod run;
 pub mod serve;
 pub mod settings;
