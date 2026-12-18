@@ -42,6 +42,9 @@ class ChargeSummary {
     this.model,
     this.routes = 0,
     this.configured = false,
+    this.missing = false,
+    this.why,
+    this.fromTemplate = false,
     this.station,
     this.lastWake,
     this.contextTokens,
@@ -59,6 +62,9 @@ class ChargeSummary {
       model: route?['model'] as String?,
       routes: (route?['routes'] as num?)?.toInt() ?? 0,
       configured: json['configured'] as bool? ?? false,
+      missing: json['missing'] as bool? ?? false,
+      why: json['why'] as String?,
+      fromTemplate: json['from_template'] as bool? ?? false,
       station: json['station'] as String?,
       held: json['held'] as bool? ?? false,
       leaseExpires: (json['lease_expires'] as num?)?.toDouble(),
@@ -87,6 +93,16 @@ class ChargeSummary {
   /// How many routes the Agent has.
   final int routes;
   final bool configured;
+
+  /// Whether no record keeps it although M and every Station must have a charge: the row
+  /// stands for the gap, and [why] says what is lacking.
+  final bool missing;
+
+  /// Why it is missing or cannot start, in the words of the Station or the roster.
+  final String? why;
+
+  /// Whether a Station has no record of its own and the `station:*` template keeps it.
+  final bool fromTemplate;
 
   /// The Station holding its lease; `null` when none does.
   final String? station;
@@ -122,9 +138,14 @@ class ChargeSummary {
   /// Its logbook, oldest first; only in the detail read.
   final List<ChargeLogLine> logbook;
 
-  /// Whose charge it is: `M`, `Operation Guatiao` (its name, else its ID) or `Station worker`.
+  /// Whether this is the `station:*` record that keeps every Station with none of its own.
+  bool get isTemplate => scope == 'station:*';
+
+  /// Whose charge it is: `M`, `Operation Guatiao` (its name, else its ID), `Station worker`, or
+  /// `Every Station without its own` for the template.
   String get title => switch (scope.split(':')) {
     ['m'] => 'M',
+    ['station', '*'] => 'Every Station without its own',
     ['operation', ...final rest] =>
       'Operation ${OperationNames.of(rest.join(':'))}',
     ['station', ...final rest] => 'Station ${rest.join(':')}',
@@ -154,6 +175,14 @@ class ChargeSummary {
     return how.isEmpty ? who : '$who · $how$more';
   }
 }
+
+/// What a missing charge says in one line: the Chief of Station a Station lacks, or M's charge.
+String missingChargeTitle(String scope) => switch (scope.split(':')) {
+  ['m'] => 'M has no charge',
+  ['station', ...final rest] =>
+    'No Chief of Station keeps Station ${rest.join(':')}',
+  _ => 'No charge keeps $scope',
+};
 
 /// The route's fields for the charge [scope], the inverse of [ChargeSummary.scope].
 Map<String, String> chargeRouteFields(String scope) =>

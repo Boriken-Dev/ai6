@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../reports/reports_model.dart';
+import '../roster/record_editor.dart' show showRecordEditor;
 import '../routes/oo_route.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
@@ -163,11 +164,18 @@ class _ChargesPageState extends State<ChargesPage> {
               ),
             ),
             for (final charge in charges)
-              _ChargeCard(
-                charge: charge,
-                selected: charge.scope == selected?.scope,
-                onTap: () => _select(charge),
-              ),
+              if (charge.missing)
+                MissingChargeCard(
+                  board: widget.board,
+                  charge: charge,
+                  onAdded: _refresh,
+                )
+              else
+                _ChargeCard(
+                  charge: charge,
+                  selected: charge.scope == selected?.scope,
+                  onTap: () => _select(charge),
+                ),
           ],
         );
         if (!split) return list;
@@ -227,6 +235,11 @@ class _ChargeCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(charge.agentLine, style: text.bodyMedium),
+              if (charge.fromTemplate)
+                Text(
+                  'Kept by the template for every Station without its own',
+                  style: muted,
+                ),
               const SizedBox(height: 4),
               Text(
                 charge.station == null
@@ -256,6 +269,71 @@ class _ChargeCard extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A charge M or a Station must have and no record gives: the gap in the error colour, why, and
+/// **Add charge**, which opens the Charges record form with the scope filled in. Where the roster
+/// is read-only the form says so.
+class MissingChargeCard extends StatelessWidget {
+  const MissingChargeCard({
+    required this.board,
+    required this.charge,
+    required this.onAdded,
+    super.key,
+  });
+
+  final MissionBoard board;
+  final ChargeSummary charge;
+  final VoidCallback onAdded;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = OoTokens.of(context);
+    final text = Theme.of(context).textTheme;
+    return Card(
+      key: ValueKey('charge-${charge.scope}'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: tokens.danger),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                missingChargeTitle(charge.scope),
+                style: text.titleMedium?.copyWith(color: tokens.danger),
+              ),
+            ),
+            if (charge.why case final why? when why.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(why, style: text.bodySmall?.copyWith(color: tokens.muted)),
+            ],
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton(
+                key: ValueKey('add-charge-${charge.scope}'),
+                onPressed: () async {
+                  final change = await showRecordEditor(
+                    context,
+                    board: board,
+                    kind: 'charges',
+                    initialKey: charge.scope,
+                  );
+                  if (change != null) onAdded();
+                },
+                child: const Text('Add charge'),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -675,6 +753,17 @@ class _ChargeOfScopeState extends State<ChargeOfScope> {
           body:
               "A charge is a standing Run that keeps an area. The Roster's "
               'Charges records set them up.',
+        );
+      }
+      if (charge.missing) {
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: MissingChargeCard(
+            board: widget.board,
+            charge: charge,
+            onAdded: () =>
+                setState(() => _charges = widget.board.loadCharges()),
+          ),
         );
       }
       return _ChargeDetail(

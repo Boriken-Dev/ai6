@@ -85,7 +85,7 @@ OoIconName attentionIcon(String kind) => switch (kind) {
   'blocked_run' => OoIconName.interrupt,
   'login_needs_person' => OoIconName.pools,
   'report' => OoIconName.reports,
-  'charge_failed' || 'charge_lapsed' => OoIconName.timeline,
+  'charge_failed' || 'charge_lapsed' || 'charge_missing' => OoIconName.timeline,
   _ => OoIconName.stations,
 };
 
@@ -103,7 +103,8 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
           AttentionCondition.historical => tokens.muted,
           _
               when entry.kind == 'station_dark' ||
-                  entry.kind == 'charge_failed' =>
+                  entry.kind == 'charge_failed' ||
+                  entry.kind == 'charge_missing' =>
             tokens.danger,
           _ => tokens.warning,
         },

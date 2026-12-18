@@ -52,10 +52,36 @@ struct Fixture {
     _config: tempfile::TempDir,
 }
 
+/// A gateway whose roster keeps M and every Station with a charge, so no gap is an item.
 async fn fixture() -> Fixture {
+    fixture_with(true).await
+}
+
+/// As [`fixture`], with the charges M and every Station must have only when `covered`.
+async fn fixture_with(covered: bool) -> Fixture {
     let config = tempfile::tempdir().unwrap();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
+    if covered {
+        source
+            .put(
+                ConfigRecord::Agent,
+                &ConfigScope::Global,
+                "007",
+                &crate::rec(json!({"handler": "mock-agent", "clearance": "00"})),
+            )
+            .unwrap();
+        for scope in ["m", "station:*"] {
+            source
+                .put(
+                    ConfigRecord::Charge,
+                    &ConfigScope::Global,
+                    scope,
+                    &crate::rec(json!({"agent": "007"})),
+                )
+                .unwrap();
+        }
+    }
     for operation in ["G", "L"] {
         source
             .put(
@@ -1270,5 +1296,36 @@ async fn a_brief_settled_as_already_implemented_is_not_waiting_for_anyone() {
     assert!(
         !summary.to_string().contains("Crash on save"),
         "nothing about it is waiting: {summary}"
+    );
+}
+
+#[tokio::test]
+async fn a_missing_charge_is_on_the_attention_list() {
+    let fixture = fixture_with(false).await;
+    fixture.report(json!({"revision": "79"}));
+    let summary = fixture.summary(&fixture.served.operator).await;
+
+    // The roster holds no charge: Station `worker`, which the operator reads, has none.
+    let missing = items(&summary, "charge_missing");
+    assert_eq!(missing.len(), 1, "{summary}");
+    assert_eq!(missing[0]["id"], "charge_missing:station:worker");
+    assert_eq!(missing[0]["condition"], "current");
+    assert_eq!(missing[0]["entity"]["kind"], "charge");
+    assert_eq!(missing[0]["entity"]["station_id"], "worker");
+    assert_eq!(missing[0]["link"], "app:/charges?station_id=worker");
+    assert!(
+        missing[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("station:worker"),
+        "{summary}"
+    );
+    assert!(
+        items(
+            &fixture.summary(&fixture.served.viewer).await,
+            "charge_missing"
+        )
+        .is_empty(),
+        "a person who may not read the Station is not told"
     );
 }

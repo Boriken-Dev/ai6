@@ -70,7 +70,7 @@ pub(crate) struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
-    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `login_needs_person` or
+    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person` or
     /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
     /// Confirm (`GET /v1/user/assistant/proposals`).
     kind: Cow<'static, str>,

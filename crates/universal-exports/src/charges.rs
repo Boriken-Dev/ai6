@@ -9,7 +9,7 @@
 //! Registry and the roster and are not audited, as the roster's reads are not.
 
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
-use ai6::directorates::m::charges::ChargeScope;
+use ai6::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, coverage_gaps};
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
 use ai6::directorates::registry::runs::RanOn;
 use ai6::wire::charges::{WakeAnswer, WakeState};
@@ -92,6 +92,18 @@ pub(crate) struct ChargeView {
     /// Whether a person has acknowledged the failure of its last turn.
     #[serde(skip)]
     acknowledged: bool,
+    /// Whether no record keeps it although M and every Station must have a charge: no `m`, or
+    /// a Station with neither `station:<id>` nor the `station:*` template.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    missing: bool,
+    /// For a charge that is missing or cannot start, why: the Station's own words when it
+    /// reported them in its check-in, else what the roster lacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    /// Whether this Station has no `station:<id>` record and is kept by the `station:*`
+    /// template.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_template: bool,
 }
 
 fn is_zero(count: &u64) -> bool {
@@ -150,6 +162,11 @@ fn rights(scope: &str) -> Option<(&'static str, String, &'static str)> {
         ChargeScope::Station(station) => (
             "station.read",
             format!("station:{station}"),
+            "station.configure",
+        ),
+        ChargeScope::EveryStation => (
+            "config.read",
+            "config:charge".to_owned(),
             "station.configure",
         ),
         _ => return None,
@@ -228,7 +245,7 @@ fn turn_ended(text: &str) -> Option<String> {
 
 /// Something wrong with a charge that a person should hear about.
 pub(crate) struct Trouble {
-    /// `charge_failed` or `charge_lapsed`.
+    /// `charge_failed`, `charge_lapsed` or `charge_missing`.
     pub(crate) kind: &'static str,
     /// What the charge did, after its name.
     pub(crate) title: String,
@@ -267,6 +284,17 @@ impl ChargeView {
     /// A charge never claimed has no lease to lapse.
     pub(crate) fn trouble(&self) -> Vec<Trouble> {
         let mut found = Vec::new();
+        if self.missing {
+            found.push(Trouble {
+                kind: "charge_missing",
+                title: "is missing".to_owned(),
+                detail: self
+                    .why
+                    .clone()
+                    .map_or_else(|| "No record keeps it.".to_owned(), |why| plain(&why)),
+                since: None,
+            });
+        }
         if let Some(ended) = self
             .last_ended
             .as_deref()
@@ -302,6 +330,11 @@ fn plain(text: &str) -> String {
 }
 
 struct Sources {
+    /// Every Station that has checked in, with what it reported of how its charges stand.
+    stations: Vec<(String, Vec<ai6::wire::ChargeCoverage>)>,
+    /// The scopes M and every known Station need and the roster does not give; empty when the
+    /// gateway serves no roster to judge.
+    gaps: Vec<String>,
     records: Vec<ChargeRecord>,
     configured: Vec<(String, StoredRecord)>,
     agents: Vec<(String, StoredRecord)>,
@@ -314,9 +347,35 @@ async fn sources(gateway: &Gateway) -> Result<Sources, ApiError> {
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
+    let lister = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let stations: Vec<(String, Vec<ai6::wire::ChargeCoverage>)> =
+        tokio::task::spawn_blocking(move || lister.stations(std::time::Duration::MAX))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map(|records| {
+                records
+                    .into_iter()
+                    .map(|record| {
+                        let coverage = record.check_in().charge_coverage.clone();
+                        (record.station().to_owned(), coverage)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    let configured = roster_of(gateway, ConfigRecord::Charge).await;
+    let gaps = if gateway.roster.is_some() {
+        coverage_gaps(
+            configured.iter().map(|(key, _)| key.as_str()),
+            stations.iter().map(|(station, _)| station.as_str()),
+        )
+    } else {
+        Vec::new()
+    };
     Ok(Sources {
+        stations,
+        gaps,
         records,
-        configured: roster_of(gateway, ConfigRecord::Charge).await,
+        configured,
         agents: roster_of(gateway, ConfigRecord::Agent).await,
         now: unix_timestamp()?,
     })
@@ -341,11 +400,44 @@ async fn view(
         .find(|record| record.scope == scope)
         .cloned();
     let configured = sources.configured.iter().find(|(key, _)| key == scope);
+    let template = scope
+        .strip_prefix("station:")
+        .filter(|station| *station != "*" && configured.is_none())
+        .filter(|station| sources.stations.iter().any(|(known, _)| known == station))
+        .and_then(|_| {
+            sources
+                .configured
+                .iter()
+                .find(|(key, _)| key == EVERY_STATION_SCOPE)
+        });
+    let missing = configured.is_none() && sources.gaps.iter().any(|gap| gap == scope);
+    let reported = sources
+        .stations
+        .iter()
+        .flat_map(|(_, coverage)| coverage)
+        .find(|cover| {
+            cover.scope == scope
+                && matches!(
+                    cover.state,
+                    ai6::wire::CoverageState::Missing | ai6::wire::CoverageState::Unstartable
+                )
+        })
+        .map(|cover| cover.why.clone())
+        .filter(|why| !why.is_empty());
+    let why = if missing {
+        Some(reported.unwrap_or_else(|| match scope {
+            "m" => "M has no charge record.".to_owned(),
+            _ => format!("There is no `{scope}` record and no `{EVERY_STATION_SCOPE}` template."),
+        }))
+    } else {
+        reported
+    };
     let agent = record
         .as_ref()
         .map(|record| record.agent.clone())
         .or_else(|| {
             configured
+                .or(template)
                 .and_then(|(_, definition)| definition.get_str("agent"))
                 .map(str::to_owned)
         });
@@ -393,6 +485,9 @@ async fn view(
         pending_messages: pending,
         pending_messages_more: more,
         acknowledged: record.as_ref().is_some_and(acknowledged),
+        missing,
+        why,
+        from_template: template.is_some(),
     };
     Some((view, record))
 }
@@ -409,6 +504,17 @@ pub(crate) async fn list(
         .iter()
         .map(|record| record.scope.clone())
         .chain(sources.configured.iter().map(|(key, _)| key.clone()))
+        .chain(sources.gaps.iter().cloned())
+        .chain(
+            sources
+                .configured
+                .iter()
+                .any(|(key, _)| key == EVERY_STATION_SCOPE)
+                .then(|| sources.stations.iter())
+                .into_iter()
+                .flatten()
+                .map(|(station, _)| format!("station:{station}")),
+        )
         .collect();
     scopes.sort();
     scopes.dedup();
@@ -669,7 +775,7 @@ mod tests {
     use reqwest::StatusCode;
     use serde_json::{Value, json};
 
-    use crate::controls::tests::{Served, served_with};
+    use crate::controls::tests::{Served, served_with, served_with_roster};
 
     /// `operator-007` converses with G's charge and controls its Missions; `viewer-007` reads G
     /// only; `reader-007` reads Station `worker` only.
@@ -1130,5 +1236,67 @@ mod tests {
             .unwrap();
         assert_eq!(listed[0]["pending_messages"], 1, "{}", listed[0]);
         assert!(listed[0].get("pending_messages_more").is_none());
+    }
+
+    /// A gateway serving a roster that holds Agent `007` and a charge at each of `scopes`.
+    async fn served_roster(scopes: &[&str]) -> (Served, tempfile::TempDir) {
+        use ai6::{ConfigProvider, ConfigRecord};
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = std::sync::Arc::new(ai6::SqlProvider::open(&location).unwrap());
+        let global = ai6::ConfigScope::Global;
+        source
+            .put(
+                ConfigRecord::Agent,
+                &global,
+                "007",
+                &crate::rec(json!({"handler": "mock-agent", "clearance": "00"})),
+            )
+            .unwrap();
+        for scope in scopes {
+            source
+                .put(
+                    ConfigRecord::Charge,
+                    &global,
+                    scope,
+                    &crate::rec(json!({"agent": "007"})),
+                )
+                .unwrap();
+        }
+        (served_with_roster(ROLES, Some(source)).await, directory)
+    }
+
+    #[tokio::test]
+    async fn a_station_without_a_charge_is_listed_missing() {
+        let (served, _directory) = served_roster(&["m"]).await;
+        let listed: Vec<Value> = get(&served, &served.viewer, "").await.json().await.unwrap();
+        let worker = listed
+            .iter()
+            .find(|charge| charge["scope"] == "station:worker")
+            .unwrap_or_else(|| panic!("the Station's missing charge is listed: {listed:?}"));
+        assert_eq!(worker["missing"], true, "{worker}");
+        assert_eq!(worker["configured"], false, "{worker}");
+        assert!(
+            worker["why"].as_str().unwrap().contains("station:worker"),
+            "{worker}"
+        );
+        assert!(worker.get("from_template").is_none(), "{worker}");
+        assert!(
+            listed.iter().all(|charge| charge["scope"] != "station:hq"),
+            "a charge the person may not see is not listed: {listed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_station_kept_by_the_template_says_so() {
+        let (served, _directory) = served_roster(&["m", "station:*"]).await;
+        let listed: Vec<Value> = get(&served, &served.viewer, "").await.json().await.unwrap();
+        let worker = listed
+            .iter()
+            .find(|charge| charge["scope"] == "station:worker")
+            .unwrap_or_else(|| panic!("the template-kept Station is listed: {listed:?}"));
+        assert_eq!(worker["from_template"], true, "{worker}");
+        assert_eq!(worker["agent"], "007", "{worker}");
+        assert!(worker.get("missing").is_none(), "{worker}");
     }
 }

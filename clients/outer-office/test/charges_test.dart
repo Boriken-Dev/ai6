@@ -309,6 +309,62 @@ void main() {
     },
   );
 
+  testWidgets('a missing charge shows as a card with Add charge', (
+    tester,
+  ) async {
+    final board = _board([
+      _charge('m'),
+      {
+        'scope': 'station:worker',
+        'configured': false,
+        'held': false,
+        'missing': true,
+        'why':
+            'There is no `station:worker` record and no `station:*` template.',
+        'turns_last_hour': 0,
+        'can_converse': false,
+        'can_interrupt': false,
+      },
+    ]);
+    await _show(tester, _chargesHost(board));
+
+    expect(
+      find.text('No Chief of Station keeps Station worker'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('no `station:*` template'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Add charge'), findsOneWidget);
+    // The gap is no Run: it has no state chip and no Agent line.
+    expect(find.text('stopped'), findsNothing);
+    expect(find.text('M'), findsOneWidget);
+
+    // The Station's own Charge tab says the same, not the neutral empty state.
+    await _show(tester, ChargeOfScope(board: board, scope: 'station:worker'));
+    expect(
+      find.text('No Chief of Station keeps Station worker'),
+      findsOneWidget,
+    );
+    expect(find.text('No charge keeps this area.'), findsNothing);
+  });
+
+  testWidgets('a template-kept Station says so', (tester) async {
+    final board = _board([
+      _charge('station:*', held: false),
+      _charge(
+        'station:worker',
+        extra: {'configured': false, 'from_template': true},
+      ),
+    ]);
+    await _show(tester, _chargesHost(board));
+
+    expect(find.text('Every Station without its own'), findsOneWidget);
+    expect(
+      find.text('Kept by the template for every Station without its own'),
+      findsOneWidget,
+    );
+    expect(find.text('Station worker'), findsOneWidget);
+  });
+
   testWidgets('Run now asks the gateway to wake the charge and says what came '
       'of it, for a person who holds its control', (tester) async {
     final wakes = <String>[];

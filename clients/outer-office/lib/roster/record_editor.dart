@@ -227,6 +227,7 @@ Future<RosterChange?> showRecordEditor(
   required String kind,
   String? recordKey,
   String? station,
+  String? initialKey,
 }) {
   final narrow = MediaQuery.sizeOf(context).width < 600;
   return showDialog<RosterChange>(
@@ -237,6 +238,7 @@ Future<RosterChange?> showRecordEditor(
         kind: kind,
         recordKey: recordKey,
         station: station,
+        initialKey: initialKey,
         narrow: narrow,
       );
       return narrow
@@ -258,7 +260,11 @@ class _RecordEditor extends StatefulWidget {
     required this.recordKey,
     required this.narrow,
     this.station,
+    this.initialKey,
   });
+
+  /// The key a new record starts with, which the person may still change.
+  final String? initialKey;
 
   final MissionBoard board;
   final String kind;
@@ -315,6 +321,7 @@ class _RecordEditorState extends State<_RecordEditor> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialKey case final key?) _key.text = key;
     unawaited(_load());
   }
 
