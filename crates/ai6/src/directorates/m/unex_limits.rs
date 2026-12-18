@@ -255,6 +255,10 @@ pub struct UnexGatewayLimits {
     #[schema(title = "A Bohío client key must prove itself within")]
     #[map(default = UnexGatewayLimits::default().bohio_key_proof_wait)]
     pub bohio_key_proof_wait: Seconds,
+    /// Bohío client keys one person may hold at once, pending and proved; one past it is refused.
+    #[schema(title = "Bohío client keys one person may hold")]
+    #[map(default = UnexGatewayLimits::default().host_keys_per_person)]
+    pub host_keys_per_person: u32,
     /// Seconds a person's request that a Station's host run a repair waits for the Headquarters
     /// Station's answer; an install and its health wait are part of it.
     #[schema(title = "A repair of a Station's host may take")]
@@ -319,6 +323,7 @@ impl Default for UnexGatewayLimits {
             host_recheck: Seconds::new(10),
             host_answer_life: Seconds::new(60),
             bohio_key_proof_wait: Seconds::new(600),
+            host_keys_per_person: 8,
             host_act_wait: Seconds::new(180),
             host_acts_waiting: Limit::at(16),
             attach_tries: 60,

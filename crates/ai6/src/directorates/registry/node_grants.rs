@@ -5,15 +5,23 @@
 //! Who may reach a Station's Bohío node, kept in the Registry so every Station and gateway that
 //! shares it reads the same answer.
 //!
-//! Two families of documents, in the factor store both Registries already keep:
+//! Documents in the factor store both Registries already keep, each one signed ([`Seal`]) by a key
+//! the reader's own trust roots vouch for, because whoever can write the Registry is not thereby
+//! allowed to reach a host:
 //!
-//! * `station_nodes`, one per Station: the node's id and endpoints, signed by the Station's own
-//!   identity ([`StationNode`]), so a grant to a Station names the Station and follows its node
-//!   through a change of key.
+//! * `station_nodes`, one per Station: the node's id, its repair key's id and its endpoints, signed
+//!   by the Station's own certificate ([`StationNode`]), so a grant to a Station names the Station
+//!   and follows its node through a change of key.
 //! * `node_grants`, one per grant ([`NodeGrant`]): which node, which subject (Headquarters, a
 //!   Station or a person), which Bohío permissions, which directories and programs, until when.
-//!   A grant taken away leaves a tombstone, so a grant a Station makes for itself once (the
-//!   default one) is not made again.
+//!   Signed by the gateway. A grant taken away leaves a signed tombstone ([`GrantEnd`]), so its ID
+//!   is not used again.
+//! * `bohio_keys`, the keys people enrolled, and `node_people`, the gateway's answers to whether a
+//!   person holds `station.host`: signed by the gateway. A node that saw a key complete a
+//!   handshake adds its Station's signed proof ([`KeyProof`]).
+//!
+//! The Registry itself checks nothing of this: a node, which pins the roots, does
+//! ([`check`]); a document that does not hold is ignored and reported.
 //!
 //! A grant names Bohío's permissions as text; the node refuses a name its Bohío revision does not
 //! know where the grant is written and leaves it out where it is read.
@@ -25,6 +33,160 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use super::factors::{FactorChange, FactorStore};
+
+// ---- sealing -------------------------------------------------------------------------------------
+
+/// A signature over one document, and when it was made. The document says what it is for (its kind
+/// and key are part of what is signed), so a signed document moved under another key does not
+/// verify.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seal {
+    /// The signer's certificate, as JSON.
+    pub signer: String,
+    /// The signature, hex.
+    pub signature: String,
+    /// When it was signed, as Unix seconds. A node keeps the newest it has seen for each document
+    /// and ignores an older one, so a document replaced by an earlier copy of itself stays as it was.
+    pub at: f64,
+}
+
+/// Signs what a document says: the gateway for a grant, a person's answer or an enrolled key, a
+/// Station for its own node record and for the proof of a key.
+pub trait Sealer: Send + Sync {
+    /// The signer's certificate (JSON) and the signature (hex) over `statement`.
+    ///
+    /// # Errors
+    ///
+    /// Why this signer cannot sign.
+    fn sign(&self, statement: &[u8], at: f64) -> Result<(String, String), String>;
+}
+
+/// Who may sign a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    /// The gateway: a key a pinned root certified for host grants.
+    Gateway,
+    /// This Station, and no other.
+    Station(String),
+}
+
+/// What a signature that held says of its signer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signed {
+    /// Whether the signer is a Station whose certificate marks it Headquarters-eligible.
+    pub headquarters_eligible: bool,
+}
+
+/// Checks the signature of a document against the roots the checking Station pins.
+pub trait Checker: Send + Sync {
+    /// Whether `statement` carries a signature of `role` made at its time `now`.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not hold.
+    fn check(
+        &self,
+        role: &Role,
+        signer: &str,
+        statement: &[u8],
+        signature: &str,
+        now: f64,
+    ) -> Result<Signed, String>;
+}
+
+/// A document that is signed.
+pub trait Sealed: Serialize + Clone {
+    /// What the document is, signed into it.
+    const KIND: &'static str;
+
+    /// The key it is kept under.
+    fn doc_key(&self) -> String;
+
+    /// The document with nothing of the signature in it, as it was signed.
+    #[must_use]
+    fn bare(&self) -> Self;
+
+    /// The seal it carries.
+    fn seal_of(&self) -> Option<&Seal>;
+
+    /// The document with `seal`.
+    #[must_use]
+    fn with_seal(self, seal: Option<Seal>) -> Self;
+}
+
+fn statement_of<T: Sealed>(doc: &T, key: &str, at: f64) -> Result<Vec<u8>, String> {
+    let body = serde_json::to_string(&doc.bare()).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "ai6 host document\n{}\n{key}\n{:016x}\n{body}",
+        T::KIND,
+        at.to_bits()
+    )
+    .into_bytes())
+}
+
+/// `doc`, signed by `by` at `at`.
+///
+/// # Errors
+///
+/// Why `by` cannot sign.
+pub fn seal<T: Sealed>(doc: T, by: &dyn Sealer, at: f64) -> Result<T, String> {
+    let key = doc.doc_key();
+    let statement = statement_of(&doc, &key, at)?;
+    let (signer, signature) = by.sign(&statement, at)?;
+    Ok(doc.with_seal(Some(Seal {
+        signer,
+        signature,
+        at,
+    })))
+}
+
+/// Whether `doc`, held under `key`, carries a signature of `role` that holds at `now`.
+///
+/// # Errors
+///
+/// Why it does not: unsigned, signed by another, kept under another key, or a signature that fails.
+pub fn check<T: Sealed>(
+    doc: &T,
+    key: &str,
+    role: &Role,
+    checker: &dyn Checker,
+    now: f64,
+) -> Result<Signed, String> {
+    if doc.doc_key() != key {
+        return Err(format!(
+            "it names {:?} and is kept under {key:?}",
+            doc.doc_key()
+        ));
+    }
+    let seal = doc.seal_of().ok_or("it is not signed")?;
+    let statement = statement_of(doc, key, seal.at)?;
+    checker.check(role, &seal.signer, &statement, &seal.signature, now)
+}
+
+macro_rules! sealed {
+    ($kind:ty, $name:literal, $key:expr, |$self_:ident| $bare:expr) => {
+        impl Sealed for $kind {
+            const KIND: &'static str = $name;
+            fn doc_key(&self) -> String {
+                let $self_ = self;
+                $key
+            }
+            fn bare(&self) -> Self {
+                let $self_ = self;
+                $bare
+            }
+            fn seal_of(&self) -> Option<&Seal> {
+                self.seal.as_ref()
+            }
+            fn with_seal(mut self, seal: Option<Seal>) -> Self {
+                self.seal = seal;
+                self
+            }
+        }
+    };
+}
 
 /// The family a Station's signed node record is kept in; each key is a Station ID.
 const NODES: &str = "station_nodes";
@@ -39,8 +201,14 @@ const GRANTS: &str = "node_grants";
 pub struct StationNode {
     /// The Station.
     pub station: String,
-    /// The node's id, `sha256:` and 64 hex digits: what a client pins.
+    /// The node's id, `sha256:` and 64 hex digits: what a client pins, and what a Station's
+    /// Theater work dials with.
     pub node_id: String,
+    /// The id of the key this Station's repairs of other Stations' hosts dial with, empty when it
+    /// has none. Only this key, and only while the Station holds the Headquarters lease, is
+    /// Headquarters; the node's own key is the Station's and nothing more.
+    #[serde(default)]
+    pub repair_id: String,
     /// Where the node can be reached; none for a node that only dials.
     #[serde(default)]
     pub endpoints: Vec<String>,
@@ -48,18 +216,23 @@ pub struct StationNode {
     pub account: String,
     /// The AI6 version that serves it.
     pub version: String,
+    /// The absolute path of the `ai6` the node itself runs (`<install_dir>/node/bin/ai6`), which
+    /// the repairs asked of its host run; empty when it does not say, and the host's `PATH` finds
+    /// `ai6` then.
+    #[serde(default)]
+    pub program: String,
+    /// The bootstrap file the node was started with, which those repairs are given.
+    #[serde(default)]
+    pub config: String,
     /// When the record was signed, as Unix seconds.
     pub signed_at: f64,
-    /// The signing identity's certificate (DER, base64).
-    pub certificate: String,
-    /// The signature scheme of `signature`, as TLS numbers it.
-    pub scheme: u16,
-    /// The identity's signature over every field above, base64.
-    pub signature: String,
+    /// The Station's signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
 }
 
 impl StationNode {
-    /// The record this Station's identity is to sign: everything but the signature.
+    /// The record this Station is to sign: everything but the signature.
     #[must_use]
     pub fn unsigned(
         station: impl Into<String>,
@@ -72,27 +245,29 @@ impl StationNode {
         Self {
             station: station.into(),
             node_id: node_id.into(),
+            repair_id: String::new(),
             endpoints,
             account: account.into(),
             version: version.into(),
+            program: String::new(),
+            config: String::new(),
             signed_at,
-            certificate: String::new(),
-            scheme: 0,
-            signature: String::new(),
+            seal: None,
         }
     }
 
-    /// This record with its signature.
+    /// This record with the program and bootstrap file the repairs of its host run.
     #[must_use]
-    pub fn signed(
-        mut self,
-        certificate: impl Into<String>,
-        scheme: u16,
-        signature: impl Into<String>,
-    ) -> Self {
-        self.certificate = certificate.into();
-        self.scheme = scheme;
-        self.signature = signature.into();
+    pub fn running(mut self, program: impl Into<String>, config: impl Into<String>) -> Self {
+        self.program = program.into();
+        self.config = config.into();
+        self
+    }
+
+    /// This record with `repair_id` as the key its repairs dial with.
+    #[must_use]
+    pub fn repairing(mut self, repair_id: impl Into<String>) -> Self {
+        self.repair_id = repair_id.into();
         self
     }
 
@@ -101,11 +276,20 @@ impl StationNode {
     pub fn same_node(&self, other: &Self) -> bool {
         self.station == other.station
             && self.node_id == other.node_id
+            && self.repair_id == other.repair_id
             && self.endpoints == other.endpoints
             && self.account == other.account
             && self.version == other.version
+            && self.program == other.program
+            && self.config == other.config
     }
 }
+
+sealed!(StationNode, "station_node", this.station.clone(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare
+});
 
 /// Which node a grant is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +421,16 @@ pub struct NodeGrant {
     pub issued_by: String,
     /// When it was made, as Unix seconds.
     pub issued_at: f64,
+    /// The gateway's signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
 }
+
+sealed!(NodeGrant, "node_grant", this.id.clone(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare
+});
 
 impl NodeGrant {
     /// A grant of `allow` on `node` to `subject`.
@@ -262,6 +455,7 @@ impl NodeGrant {
             expires_at: None,
             issued_by: issued_by.into(),
             issued_at,
+            seal: None,
         }
     }
 
@@ -288,12 +482,37 @@ pub enum BohioKeyState {
         /// When the enrolment lapses unproved, as Unix seconds.
         expires_at: f64,
     },
-    /// Seen completing a handshake after it was enrolled: its holder holds the private key.
-    Proven {
+    /// Taken away by the person: the document stays, signed, so an older copy of it cannot bring
+    /// the key back.
+    Removed {
         /// When, as Unix seconds.
         at: f64,
     },
 }
+
+/// A Station's statement that it saw a key complete a handshake: its holder holds the private key.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyProof {
+    /// The key's ID.
+    pub key: String,
+    /// When that key was enrolled: a proof is for one enrolment, not for the next of the same key.
+    pub enrolled_at: f64,
+    /// The Station that saw the handshake.
+    pub station: String,
+    /// When it saw it, as Unix seconds.
+    pub at: f64,
+    /// That Station's signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
+}
+
+sealed!(KeyProof, "bohio_key_proof", this.key.clone(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare
+});
 
 /// A Bohío client key a person enrolled through the gateway.
 #[non_exhaustive]
@@ -311,7 +530,20 @@ pub struct BohioKey {
     pub enrolled_at: f64,
     /// Where it stands.
     pub state: BohioKeyState,
+    /// The gateway's signature over everything above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
+    /// A Station's proof that its holder holds the private key; not part of what the gateway signs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<KeyProof>,
 }
+
+sealed!(BohioKey, "bohio_key", this.id.clone(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare.proof = None;
+    bare
+});
 
 impl BohioKey {
     /// A key `id` of `person`, enrolled at `at` and lapsing at `expires_at` unless a node sees
@@ -330,21 +562,23 @@ impl BohioKey {
             label,
             enrolled_at: at,
             state: BohioKeyState::Pending { expires_at },
+            seal: None,
+            proof: None,
         }
     }
 
-    /// Whether the key was seen completing a handshake.
+    /// Whether a Station saw the key complete a handshake (its proof, not yet checked).
     #[must_use]
     pub fn proven(&self) -> bool {
-        matches!(self.state, BohioKeyState::Proven { .. })
+        self.proof.is_some()
     }
 
-    /// Whether the key stands at `now`: proven, or pending and not lapsed.
+    /// Whether the key stands at `now`: not removed, and proven or pending and not lapsed.
     #[must_use]
     pub fn stands(&self, now: f64) -> bool {
         match self.state {
-            BohioKeyState::Proven { .. } => true,
-            BohioKeyState::Pending { expires_at } => now <= expires_at,
+            BohioKeyState::Removed { .. } => false,
+            BohioKeyState::Pending { expires_at } => self.proven() || now <= expires_at,
         }
     }
 }
@@ -387,7 +621,16 @@ pub struct HostAnswer {
     pub at: f64,
     /// When the answer lapses, as Unix seconds; a lapsed one answers nothing.
     pub expires_at: f64,
+    /// The gateway's signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
 }
+
+sealed!(HostAnswer, "node_answer", this.key(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare
+});
 
 impl HostAnswer {
     /// The answer that `person` does or does not hold `station.host` on `station`, asked at `at`
@@ -406,6 +649,7 @@ impl HostAnswer {
             allowed,
             at,
             expires_at,
+            seal: None,
         }
     }
 
@@ -415,7 +659,9 @@ impl HostAnswer {
         self.allowed && now <= self.expires_at
     }
 
-    fn key(&self) -> String {
+    /// The key the answer is kept under.
+    #[must_use]
+    pub fn key(&self) -> String {
         format!("{}~{}", self.station, self.person)
     }
 }
@@ -425,8 +671,30 @@ impl HostAnswer {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum Document {
     Live(Box<NodeGrant>),
-    Deleted { by: String, at: f64 },
+    Deleted(GrantEnd),
 }
+
+/// A grant taken away, signed by the gateway.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantEnd {
+    /// The grant's ID.
+    pub id: String,
+    /// Who took it away.
+    pub by: String,
+    /// When, as Unix seconds.
+    pub at: f64,
+    /// The gateway's signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
+}
+
+sealed!(GrantEnd, "node_grant_end", this.id.clone(), |this| {
+    let mut bare = this.clone();
+    bare.seal = None;
+    bare
+});
 
 fn read_document(text: &str) -> io::Result<Document> {
     serde_json::from_str(text)
@@ -437,9 +705,36 @@ fn write_document(document: &Document) -> io::Result<String> {
     serde_json::to_string(document).map_err(io::Error::other)
 }
 
-/// The signed node records and the grants the Registry keeps.
+/// A grant as the Registry holds it: made, or taken away.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GrantDoc {
+    /// A grant.
+    Live(Box<NodeGrant>),
+    /// A grant taken away.
+    Ended(GrantEnd),
+}
+
+/// Every document the nodes answer by, read whole and undecoded documents set apart: one that
+/// cannot be read is named in `unreadable` and never fails the others.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HostDocuments {
+    /// The Stations' node records, with the key each is kept under.
+    pub nodes: Vec<(String, StationNode)>,
+    /// The grants and the tombstones of those taken away, with their keys.
+    pub grants: Vec<(String, GrantDoc)>,
+    /// The enrolled keys, with their keys.
+    pub keys: Vec<(String, BohioKey)>,
+    /// The gateway's answers, with their keys.
+    pub answers: Vec<(String, HostAnswer)>,
+    /// `family/key` of each document that could not be decoded.
+    pub unreadable: Vec<String>,
+}
+
+/// The signed node records and the grants the Registry keeps. It keeps them: it does not check
+/// what is signed (see [`check`]).
 pub trait NodeGrantStore: FactorStore {
-    /// `station`'s signed node record; none when it published none.
+    /// `station`'s node record, as it was written; none when it published none. Not checked.
     ///
     /// # Errors
     ///
@@ -450,16 +745,19 @@ pub trait NodeGrantStore: FactorStore {
             .transpose()
     }
 
-    /// Every Station's signed node record.
+    /// Every node record that is kept under its own Station's ID, as written. Not checked.
     ///
     /// # Errors
     ///
-    /// As [`station_node`](Self::station_node).
+    /// The store's own errors.
     fn station_nodes(&self) -> io::Result<Vec<StationNode>> {
-        self.factor_documents(NODES)?
+        Ok(self
+            .host_documents()?
+            .nodes
             .into_iter()
-            .map(|(_, text)| decode_node(&text))
-            .collect()
+            .filter(|(key, node)| *key == node.station)
+            .map(|(_, node)| node)
+            .collect())
     }
 
     /// Keeps `node` as its Station's record, replacing the one held.
@@ -475,19 +773,56 @@ pub trait NodeGrantStore: FactorStore {
         })
     }
 
-    /// Every grant that has not been taken away.
+    /// All the documents the nodes answer by, each decoded alone.
     ///
     /// # Errors
     ///
-    /// `InvalidData` for a document this Registry did not write; the store's own errors.
-    fn node_grants(&self) -> io::Result<Vec<NodeGrant>> {
-        let mut grants = Vec::new();
-        for (_, text) in self.factor_documents(GRANTS)? {
-            if let Document::Live(grant) = read_document(&text)? {
-                grants.push(*grant);
+    /// The store's own errors.
+    fn host_documents(&self) -> io::Result<HostDocuments> {
+        let mut found = HostDocuments::default();
+        for (key, text) in self.factor_documents(NODES)? {
+            match decode_node(&text) {
+                Ok(node) => found.nodes.push((key, node)),
+                Err(_) => found.unreadable.push(format!("{NODES}/{key}")),
             }
         }
-        Ok(grants)
+        for (key, text) in self.factor_documents(GRANTS)? {
+            match read_document(&text) {
+                Ok(Document::Live(grant)) => found.grants.push((key, GrantDoc::Live(grant))),
+                Ok(Document::Deleted(end)) => found.grants.push((key, GrantDoc::Ended(end))),
+                Err(_) => found.unreadable.push(format!("{GRANTS}/{key}")),
+            }
+        }
+        for (key, text) in self.factor_documents(KEYS)? {
+            match decode_key(&text) {
+                Ok(held) => found.keys.push((key, held)),
+                Err(_) => found.unreadable.push(format!("{KEYS}/{key}")),
+            }
+        }
+        for (key, text) in self.factor_documents(ANSWERS)? {
+            match serde_json::from_str(&text) {
+                Ok(answer) => found.answers.push((key, answer)),
+                Err(_) => found.unreadable.push(format!("{ANSWERS}/{key}")),
+            }
+        }
+        Ok(found)
+    }
+
+    /// Every grant that has not been taken away, as written. Not checked.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn node_grants(&self) -> io::Result<Vec<NodeGrant>> {
+        Ok(self
+            .host_documents()?
+            .grants
+            .into_iter()
+            .filter_map(|(_, doc)| match doc {
+                GrantDoc::Live(grant) => Some(*grant),
+                GrantDoc::Ended(_) => None,
+            })
+            .collect())
     }
 
     /// The grant `id`, when it is held and has not been taken away.
@@ -499,14 +834,14 @@ pub trait NodeGrantStore: FactorStore {
         match self.factor_get(GRANTS, id)? {
             Some(text) => match read_document(&text)? {
                 Document::Live(grant) => Ok(Some(*grant)),
-                Document::Deleted { .. } => Ok(None),
+                Document::Deleted(_) => Ok(None),
             },
             None => Ok(None),
         }
     }
 
-    /// Makes `grant` unless its ID was ever used, by a grant or by one taken away; whether it
-    /// was made.
+    /// Makes `grant` (signed by the gateway before it is given) unless its ID was ever used, by a
+    /// grant or by one taken away; whether it was made.
     ///
     /// # Errors
     ///
@@ -532,17 +867,30 @@ pub trait NodeGrantStore: FactorStore {
         Ok(made)
     }
 
-    /// Takes the grant `id` away, leaving a tombstone that keeps the ID from being used again;
-    /// whether a grant was there.
+    /// Takes the grant `id` away, leaving a tombstone signed by `sealer` (none leaves it unsigned,
+    /// which a node does not believe) that keeps the ID from being used again; whether a grant was
+    /// there.
     ///
     /// # Errors
     ///
-    /// The store's own errors.
-    fn revoke_node_grant(&self, id: &str, by: &str, at: f64) -> io::Result<bool> {
-        let text = write_document(&Document::Deleted {
+    /// The store's own errors; why `sealer` cannot sign.
+    fn revoke_node_grant(
+        &self,
+        id: &str,
+        by: &str,
+        at: f64,
+        sealer: Option<&dyn Sealer>,
+    ) -> io::Result<bool> {
+        let mut end = GrantEnd {
+            id: id.to_owned(),
             by: by.to_owned(),
             at,
-        })?;
+            seal: None,
+        };
+        if let Some(sealer) = sealer {
+            end = seal(end, sealer, at).map_err(io::Error::other)?;
+        }
+        let text = write_document(&Document::Deleted(end))?;
         let mut was_live = false;
         self.factor_update(GRANTS, id, &mut |held| {
             was_live =
@@ -556,16 +904,19 @@ pub trait NodeGrantStore: FactorStore {
         Ok(was_live)
     }
 
-    /// Every Bohío client key people enrolled.
+    /// Every Bohío client key people enrolled and have not removed, as written. Not checked.
     ///
     /// # Errors
     ///
-    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    /// The store's own errors.
     fn bohio_keys(&self) -> io::Result<Vec<BohioKey>> {
-        self.factor_documents(KEYS)?
+        Ok(self
+            .host_documents()?
+            .keys
             .into_iter()
-            .map(|(_, text)| decode_key(&text))
-            .collect()
+            .map(|(_, held)| held)
+            .filter(|held| !matches!(held.state, BohioKeyState::Removed { .. }))
+            .collect())
     }
 
     /// The key `id`, when someone enrolled it and it has not been taken away.
@@ -574,13 +925,16 @@ pub trait NodeGrantStore: FactorStore {
     ///
     /// As [`bohio_keys`](Self::bohio_keys).
     fn bohio_key(&self, id: &str) -> io::Result<Option<BohioKey>> {
-        self.factor_get(KEYS, id)?
+        Ok(self
+            .factor_get(KEYS, id)?
             .map(|text| decode_key(&text))
-            .transpose()
+            .transpose()?
+            .filter(|held| !matches!(held.state, BohioKeyState::Removed { .. })))
     }
 
-    /// Enrols `key` as pending, unless someone holds the ID: one key belongs to one person. A
-    /// pending enrolment that lapsed is not held; the same person enrolling again is `Kept`.
+    /// Enrols `key` (signed by the gateway before it is given) as pending, unless someone holds
+    /// the ID: one key belongs to one person. A pending enrolment that lapsed, or one the person
+    /// removed, is not held; the same person enrolling again is `Kept`.
     ///
     /// # Errors
     ///
@@ -617,13 +971,21 @@ pub trait NodeGrantStore: FactorStore {
     }
 
     /// Takes `id` as proved if it is pending, was enrolled before `seen_at` and had not lapsed
-    /// by then: a handshake with a node proves its holder has the private key. The person it
-    /// belongs to when it was proved now; none when it was not pending, or not in time.
+    /// by then: a handshake with a node proves its holder has the private key. The proof is
+    /// signed by `sealer`, which is this Station's (none leaves it unsigned, which a node does not
+    /// believe). The person it belongs to when it was proved now; none when it was not pending, or
+    /// not in time.
     ///
     /// # Errors
     ///
-    /// The store's own errors.
-    fn prove_bohio_key(&self, id: &str, seen_at: f64) -> io::Result<Option<String>> {
+    /// The store's own errors; why `sealer` cannot sign.
+    fn prove_bohio_key(
+        &self,
+        id: &str,
+        seen_at: f64,
+        station: &str,
+        sealer: Option<&dyn Sealer>,
+    ) -> io::Result<Option<String>> {
         let mut proved = None;
         self.factor_update(KEYS, id, &mut |held| {
             proved = None;
@@ -634,10 +996,20 @@ pub trait NodeGrantStore: FactorStore {
             let BohioKeyState::Pending { expires_at } = key.state else {
                 return Ok(FactorChange::Keep);
             };
-            if seen_at < key.enrolled_at || seen_at > expires_at {
+            if key.proven() || seen_at < key.enrolled_at || seen_at > expires_at {
                 return Ok(FactorChange::Keep);
             }
-            key.state = BohioKeyState::Proven { at: seen_at };
+            let mut proof = KeyProof {
+                key: key.id.clone(),
+                enrolled_at: key.enrolled_at,
+                station: station.to_owned(),
+                at: seen_at,
+                seal: None,
+            };
+            if let Some(sealer) = sealer {
+                proof = seal(proof, sealer, seen_at).map_err(io::Error::other)?;
+            }
+            key.proof = Some(proof);
             proved = Some(key.person.clone());
             serde_json::to_string(&key)
                 .map(FactorChange::Put)
@@ -646,46 +1018,66 @@ pub trait NodeGrantStore: FactorStore {
         Ok(proved)
     }
 
-    /// Takes the key `id` away if `person` holds it.
+    /// Takes the key `id` away if `person` holds it, leaving a tombstone signed by `sealer` (none
+    /// leaves it unsigned, which a node does not believe) so an older copy of the enrolment cannot
+    /// bring it back.
     ///
     /// # Errors
     ///
-    /// The store's own errors.
-    fn remove_bohio_key(&self, id: &str, person: &str) -> io::Result<KeyRemoved> {
+    /// The store's own errors; why `sealer` cannot sign.
+    fn remove_bohio_key(
+        &self,
+        id: &str,
+        person: &str,
+        at: f64,
+        sealer: Option<&dyn Sealer>,
+    ) -> io::Result<KeyRemoved> {
         let mut outcome = KeyRemoved::Unknown;
         self.factor_update(KEYS, id, &mut |held| {
             let Some(held) = held else {
                 outcome = KeyRemoved::Unknown;
                 return Ok(FactorChange::Keep);
             };
-            if decode_key(held)?.person == person {
-                outcome = KeyRemoved::Removed;
-                Ok(FactorChange::Remove)
-            } else {
-                outcome = KeyRemoved::HeldByAnother;
-                Ok(FactorChange::Keep)
+            let held = decode_key(held)?;
+            if matches!(held.state, BohioKeyState::Removed { .. }) {
+                outcome = KeyRemoved::Unknown;
+                return Ok(FactorChange::Keep);
             }
+            if held.person != person {
+                outcome = KeyRemoved::HeldByAnother;
+                return Ok(FactorChange::Keep);
+            }
+            outcome = KeyRemoved::Removed;
+            let mut gone = held;
+            gone.state = BohioKeyState::Removed { at };
+            gone.proof = None;
+            gone.seal = None;
+            if let Some(sealer) = sealer {
+                gone = seal(gone, sealer, at).map_err(io::Error::other)?;
+            }
+            serde_json::to_string(&gone)
+                .map(FactorChange::Put)
+                .map_err(io::Error::other)
         })?;
         Ok(outcome)
     }
 
-    /// The gateway's answers about who may reach which Station's host.
+    /// The gateway's answers about who may reach which Station's host, as written. Not checked.
     ///
     /// # Errors
     ///
-    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    /// The store's own errors.
     fn host_answers(&self) -> io::Result<Vec<HostAnswer>> {
-        self.factor_documents(ANSWERS)?
+        Ok(self
+            .host_documents()?
+            .answers
             .into_iter()
-            .map(|(_, text)| {
-                serde_json::from_str(&text).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "a host answer is unreadable")
-                })
-            })
-            .collect()
+            .map(|(_, answer)| answer)
+            .collect())
     }
 
-    /// Keeps `answer` in place of the one held for its person and Station.
+    /// Keeps `answer` (signed by the gateway before it is given) in place of the one held for its
+    /// person and Station.
     ///
     /// # Errors
     ///
@@ -761,7 +1153,6 @@ mod tests {
             "1",
             10.0,
         )
-        .signed("cert", 1027, "sig")
     }
 
     fn grant(id: &str) -> NodeGrant {
@@ -805,7 +1196,7 @@ mod tests {
         assert!(!registry.put_node_grant_once(&grant("default:a")).unwrap());
         assert!(
             registry
-                .revoke_node_grant("default:a", "person:p", 2.0)
+                .revoke_node_grant("default:a", "person:p", 2.0, None)
                 .unwrap()
         );
         assert!(registry.node_grants().unwrap().is_empty());
@@ -816,12 +1207,12 @@ mod tests {
         );
         assert!(
             !registry
-                .revoke_node_grant("default:a", "person:p", 3.0)
+                .revoke_node_grant("default:a", "person:p", 3.0, None)
                 .unwrap()
         );
         assert!(
             !registry
-                .revoke_node_grant("never-made", "person:p", 3.0)
+                .revoke_node_grant("never-made", "person:p", 3.0, None)
                 .unwrap()
         );
         let nothing = NodeGrant::new(
@@ -861,15 +1252,24 @@ mod tests {
         );
         assert_eq!(registry.bohio_key(KEY).unwrap().unwrap().person, "ana");
         // A handshake before the enrolment, or after it lapsed, proves nothing.
-        assert_eq!(registry.prove_bohio_key(KEY, 9.0).unwrap(), None);
-        assert_eq!(registry.prove_bohio_key(KEY, 611.0).unwrap(), None);
+        assert_eq!(registry.prove_bohio_key(KEY, 9.0, "a", None).unwrap(), None);
+        assert_eq!(
+            registry.prove_bohio_key(KEY, 611.0, "a", None).unwrap(),
+            None
+        );
         assert!(!registry.bohio_key(KEY).unwrap().unwrap().proven());
         assert_eq!(
-            registry.prove_bohio_key(KEY, 300.0).unwrap().as_deref(),
+            registry
+                .prove_bohio_key(KEY, 300.0, "a", None)
+                .unwrap()
+                .as_deref(),
             Some("ana")
         );
         assert!(registry.bohio_key(KEY).unwrap().unwrap().proven());
-        assert_eq!(registry.prove_bohio_key(KEY, 301.0).unwrap(), None);
+        assert_eq!(
+            registry.prove_bohio_key(KEY, 301.0, "a", None).unwrap(),
+            None
+        );
         // A proved key stays held by its person for good.
         assert_eq!(
             registry
@@ -878,15 +1278,15 @@ mod tests {
             Enrolled::HeldByAnother
         );
         assert_eq!(
-            registry.remove_bohio_key(KEY, "bo").unwrap(),
+            registry.remove_bohio_key(KEY, "bo", 9100.0, None).unwrap(),
             KeyRemoved::HeldByAnother
         );
         assert_eq!(
-            registry.remove_bohio_key(KEY, "ana").unwrap(),
+            registry.remove_bohio_key(KEY, "ana", 9100.0, None).unwrap(),
             KeyRemoved::Removed
         );
         assert_eq!(
-            registry.remove_bohio_key(KEY, "ana").unwrap(),
+            registry.remove_bohio_key(KEY, "ana", 9100.0, None).unwrap(),
             KeyRemoved::Unknown
         );
         assert!(registry.bohio_keys().unwrap().is_empty());
@@ -942,6 +1342,51 @@ mod tests {
         one.expires_at = Some(99.0);
         store.handle().put_node_grant_once(&one).unwrap();
         assert_eq!(store.handle().node_grants().unwrap(), [one]);
+    }
+
+    #[cfg(feature = "daemon")]
+    use super::super::node_seal::fixtures::Authority;
+
+    #[cfg(feature = "daemon")]
+    #[test]
+    fn a_document_counts_only_when_the_right_signer_signed_it_for_its_own_key() {
+        let authority = Authority::new();
+        let checker = authority.checker();
+        let gateway = authority.gateway();
+        let signed = seal(grant("g"), &gateway, 5.0).unwrap();
+        assert!(check(&signed, "g", &Role::Gateway, &checker, 6.0).is_ok());
+        // Another key, an unsigned document, a changed one and the wrong signer all fail.
+        assert!(check(&signed, "other", &Role::Gateway, &checker, 6.0).is_err());
+        assert!(check(&grant("g"), "g", &Role::Gateway, &checker, 6.0).is_err());
+        let mut widened = signed.clone();
+        widened.allow.push("exec".to_owned());
+        assert!(check(&widened, "g", &Role::Gateway, &checker, 6.0).is_err());
+        let station = authority.station("a", false);
+        let by_station = seal(grant("g"), &station, 5.0).unwrap();
+        assert!(
+            check(&by_station, "g", &Role::Gateway, &checker, 6.0).is_err(),
+            "a Station's key is not the gateway's"
+        );
+        // A root nobody pins vouches for nothing.
+        let stranger = Authority::new().gateway();
+        let forged = seal(grant("g"), &stranger, 5.0).unwrap();
+        assert!(check(&forged, "g", &Role::Gateway, &checker, 6.0).is_err());
+    }
+
+    #[cfg(feature = "daemon")]
+    #[test]
+    fn a_node_record_is_a_stations_own_and_only_for_its_own_key() {
+        let authority = Authority::new();
+        let checker = authority.checker();
+        let a = authority.station("a", true);
+        let record = seal(node("a", "sha256:1"), &a, 5.0).unwrap();
+        let signed = check(&record, "a", &Role::Station("a".to_owned()), &checker, 6.0).unwrap();
+        assert!(signed.headquarters_eligible);
+        // Kept under another Station's key, or signed by another Station.
+        assert!(check(&record, "b", &Role::Station("b".to_owned()), &checker, 6.0).is_err());
+        let b = authority.station("b", false);
+        let forged = seal(node("a", "sha256:1"), &b, 5.0).unwrap();
+        assert!(check(&forged, "a", &Role::Station("a".to_owned()), &checker, 6.0).is_err());
     }
 
     #[test]

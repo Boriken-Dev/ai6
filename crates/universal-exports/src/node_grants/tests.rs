@@ -32,8 +32,56 @@ const ROLES: &str = r#"
 const KEY: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000aa";
 const OTHER: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000bb";
 
+/// A gateway that holds a key certified for host grants.
+fn signing(gateway: crate::Gateway) -> crate::Gateway {
+    gateway.secret_requester(
+        ai6::directorates::registry::node_seal::fixtures::Authority::new()
+            .gateway_signer(ai6::directorates::q::sealing::Purpose::HostGrants),
+        300.0,
+    )
+}
+
 async fn served() -> Served {
-    served_configured(ROLES, None, None, |gateway| gateway).await
+    served_configured(ROLES, None, None, signing).await
+}
+
+#[tokio::test]
+async fn a_gateway_with_no_key_to_sign_host_documents_makes_none() {
+    let served = served_configured(ROLES, None, None, |gateway| gateway).await;
+    let (status, refused) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(json!({"subject": "headquarters", "allow": ["info"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{refused}");
+    assert!(
+        served.registry.node_grants().unwrap().is_empty(),
+        "a grant no node would believe was written"
+    );
+    assert!(audits(&served, "station.host.grant").is_empty());
+}
+
+#[tokio::test]
+async fn what_the_gateway_writes_is_signed_by_a_key_certified_for_host_grants() {
+    use ai6::directorates::registry::node_grants::Sealed as _;
+    let served = served().await;
+    let (status, made) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(json!({"subject": "headquarters", "allow": ["info"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let held = served.registry.node_grants().unwrap();
+    assert!(
+        held[0].seal_of().is_some(),
+        "the grant was written unsigned"
+    );
 }
 
 fn now() -> f64 {
@@ -299,7 +347,12 @@ async fn a_key_enrolment_waits_for_a_handshake() {
     assert_eq!(
         served
             .registry
-            .prove_bohio_key(KEY, now() + Duration::from_secs(10_000).as_secs_f64())
+            .prove_bohio_key(
+                KEY,
+                now() + Duration::from_secs(10_000).as_secs_f64(),
+                "worker",
+                None
+            )
             .unwrap(),
         None,
         "a handshake after the wait proved a key"
@@ -307,13 +360,13 @@ async fn a_key_enrolment_waits_for_a_handshake() {
     assert_eq!(
         served
             .registry
-            .prove_bohio_key(KEY, now() + 5.0)
+            .prove_bohio_key(KEY, now() + 5.0, "worker", None)
             .unwrap()
             .as_deref(),
         Some("viewer-007")
     );
     let (_, listed) = send(&served, &served.viewer, reqwest::Method::GET, keys, None).await;
-    assert_eq!(listed["keys"][0]["state"]["kind"], "proven");
+    assert_eq!(listed["keys"][0]["proof"]["station"], "worker");
 
     let (status, _) = send(
         &served,
@@ -418,7 +471,7 @@ async fn an_exec_grant_is_judged_by_the_chosen_profile() {
     )
     .unwrap();
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::FileProvider::new(directory.path()));
-    let strict = served_configured(ROLES, Some(roster), None, |gateway| gateway).await;
+    let strict = served_configured(ROLES, Some(roster), None, signing).await;
     let (status, refused) = send(
         &strict,
         &strict.operator,

@@ -31,14 +31,9 @@ pub const REQUEST_ACTION: &str = "station.host.repair.request";
 /// The audit action of a person's decision on a repair request.
 pub const DECIDE_ACTION: &str = "station.host.repair.decide";
 
-/// The program `ai6 theater repair` runs as on the target: found on the node's `PATH`.
+/// The program `ai6 theater repair` runs as on the target when the target's node record names none:
+/// found on the node's `PATH`.
 const PROGRAM: &str = "ai6";
-
-/// Most seconds an act on a host may take when the asker names none.
-const DEFAULT_WAIT_MS: u64 = 120_000;
-
-/// Most bytes of each output stream an act keeps.
-const MAX_OUTPUT: u64 = 256 * 1024;
 
 /// What is asked of a Station's host.
 #[non_exhaustive]
@@ -122,7 +117,23 @@ impl Ask {
         }
     }
 
-    /// The command the host runs.
+    /// The command the host runs, with the program and bootstrap file the target's node record names.
+    #[must_use]
+    pub fn command_at(&self, program: Option<&str>, config: Option<&str>) -> Vec<String> {
+        let mut argv = self.command();
+        if matches!(self, Self::Exec { .. }) {
+            return argv;
+        }
+        if let Some(program) = program {
+            argv[0] = program.to_owned();
+        }
+        if let Some(config) = config {
+            argv.extend(["--config".to_owned(), config.to_owned()]);
+        }
+        argv
+    }
+
+    /// The command the host runs when the node's record names no program.
     #[must_use]
     pub fn command(&self) -> Vec<String> {
         let repair = |words: &[&str]| {
@@ -304,6 +315,17 @@ pub trait HostRun: Send + Sync {
     ///
     /// Why the host cannot be reached or the command not started.
     fn run(&self, station: &str, spec: &RunSpec) -> Result<Output, String>;
+
+    /// The program and bootstrap file `station`'s node says its repairs run with; neither when it
+    /// says none or cannot be asked.
+    ///
+    /// # Errors
+    ///
+    /// Why the node's record cannot be read.
+    fn locate(&self, station: &str) -> Result<(Option<String>, Option<String>), String> {
+        let _ = station;
+        Ok((None, None))
+    }
 }
 
 /// [`HostRun`] over the Theater of the other Station's host.
@@ -320,11 +342,15 @@ impl NodeRun {
 }
 
 impl HostRun for NodeRun {
+    fn locate(&self, station: &str) -> Result<(Option<String>, Option<String>), String> {
+        let address = self.plugins.station_node_address(station)?;
+        Ok((address.program, address.config))
+    }
+
     fn run(&self, station: &str, spec: &RunSpec) -> Result<Output, String> {
-        let access = crate::directorates::m::theaters::TheaterAccess::Station(station.to_owned());
         let client = self
             .plugins
-            .theater_transport(&format!("host-{station}"), &access)?;
+            .repair_transport(&format!("host-{station}"), station)?;
         client.run(spec).map_err(|error| error.message().to_owned())
     }
 }
@@ -344,6 +370,9 @@ pub struct HostService {
     registry: Arc<dyn RegistryBackend>,
     policy: Arc<EffectivePolicy>,
     request_life: Duration,
+    wait: Duration,
+    output: u64,
+    command_bytes: usize,
 }
 
 impl HostService {
@@ -356,12 +385,26 @@ impl HostService {
         policy: Arc<EffectivePolicy>,
         request_life: Duration,
     ) -> Self {
+        let defaults = crate::station::limits::NodeLimits::default();
         Self {
             run,
             registry,
             policy,
             request_life,
+            wait: defaults.host_wait.0,
+            output: defaults.host_output.get().unwrap_or(u64::MAX),
+            command_bytes: defaults.command_audit_bytes as usize,
         }
+    }
+
+    /// Runs a command for `[node] host_wait`, keeps `[node] host_output` bytes of each stream and
+    /// records `[node] command_audit_bytes` of the command, as `limits` say.
+    #[must_use]
+    pub fn limited(mut self, limits: &crate::station::limits::NodeLimits) -> Self {
+        self.wait = limits.host_wait.0;
+        self.output = limits.host_output.get().unwrap_or(u64::MAX);
+        self.command_bytes = limits.command_audit_bytes as usize;
+        self
     }
 
     /// `actor` asks for `ask` on `station`'s host, for `reason`. A verb the profile holds for a
@@ -395,11 +438,11 @@ impl HostService {
                 let now = unix_now();
                 let taken = self
                     .registry
-                    .take_repair_approval(id, verb, &ask.args(), now)
+                    .take_repair_approval(id, station, verb, &ask.args(), now)
                     .map_err(|error| error.to_string())?;
                 match taken {
-                    Taken::Done(request) if request.station == station => {}
-                    Taken::Done(_) | Taken::Unknown => {
+                    Taken::Done(_) => {}
+                    Taken::OtherStation | Taken::Unknown => {
                         return Ok(Outcome::Refused {
                             reason: format!(
                                 "request {id} is not an approval for Station {station}"
@@ -440,7 +483,7 @@ impl HostService {
             ));
         }
         let now = unix_now();
-        let digest = RepairRequest::digest(ask.verb(), &ask.args());
+        let digest = RepairRequest::digest(station, ask.verb(), &ask.args());
         let held = self
             .registry
             .repair_requests()
@@ -459,7 +502,17 @@ impl HostService {
                 rule,
             });
         }
-        let request = RepairRequest::ask(
+        // What a person approves is what the install changes, read from the host now: the manifest
+        // there must be the one named, or nothing is filed.
+        let summary = match ask {
+            Ask::Install {
+                manifest,
+                manifest_sha256,
+                ..
+            } => Some(self.manifest_summary(actor, station, manifest, manifest_sha256)?),
+            _ => None,
+        };
+        let mut request = RepairRequest::ask(
             format!("repair-{}", uuid::Uuid::new_v4().simple()),
             station,
             ask.verb(),
@@ -468,6 +521,9 @@ impl HostService {
             reason,
         )
         .at(now, self.request_life.as_secs_f64());
+        if let Some(summary) = summary {
+            request = request.summarised(summary);
+        }
         let sink = RegistrySink(Arc::clone(&self.registry));
         let detail = format!(
             "request={} verb={} args={}",
@@ -490,9 +546,57 @@ impl HostService {
         })
     }
 
+    /// What the manifest at `manifest` on `station`'s host lists, read by the host's own `ai6`, and
+    /// checked to be the one whose SHA-256 is `wanted`.
+    fn manifest_summary(
+        &self,
+        actor: &str,
+        station: &str,
+        manifest: &str,
+        wanted: &str,
+    ) -> Result<String, String> {
+        let (program, config) = self.run.locate(station)?;
+        let mut argv = vec![
+            program.unwrap_or_else(|| PROGRAM.to_owned()),
+            "theater".to_owned(),
+            "repair".to_owned(),
+            "manifest".to_owned(),
+            "--manifest".to_owned(),
+            manifest.to_owned(),
+        ];
+        if let Some(config) = config {
+            argv.extend(["--config".to_owned(), config]);
+        }
+        let spec = RunSpec {
+            argv: argv.clone(),
+            timeout_ms: u64::try_from(self.wait.as_millis()).unwrap_or(u64::MAX),
+            max_output: self.output,
+            ..RunSpec::default()
+        };
+        let sink = RegistrySink(Arc::clone(&self.registry));
+        let act = Act::new(actor, station, "manifest", &argv).limit(self.command_bytes);
+        let output = act::audited(&sink, &act, || self.run.run(station, &spec))
+            .map_err(|error| error.to_string())?;
+        let report: super::repair::Report =
+            serde_json::from_slice(&output.stdout.0).map_err(|_| {
+                "the host's `ai6` did not read the manifest: nothing is filed".to_owned()
+            })?;
+        let super::repair::Report::Manifest(read) = report else {
+            return Err("the host's `ai6` did not read the manifest: nothing is filed".to_owned());
+        };
+        if !read.sha256.eq_ignore_ascii_case(wanted) {
+            return Err(format!(
+                "the manifest on that host has SHA-256 {}, not the {wanted} named: nothing is filed",
+                read.sha256
+            ));
+        }
+        Ok(read.summary)
+    }
+
     /// Runs `ask` on `station`'s host, its record written first.
     fn run_on(&self, actor: &str, station: &str, ask: &Ask) -> Result<HostReply, String> {
-        let command = ask.command();
+        let (program, config) = self.run.locate(station)?;
+        let command = ask.command_at(program.as_deref(), config.as_deref());
         let (cwd, timeout_ms) = match ask {
             Ask::Exec {
                 cwd, timeout_ms, ..
@@ -501,17 +605,19 @@ impl HostService {
         };
         let spec = RunSpec {
             argv: command.clone(),
-            cwd,
+            cwd: cwd.clone(),
             timeout_ms: if timeout_ms == 0 {
-                DEFAULT_WAIT_MS
+                u64::try_from(self.wait.as_millis()).unwrap_or(u64::MAX)
             } else {
                 timeout_ms
             },
-            max_output: MAX_OUTPUT,
+            max_output: self.output,
             ..RunSpec::default()
         };
         let sink = RegistrySink(Arc::clone(&self.registry));
-        let act = Act::new(actor, station, ask.verb(), &command);
+        let act = Act::new(actor, station, ask.verb(), &command)
+            .cwd(cwd.as_deref())
+            .limit(self.command_bytes);
         let output = act::audited(&sink, &act, || self.run.run(station, &spec))
             .map_err(|error| error.to_string())?;
         Ok(HostReply::of(ask.verb(), &output))

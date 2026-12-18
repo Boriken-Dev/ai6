@@ -70,6 +70,88 @@ fn refused(peer: &PeerId, protocol: &str) -> NodeEvent {
 }
 
 #[test]
+fn a_flood_of_refused_keys_is_one_record_and_one_count_per_source() {
+    let state = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Memory::default());
+    let audit = AuditEvents::start(
+        AuditConfig::new(
+            state.path(),
+            "me",
+            sink.clone(),
+            Arc::new(Names(Vec::new())),
+        )
+        .retry(Duration::from_secs(3600))
+        .stranger_window(Duration::from_secs(3600)),
+    )
+    .unwrap();
+    let source: std::net::SocketAddr = "192.0.2.9:4000".parse().unwrap();
+    for _ in 0..500 {
+        audit.event(&NodeEvent::Stranger {
+            peer: peer(),
+            source: Some(source),
+        });
+    }
+    audit.flush();
+    let held = sink.held.lock().unwrap().clone();
+    let strangers: Vec<_> = held
+        .iter()
+        .filter(|record| record.action == STRANGER_ACTION)
+        .collect();
+    assert_eq!(
+        strangers.len(),
+        2,
+        "five hundred refused keys made {} records",
+        strangers.len()
+    );
+    assert!(
+        strangers[1].target.contains("count=500"),
+        "{}",
+        strangers[1].target
+    );
+}
+
+#[test]
+fn a_full_spool_drops_refused_keys_and_links_before_an_act() {
+    let state = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Memory::default());
+    sink.dark.store(true, Ordering::SeqCst);
+    let audit = AuditEvents::start(
+        AuditConfig::new(
+            state.path(),
+            "me",
+            sink.clone(),
+            Arc::new(Names(Vec::new())),
+        )
+        .spool_max(Limit::at(3_000))
+        .retry(Duration::from_secs(3600)),
+    )
+    .unwrap();
+    audit.record(record(
+        "me",
+        "headquarters:hq",
+        ACT_ACTION,
+        "verb=exec argv=[\"x\"]",
+    ));
+    for _ in 0..40 {
+        audit.record(record(
+            "me",
+            "unknown:k",
+            STRANGER_ACTION,
+            "source=1 count=1",
+        ));
+    }
+    audit.flush();
+    sink.dark.store(false, Ordering::SeqCst);
+    audit.flush();
+    let held = sink.actions();
+    assert!(
+        held.iter().any(|action| action == ACT_ACTION),
+        "an act was dropped to keep refused keys: {held:?}"
+    );
+    assert!(held.iter().any(|action| action == DROPPED_ACTION));
+}
+
+#[test]
 fn a_refused_stream_is_audited_with_the_peer_subject() {
     let state = tempfile::tempdir().unwrap();
     let sink = Arc::new(Memory::default());

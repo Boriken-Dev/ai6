@@ -45,7 +45,8 @@ pub(super) fn answer(state: &DaemonState, request: &HostRequest) -> HostAnswer {
         std::sync::Arc::clone(&state.intake),
         state.config.effective_policy(),
         state.station.limits().node.repair_request_life.0,
-    );
+    )
+    .limited(&state.station.limits().node);
     let mut answer = HostAnswer {
         id: request.id.clone(),
         station_id: state.station_id.clone(),

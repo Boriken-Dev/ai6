@@ -22,7 +22,6 @@ pub use coqui_peer_tls::{
 use rustls::{ClientConfig, ServerConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::registry::node_grants::StationNode;
 use crate::directorates::registry::sealed::{SealingSuccession, StationSealingKey};
 
 /// The ALPN protocol Stations speak to each other.
@@ -511,75 +510,6 @@ pub fn sign_sealing_key(
     );
     record.succession = sealing_succession(state_dir);
     Ok(record)
-}
-
-/// What a Station's identity signs about its Bohío node: the Station, the node's id, its endpoints
-/// and account, the version and when it was signed. A TLS 1.3 handshake's signed text starts with
-/// 64 spaces, so this cannot be replayed as one or taken from one.
-fn station_node_message(node: &StationNode) -> Vec<u8> {
-    let mut text = format!(
-        "ai6 station node\n{}\n{}\n{}\n{}\n{:016x}\n{}\n",
-        node.station,
-        node.node_id,
-        node.account,
-        node.version,
-        node.signed_at.to_bits(),
-        node.endpoints.len()
-    );
-    for endpoint in &node.endpoints {
-        text.push_str(endpoint);
-        text.push('\n');
-    }
-    text.into_bytes()
-}
-
-/// `node`, signed by `identity`: the Station vouches for the key its node answers with, so a
-/// grant to the Station follows the node through a change of key.
-///
-/// # Errors
-///
-/// When the identity's key cannot sign.
-pub fn sign_station_node(identity: &Identity, node: StationNode) -> Result<StationNode, String> {
-    use base64::Engine as _;
-
-    let (scheme, signature) = sign_with(identity, &station_node_message(&node))?;
-    let text = base64::engine::general_purpose::STANDARD;
-    Ok(node.signed(
-        text.encode(identity.certificate_der()),
-        scheme,
-        text.encode(signature),
-    ))
-}
-
-/// Whether a published node record can be trusted: its signature must hold for the certificate it
-/// carries over everything else in it, and `fingerprint`, when one is named, must be that
-/// certificate's identity.
-///
-/// # Errors
-///
-/// `Err(())` when it does not hold; the caller names the Station.
-#[allow(clippy::result_unit_err)]
-pub fn check_station_node(node: &StationNode, fingerprint: Option<&str>) -> Result<(), ()> {
-    use base64::Engine as _;
-    let text = base64::engine::general_purpose::STANDARD;
-    let certificate = text.decode(&node.certificate).map_err(|_| ())?;
-    let signature = text.decode(&node.signature).map_err(|_| ())?;
-    if let Some(fingerprint) = fingerprint {
-        let wanted = fingerprint.parse::<PeerId>().map_err(|_| ())?;
-        if certificate_id(&certificate) != Some(wanted) {
-            return Err(());
-        }
-    }
-    if verifies(
-        &certificate,
-        node.scheme,
-        &station_node_message(node),
-        &signature,
-    ) {
-        Ok(())
-    } else {
-        Err(())
-    }
 }
 
 /// The file beside [`IDENTITY_FILE`] that keeps each identity's vouching for the next.

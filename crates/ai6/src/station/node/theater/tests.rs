@@ -36,6 +36,10 @@ impl StationNodes for Fake {
         crate::station::node::key::path(&self.state)
     }
 
+    fn repair_key_file(&self) -> PathBuf {
+        crate::station::node::key::repair_path(&self.state)
+    }
+
     fn timeout(&self) -> Duration {
         Duration::from_millis(200)
     }
@@ -70,6 +74,8 @@ fn nowhere() -> Result<NodeAddress, String> {
     Ok(NodeAddress {
         endpoint: Some("tcp://127.0.0.1:0".to_owned()),
         node_id: format!("sha256:{}", "ab".repeat(32)),
+        program: None,
+        config: None,
     })
 }
 
@@ -100,7 +106,9 @@ fn a_command_whose_record_cannot_be_written_is_not_run() {
     assert_eq!(held[0].actor, "station:a");
     assert_eq!(held[0].resource.as_deref(), Some("station:b"));
     assert!(
-        held[0].target.contains("verb=exec argv=rm -rf scratch"),
+        held[0]
+            .target
+            .contains(r#"verb=exec argc=3 argv=["rm","-rf","scratch"]"#),
         "{}",
         held[0].target
     );
@@ -115,7 +123,7 @@ fn a_script_is_audited_with_its_shell_and_text() {
     assert!(host.start(request).is_err());
     let held = sink.held.lock().unwrap();
     assert!(
-        held[0].target.contains("argv=sh uptime"),
+        held[0].target.contains(r#"argv=["sh","uptime"]"#),
         "{}",
         held[0].target
     );
@@ -148,6 +156,8 @@ fn a_node_that_only_dials_needs_a_link_this_process_holds() {
     let (host, _sink, _state) = host(Ok(NodeAddress {
         endpoint: None,
         node_id: format!("sha256:{}", "cd".repeat(32)),
+        program: None,
+        config: None,
     }));
     let Err(why) = host.way() else {
         panic!("a way was found to a node that dials and is not held");

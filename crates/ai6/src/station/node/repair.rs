@@ -4,12 +4,21 @@
 //! setting names:
 //!
 //! ```text
-//! <install_dir>/releases/<id>/{bin,lib}   one release
-//! <install_dir>/releases/<id>.partial     files arriving for a release not yet installed
+//! <install_dir>/releases/<id>/{bin,lib}   one release, read-only once installed
+//! <install_dir>/incoming/<id>/{bin,lib}   files arriving for a release not yet installed: the one
+//!                                         directory a peer's default grant may write here
+//! <install_dir>/manifests/<id>.json       the manifest each release was installed under
 //! <install_dir>/current                   the release the Station runs
 //! <install_dir>/node                      the last release that passed the health wait; the node runs it
-//! <install_dir>/history.json              the order `current` moved in, newest last
+//! <install_dir>/history.json              the order `current` moved in, and each release's manifest hash
 //! ```
+//!
+//! An install does not trust what a peer could still be writing: the delivered directory (which may
+//! not be a link) is moved to a staging directory no peer's grant reaches, and each file is opened
+//! without following links, read once from that handle while it is hashed and copied into the
+//! release, and the copy is what runs. Installed files are read-only. A rollback goes only to a
+//! release that was installed this way, after its files are hashed against the manifest recorded
+//! then.
 //!
 //! `current` and `node` are symbolic links on Unix and directory junctions on Windows. Installing a
 //! release checks every file against its manifest before anything switches, switches `current`,
@@ -40,11 +49,18 @@ pub const NODE: &str = "node";
 /// The order `current` moved in.
 pub const HISTORY: &str = "history.json";
 
-/// What a release being delivered is called while it is not yet installed.
+/// What a release being delivered was called while it was not yet installed; a directory of the
+/// releases that ends so is never a release.
 pub const PARTIAL: &str = ".partial";
 
-/// How long the node lets its answer leave before it restarts its own unit.
-pub const ANSWER_GRACE: Duration = Duration::from_secs(2);
+/// Where the files of a release arrive, in the install directory.
+pub const INCOMING: &str = "incoming";
+
+/// Where a delivered release waits while it is checked and copied; no grant reaches it.
+const STAGING: &str = ".staging";
+
+/// The manifests the installed releases came with.
+pub const MANIFESTS: &str = "manifests";
 
 /// How often the health wait looks at the Station.
 pub const HEALTH_POLL: Duration = Duration::from_secs(1);
@@ -135,6 +151,17 @@ pub trait ServiceControl: Send + Sync {
     ///
     /// Why the manager could not say.
     fn active(&self, unit: &str) -> Result<bool, String>;
+
+    /// What tells one run of `unit` from the next (its main process's ID): a unit that reports
+    /// the same one before and after a restart was not restarted. None when the manager cannot say.
+    ///
+    /// # Errors
+    ///
+    /// Why the manager could not say.
+    fn run_id(&self, unit: &str) -> Result<Option<String>, String> {
+        let _ = unit;
+        Ok(None)
+    }
 
     /// The last `lines` lines `unit` wrote to its log.
     ///
@@ -260,20 +287,6 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// The SHA-256 of the file at `path`, read in pieces.
-fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut piece = vec![0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut piece)?;
-        if read == 0 {
-            return Ok(hex(&digest.finalize()));
-        }
-        digest.update(&piece[..read]);
-    }
-}
-
 /// What `status` found.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -342,6 +355,20 @@ pub struct MoveReport {
     pub restart_node: bool,
 }
 
+/// What `manifest` read: what an install of it would put on the host.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestReport {
+    /// The release it describes.
+    pub release: String,
+    /// The manifest file's own SHA-256: what a decision approves.
+    pub sha256: String,
+    /// How many files it lists.
+    pub files: usize,
+    /// The release, the digest and every file with its digest, as the approver reads them.
+    pub summary: String,
+}
+
 /// The one JSON object a verb prints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "verb", rename_all = "kebab-case")]
@@ -358,6 +385,8 @@ pub enum Report {
     Rollback(MoveReport),
     /// `install`.
     Install(MoveReport),
+    /// `manifest`.
+    Manifest(ManifestReport),
 }
 
 impl Report {
@@ -365,7 +394,7 @@ impl Report {
     #[must_use]
     pub fn ok(&self) -> bool {
         match self {
-            Self::Status(_) | Self::Logs(_) | Self::Restart(_) => true,
+            Self::Status(_) | Self::Logs(_) | Self::Restart(_) | Self::Manifest(_) => true,
             Self::ConfigCheck(run) => run.code == Some(0),
             Self::Rollback(moved) | Self::Install(moved) => moved.ok,
         }
@@ -393,8 +422,20 @@ impl Layout {
         self.releases().join(id)
     }
 
-    fn partial(&self, id: &str) -> PathBuf {
-        self.releases().join(format!("{id}{PARTIAL}"))
+    fn incoming(&self, id: &str) -> PathBuf {
+        self.root.join(INCOMING).join(id)
+    }
+
+    fn staging(&self, id: &str) -> PathBuf {
+        self.root.join(STAGING).join(id)
+    }
+
+    fn building(&self, id: &str) -> PathBuf {
+        self.releases().join(format!("{id}.building"))
+    }
+
+    fn manifest(&self, id: &str) -> PathBuf {
+        self.root.join(MANIFESTS).join(format!("{id}.json"))
     }
 
     fn link(&self, name: &str) -> PathBuf {
@@ -423,7 +464,7 @@ impl Layout {
             .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| !name.ends_with(PARTIAL))
+            .filter(|name| !name.ends_with(PARTIAL) && !name.ends_with(".building"))
             .collect();
         on_disk.sort();
         let mut ordered: Vec<String> = Vec::new();
@@ -451,6 +492,9 @@ impl Layout {
 struct History {
     version: u32,
     switched: Vec<String>,
+    /// The SHA-256 of the manifest each release was installed under.
+    #[serde(default)]
+    manifests: std::collections::BTreeMap<String, String>,
 }
 
 impl History {
@@ -463,6 +507,7 @@ impl History {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self {
                 version: 1,
                 switched: Vec::new(),
+                manifests: std::collections::BTreeMap::new(),
             }),
             Err(error) => Err(RepairError::io(&file, &error)),
         }
@@ -476,6 +521,7 @@ impl History {
     /// Forgets the releases `gone`.
     fn forget(&mut self, layout: &Layout, gone: &[String]) -> Result<(), RepairError> {
         self.switched.retain(|name| !gone.contains(name));
+        self.manifests.retain(|name, _| !gone.contains(name));
         self.save(layout)
     }
 
@@ -507,22 +553,54 @@ fn point(link: &Path, target: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        // A junction needs no privilege; one that exists is removed first, which leaves its target alone.
-        match fs::remove_dir(link) {
+        use std::os::windows::process::CommandExt as _;
+        // A junction needs no privilege. The one in place is set aside, not removed, until the new
+        // one stands, so a failure leaves the old release named and never none.
+        let mut aside = link.file_name().unwrap_or_default().to_owned();
+        aside.push(".aside");
+        let aside = link.with_file_name(aside);
+        match fs::remove_dir(&aside) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+        let held = match fs::rename(link, &aside) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
+        for text in [link, target] {
+            let text = text.display().to_string();
+            if text.contains(['"', '&', '|', '<', '>', '^', '%']) {
+                return Err(io::Error::other(format!(
+                    "{text:?} holds a character a junction's path may not"
+                )));
+            }
+        }
         let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
-            .output()?;
-        if made.status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(
-                String::from_utf8_lossy(&made.stdout).trim().to_owned(),
+            .raw_arg(format!(
+                "/C mklink /J \"{}\" \"{}\"",
+                link.display(),
+                target.display()
             ))
+            .output();
+        match made {
+            Ok(done) if done.status.success() => {
+                if held {
+                    let _ = fs::remove_dir(&aside);
+                }
+                Ok(())
+            }
+            other => {
+                if held {
+                    let _ = fs::rename(&aside, link);
+                }
+                Err(match other {
+                    Ok(done) => {
+                        io::Error::other(String::from_utf8_lossy(&done.stdout).trim().to_owned())
+                    }
+                    Err(error) => error,
+                })
+            }
         }
     }
 }
@@ -589,6 +667,108 @@ fn files_under(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Opens `path` for reading without following a link, and only if it is a regular file.
+fn open_no_follow(path: &Path) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        if fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(io::Error::other("a link, not a file"));
+        }
+        fs::File::open(path)?
+    };
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::other("not a regular file"))
+    }
+}
+
+/// Makes the copy read-only, executable when the manifest says it runs, through its handle.
+fn set_installed_mode(file: &fs::File, executable: bool) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(fs::Permissions::from_mode(if executable {
+            0o555
+        } else {
+            0o444
+        }))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = executable;
+        let mut permissions = file.metadata()?.permissions();
+        permissions.set_readonly(true);
+        file.set_permissions(permissions)
+    }
+}
+
+/// Makes every directory under `root`, and `root`, read-only.
+fn lock_directories(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            lock_directories(&entry.path())?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o555))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let mut permissions = fs::metadata(root)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(root, permissions)?;
+    }
+    Ok(())
+}
+
+/// Removes `dir`, read-only files and directories included.
+fn remove_release(dir: &Path) -> io::Result<()> {
+    fn writable(path: &Path) -> io::Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_dir() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+            }
+            #[cfg(not(unix))]
+            {
+                let mut permissions = meta.permissions();
+                permissions.set_readonly(false);
+                fs::set_permissions(path, permissions)?;
+            }
+            for entry in fs::read_dir(path)? {
+                writable(&entry?.path())?;
+            }
+        } else if !meta.file_type().is_symlink() {
+            let mut permissions = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+        }
+        Ok(())
+    }
+    writable(dir)?;
+    fs::remove_dir_all(dir)
+}
+
+/// A directory only its owner enters, where the platform has such a mode.
+fn private_dir(dir: &Path) {
+    let _ = crate::private_file::restrict_dir(dir);
 }
 
 /// Installs, rolls back and reports on one host's Station.
@@ -738,33 +918,57 @@ impl Repair {
         }))
     }
 
-    /// Waits for the Station's unit to run and the Station to check in after `since`; the reason it
-    /// did not, when it did not within `[node] health_wait`.
-    fn wait_healthy(&self, since: f64) -> Result<(), String> {
+    /// Waits for the Station's unit to run, as a process that is not the one before the restart, and to
+    /// check in `[node] health_stable` times after `since` without the process changing or the unit
+    /// stopping in between; the reason it did not, when it did not within `[node] health_wait`.
+    fn wait_healthy(&self, since: f64, before: Option<&str>) -> Result<(), String> {
         let unit = self.limits.station_unit_name();
+        let need = usize::try_from(self.limits.health_stable.max(1)).unwrap_or(1);
         let deadline = self.clock.now() + self.health_wait().as_secs_f64();
+        let mut seen: Vec<f64> = Vec::new();
+        let mut run: Option<String> = None;
+        let mut same_process = true;
         loop {
             let active = self.control.active(unit);
             let within = Duration::from_secs_f64((self.clock.now() - since).max(0.0) + 1.0);
-            let seen = self.check_ins.last_seen(within);
-            if active.as_ref().is_ok_and(|up| *up)
-                && seen
-                    .as_ref()
-                    .is_ok_and(|at| at.is_some_and(|at| at >= since))
-            {
+            let checked = self.check_ins.last_seen(within);
+            if active.as_ref().is_ok_and(|up| *up) {
+                let now_run = self.control.run_id(unit).ok().flatten();
+                same_process = before.is_some() && now_run.as_deref() == before;
+                if !same_process {
+                    if run.is_some() && run != now_run {
+                        // The process was replaced again: the check-ins so far were its predecessor's.
+                        seen.clear();
+                    }
+                    run = now_run;
+                    if let Ok(Some(at)) = checked
+                        && at >= since
+                        && seen.last().is_none_or(|last| at > *last)
+                    {
+                        seen.push(at);
+                    }
+                }
+            } else {
+                seen.clear();
+                run = None;
+            }
+            if seen.len() >= need {
                 return Ok(());
             }
             if self.clock.now() >= deadline {
                 return Err(format!(
-                    "the Station was not up and checking in within {}s: {unit} {}, check-in {}",
+                    "the Station was not up and checking in within {}s: {unit} {}, check-ins {} of {need}",
                     self.health_wait().as_secs(),
                     match active {
+                        Ok(true) if same_process => {
+                            "running as the process it was before the restart".to_owned()
+                        }
                         Ok(true) => "running".to_owned(),
                         Ok(false) => "not running".to_owned(),
                         Err(error) => format!("unknown ({error})"),
                     },
-                    match seen {
-                        Ok(Some(_)) => "older than the restart".to_owned(),
+                    match checked {
+                        Ok(Some(_)) => format!("{} since the restart", seen.len()),
                         Ok(None) => "none seen".to_owned(),
                         Err(error) => format!("unreadable ({error})"),
                     },
@@ -785,6 +989,7 @@ impl Repair {
     ) -> Result<MoveReport, RepairError> {
         let unit = self.limits.station_unit_name();
         let previous = layout.named_by(CURRENT);
+        let before = self.control.run_id(unit).ok().flatten();
         let since = self.clock.now();
         point(&layout.link(CURRENT), &layout.release(release))
             .map_err(|error| RepairError::io(&layout.link(CURRENT), &error))?;
@@ -804,7 +1009,7 @@ impl Repair {
             .control
             .restart(unit)
             .map_err(|error| format!("{unit} did not restart: {error}"))
-            .and_then(|()| self.wait_healthy(since));
+            .and_then(|()| self.wait_healthy(since, before.as_deref()));
         match healthy {
             Ok(()) => {
                 point(&layout.link(NODE), &layout.release(release))
@@ -858,17 +1063,56 @@ impl Repair {
         let mut removed = Vec::new();
         for name in others.into_iter().take(surplus) {
             let dir = layout.release(&name);
-            fs::remove_dir_all(&dir).map_err(|error| RepairError::io(&dir, &error))?;
+            remove_release(&dir).map_err(|error| RepairError::io(&dir, &error))?;
             removed.push(name);
         }
         Ok(removed)
     }
 
-    /// Installs `release`, whose files are in `releases/<release>.partial` and whose manifest is the
-    /// file `manifest`; when `manifest_sha256` is given the manifest's own digest must equal it (the
+    /// What the manifest `manifest` says of the release it names, as the approver is shown it: the
+    /// release, the manifest's own SHA-256 and every file with its digest. The manifest is read
+    /// and checked as an install reads it, and nothing is changed.
+    ///
+    /// # Errors
+    ///
+    /// The manifest cannot be read or is not a version 1 manifest.
+    pub fn summarise(&self, manifest: &Path) -> Result<Report, RepairError> {
+        let bytes = fs::read(manifest).map_err(|error| RepairError::io(manifest, &error))?;
+        let parsed: Manifest = serde_json::from_slice(&bytes).map_err(|error| {
+            RepairError::refused(format!("the manifest is not a version 1 manifest: {error}"))
+        })?;
+        for file in &parsed.files {
+            manifest_path(&file.path)?;
+        }
+        let mut text = format!(
+            "release {} manifest sha256 {}; {} files:",
+            parsed.release,
+            sha256_hex(&bytes),
+            parsed.files.len()
+        );
+        for file in &parsed.files {
+            text.push_str(&format!(
+                "\n  {} {}{}",
+                file.sha256,
+                file.path,
+                if file.executable { " (runs)" } else { "" }
+            ));
+        }
+        Ok(Report::Manifest(ManifestReport {
+            release: parsed.release,
+            sha256: sha256_hex(&bytes),
+            files: parsed.files.len(),
+            summary: text,
+        }))
+    }
+
+    /// Installs `release`, whose files are in `incoming/<release>` and whose manifest is the file
+    /// `manifest`; when `manifest_sha256` is given the manifest's own digest must equal it (the
     /// digest a decision approved).
     ///
-    /// Every file is checked before anything switches. A release that is not healthy within
+    /// The delivered directory is moved out of reach of every peer's grant, each file is opened
+    /// without following a link and copied into the release while it is hashed, and the release is
+    /// made read-only before anything switches. A release that is not healthy within
     /// `[node] health_wait` is taken back; the report says so.
     ///
     /// # Errors
@@ -884,8 +1128,9 @@ impl Repair {
         let layout = self.layout()?;
         release_name(release)?;
         let bytes = fs::read(manifest).map_err(|error| RepairError::io(manifest, &error))?;
+        let manifest_digest = sha256_hex(&bytes);
         if let Some(approved) = manifest_sha256
-            && !approved.eq_ignore_ascii_case(&sha256_hex(&bytes))
+            && !approved.eq_ignore_ascii_case(&manifest_digest)
         {
             return Err(RepairError::refused(
                 "the manifest is not the one approved: its SHA-256 differs",
@@ -900,31 +1145,80 @@ impl Repair {
                 manifest.release, manifest.version
             )));
         }
-        let partial = layout.partial(release);
-        self.verify(&partial, &manifest)?;
         let target = layout.release(release);
-        if target.exists() {
+        if target.symlink_metadata().is_ok() {
             return Err(RepairError::refused(format!(
                 "release {release:?} is already installed"
             )));
         }
-        fs::rename(&partial, &target).map_err(|error| RepairError::io(&target, &error))?;
+        let incoming = layout.incoming(release);
+        match incoming.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(RepairError::refused(format!(
+                    "{} is a link or not a directory: a release arrives as a directory of files",
+                    incoming.display()
+                )));
+            }
+            Err(_) => {
+                return Err(RepairError::refused(format!(
+                    "{} is not there: the release's files are put there before it is installed",
+                    incoming.display()
+                )));
+            }
+        }
+        // Out of reach first: after this nobody who holds only a grant writes what is checked.
+        let staging = layout.staging(release);
+        if let Some(parent) = staging.parent() {
+            fs::create_dir_all(parent).map_err(|error| RepairError::io(parent, &error))?;
+            private_dir(parent);
+        }
+        remove_release(&staging)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| RepairError::io(&staging, &error))?;
+        fs::rename(&incoming, &staging).map_err(|error| RepairError::io(&staging, &error))?;
+        let building = layout.building(release);
+        remove_release(&building)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| RepairError::io(&building, &error))?;
+        let built = self.copy_verified(&staging, &building, &manifest);
+        let _ = remove_release(&staging);
+        if let Err(error) = built {
+            let _ = remove_release(&building);
+            return Err(error);
+        }
+        fs::rename(&building, &target).map_err(|error| RepairError::io(&target, &error))?;
+        let record = layout.manifest(release);
+        if let Some(parent) = record.parent() {
+            fs::create_dir_all(parent).map_err(|error| RepairError::io(parent, &error))?;
+        }
+        fs::write(&record, &bytes).map_err(|error| RepairError::io(&record, &error))?;
         let mut history = History::read(&layout)?;
+        history
+            .manifests
+            .insert(release.to_owned(), manifest_digest);
+        history.save(&layout)?;
         let back_to = layout.named_by(CURRENT);
         let report = self.run_release(&layout, &mut history, release, back_to.as_deref())?;
         Ok(Report::Install(report))
     }
 
-    /// Checks that `partial` holds exactly the files of `manifest`, each with its digest, and sets
-    /// each one's access as the manifest says.
-    fn verify(&self, partial: &Path, manifest: &Manifest) -> Result<(), RepairError> {
-        if !partial.is_dir() {
-            return Err(RepairError::refused(format!(
-                "{} is not there: the release's files are put there before it is installed",
-                partial.display()
-            )));
-        }
-        let mut wanted = std::collections::BTreeMap::new();
+    /// Checks that `dir` holds exactly the files of `manifest` and no link, and the manifest's own
+    /// paths and digests are well formed; the files in the manifest's order.
+    fn check_set(dir: &Path, manifest: &Manifest) -> Result<(), RepairError> {
+        let mut wanted = std::collections::BTreeSet::new();
         for file in &manifest.files {
             manifest_path(&file.path)?;
             if file.sha256.len() != 64 || !file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -934,7 +1228,7 @@ impl Repair {
                     file.path
                 )));
             }
-            if wanted.insert(file.path.as_str(), file).is_some() {
+            if !wanted.insert(file.path.as_str()) {
                 return Err(RepairError::refused(format!(
                     "{} is listed twice in the manifest",
                     file.path
@@ -942,11 +1236,8 @@ impl Repair {
             }
         }
         let mut found = Vec::new();
-        files_under(partial, "", &mut found)?;
-        if let Some(extra) = found
-            .iter()
-            .find(|path| !wanted.contains_key(path.as_str()))
-        {
+        files_under(dir, "", &mut found)?;
+        if let Some(extra) = found.iter().find(|path| !wanted.contains(path.as_str())) {
             return Err(RepairError::refused(format!(
                 "{extra} is in the release and not in its manifest"
             )));
@@ -959,25 +1250,108 @@ impl Repair {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Copies each file of `manifest` from `staged` into `building`, reading it once from a handle
+    /// opened without following a link, and refusing a file whose bytes do not hash to the manifest's
+    /// digest. The copy is read-only, and so is each directory above it.
+    fn copy_verified(
+        &self,
+        staged: &Path,
+        building: &Path,
+        manifest: &Manifest,
+    ) -> Result<(), RepairError> {
+        Self::check_set(staged, manifest)?;
         for file in &manifest.files {
-            let path = partial.join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let digest = sha256_file(&path).map_err(|error| RepairError::io(&path, &error))?;
-            if !digest.eq_ignore_ascii_case(&file.sha256) {
+            let relative = file.path.replace('/', std::path::MAIN_SEPARATOR_STR);
+            let from = staged.join(&relative);
+            let to = building.join(&relative);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent).map_err(|error| RepairError::io(parent, &error))?;
+            }
+            let mut source =
+                open_no_follow(&from).map_err(|error| RepairError::io(&from, &error))?;
+            let mut copy = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&to)
+                .map_err(|error| RepairError::io(&to, &error))?;
+            let mut digest = Sha256::new();
+            let mut piece = vec![0_u8; 64 * 1024];
+            loop {
+                let read = source
+                    .read(&mut piece)
+                    .map_err(|error| RepairError::io(&from, &error))?;
+                if read == 0 {
+                    break;
+                }
+                digest.update(&piece[..read]);
+                io::Write::write_all(&mut copy, &piece[..read])
+                    .map_err(|error| RepairError::io(&to, &error))?;
+            }
+            let found = hex(&digest.finalize());
+            if !found.eq_ignore_ascii_case(&file.sha256) {
                 return Err(RepairError::refused(format!(
                     "{}: its SHA-256 is {}..., the manifest says {}...",
                     file.path,
-                    &digest[..12],
+                    &found[..12],
                     &file.sha256[..12]
                 )));
             }
+            set_installed_mode(&copy, file.executable)
+                .map_err(|error| RepairError::io(&to, &error))?;
         }
-        #[cfg(unix)]
+        lock_directories(building).map_err(|error| RepairError::io(building, &error))
+    }
+
+    /// Checks that the installed `release` still holds exactly the files of the manifest it was
+    /// installed under, by hashing each from a handle opened without following a link.
+    fn check_installed(
+        &self,
+        layout: &Layout,
+        history: &History,
+        release: &str,
+    ) -> Result<(), RepairError> {
+        let recorded = history.manifests.get(release).ok_or_else(|| {
+            RepairError::refused(format!(
+                "release {release:?} was not installed by `install`, which records the manifest it was installed under: it is not returned to"
+            ))
+        })?;
+        let path = layout.manifest(release);
+        let bytes = fs::read(&path).map_err(|error| RepairError::io(&path, &error))?;
+        if !sha256_hex(&bytes).eq_ignore_ascii_case(recorded) {
+            return Err(RepairError::refused(format!(
+                "the manifest kept for release {release:?} is not the one it was installed under"
+            )));
+        }
+        let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|error| {
+            RepairError::refused(format!(
+                "the manifest kept for {release:?} is unreadable: {error}"
+            ))
+        })?;
+        let dir = layout.release(release);
+        Self::check_set(&dir, &manifest)?;
         for file in &manifest.files {
-            use std::os::unix::fs::PermissionsExt as _;
-            let path = partial.join(&file.path);
-            let mode = if file.executable { 0o755 } else { 0o644 };
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-                .map_err(|error| RepairError::io(&path, &error))?;
+            let path = dir.join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let mut open = open_no_follow(&path).map_err(|error| RepairError::io(&path, &error))?;
+            let mut digest = Sha256::new();
+            let mut piece = vec![0_u8; 64 * 1024];
+            loop {
+                let read = open
+                    .read(&mut piece)
+                    .map_err(|error| RepairError::io(&path, &error))?;
+                if read == 0 {
+                    break;
+                }
+                digest.update(&piece[..read]);
+            }
+            if !hex(&digest.finalize()).eq_ignore_ascii_case(&file.sha256) {
+                return Err(RepairError::refused(format!(
+                    "{}: it is not what release {release:?} was installed with",
+                    file.path
+                )));
+            }
         }
         Ok(())
     }
@@ -1013,11 +1387,21 @@ impl Repair {
                 "release {target:?} is the current one"
             )));
         }
-        if !layout.release(&target).is_dir() {
-            return Err(RepairError::refused(format!(
-                "release {target:?} is not installed"
-            )));
+        let dir = layout.release(&target);
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(RepairError::refused(format!(
+                    "release {target:?} is a link or not a directory"
+                )));
+            }
+            Err(_) => {
+                return Err(RepairError::refused(format!(
+                    "release {target:?} is not installed"
+                )));
+            }
         }
+        self.check_installed(&layout, &history, &target)?;
         let report = self.run_release(&layout, &mut history, &target, Some(&current))?;
         Ok(Report::Rollback(report))
     }
@@ -1106,6 +1490,14 @@ impl ServiceControl for SystemService {
         Self::run(command).map(|done| done.status.success())
     }
 
+    fn run_id(&self, unit: &str) -> Result<Option<String>, String> {
+        let mut command = self.ctl("systemctl");
+        command.args(["show", "--property=MainPID", "--value", unit]);
+        let done = Self::run(command)?;
+        let pid = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+        Ok((done.status.success() && !pid.is_empty() && pid != "0").then_some(pid))
+    }
+
     fn logs(&self, unit: &str, lines: usize) -> Result<String, String> {
         let mut command = self.ctl("journalctl");
         command.args(["-u", unit, "-n", &lines.to_string(), "--no-pager"]);
@@ -1143,8 +1535,15 @@ impl SystemService {
 #[cfg(windows)]
 impl ServiceControl for SystemService {
     fn restart(&self, unit: &str) -> Result<(), String> {
-        // A task that is not running answers an error to `/End`; the task is started either way.
-        let _ = Self::schtasks(&["/End", "/TN", unit]);
+        // A task that is not running answers an error to `/End`; one that is still running after it
+        // was not ended, and starting it again would pass for a restart.
+        let ended = Self::schtasks(&["/End", "/TN", unit])?;
+        if !ended.status.success() && self.active(unit).unwrap_or(false) {
+            return Err(format!(
+                "{unit} is running and could not be ended: {}",
+                String::from_utf8_lossy(&ended.stderr).trim()
+            ));
+        }
         let done = Self::schtasks(&["/Run", "/TN", unit])?;
         if done.status.success() {
             Ok(())

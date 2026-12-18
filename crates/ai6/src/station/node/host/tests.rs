@@ -5,7 +5,7 @@ use super::*;
 use crate::directorates::m::policies::{
     Install, OnUnmet, PoliciesRecord, PolicyLayers, PolicyRecord, PolicyRule, RuleKind,
 };
-use crate::directorates::registry::repair_requests::RepairState;
+use crate::directorates::registry::repair_requests::{Decided, RepairState};
 use crate::directorates::registry::store::FileRegistry;
 use guatiao::Bytes;
 
@@ -30,6 +30,22 @@ impl Fake {
 
 impl HostRun for Fake {
     fn run(&self, station: &str, spec: &RunSpec) -> Result<Output, String> {
+        // Reading a manifest to show an approver is not one of the acts under test.
+        if spec.argv.get(3).map(String::as_str) == Some("manifest") {
+            let read =
+                super::super::repair::Report::Manifest(super::super::repair::ManifestReport {
+                    release: "r7".to_owned(),
+                    sha256: "a".repeat(64),
+                    files: 1,
+                    summary: "release r7 manifest sha256 aaaa; 1 files:\n  bbbb bin/ai6 (runs)"
+                        .to_owned(),
+                });
+            return Ok(Output {
+                code: Some(0),
+                stdout: Bytes(serde_json::to_vec(&read).unwrap()),
+                ..Output::default()
+            });
+        }
         self.ran
             .lock()
             .unwrap()
@@ -148,7 +164,9 @@ fn status_runs_on_the_target_and_is_audited_first_with_the_asker_as_actor() {
     assert_eq!(acts[0].resource.as_deref(), Some("station:far-host"));
     assert!(
         acts[0].target.contains("verb=status")
-            && acts[0].target.contains("ai6 theater repair status"),
+            && acts[0]
+                .target
+                .contains(r#"argv=["ai6","theater","repair","status"]"#),
         "{acts:?}"
     );
 }
@@ -173,6 +191,14 @@ fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
     assert_eq!(request.state, RepairState::Pending);
     assert_eq!(request.station, "far-host");
     assert_eq!(request.asked_by, "charge:m");
+    assert!(
+        request
+            .summary
+            .as_deref()
+            .is_some_and(|summary| summary.contains("bin/ai6") && summary.contains("r7")),
+        "the approver is shown what the install changes: {:?}",
+        request.summary
+    );
     assert!(kit.fake.ran().is_empty(), "nothing ran while it waited");
     let filed = kit
         .registry
@@ -212,6 +238,95 @@ fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
         "{used_twice:?}"
     );
     assert_eq!(kit.fake.ran().len(), 1);
+}
+
+#[test]
+fn an_exec_of_an_install_waits_for_a_decision_under_the_default_profile() {
+    let kit = kit();
+    let service = kit.service(default_policy());
+    let argv = [
+        "ai6",
+        "theater",
+        "repair",
+        "install",
+        "r9",
+        "--manifest",
+        "/tmp/m.json",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let exec = Ask::Exec {
+        argv,
+        cwd: None,
+        timeout_ms: 0,
+    };
+    let outcome = service
+        .ask("charge:m", "far-host", &exec, "slip the install past", None)
+        .unwrap();
+    assert!(
+        matches!(&outcome, Outcome::Waiting { rule, .. } if rule.contains("repair.unattended")),
+        "an install through exec ran with no person: {outcome:?}"
+    );
+    assert!(kit.fake.ran().is_empty());
+}
+
+#[test]
+fn nobody_decides_their_own_request() {
+    let kit = kit();
+    let service = kit.service(default_policy());
+    let Outcome::Waiting { request, .. } = service
+        .ask("person:ana", "far-host", &install("a"), "r7", None)
+        .unwrap()
+    else {
+        panic!("waits");
+    };
+    let own = kit
+        .registry
+        .decide_repair_request(&request.id, "person:ana", true, None, unix_now())
+        .unwrap();
+    assert!(matches!(own, Decided::OwnRequest), "{own:?}");
+    let other = kit
+        .registry
+        .decide_repair_request(&request.id, "person:bo", true, None, unix_now())
+        .unwrap();
+    assert!(matches!(other, Decided::Done(_)), "{other:?}");
+}
+
+#[test]
+fn an_approval_for_one_station_is_not_spent_on_another() {
+    let kit = kit();
+    let service = kit.service(default_policy());
+    let Outcome::Waiting { request, .. } = service
+        .ask("charge:m", "far-host", &install("a"), "r7", None)
+        .unwrap()
+    else {
+        panic!("waits");
+    };
+    kit.registry
+        .decide_repair_request(&request.id, "person:ana", true, None, unix_now())
+        .unwrap();
+    let elsewhere = service
+        .ask("charge:m", "midgard", &install("a"), "", Some(&request.id))
+        .unwrap();
+    assert!(matches!(elsewhere, Outcome::Refused { .. }));
+    let ran = service
+        .ask("charge:m", "far-host", &install("a"), "", Some(&request.id))
+        .unwrap();
+    assert!(
+        matches!(ran, Outcome::Ran(_)),
+        "asking for another Station's host used the approval up: {ran:?}"
+    );
+}
+
+#[test]
+fn an_argument_with_a_nul_is_not_another_list_of_arguments() {
+    let one = RepairRequest::digest("s", "exec", &["a\0b".to_owned()]);
+    let two = RepairRequest::digest("s", "exec", &["a".to_owned(), "b".to_owned()]);
+    assert_ne!(one, two);
+    assert_ne!(
+        RepairRequest::digest("s", "exec", &[]),
+        RepairRequest::digest("t", "exec", &[])
+    );
 }
 
 #[test]

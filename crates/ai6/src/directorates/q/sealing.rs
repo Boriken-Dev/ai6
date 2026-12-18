@@ -38,7 +38,7 @@ pub use signing::{
     PREVIOUS_CERTIFICATE_FILE, PROMPT_KEY_FILE, PromptIdentity, PromptKey, PromptPublicKey,
     PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, STATION_PROOF_HEADER,
     STATION_PROOF_MAX_BYTES, Signer, SignerBuilder, SigningKey, StationCertificate,
-    StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile, VerifiedStation,
+    StationCredential, StationSigner, TRUST_FILE, Trust, TrustBuilder, TrustFile, VerifiedStation,
     device_key_subject, device_proof_message, device_subject, prompt_answer_message,
     publish_revocation, station_subject, verify_device, verify_prompt_station,
 };

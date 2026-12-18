@@ -17,7 +17,7 @@ daemon = ["gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
-host-node = ["host-providers", "link-key", "station-tls", "dep:bohio", "dep:bohio-client", "dep:bohio-proto"]
+host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio", "dep:bohio-client", "dep:bohio-proto"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]

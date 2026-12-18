@@ -258,6 +258,81 @@ async fn a_repair_the_profile_holds_answers_202_with_the_request_to_decide() {
 }
 
 #[tokio::test]
+async fn deciding_needs_station_host_as_well_as_approval_decide() {
+    // An operator who may decide approvals but not reach the Station's host.
+    let roles = r#"
+        [role.approver]
+        actions = ["approval.decide"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "station:worker"
+        role = "approver"
+    "#;
+    let served = served_configured(roles, None, None, |gateway| {
+        gateway.station_auth(
+            crate::SharedStationToken::Allowed,
+            crate::DEFAULT_REPLAY_ENTRIES,
+        )
+    })
+    .await;
+    let request = RepairRequest::ask("repair-8", "worker", "install", vec![], "charge:m", "x")
+        .at(now(), 3600.0);
+    served.registry.put_repair_request(&request).unwrap();
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        "/v1/user/stations/worker/host/requests/repair-8/decide",
+        Some(json!({"approve": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        served
+            .registry
+            .repair_request("repair-8")
+            .unwrap()
+            .unwrap()
+            .state,
+        RepairState::Pending
+    );
+}
+
+#[tokio::test]
+async fn nobody_decides_their_own_request() {
+    let served = served().await;
+    let request = RepairRequest::ask(
+        "repair-9",
+        "worker",
+        "install",
+        vec!["r9".to_owned()],
+        "person:operator-007",
+        "my own",
+    )
+    .at(now(), 3600.0);
+    served.registry.put_repair_request(&request).unwrap();
+    let (status, refused) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        "/v1/user/stations/worker/host/requests/repair-9/decide",
+        Some(json!({"approve": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(
+        served
+            .registry
+            .repair_request("repair-9")
+            .unwrap()
+            .unwrap()
+            .state,
+        RepairState::Pending
+    );
+}
+
+#[tokio::test]
 async fn only_approval_decide_decides_a_request_and_the_decision_is_audited_first() {
     let served = served().await;
     let request = RepairRequest::ask(

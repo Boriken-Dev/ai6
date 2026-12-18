@@ -150,10 +150,30 @@ async fn requests_are_listed_and_a_decision_is_posted_to_its_route() {
     let (ok, out, err) = ai6ctl(&server, &["stations", "host", "worker", "requests"]).await;
     assert!(ok, "{err}");
     assert!(out.contains("repair-1") && out.contains("pending"), "{out}");
-    let (ok, out, err) = ai6ctl(
+    // A decision names itself: neither word is not a yes.
+    let (ok, _, err) = ai6ctl(
         &server,
         &[
             "stations", "host", "worker", "decide", "repair-1", "--note", "go",
+        ],
+    )
+    .await;
+    assert!(!ok, "a decision with neither --approve nor --deny was made");
+    assert!(
+        err.contains("--approve") || err.contains("approve"),
+        "{err}"
+    );
+    let (ok, out, err) = ai6ctl(
+        &server,
+        &[
+            "stations",
+            "host",
+            "worker",
+            "decide",
+            "repair-1",
+            "--approve",
+            "--note",
+            "go",
         ],
     )
     .await;
@@ -164,5 +184,6 @@ async fn requests_are_listed_and_a_decision_is_posted_to_its_route() {
         seen[1].1,
         "/v1/user/stations/worker/host/requests/repair-1/decide"
     );
+    assert_eq!(seen.len(), 2, "the refused decision reached no route");
     assert!(seen[1].2.contains("\"approve\":true"), "{}", seen[1].2);
 }

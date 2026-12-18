@@ -401,6 +401,24 @@ impl Vault {
         )
     }
 
+    /// Signs `message` as this Station, with the key its certificate names: the certificate as JSON
+    /// and the signature as hex. What a node's record and a key's proof are made of.
+    ///
+    /// # Errors
+    ///
+    /// This Station holds no signing key or no certificate that holds now.
+    pub fn sign_as_station(&self, message: &[u8], now: f64) -> Result<(String, String), String> {
+        let certificate = self.own_certificate(now)?;
+        let identity = self
+            .identity
+            .as_ref()
+            .ok_or("this Station holds no key to sign with")?;
+        Ok((
+            certificate.to_json(),
+            super::signing::sign_statement(&identity.key, message),
+        ))
+    }
+
     /// Finds this Station's current certificate (from `sealing.cert` or the Registry) to compare
     /// against a renewal candidate, allowing already expired or revoked certificates so recovery
     /// rotation still enforces serial order, purposes, and expiry checks.

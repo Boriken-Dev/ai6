@@ -9158,6 +9158,14 @@
               "description": "Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses.",
               "default": 600.0
             },
+            "host_keys_per_person": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Bohío client keys one person may hold",
+              "description": "Bohío client keys one person may hold at once, pending and proved; one past it is refused.",
+              "default": 8
+            },
             "host_act_wait": {
               "type": "number",
               "minimum": 0,
@@ -9247,6 +9255,7 @@
             "host_recheck": 10.0,
             "host_answer_life": 60.0,
             "bohio_key_proof_wait": 600.0,
+            "host_keys_per_person": 8,
             "host_act_wait": 180.0,
             "host_acts_waiting": 16,
             "attach_tries": 60
@@ -14945,6 +14954,107 @@
               "title": "Audit spool",
               "description": "Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all.",
               "default": 10485760
+            },
+            "headquarters_grant": {
+              "type": "boolean",
+              "title": "Headquarters default grant",
+              "description": "Whether Headquarters holds the default grant on this node (`info`, files under the roots below, `exec`, `shell`, `session`). Off, Headquarters holds only what a person's grant says.",
+              "default": true
+            },
+            "file_roots": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Default file roots",
+              "description": "Directories, besides the Station's log directory and the release staging directory (`<install_dir>/incoming`), that the default grant's file operations reach. The Station's state, identity and configuration directories and the installed releases are never default roots: nothing a peer can write there is believed.",
+              "default": []
+            },
+            "cache_life": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Grant cache life",
+              "description": "Seconds the node's last good copy of the Registry's grants answers while the Registry cannot be read; past it only the grants made on the host answer.",
+              "default": 86400.0
+            },
+            "strangers_kept": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Strangers kept",
+              "description": "Keys that proved themselves and were refused that the node remembers.",
+              "default": 64
+            },
+            "stranger_window": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Stranger audit window",
+              "description": "Seconds over which refused keys from one source are counted into a single audit record.",
+              "default": 60.0
+            },
+            "audit_queue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Audit queue",
+              "description": "Audit records the node queues before it refuses what asks to be audited.",
+              "default": 1024
+            },
+            "command_audit_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "format": "bytes",
+              "title": "Audited command bytes",
+              "description": "Bytes of a command the audit record keeps whole; a longer one is kept to this length beside the SHA-256 of all of it.",
+              "default": 2048
+            },
+            "health_stable": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Release health check-ins",
+              "description": "Consecutive check-ins a new release's Station must make, with its process restarted, before the release counts as healthy.",
+              "default": 3
+            },
+            "host_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Host command time",
+              "description": "Seconds a command asked of a host runs when the asker names no limit.",
+              "default": 120.0
+            },
+            "host_output": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Host command output",
+              "description": "Bytes of each output stream a command asked of a host keeps.",
+              "default": 262144
+            },
+            "answer_grace": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Repair answer grace",
+              "description": "Seconds the node waits after answering a repair before it restarts a service, so the answer leaves first.",
+              "default": 2.0
             }
           },
           "additionalProperties": false,
@@ -14959,7 +15069,18 @@
             "health_wait": 120.0,
             "refresh": 30.0,
             "repair_request_life": 86400.0,
-            "spool_max": 10485760
+            "spool_max": 10485760,
+            "headquarters_grant": true,
+            "file_roots": [],
+            "cache_life": 86400.0,
+            "strangers_kept": 64,
+            "stranger_window": 60.0,
+            "audit_queue": 1024,
+            "command_audit_bytes": 2048,
+            "health_stable": 3,
+            "host_wait": 120.0,
+            "host_output": 262144,
+            "answer_grace": 2.0
           }
         },
         "ops": {

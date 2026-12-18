@@ -6,19 +6,25 @@
 //! (`station:<id>`, `headquarters:<id>`, `person:<id>`, else `unknown:sha256:…`) and the target
 //! `station:<this Station>` followed by what Bohío says of the event. While the Registry cannot be
 //! written the records wait in the node's directory ([`SPOOL_FILE`], owner-only) and go out first,
-//! in order, once it can. Past `[node] spool_max` bytes the oldest are dropped, and one
-//! `station.host.audit_dropped` record counts them.
+//! in order, once it can. Past `[node] spool_max` bytes the oldest are dropped, the records of keys
+//! that were refused and of links coming and going first, and one `station.host.audit_dropped`
+//! record counts them: an act, an opened stream or a grant is dropped only when nothing else is
+//! left to. Keys that prove themselves and are refused are counted per source over
+//! `[node] stranger_window`, one record for the first and one with the count at the window's end,
+//! so traffic that anyone can send never fills the log; the queue holds `[node] audit_queue`
+//! records and counts what it had no room for.
 //!
 //! Bohío's events carry the peer and the protocol, not the command or path of a request; what a
 //! node's peer ran with its own client is audited per stream until Bohío reports each request.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bohio::node::{LogEvents, NodeEvent, NodeEvents};
 
@@ -36,8 +42,15 @@ pub const DROPPED_ACTION: &str = "station.host.audit_dropped";
 /// The audit action of an act AI6 started over a node.
 pub const ACT_ACTION: &str = "station.host.act";
 
-/// The most bytes of an audit record's target.
+/// The most bytes of the target of an audit record of an event; an act's record keeps its command
+/// as `[node] command_audit_bytes` says.
 pub const TARGET_BYTES: usize = 512;
+
+/// The audit action of keys that proved themselves and were refused, counted over a window.
+pub const STRANGER_ACTION: &str = "station.host.stranger";
+
+/// The audit action that counts the records the queue had no room for.
+pub const QUEUE_DROPPED_ACTION: &str = "station.host.audit_queue_dropped";
 
 /// Where audit records go.
 pub trait AuditSink: Send + Sync {
@@ -71,6 +84,10 @@ pub struct AuditConfig {
     pub actors: Arc<dyn Actors>,
     /// How long the writer waits for the Registry to return before it tries the spool again.
     pub retry: Duration,
+    /// Records the queue holds before it counts what it has no room for.
+    pub queue: usize,
+    /// How long refused keys from one source are counted into one record.
+    pub stranger_window: Duration,
 }
 
 impl AuditConfig {
@@ -89,7 +106,23 @@ impl AuditConfig {
             sink,
             actors,
             retry: Duration::from_secs(5),
+            queue: 1024,
+            stranger_window: Duration::from_secs(60),
         }
+    }
+
+    /// The queue holds `records` before it drops.
+    #[must_use]
+    pub fn queue(mut self, records: usize) -> Self {
+        self.queue = records.max(1);
+        self
+    }
+
+    /// Refused keys from one source are counted over `window`.
+    #[must_use]
+    pub fn stranger_window(mut self, window: Duration) -> Self {
+        self.stranger_window = window;
+        self
     }
 
     /// The spool holds at most `spool_max` bytes.
@@ -109,6 +142,7 @@ impl AuditConfig {
 
 enum Message {
     Record(Box<AuditRecord>),
+    Stranger { source: String, peer: String },
     Flush(Sender<()>),
 }
 
@@ -116,7 +150,8 @@ enum Message {
 pub struct AuditEvents {
     station: String,
     actors: Arc<dyn Actors>,
-    queue: Sender<Message>,
+    queue: SyncSender<Message>,
+    lost: Arc<AtomicU64>,
     writer: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -136,7 +171,6 @@ impl AuditEvents {
     ///
     /// The writer's thread cannot be started.
     pub fn start(config: AuditConfig) -> io::Result<Arc<Self>> {
-        let (queue, inbox) = mpsc::channel::<Message>();
         let AuditConfig {
             state_dir,
             station,
@@ -144,10 +178,18 @@ impl AuditEvents {
             sink,
             actors,
             retry,
+            queue: capacity,
+            stranger_window,
         } = config;
+        let (queue, inbox) = mpsc::sync_channel::<Message>(capacity);
+        let lost = Arc::new(AtomicU64::new(0));
+        let retry = retry.min(stranger_window);
         let mut writer = Writer {
             sink,
             spool: Spool::new(&state_dir, &station, spool_max),
+            strangers: Strangers::new(stranger_window),
+            station: station.clone(),
+            lost: Arc::clone(&lost),
         };
         let handle = std::thread::Builder::new()
             .name("node-audit".to_owned())
@@ -155,12 +197,18 @@ impl AuditEvents {
                 loop {
                     match inbox.recv_timeout(retry) {
                         Ok(Message::Record(record)) => writer.handle(&record),
+                        Ok(Message::Stranger { source, peer }) => writer.stranger(&source, &peer),
                         Ok(Message::Flush(done)) => {
+                            writer.expire(true);
                             writer.retry();
                             let _ = done.send(());
                         }
-                        Err(RecvTimeoutError::Timeout) => writer.retry(),
+                        Err(RecvTimeoutError::Timeout) => {
+                            writer.expire(false);
+                            writer.retry();
+                        }
                         Err(RecvTimeoutError::Disconnected) => {
+                            writer.expire(true);
                             writer.retry();
                             return;
                         }
@@ -171,13 +219,24 @@ impl AuditEvents {
             station,
             actors,
             queue,
+            lost,
             writer: Mutex::new(Some(handle)),
         }))
     }
 
-    /// Queues `record` for the writer. It never waits for the Registry.
+    /// Queues `record` for the writer. It never waits for the Registry nor for room: a record the
+    /// queue has no room for is counted, and the count is filed with the next one that fits.
     pub fn record(&self, record: AuditRecord) {
-        let _ = self.queue.send(Message::Record(Box::new(record)));
+        self.offer(Message::Record(Box::new(record)));
+    }
+
+    fn offer(&self, message: Message) {
+        match self.queue.try_send(message) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(_)) => {
+                self.lost.fetch_add(1, Ordering::SeqCst);
+            }
+        }
     }
 
     /// Waits until the writer has handled everything queued before this call, and tried the
@@ -210,6 +269,15 @@ impl AuditEvents {
 impl NodeEvents for AuditEvents {
     fn event(&self, event: &NodeEvent) {
         LogEvents.event(event);
+        if let NodeEvent::Stranger { peer, source } = event {
+            // Anyone who can reach the port can send these: they are counted, never one record each.
+            self.offer(Message::Stranger {
+                source: source
+                    .map_or_else(|| "unknown".to_owned(), |address| address.ip().to_string()),
+                peer: peer.to_string(),
+            });
+            return;
+        }
         if let Some(record) = self.record_of(event) {
             self.record(record);
         }
@@ -224,7 +292,7 @@ impl Drop for AuditEvents {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let (closed, _) = mpsc::channel();
+        let (closed, _) = mpsc::sync_channel(1);
         drop(std::mem::replace(&mut self.queue, closed));
         if let Some(handle) = handle {
             let _ = handle.join();
@@ -312,6 +380,19 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// [`TARGET_BYTES`] and with no control characters.
 #[must_use]
 pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRecord {
+    record_with(station, actor, action, detail, TARGET_BYTES)
+}
+
+/// As [`record`], cut at `bytes`. The ID names the Station and carries a random part, so two nodes
+/// that record the same moment never share one.
+#[must_use]
+pub fn record_with(
+    station: &str,
+    actor: &str,
+    action: &str,
+    detail: &str,
+    bytes: usize,
+) -> AuditRecord {
     let station = if station.is_empty() {
         "unknown"
     } else {
@@ -325,16 +406,17 @@ pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRe
     }
     AuditRecord {
         id: format!(
-            "host-{}-{}-{}",
+            "host-{}-{station}-{}-{}-{}",
             action.rsplit('.').next().unwrap_or("event"),
             (at * 1000.0) as u64,
-            SEQUENCE.fetch_add(1, Ordering::SeqCst)
+            SEQUENCE.fetch_add(1, Ordering::SeqCst),
+            uuid::Uuid::new_v4().simple()
         ),
         actor: actor.to_owned(),
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{station}")),
-        target: cut(target, TARGET_BYTES),
+        target: cut(target, bytes),
         at,
     }
 }
@@ -354,9 +436,115 @@ fn cut(mut text: String, bytes: usize) -> String {
 struct Writer {
     sink: Arc<dyn AuditSink>,
     spool: Spool,
+    strangers: Strangers,
+    station: String,
+    lost: Arc<AtomicU64>,
+}
+
+/// Refused keys counted per source over a window.
+struct Strangers {
+    window: Duration,
+    held: HashMap<String, Window>,
+}
+
+struct Window {
+    since: Instant,
+    count: u64,
+    keys: BTreeSet<String>,
+}
+
+/// The most sources counted at once; more are counted together as `other`.
+const STRANGER_SOURCES: usize = 256;
+
+/// The most keys of one window a record names.
+const STRANGER_KEYS_NAMED: usize = 4;
+
+impl Strangers {
+    fn new(window: Duration) -> Self {
+        Self {
+            window,
+            held: HashMap::new(),
+        }
+    }
 }
 
 impl Writer {
+    /// A refused key from `source`: the first of a window is recorded, the rest counted.
+    fn stranger(&mut self, source: &str, peer: &str) {
+        let source = if self.strangers.held.contains_key(source)
+            || self.strangers.held.len() < STRANGER_SOURCES
+        {
+            source
+        } else {
+            "other"
+        };
+        if let Some(window) = self.strangers.held.get_mut(source) {
+            window.count += 1;
+            if window.keys.len() < STRANGER_KEYS_NAMED {
+                window.keys.insert(peer.to_owned());
+            }
+            return;
+        }
+        self.strangers.held.insert(
+            source.to_owned(),
+            Window {
+                since: Instant::now(),
+                count: 1,
+                keys: BTreeSet::from([peer.to_owned()]),
+            },
+        );
+        let first = record(
+            &self.station,
+            &format!("unknown:{peer}"),
+            STRANGER_ACTION,
+            &format!("source={source} count=1 first=true"),
+        );
+        self.handle(&first);
+    }
+
+    /// Files the count of each window that ended (all of them when `all`), and what the queue
+    /// had no room for.
+    fn expire(&mut self, all: bool) {
+        let window = self.strangers.window;
+        let ended: Vec<String> = self
+            .strangers
+            .held
+            .iter()
+            .filter(|(_, held)| all || held.since.elapsed() >= window)
+            .map(|(source, _)| source.clone())
+            .collect();
+        for source in ended {
+            let Some(held) = self.strangers.held.remove(&source) else {
+                continue;
+            };
+            if held.count > 1 {
+                let keys: Vec<&str> = held.keys.iter().map(String::as_str).collect();
+                let summary = record(
+                    &self.station,
+                    &format!("station:{}", self.station),
+                    STRANGER_ACTION,
+                    &format!(
+                        "source={source} count={} window_seconds={} keys={}",
+                        held.count,
+                        window.as_secs(),
+                        keys.join(",")
+                    ),
+                );
+                self.handle(&summary);
+            }
+        }
+        let lost = self.lost.swap(0, Ordering::SeqCst);
+        if lost > 0 {
+            let marker = record(
+                &self.station,
+                &format!("station:{}", self.station),
+                QUEUE_DROPPED_ACTION,
+                &format!("dropped={lost}"),
+            );
+            self.handle(&marker);
+        }
+    }
+
     fn handle(&mut self, record: &AuditRecord) {
         if self.spool.pending() {
             self.retry();
@@ -468,8 +656,13 @@ impl Spool {
                 .map(|held| line(held).map_or(0, |bytes| bytes.len() as u64))
                 .sum()
         };
+        // The oldest of the least that matters goes first: a refused key before a link, a link
+        // before an act, an opened stream or a grant, which go only when nothing else is left.
         while records.len() > 1 && size(&records, dropped.max(1)) > max {
-            records.remove(0);
+            let victim = (0..=2)
+                .find_map(|rank| records.iter().position(|held| keep_rank(held) == rank))
+                .unwrap_or(0);
+            records.remove(victim);
             dropped += 1;
         }
         if dropped > 0 {
@@ -507,6 +700,27 @@ impl Spool {
             self.write(&records[sent..])?;
         }
         failure.map_or(Ok(()), Err)
+    }
+}
+
+/// How much a spooled record matters when the spool is full: 0 goes first.
+fn keep_rank(record: &AuditRecord) -> u8 {
+    const NOISE: [&str; 3] = [
+        STRANGER_ACTION,
+        "station.host.refused",
+        "station.host.pairing_refused",
+    ];
+    const LINKS: [&str; 3] = [
+        "station.host.link_up",
+        "station.host.link_down",
+        "station.host.forwarded",
+    ];
+    if NOISE.contains(&record.action.as_str()) {
+        0
+    } else if LINKS.contains(&record.action.as_str()) {
+        1
+    } else {
+        2
     }
 }
 

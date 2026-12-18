@@ -354,14 +354,17 @@ pub(crate) async fn requests(
 }
 
 /// `POST /v1/user/stations/{station_id}/host/requests/{request}/decide`: `{"approve": true}`.
-/// Needs `approval.decide` on the Station. The decision is audited first, covers exactly the
-/// arguments asked, and is used once; M is woken `repair_decided:<request>`.
+/// Needs `approval.decide` and `station.host`, both on the Station: the one who decides what runs
+/// on a host is one who may reach it. Nobody decides their own request. The decision is audited
+/// first, covers exactly the arguments asked, and is used once; M is woken
+/// `repair_decided:<request>`.
 pub(crate) async fn decide(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((station, id)): Path<(String, String)>,
     Json(body): Json<DecideBody>,
 ) -> Result<Response, ApiError> {
+    person_with(&gateway, &headers, &station, "station.host").await?;
     let person = person_with(&gateway, &headers, &station, "approval.decide").await?;
     if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
@@ -404,6 +407,11 @@ pub(crate) async fn decide(
             Ok((StatusCode::OK, Json(*request)).into_response())
         }
         Decided::Unknown => Err(ApiError::not_found()),
+        Decided::OwnRequest => Ok((
+            StatusCode::FORBIDDEN,
+            refusal("nobody decides their own request: another person with `approval.decide` does"),
+        )
+            .into_response()),
         Decided::Closed(state) => Ok((
             StatusCode::CONFLICT,
             refusal(format!("the request is {state}: it takes no decision")),

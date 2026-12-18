@@ -1081,6 +1081,36 @@ impl Plugins {
             .unwrap_or_else(|| Arc::new(crate::station::node::host::NodeRun::new(Arc::clone(self))))
     }
 
+    /// Where `station`'s node answers and what its signed record says it runs.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be found: no Registry, no record, a record that is not believed.
+    #[cfg(feature = "host-node")]
+    pub fn station_node_address(
+        &self,
+        station: &str,
+    ) -> Result<crate::station::node::theater::NodeAddress, String> {
+        self.station_nodes
+            .get()
+            .ok_or_else(|| {
+                "this Station has no Registry to find another Station's node in".to_owned()
+            })?
+            .address(station)
+    }
+
+    /// The transport a repair of `station`'s host runs over: its node, dialed with this Station's
+    /// repair key, which is Headquarters while this Station holds the lease. Only a repair
+    /// (M's tools, a person's route) builds it; a Theater's `access = { station }` never does.
+    #[cfg(feature = "host-node")]
+    pub fn repair_transport(
+        &self,
+        id: &str,
+        station: &str,
+    ) -> Result<crate::directorates::q::transport::TransportClient, String> {
+        self.station_transport(id, station, true)
+    }
+
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
     #[cfg(test)]
     pub(crate) fn stand_in(self, id: &str, make: StandIn) -> Self {
@@ -1101,7 +1131,7 @@ impl Plugins {
         use crate::directorates::m::theaters::TheaterAccess;
         #[cfg(feature = "host-node")]
         if let TheaterAccess::Station(station) = access {
-            return self.station_transport(id, station);
+            return self.station_transport(id, station, false);
         }
         let (provider, settings) = access.transport().map_err(|error| error.to_string())?;
         #[cfg(test)]
@@ -1149,13 +1179,18 @@ impl Plugins {
         &self,
         id: &str,
         station: &str,
+        repair: bool,
     ) -> Result<crate::directorates::q::transport::TransportClient, String> {
         use crate::directorates::q::host::bohio::{BohioReach, platform_of};
         use crate::station::node::theater::StationHost;
         let nodes = self.station_nodes.get().ok_or_else(|| {
             "this Station has no Registry to find another Station's node in".to_owned()
         })?;
-        let host = Arc::new(StationHost::new(station, Arc::clone(nodes), nodes.life()));
+        let mut host = StationHost::new(station, Arc::clone(nodes), nodes.life());
+        if repair {
+            host = host.repairing();
+        }
+        let host = Arc::new(host);
         let sources = Sources::from_environment("bohio", host.clone());
         let describing = Arc::clone(&host);
         let environment =

@@ -1,6 +1,7 @@
 //! `ai6 theater serve`: the node as a process of its own, and the same node on the Station's own
 //! threads when no such process holds the lock.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,10 +12,15 @@ use super::audit::{AuditConfig, AuditEvents};
 use super::lock::NodeLock;
 use super::refresh::keep_fresh;
 use super::serve::{NodeParts, Running, start};
-use super::trust::{Described, RegistrySource, Signer, Snapshot, Source, Trust, TrustConfig};
+use super::trust::{
+    Described, LocalGrantNotice, NodeTrust, RegistrySource, Snapshot, Source, Trust, TrustConfig,
+};
 use super::{NodeError, key};
+use crate::directorates::q::sealing::{
+    CERTIFICATE_FILE, MARKS_FILE, Marks, REVOKED_FILE, SEALING_KEY_FILE, SIGNING_KEY_FILE,
+    SealingKey, SigningKey, StationIdentity, TRUST_FILE, TrustFile, Vault,
+};
 use crate::directorates::registry::backend::RegistryBackend;
-use crate::directorates::registry::node_grants::NodeGrant;
 use crate::directorates::registry::store::AuditRecord;
 use crate::station::limits::NodeLimits;
 
@@ -35,10 +41,14 @@ pub struct RunConfig {
     /// Where the Registry is opened from; none leaves the node with the grants made on the host
     /// alone and what it kept.
     pub registry: Option<OpenRegistry>,
-    /// Signs the node's record with the Station's identity.
-    pub signer: Option<Signer>,
+    /// The Station's sealing directory: its trust roots, which every document the Registry holds
+    /// is checked against, and the key and certificate its node record and proofs are signed
+    /// with. None believes no document of the Registry.
+    pub sealing_dir: Option<PathBuf>,
     /// The directories the default grant confines file operations to.
     pub default_roots: Vec<String>,
+    /// The bootstrap file the node runs with; the repairs asked of its host are given it.
+    pub config_path: Option<PathBuf>,
 }
 
 impl RunConfig {
@@ -50,8 +60,9 @@ impl RunConfig {
             limits,
             station: String::new(),
             registry: None,
-            signer: None,
+            sealing_dir: None,
             default_roots: Vec::new(),
+            config_path: None,
         }
     }
 
@@ -69,10 +80,17 @@ impl RunConfig {
         self
     }
 
-    /// The node's record is signed by `signer`.
+    /// The node runs with the bootstrap file `path`.
     #[must_use]
-    pub fn signer(mut self, signer: Signer) -> Self {
-        self.signer = Some(signer);
+    pub fn config_path(mut self, path: Option<PathBuf>) -> Self {
+        self.config_path = path;
+        self
+    }
+
+    /// The Station's trust roots and signing key are in `dir`.
+    #[must_use]
+    pub fn sealing_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.sealing_dir = Some(dir.into());
         self
     }
 
@@ -88,19 +106,61 @@ impl RunConfig {
 struct LazySource {
     open: OpenRegistry,
     described: Option<Described>,
-    signer: Option<Signer>,
+    sealing_dir: Option<PathBuf>,
     held: Mutex<Option<RegistrySource>>,
+}
+
+/// The vault a node signs and checks with: this Station's sealing key and trust roots in `dir`,
+/// and its signing key and certificate where it has them.
+///
+/// # Errors
+///
+/// The sealing key does not exist or cannot be read, or the marks or trust files cannot be opened.
+pub fn open_node_vault(
+    dir: &std::path::Path,
+    registry: &Arc<dyn RegistryBackend>,
+    station: &str,
+) -> io::Result<Arc<Vault>> {
+    let key = Arc::new(SealingKey::open_existing(&dir.join(SEALING_KEY_FILE))?);
+    let marks = Arc::new(Marks::open(&dir.join(MARKS_FILE))?);
+    let trust = TrustFile::open(&dir.join(TRUST_FILE))?
+        .trust()?
+        .into_builder()
+        .revocations_kept(&dir.join(REVOKED_FILE))?
+        .build();
+    let mut builder = Vault::builder(Arc::clone(registry), station, key)
+        .marks(marks)
+        .trust(trust);
+    if let Ok(answers) = SigningKey::open_existing(&dir.join(SIGNING_KEY_FILE)) {
+        builder = builder.identity(StationIdentity::new(
+            Arc::new(answers),
+            Some(dir.join(CERTIFICATE_FILE)),
+        ));
+    }
+    Ok(Arc::new(builder.build()))
 }
 
 impl LazySource {
     fn with<T>(&self, work: impl FnOnce(&RegistrySource) -> io::Result<T>) -> io::Result<T> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         if held.is_none() {
-            *held = Some(RegistrySource::new(
-                (self.open)()?,
-                self.described.clone(),
-                self.signer.clone(),
-            ));
+            let registry = (self.open)()?;
+            let station = self
+                .described
+                .as_ref()
+                .map(|described| described.station.clone())
+                .unwrap_or_default();
+            let trust = match &self.sealing_dir {
+                Some(dir) => match open_node_vault(dir, &registry, &station) {
+                    Ok(vault) => Some(NodeTrust::of_vault(vault)),
+                    Err(error) => {
+                        tracing::warn!(%error, "the node has no trust roots to check the Registry's documents against, so it believes none");
+                        None
+                    }
+                },
+                None => None,
+            };
+            *held = Some(RegistrySource::new(registry, self.described.clone(), trust));
         }
         let result = work(held.as_ref().expect("opened above"));
         if result.is_err() {
@@ -112,20 +172,16 @@ impl LazySource {
 }
 
 impl Source for LazySource {
-    fn snapshot(&self, now: f64) -> io::Result<Snapshot> {
-        self.with(|source| source.snapshot(now))
+    fn snapshot(&self, now: f64, floors: &BTreeMap<String, f64>) -> io::Result<Snapshot> {
+        self.with(|source| source.snapshot(now, floors))
     }
 
     fn publish(&self) -> io::Result<()> {
         self.with(RegistrySource::publish)
     }
 
-    fn seed(&self, grant: &NodeGrant) -> io::Result<()> {
-        self.with(|source| source.seed(grant))
-    }
-
-    fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()> {
-        self.with(|source| source.audit_local_grant(station, peer, at))
+    fn audit_local_grant(&self, station: &str, notice: &LocalGrantNotice) -> io::Result<()> {
+        self.with(|source| source.audit_local_grant(station, notice))
     }
 
     fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
@@ -141,15 +197,11 @@ impl Source for LazySource {
 struct NoRegistry;
 
 impl Source for NoRegistry {
-    fn snapshot(&self, _now: f64) -> io::Result<Snapshot> {
+    fn snapshot(&self, _now: f64, _floors: &BTreeMap<String, f64>) -> io::Result<Snapshot> {
         Err(io::Error::other("no Registry is configured for the node"))
     }
 
-    fn seed(&self, _grant: &NodeGrant) -> io::Result<()> {
-        Err(io::Error::other("no Registry is configured for the node"))
-    }
-
-    fn audit_local_grant(&self, _station: &str, _peer: &str, _at: f64) -> io::Result<()> {
+    fn audit_local_grant(&self, _station: &str, _notice: &LocalGrantNotice) -> io::Result<()> {
         Err(io::Error::other("no Registry is configured for the node"))
     }
 }
@@ -167,6 +219,23 @@ pub fn advertised(listen: &[String], host: &str) -> Vec<String> {
                 .map_or_else(|| endpoint.clone(), |port| format!("tcp://{host}:{port}"))
         })
         .collect()
+}
+
+/// The `ai6` the node runs, by absolute path: the node's own release under the install directory,
+/// which `node` names and a rollback moves, else the program that is running.
+fn own_program(install_dir: Option<&str>) -> String {
+    let file = if cfg!(windows) { "ai6.exe" } else { "ai6" };
+    match install_dir {
+        Some(dir) => PathBuf::from(dir)
+            .join("node")
+            .join("bin")
+            .join(file)
+            .display()
+            .to_string(),
+        None => std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+    }
 }
 
 fn account() -> String {
@@ -189,24 +258,35 @@ fn host_name() -> String {
 /// The node's key cannot be made.
 pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
     let node_id = key::id(&config.state_dir)?;
+    let repair_id = key::repair_id(&config.state_dir)?;
     let source: Arc<dyn Source> = match (&config.registry, config.station.is_empty()) {
         (Some(open), false) => Arc::new(LazySource {
             open: Arc::clone(open),
             described: Some(Described {
                 station: config.station.clone(),
                 node_id: node_id.to_string(),
+                repair_id: repair_id.to_string(),
+                program: own_program(config.limits.install_dir.as_deref()),
+                config: config
+                    .config_path
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
                 endpoints: advertised(&config.limits.listen, &host_name()),
                 account: account(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             }),
-            signer: config.signer.clone(),
+            sealing_dir: config.sealing_dir.clone(),
             held: Mutex::new(None),
         }),
         _ => Arc::new(NoRegistry),
     };
     let trust = Trust::new(
         TrustConfig::new(&config.state_dir, &config.station, source)
-            .default_roots(config.default_roots.clone()),
+            .default_roots(config.default_roots.clone())
+            .headquarters_grant(config.limits.headquarters_grant)
+            .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
+            .strangers_kept(config.limits.strangers_kept as usize),
     );
     if let Err(error) = trust.refresh() {
         tracing::warn!(%error, "the node starts without the Registry's grants");
@@ -230,6 +310,8 @@ pub fn start_node(config: &RunConfig) -> Result<Running, NodeError> {
             trust.clone(),
         )
         .spool_max(config.limits.spool_max)
+        .queue(config.limits.audit_queue as usize)
+        .stranger_window(config.limits.stranger_window.0)
         .retry(config.limits.refresh.0),
     )
     .map_err(|error| NodeError::new(format!("the node's audit cannot start: {error}")))?;

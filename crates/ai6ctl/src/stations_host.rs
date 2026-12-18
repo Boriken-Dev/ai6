@@ -2,7 +2,7 @@
 //!
 //! Each verb hits `/v1/user/stations/ID/host/*`, which mails the request to the active
 //! Headquarters Station: the gateway and this command never reach the target. Needs `station.host`
-//! on `station:ID`; deciding a request needs `approval.decide` there.
+//! on `station:ID`; deciding a request needs `approval.decide` and `station.host` there, and not being who asked.
 
 use ai6::directorates::registry::repair_requests::RepairRequest;
 use ai6::station::node::host::{Ask, HostReply, Outcome};
@@ -46,11 +46,15 @@ pub(crate) enum HostCommand {
     },
     /// The requests for a person's decision on the Station's host.
     Requests,
-    /// Approve or refuse a request (needs approval.decide on the Station).
+    /// Approve or refuse a request (needs approval.decide and station.host on the Station; not
+    /// your own request). One of `--approve` and `--deny` is required.
     Decide {
         /// The request's ID.
         request: String,
-        /// Refuse it instead of approving it.
+        /// Approve it.
+        #[arg(long, conflicts_with = "deny", required_unless_present = "deny")]
+        approve: bool,
+        /// Refuse it.
         #[arg(long)]
         deny: bool,
         /// What you say with the decision.
@@ -250,6 +254,7 @@ pub(crate) async fn run_host(
         }
         HostCommand::Decide {
             request,
+            approve: _,
             deny,
             note,
         } => {

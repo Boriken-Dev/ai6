@@ -20,8 +20,9 @@ use ai6::AuditRecord;
 use ai6::RegistryBackend;
 use ai6::directorates::registry::node_grants::{
     BohioKey, Enrolled, HostAnswer, KeyRemoved, NodeGrant, NodeGrantStore as _, NodeScope,
-    NodeSubject,
+    NodeSubject, seal,
 };
+use ai6::directorates::registry::node_seal::SignerSealer;
 use ai6::station::node::grant::{permission, permission_names};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -111,6 +112,31 @@ pub struct BohioKeyRequest {
 pub struct BohioKeysView {
     /// The keys.
     pub keys: Vec<BohioKey>,
+}
+
+/// What signs the grants, answers and keys this gateway writes: the key `AI6_EXPORTS_SECRET_REQUESTER`
+/// names, certified by a root for `host-grants`. Without one nothing is written, because no node would
+/// believe it: whoever can write the Registry can write a document, and only this key makes one count.
+fn sealer_of(gateway: &Gateway) -> Result<SignerSealer, ApiError> {
+    gateway
+        .secret_requester
+        .as_ref()
+        .map(|(signer, _)| SignerSealer(signer.clone()))
+        .ok_or_else(|| {
+            ApiError::refused(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this gateway holds no key to sign host documents with: set \
+                 AI6_EXPORTS_SECRET_REQUESTER to a key certified for host-grants"
+                    .to_owned(),
+            )
+        })
+}
+
+fn signing_failed(why: &str) -> ApiError {
+    ApiError::refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("this gateway cannot sign host documents: {why}"),
+    )
 }
 
 fn registry_of(gateway: &Gateway) -> Result<Arc<dyn RegistryBackend>, ApiError> {
@@ -344,6 +370,7 @@ pub(crate) async fn create(
     grant.forward_connect = request.forward_connect.clone();
     grant.forward_listen = request.forward_listen.clone();
     grant.expires_at = request.expires_in.map(|seconds| now + seconds);
+    let grant = seal(grant, &sealer_of(&gateway)?, now).map_err(|why| signing_failed(&why))?;
     audit(
         &gateway,
         &person,
@@ -416,7 +443,8 @@ pub(crate) async fn revoke(
     )
     .await?;
     let (by, at) = (format!("person:{}", person.id), unix_timestamp()?);
-    if blocking(move || registry.revoke_node_grant(&id, &by, at)).await? {
+    let sealer = sealer_of(&gateway)?;
+    if blocking(move || registry.revoke_node_grant(&id, &by, at, Some(&sealer))).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())
@@ -467,6 +495,44 @@ pub(crate) async fn enrol(
     if !key_id_is_well_formed(&request.id) {
         return Err(ApiError::invalid(
             "a key's ID is `sha256:` and 64 hex digits".to_owned(),
+        ));
+    }
+    let key = seal(key, &sealer_of(&gateway)?, now).map_err(|why| signing_failed(&why))?;
+    // A key that is a Station's node or repair key is that Station's, not a person's: enrolling
+    // it first would put the person's name on what the Station does.
+    let held_by_station = {
+        let registry = registry_of(&gateway)?;
+        let id = request.id.clone();
+        blocking(move || {
+            Ok(registry
+                .station_nodes()?
+                .iter()
+                .any(|node| node.node_id == id || node.repair_id == id))
+        })
+        .await?
+    };
+    if held_by_station {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "this key cannot be enrolled".to_owned(),
+        ));
+    }
+    let own = {
+        let registry = registry_of(&gateway)?;
+        let (owner, id) = (person.id.clone(), request.id.clone());
+        blocking(move || {
+            Ok(registry
+                .bohio_keys()?
+                .iter()
+                .filter(|held| held.person == owner && held.id != id && held.stands(now))
+                .count())
+        })
+        .await?
+    };
+    if own >= gateway.config.unex().gateway.host_keys_per_person as usize {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "this person holds as many Bohío client keys as the gateway allows".to_owned(),
         ));
     }
     audit(
@@ -525,7 +591,8 @@ pub(crate) async fn forget(
     )
     .await?;
     let owner = person.id.clone();
-    match blocking(move || registry.remove_bohio_key(&id, &owner)).await? {
+    let (sealer, at) = (sealer_of(&gateway)?, unix_timestamp()?);
+    match blocking(move || registry.remove_bohio_key(&id, &owner, at, Some(&sealer))).await? {
         KeyRemoved::Removed => Ok(StatusCode::NO_CONTENT),
         KeyRemoved::Unknown | KeyRemoved::HeldByAnother => Err(ApiError::not_found()),
     }
@@ -572,6 +639,7 @@ pub(crate) async fn refresh_answers(gateway: &Gateway) -> Result<(), ApiError> {
         }
     }
     let now = unix_timestamp()?;
+    let sealer = sealer_of(gateway)?;
     for (person_id, station) in pairs {
         let allowed = match crate::person_by_id(gateway, person_id.clone()).await {
             Ok(person) => {
@@ -592,6 +660,7 @@ pub(crate) async fn refresh_answers(gateway: &Gateway) -> Result<(), ApiError> {
             now,
             now + limits.host_answer_life.0.as_secs_f64(),
         );
+        let answer = seal(answer, &sealer, now).map_err(|why| signing_failed(&why))?;
         let registry = registry.clone();
         blocking(move || registry.put_host_answer(&answer)).await?;
     }

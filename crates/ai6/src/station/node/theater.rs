@@ -26,10 +26,11 @@ use guatiao::library::{Object, ProviderError};
 
 use super::act::{self, Act, ActError};
 use super::audit::AuditSink;
+use super::local::unix_now;
 use crate::directorates::q::host::bohio::Way;
 use crate::directorates::q::transport::unsupported;
 use crate::directorates::registry::backend::RegistryBackend;
-use crate::directorates::registry::node_grants::NodeGrantStore as _;
+use crate::directorates::registry::node_grants::{Checker, NodeGrantStore as _, Role, check};
 use crate::directorates::registry::store::AuditRecord;
 use crate::station::limits::NodeLimits;
 
@@ -77,6 +78,10 @@ pub struct NodeAddress {
     pub endpoint: Option<String>,
     /// The node's id, `sha256:` and 64 hex digits.
     pub node_id: String,
+    /// The `ai6` the node runs, by absolute path, when its record says.
+    pub program: Option<String>,
+    /// The bootstrap file the node runs with, when its record says.
+    pub config: Option<String>,
 }
 
 /// What a Theater on another Station's host needs from the Station that places it.
@@ -84,8 +89,18 @@ pub trait StationNodes: Send + Sync {
     /// This Station's ID.
     fn own(&self) -> &str;
 
-    /// The file of this Station's node key, which the other node is shown.
+    /// The file of this Station's node key, which the other node is shown: a Theater's work on
+    /// the other host is the Station's, and nothing more.
     fn key_file(&self) -> PathBuf;
+
+    /// The file of this Station's repair key, which M's tools and people's repairs show the other
+    /// node: it is Headquarters, while this Station holds the lease, and is used by nothing else.
+    fn repair_key_file(&self) -> PathBuf;
+
+    /// Bytes of a command an act's audit record keeps whole.
+    fn command_audit_bytes(&self) -> usize {
+        super::act::COMMAND_BYTES
+    }
 
     /// How long dialing and proving a node take.
     fn timeout(&self) -> Duration;
@@ -114,11 +129,14 @@ pub trait StationNodes: Send + Sync {
 /// [`StationNodes`] over the Registry the Station keeps.
 pub struct RegistryNodes {
     registry: Arc<dyn RegistryBackend>,
+    checker: Option<Arc<dyn Checker>>,
+    floors: Mutex<std::collections::BTreeMap<String, f64>>,
     own: String,
     state_dir: PathBuf,
     timeout: Duration,
     life: Duration,
     links: NodeLinks,
+    command_bytes: usize,
 }
 
 impl RegistryNodes {
@@ -133,12 +151,30 @@ impl RegistryNodes {
     ) -> Self {
         Self {
             registry,
+            checker: None,
+            floors: Mutex::new(std::collections::BTreeMap::new()),
             own: own.into(),
             state_dir: state_dir.into(),
             timeout: NodeSettings::default().connect_timeout.get(),
             life: NodeLimits::default().refresh.0,
             links: NodeLinks::default(),
+            command_bytes: super::act::COMMAND_BYTES,
         }
+    }
+
+    /// An act's audit record keeps `bytes` of its command whole.
+    #[must_use]
+    pub fn with_command_audit_bytes(mut self, bytes: usize) -> Self {
+        self.command_bytes = bytes;
+        self
+    }
+
+    /// Believes a node record only when `checker` (this Station's trust roots) vouches for its
+    /// signature; with none, no record is believed.
+    #[must_use]
+    pub fn checked_by(mut self, checker: Arc<dyn Checker>) -> Self {
+        self.checker = Some(checker);
+        self
     }
 
     /// Bounds dialing and proving a node by `timeout`.
@@ -172,6 +208,14 @@ impl StationNodes for RegistryNodes {
         super::key::path(&self.state_dir)
     }
 
+    fn repair_key_file(&self) -> PathBuf {
+        super::key::repair_path(&self.state_dir)
+    }
+
+    fn command_audit_bytes(&self) -> usize {
+        self.command_bytes
+    }
+
     fn timeout(&self) -> Duration {
         self.timeout
     }
@@ -193,12 +237,38 @@ impl StationNodes for RegistryNodes {
             .ok_or_else(|| {
                 format!("Station {station:?} has published no node: it serves none, or has not started it")
             })?;
-        crate::station::identity::check_station_node(&node, None).map_err(|()| {
-            format!("the node record of Station {station:?} does not verify and is ignored")
+        let checker = self.checker.as_deref().ok_or_else(|| {
+            format!(
+                "this Station pins no root to check the node record of Station {station:?} against"
+            )
         })?;
+        check(
+            &node,
+            station,
+            &Role::Station(station.to_owned()),
+            checker,
+            unix_now(),
+        )
+        .map_err(|why| {
+            format!("the node record of Station {station:?} is not believed ({why}) and is ignored")
+        })?;
+        // An older record than the newest one seen is a copy put back: it is not followed.
+        let at = node.seal.as_ref().map_or(0.0, |seal| seal.at);
+        {
+            let mut floors = self.floors.lock().unwrap_or_else(PoisonError::into_inner);
+            let held = floors.entry(station.to_owned()).or_insert(f64::MIN);
+            if at < *held {
+                return Err(format!(
+                    "the node record of Station {station:?} is older than one already seen and is ignored"
+                ));
+            }
+            *held = at;
+        }
         Ok(NodeAddress {
             endpoint: node.endpoints.first().cloned(),
             node_id: node.node_id,
+            program: Some(node.program).filter(|text| !text.is_empty()),
+            config: Some(node.config).filter(|text| !text.is_empty()),
         })
     }
 
@@ -241,6 +311,7 @@ struct Current {
 pub struct StationHost {
     station: String,
     nodes: Arc<dyn StationNodes>,
+    repair: bool,
     life: Duration,
     current: Mutex<Option<Current>>,
 }
@@ -252,8 +323,25 @@ impl StationHost {
         Self {
             station: station.into(),
             nodes,
+            repair: false,
             life,
             current: Mutex::new(None),
+        }
+    }
+
+    /// The host as a repair reaches it: dialed with this Station's repair key, which is
+    /// Headquarters, and not with the node key a Theater's work uses.
+    #[must_use]
+    pub fn repairing(mut self) -> Self {
+        self.repair = true;
+        self
+    }
+
+    fn key_file(&self) -> PathBuf {
+        if self.repair {
+            self.nodes.repair_key_file()
+        } else {
+            self.nodes.key_file()
         }
     }
 
@@ -276,7 +364,7 @@ impl StationHost {
             (Some(endpoint), _) => Ok(Way::Dial {
                 endpoint,
                 server,
-                identity: self.nodes.key_file(),
+                identity: self.key_file(),
                 timeout: self.nodes.timeout(),
             }),
             (None, Some(link)) => Ok(Way::Held(link)),
@@ -321,7 +409,7 @@ impl StationHost {
             .node_id
             .parse::<PeerId>()
             .map_err(|_| format!("the node id of Station {:?} is not one", self.station))?;
-        let identity = self.nodes.key_file();
+        let identity = self.key_file();
         // The key is made private before a client library could make it any other way.
         crate::private_file::open_link_key(&identity, Method::DEFAULT)
             .map_err(|error| format!("{}: {error}", identity.display()))?;
@@ -382,10 +470,15 @@ impl StationHost {
         &self,
         verb: &str,
         argv: &[String],
+        (cwd, env, stdin): (Option<&str>, &[String], bool),
         call: impl FnOnce() -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let actor = format!("station:{}", self.nodes.own());
-        let act = Act::new(&actor, &self.station, verb, argv);
+        let act = Act::new(&actor, &self.station, verb, argv)
+            .cwd(cwd)
+            .env(env)
+            .stdin(stdin)
+            .limit(self.nodes.command_audit_bytes());
         act::audited(&*self.nodes.sink(), &act, call).map_err(|error| match error {
             ActError::NotAudited(error) => ProviderError::new(
                 Status::GUATIAO_ERR_REFUSED,
@@ -439,7 +532,14 @@ impl Environment for StationHost {
 
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
         let node = self.node()?;
-        self.audited("exec", &command_of(&request), || node.start(request))
+        let env: Vec<String> = request.env.iter().map(|var| var.name.clone()).collect();
+        let (cwd, stdin) = (request.cwd.clone(), request.stdin);
+        self.audited(
+            "exec",
+            &command_of(&request),
+            (cwd.as_deref(), &env, stdin),
+            || node.start(request),
+        )
     }
 
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
@@ -453,7 +553,9 @@ impl Environment for StationHost {
             .as_ref()
             .map(|program| program.argv.clone())
             .unwrap_or_default();
-        self.audited("terminal", &argv, || node.open_terminal(request))
+        self.audited("terminal", &argv, (None, &[], false), || {
+            node.open_terminal(request)
+        })
     }
 
     fn call(&self, request: Call) -> Result<CallAnswer, ProviderError> {

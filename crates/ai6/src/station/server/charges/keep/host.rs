@@ -23,6 +23,7 @@ impl AreaDesk {
             self.state.config.effective_policy(),
             self.state.station.limits().node.repair_request_life.0,
         )
+        .limited(&self.state.station.limits().node)
     }
 
     /// Asks `station`'s host for `ask` as this charge. Blocks.

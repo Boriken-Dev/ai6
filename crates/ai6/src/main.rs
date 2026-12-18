@@ -604,7 +604,14 @@ enum RepairVerb {
         /// The release to return to.
         release: Option<String>,
     },
-    /// Install a release whose files are in its `.partial` directory, and run it.
+    /// Read a manifest and print what installing it would put on the host: the release, the
+    /// manifest's SHA-256 and every file with its own. Changes nothing.
+    Manifest {
+        /// The manifest file.
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+    },
+    /// Install a release whose files are in `<install_dir>/incoming/<release>`, and run it.
     Install {
         /// The release's name: letters, digits, '.', '_' and '-'.
         release: String,
@@ -1502,7 +1509,6 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 /// record), as a Station starting on it would. Fails when a record is left out, when the
 /// configuration cannot be loaded at all, or when the policy refuses anything.
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
-    use ai6::directorates::registry::node_grants::NodeGrantStore as _;
     let located = load_bootstrap(bootstrap)?;
     let provider = open_provider(&station_provider_location(&located)?, &located.value)
         .map_err(|failure| failure.message)?;
@@ -1533,8 +1539,23 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
     if let Ok(registry) = open_registry(&located)
-        && let Ok(nodes) = registry.station_nodes()
+        && let Ok(docs) =
+            ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)
     {
+        // A record counts only when the roots this Station pins vouch for its signature.
+        let nodes = located
+            .identity_dir()
+            .ok()
+            .and_then(|dir| ai6::station::node::run::open_node_vault(&dir, &registry, station).ok())
+            .map_or_else(Vec::new, |vault| {
+                ai6::station::node::trust::assemble(
+                    &docs,
+                    Some(&ai6::directorates::registry::node_seal::VaultChecker(vault)),
+                    &std::collections::BTreeMap::new(),
+                    ai6::station::node::local::unix_now(),
+                )
+                .nodes
+            });
         check
             .notices
             .extend(ai6::station::config_check::ssh_theaters_on_station_hosts(
@@ -2277,30 +2298,34 @@ fn node_record(
     Some(snapshot.settings.station.limits().node)
 }
 
-/// What the node process runs by: this Station's ID, the Registry it opens, the identity that
-/// signs its record, and the directories its default grant reaches.
+/// What the node process runs by: this Station's ID, the Registry it opens, the sealing directory
+/// whose trust roots every document of the Registry is checked against and whose key signs its
+/// record, and the directories its default grant reaches.
+///
+/// The default grant's file roots are the Station's log directory, the directory incoming releases
+/// are staged in and what `[node] file_roots` adds: never the state directory (the node's key, the
+/// Station's identity and the Registry login), the configuration directory or the installed
+/// releases, because whoever may read or write there is the Station.
 fn node_run_config(
     station: &str,
     state_dir: &Path,
-    config_dir: Option<PathBuf>,
     identity_dir: Option<PathBuf>,
+    config_path: Option<PathBuf>,
     limits: ai6::station::limits::NodeLimits,
     open: ai6::station::node::run::OpenRegistry,
 ) -> ai6::station::node::run::RunConfig {
-    let mut roots = vec![state_dir.display().to_string()];
-    roots.extend(config_dir.map(|dir| dir.display().to_string()));
-    roots.extend(limits.install_dir.clone());
+    let mut roots = vec![state_dir.join("logs").display().to_string()];
+    if let Some(install) = &limits.install_dir {
+        roots.push(Path::new(install).join("incoming").display().to_string());
+    }
+    roots.extend(limits.file_roots.clone());
     let mut config = ai6::station::node::run::RunConfig::new(state_dir, limits)
         .station(station)
         .registry(open)
+        .config_path(config_path)
         .default_roots(roots);
-    if let Some(dir) = identity_dir
-        && let Ok(station_identity) = identity::open_identity(&dir)
-    {
-        let station_identity = Arc::new(station_identity);
-        config = config.signer(Arc::new(move |node| {
-            identity::sign_station_node(&station_identity, node)
-        }));
+    if let Some(dir) = identity_dir {
+        config = config.sealing_dir(dir);
     }
     config
 }
@@ -2321,6 +2346,9 @@ fn theater_grant(
         let state_dir = located.state_dir().map_err(|error| error.to_string())?;
         let now = unix_now();
         let mut grant = LocalGrant::new(peer, allow, now);
+        grant.made_by = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
         grant.fs_roots = fs_roots;
         grant.programs = programs;
         grant.forward_connect = forward_connect;
@@ -2426,11 +2454,12 @@ fn listed(label: &str, entries: &[String]) -> String {
 /// what it was asked.
 fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
     use ai6::station::node::repair::{
-        ANSWER_GRACE, CheckIns, HEALTH_POLL, RegistryCheckIns, Repair, RepairError,
-        ServiceControl as _, SystemClock, SystemService, Unreadable, failure_json,
+        CheckIns, HEALTH_POLL, RegistryCheckIns, Repair, RepairError, ServiceControl as _,
+        SystemClock, SystemService, Unreadable, failure_json,
     };
-    let control = Arc::new(SystemService::new(ANSWER_GRACE));
-    let run = || -> Result<(String, bool, Option<String>), RepairError> {
+    /// What a verb printed, whether it did what it was asked, and the unit to restart after the answer.
+    type Done = (String, bool, Option<(String, std::time::Duration)>);
+    let run = || -> Result<Done, RepairError> {
         let located = load_bootstrap(bootstrap).map_err(RepairError::failed)?;
         let state_dir = located
             .state_dir()
@@ -2445,9 +2474,10 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
             Err(failure) => Arc::new(Unreadable::new(failure.message)),
         };
         let node_unit = limits.node_unit_name().to_owned();
+        let grace = limits.answer_grace.0;
         let repair = Repair::new(
             limits,
-            control.clone(),
+            Arc::new(SystemService::new(grace)),
             check_ins,
             Arc::new(SystemClock),
             HEALTH_POLL,
@@ -2457,6 +2487,7 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
             RepairVerb::Logs { lines } => repair.logs(lines)?,
             RepairVerb::ConfigCheck => repair.config_check()?,
             RepairVerb::Restart => repair.restart()?,
+            RepairVerb::Manifest { manifest } => repair.summarise(&manifest)?,
             RepairVerb::Rollback { release } => repair.rollback(release.as_deref())?,
             RepairVerb::Install {
                 release,
@@ -2471,15 +2502,15 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         Ok((
             text,
             report.ok(),
-            report.restart_node().then_some(node_unit),
+            report.restart_node().then_some((node_unit, grace)),
         ))
     };
     match run() {
         Ok((text, ok, restart_node)) => {
             println!("{text}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            if let Some(unit) = restart_node
-                && let Err(error) = control.restart_after_answer(&unit)
+            if let Some((unit, grace)) = restart_node
+                && let Err(error) = SystemService::new(grace).restart_after_answer(&unit)
             {
                 eprintln!("ai6: the node's own restart could not be started: {error}");
             }
@@ -2572,8 +2603,8 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
     let config = node_run_config(
         &station_in(&located, &state_dir),
         &state_dir,
-        located.dir().map(Path::to_path_buf),
         located.identity_dir().ok(),
+        located.path.clone(),
         settings.limits,
         {
             let located = Arc::new(located);
@@ -2627,8 +2658,8 @@ fn host_node_in_process(
     let config = node_run_config(
         &station_in(located, &opened.state_dir),
         &opened.state_dir,
-        Some(opened.config_dir.clone()),
         Some(opened.identity_dir.clone()),
+        located.path.clone(),
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
     );
@@ -2954,12 +2985,13 @@ fn secret_trust_command(
                         purpose @ (Purpose::ScopeKeyRecords
                         | Purpose::SecretRequests
                         | Purpose::StationSealing
-                        | Purpose::SecretFrontends),
+                        | Purpose::SecretFrontends
+                        | Purpose::HostGrants),
                     ) => Ok(purpose),
                     _ => Err(format!(
                         "{text:?} is no purpose here: scope-key-records, secret-requests, \
-                         station-sealing or secret-frontends (a Station is certified with \
-                         certify-station)"
+                         station-sealing, secret-frontends or host-grants (a Station is \
+                         certified with certify-station)"
                     )),
                 })
                 .collect::<Result<_, _>>()?;
@@ -2973,6 +3005,19 @@ fn secret_trust_command(
                 return Err(
                     "secret-frontends is the gateway's purpose: not for subject m, and \
                             not with scope-key-records or station-sealing"
+                        .to_owned(),
+                );
+            }
+            // Signing what every node answers by is the gateway's purpose: M's key, which a Station
+            // takes up, never holds it.
+            if purposes.contains(&Purpose::HostGrants)
+                && (subject == "m"
+                    || purposes.contains(&Purpose::ScopeKeyRecords)
+                    || purposes.contains(&Purpose::StationSealing))
+            {
+                return Err(
+                    "host-grants is the gateway's purpose: not for subject m, and not with \
+                     scope-key-records or station-sealing"
                         .to_owned(),
                 );
             }

@@ -1,19 +1,20 @@
 //! The node with its trust over a file Registry: a grant taken away in the Registry ends a
-//! stream that is running.
+//! stream that is running, and the documents it believes are the ones its roots vouch for.
 #![cfg(unix)]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::node_grants::{
-    NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject, StationNode,
+    NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject, StationNode, seal,
 };
+use ai6::directorates::registry::node_seal::fixtures::Authority;
+use ai6::directorates::registry::node_seal::{SignerSealer, StationSealer};
 use ai6::directorates::registry::store::FileRegistry;
-use ai6::station::identity::{open_identity, sign_station_node};
 use ai6::station::limits::NodeLimits;
 use ai6::station::node::refresh::keep_fresh;
 use ai6::station::node::serve::{NodeParts, start};
-use ai6::station::node::trust::{RegistrySource, Trust, TrustConfig};
+use ai6::station::node::trust::{NodeTrust, RegistrySource, Trust, TrustConfig};
 use ai6::{RegistryBackend, bounds::Seconds};
 use bohio::config::{NodeConfig, Span};
 use bohio_client::Error;
@@ -27,16 +28,41 @@ use coqui_transport::Failure;
 const WAIT: Duration = Duration::from_secs(30);
 const RECHECK: Duration = Duration::from_millis(500);
 
+fn now() -> f64 {
+    ai6::station::node::local::unix_now()
+}
+
+/// What a node of Station `station` believes the Registry by: the roots `authority` made, and the
+/// key `sealer` signs with.
+fn source(
+    registry: &Arc<dyn RegistryBackend>,
+    authority: &Authority,
+    sealer: Option<Arc<StationSealer>>,
+) -> Arc<RegistrySource> {
+    Arc::new(RegistrySource::new(
+        Arc::clone(registry),
+        None,
+        Some(NodeTrust {
+            checker: Arc::new(authority.checker()),
+            sealer: sealer
+                .map(|sealer| sealer as Arc<dyn ai6::directorates::registry::node_grants::Sealer>),
+            vault: None,
+        }),
+    ))
+}
+
 #[test]
-fn a_deleted_grant_ends_a_running_stream_at_recheck() {
+fn a_deleted_grant_ends_a_running_stream_and_the_process_at_recheck() {
     let registry_dir = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
-    let station_dir = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
     let registry: Arc<dyn RegistryBackend> =
         Arc::new(FileRegistry::builder(registry_dir.path()).build());
+    let authority = Authority::new();
+    let gateway: SignerSealer = authority.gateway();
 
-    // A Station "c": its identity signs the record that names its node's key.
-    let station = open_identity(station_dir.path()).unwrap();
+    // A Station "c": its certified key signs the record that names its node's key.
+    let station = authority.station("c", false);
     let client = Identity::generate(Method::DEFAULT).unwrap();
     let record = StationNode::unsigned(
         "c",
@@ -47,24 +73,25 @@ fn a_deleted_grant_ends_a_running_stream_at_recheck() {
         1.0,
     );
     registry
-        .publish_station_node(&sign_station_node(&station, record).unwrap())
+        .publish_station_node(&seal(record, &station, now()).unwrap())
         .unwrap();
+    let grant = NodeGrant::new(
+        "c-exec",
+        NodeScope::Station("me".to_owned()),
+        NodeSubject::Station("c".to_owned()),
+        vec!["exec".to_owned()],
+        "person:test",
+        1.0,
+    );
     registry
-        .put_node_grant_once(&NodeGrant::new(
-            "c-exec",
-            NodeScope::Station("me".to_owned()),
-            NodeSubject::Station("c".to_owned()),
-            vec!["exec".to_owned()],
-            "person:test",
-            1.0,
-        ))
+        .put_node_grant_once(&seal(grant, &gateway, now()).unwrap())
         .unwrap();
 
     let refresh = Duration::from_millis(300);
     let trust = Trust::new(TrustConfig::new(
         state.path(),
         "me",
-        Arc::new(RegistrySource::new(Arc::clone(&registry), None, None)),
+        source(&registry, &authority, None),
     ));
     trust.refresh().unwrap();
     let mut limits = NodeLimits::default();
@@ -88,14 +115,37 @@ fn a_deleted_grant_ends_a_running_stream_at_recheck() {
         &Settings::default(),
     )
     .expect("the Station's node key is accepted");
-    let exec = Exec::start(&link, &Request::argv(["sleep", "120"])).unwrap();
+    // The command writes its own process ID, so what became of the process can be asked.
+    let pid_file = scratch.path().join("pid");
+    let script = format!("echo $$ > {}; exec sleep 120", pid_file.display());
+    let exec = Exec::start(&link, &Request::argv(["sh", "-c", script.as_str()])).unwrap();
     let Ok(Some(Event::Started { .. })) = exec.next(Some(WAIT)) else {
         panic!("the process did not start");
     };
+    let began = Instant::now();
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&pid_file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(
+            began.elapsed() < WAIT,
+            "the command never wrote its process ID"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let alive = |pid: u32| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .is_ok_and(|done| done.status.success())
+    };
+    assert!(alive(pid), "the command is not running to begin with");
 
     assert!(
         registry
-            .revoke_node_grant("c-exec", "person:test", 2.0)
+            .revoke_node_grant("c-exec", "person:test", now(), Some(&gateway))
             .unwrap()
     );
     let began = Instant::now();
@@ -118,6 +168,15 @@ fn a_deleted_grant_ends_a_running_stream_at_recheck() {
         "the grant took too long to end the stream: {:?}",
         began.elapsed()
     );
+    // What ended was the command on the host, not only the stream to it.
+    let gone = Instant::now();
+    while alive(pid) {
+        assert!(
+            gone.elapsed() < Duration::from_secs(10),
+            "the stream ended and `sleep 120` on the host kept running"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     node.stop();
 }
 
@@ -132,25 +191,32 @@ mod placed {
     use ai6::directorates::m::theaters::TheaterAccess;
     use ai6::directorates::q::transport::{ForwardSpec, RunSpec};
     use ai6::directorates::registry::node_grants::{
-        NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject, StationNode,
+        NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject, StationNode, seal,
     };
+    use ai6::directorates::registry::node_seal::fixtures::Authority;
+    use ai6::directorates::registry::node_seal::{SignerSealer, StationSealer, TrustChecker};
     use ai6::directorates::registry::store::FileRegistry;
-    use ai6::station::identity::{open_identity, sign_station_node};
     use ai6::station::limits::NodeLimits;
+    use ai6::station::node::audit::{AuditConfig, AuditEvents};
     use ai6::station::node::key;
     use ai6::station::node::serve::{NodeParts, Running, start};
     use ai6::station::node::theater::{NodeAddress, RegistryNodes, StationNodes};
-    use ai6::station::node::trust::{RegistrySource, Trust, TrustConfig};
+    use ai6::station::node::trust::{Trust, TrustConfig};
     use ai6::station::plugins::Plugins;
+
+    use super::{now, source};
 
     /// What a Theater needs of the node, and no more.
     const NEEDS: [&str; 5] = ["info", "fs.read", "fs.write", "exec", "shell"];
 
     pub struct Pair {
         pub registry: Arc<dyn RegistryBackend>,
+        pub authority: Authority,
+        pub gateway: SignerSealer,
         pub a_state: tempfile::TempDir,
         pub a_node_id: String,
         pub b_trust: Arc<Trust>,
+        pub b_events: Arc<AuditEvents>,
         pub _node: Running,
         _held: Vec<tempfile::TempDir>,
     }
@@ -167,72 +233,85 @@ mod placed {
     }
 
     impl Pair {
-        /// Station `a` holds `allow` on `b`'s node, which is up and has published its record.
+        /// Station `a` holds `allow` on `b`'s node, which is up and has published its record. `a`
+        /// holds the Headquarters lease and is eligible to.
         pub fn new(allow: &[&str]) -> Self {
             let registry_dir = tempfile::tempdir().unwrap();
             let a_state = tempfile::tempdir().unwrap();
             let b_state = tempfile::tempdir().unwrap();
-            let identities = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let registry: Arc<dyn RegistryBackend> =
                 Arc::new(FileRegistry::builder(registry_dir.path()).build());
-            let (a_identity, b_identity) = (
-                open_identity(identities.0.path()).unwrap(),
-                open_identity(identities.1.path()).unwrap(),
-            );
-            // `a` serves no node here: its record names the key it would answer with.
+            let authority = Authority::new();
+            let gateway = authority.gateway();
+            let a = Arc::new(authority.station("a", true));
+            let b = Arc::new(authority.station("b", false));
+            // `a` serves no node here: its record names the keys it would answer and repair with.
             let a_node_id = key::id(a_state.path()).unwrap().to_string();
+            let a_repair_id = key::repair_id(a_state.path()).unwrap().to_string();
             registry
                 .publish_station_node(
-                    &sign_station_node(
-                        &a_identity,
-                        StationNode::unsigned("a", a_node_id.clone(), Vec::new(), "ai6", "1", 1.0),
+                    &seal(
+                        StationNode::unsigned("a", a_node_id.clone(), Vec::new(), "ai6", "1", 1.0)
+                            .repairing(a_repair_id),
+                        &*a,
+                        now(),
                     )
                     .unwrap(),
                 )
                 .unwrap();
+            registry.elect("a", Duration::from_secs(600)).unwrap();
             if !allow.is_empty() {
                 registry
-                    .put_node_grant_once(&grant("a-on-b", allow))
+                    .put_node_grant_once(&seal(grant("a-on-b", allow), &gateway, now()).unwrap())
                     .unwrap();
             }
             let b_trust = Trust::new(TrustConfig::new(
                 b_state.path(),
                 "b",
-                Arc::new(RegistrySource::new(Arc::clone(&registry), None, None)),
+                source(&registry, &authority, Some(Arc::clone(&b))),
             ));
             b_trust.refresh().unwrap();
             let mut limits = NodeLimits::default();
             limits.listen = vec!["tcp://127.0.0.1:0".to_owned()];
-            let b = start(NodeParts::new(
+            let b_events = AuditEvents::start(AuditConfig::new(
                 b_state.path(),
-                limits,
+                "b",
                 b_trust.clone(),
                 b_trust.clone(),
             ))
             .unwrap();
+            let b_node = start(
+                NodeParts::new(b_state.path(), limits, b_trust.clone(), b_trust.clone())
+                    .events(b_events.clone()),
+            )
+            .unwrap();
             registry
                 .publish_station_node(
-                    &sign_station_node(
-                        &b_identity,
+                    &seal(
                         StationNode::unsigned(
                             "b",
-                            b.id().to_string(),
-                            b.endpoints().to_vec(),
+                            b_node.id().to_string(),
+                            b_node.endpoints().to_vec(),
                             "ai6",
                             "1",
                             1.0,
                         ),
+                        &*b,
+                        now(),
                     )
                     .unwrap(),
                 )
                 .unwrap();
             Self {
                 registry,
+                authority,
+                gateway,
                 a_state,
                 a_node_id,
                 b_trust,
-                _node: b,
-                _held: vec![registry_dir, b_state, identities.0, identities.1],
+                b_events,
+                _node: b_node,
+                _held: vec![registry_dir, b_state],
             }
         }
 
@@ -244,13 +323,16 @@ mod placed {
         pub fn nodes(&self) -> RegistryNodes {
             RegistryNodes::new(Arc::clone(&self.registry), "a", self.a_state.path())
                 .with_life(Duration::from_millis(100))
+                .checked_by(Arc::new(TrustChecker(self.authority.trust())))
         }
 
         /// `b` also grants `a` `more`, as a record of its own that lets it bind `listen`.
         pub fn grant_more(&self, id: &str, more: &[&str], listen: &[&str]) {
             let mut more = grant(id, more);
             more.forward_listen = listen.iter().map(|rule| (*rule).to_owned()).collect();
-            self.registry.put_node_grant_once(&more).unwrap();
+            self.registry
+                .put_node_grant_once(&seal(more, &self.gateway, now()).unwrap())
+                .unwrap();
             self.b_trust.refresh().unwrap();
         }
     }
@@ -258,19 +340,35 @@ mod placed {
     #[test]
     fn a_station_places_a_remote_hands_run_on_another_stations_host() {
         let pair = Pair::new(&NEEDS);
+        let marker = tempfile::NamedTempFile::new().unwrap();
         let client = pair
             .plugins()
             .theater_transport("b-host", &TheaterAccess::Station("b".to_owned()))
             .expect("the Theater is built from the node record");
+        let script = format!("echo from-b > {}", marker.path().display());
         let output = client
             .run(&RunSpec {
-                argv: vec!["echo".to_owned(), "from-b".to_owned()],
+                argv: vec!["sh".to_owned(), "-c".to_owned(), script],
                 ..RunSpec::default()
             })
             .expect("the command runs through b's node");
         assert_eq!(output.code, Some(0));
-        assert_eq!(String::from_utf8_lossy(&output.stdout.0).trim(), "from-b");
+        assert_eq!(
+            std::fs::read_to_string(marker.path()).unwrap().trim(),
+            "from-b"
+        );
 
+        // What shows it ran through b's node: b's node opened the stream, for Station a's key.
+        pair.b_events.flush();
+        let opened = pair
+            .registry
+            .list_audit_by_action("station.host.opened", 50)
+            .unwrap();
+        assert!(
+            opened.iter().any(|record| record.actor == "station:a"
+                && record.resource.as_deref() == Some("station:b")),
+            "b's node did not record a stream opened for a: {opened:?}"
+        );
         // The command was recorded, with its command, before it ran.
         let acts = pair
             .registry
@@ -279,12 +377,49 @@ mod placed {
         assert!(
             acts.iter().any(|record| record.actor == "station:a"
                 && record.resource.as_deref() == Some("station:b")
-                && record.target.contains("echo from-b")),
+                && record.target.contains(r#""sh","-c""#)),
             "{acts:?}"
         );
         let capabilities = client.probe().unwrap();
         assert!(capabilities.run && capabilities.files && capabilities.terminal);
         assert!(!capabilities.forward, "no forward was granted");
+    }
+
+    #[test]
+    fn a_theater_on_the_lease_holder_does_not_hold_headquarters() {
+        // `a` holds the lease and is eligible. `b` grants only what its own node does by default:
+        // the default grant, which is Headquarters's, and not a grant to Station `a`.
+        let pair = Pair::new(&[]);
+        let client = pair
+            .plugins()
+            .theater_transport("b-host", &TheaterAccess::Station("b".to_owned()))
+            .unwrap();
+        let capabilities = client.probe().unwrap();
+        assert!(
+            !capabilities.run && !capabilities.files && !capabilities.terminal,
+            "a Theater's work dialed as Headquarters"
+        );
+        assert!(
+            client
+                .run(&RunSpec {
+                    argv: vec!["echo".to_owned(), "never".to_owned()],
+                    ..RunSpec::default()
+                })
+                .is_err(),
+            "a Theater ran a command with the repair key's grant"
+        );
+        // A repair of the same host, dialed with the repair key, is what the default grant is for.
+        let repair = pair
+            .plugins()
+            .repair_transport("repair-b", "b")
+            .expect("a repair transport");
+        let output = repair
+            .run(&RunSpec {
+                argv: vec!["echo".to_owned(), "repaired".to_owned()],
+                ..RunSpec::default()
+            })
+            .expect("the repair key holds the default grant");
+        assert_eq!(String::from_utf8_lossy(&output.stdout.0).trim(), "repaired");
     }
 
     #[test]
@@ -311,6 +446,24 @@ mod placed {
                 })
                 .is_err(),
             "a command ran on a host that grants nothing"
+        );
+    }
+
+    #[test]
+    fn a_grant_the_registry_holds_unsigned_gives_a_station_nothing() {
+        let pair = Pair::new(&[]);
+        // What the Station's own Registry login can write.
+        pair.registry
+            .put_node_grant_once(&grant("mine", &NEEDS))
+            .unwrap();
+        pair.b_trust.refresh().unwrap();
+        let client = pair
+            .plugins()
+            .theater_transport("b-host", &TheaterAccess::Station("b".to_owned()))
+            .unwrap();
+        assert!(
+            !client.probe().unwrap().run,
+            "an unsigned grant was believed"
         );
     }
 
@@ -384,12 +537,13 @@ mod placed {
 
         let registry_dir = tempfile::tempdir().unwrap();
         let (a_state, b_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let identities = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let registry: Arc<dyn RegistryBackend> =
             Arc::new(FileRegistry::builder(registry_dir.path()).build());
-        let (a_identity, b_identity) = (
-            open_identity(identities.0.path()).unwrap(),
-            open_identity(identities.1.path()).unwrap(),
+        let authority = Authority::new();
+        let gateway = authority.gateway();
+        let (a_sealer, b_sealer) = (
+            Arc::new(authority.station("a", false)),
+            Arc::new(authority.station("b", false)),
         );
         let (a_id, b_id) = (
             key::id(a_state.path()).unwrap(),
@@ -398,25 +552,27 @@ mod placed {
         // `b` listens nowhere and publishes no endpoint: it dials `a`.
         registry
             .publish_station_node(
-                &sign_station_node(
-                    &b_identity,
+                &seal(
                     StationNode::unsigned("b", b_id.to_string(), Vec::new(), "ai6", "1", 1.0),
+                    &*b_sealer,
+                    now(),
                 )
                 .unwrap(),
             )
             .unwrap();
         registry
             .publish_station_node(
-                &sign_station_node(
-                    &a_identity,
+                &seal(
                     StationNode::unsigned("a", a_id.to_string(), Vec::new(), "ai6", "1", 1.0),
+                    &*a_sealer,
+                    now(),
                 )
                 .unwrap(),
             )
             .unwrap();
         // Each node lets the other Station in: `b` takes `a`'s commands, `a` takes `b`'s link.
         registry
-            .put_node_grant_once(&grant("a-on-b", &NEEDS))
+            .put_node_grant_once(&seal(grant("a-on-b", &NEEDS), &gateway, now()).unwrap())
             .unwrap();
         let mut reverse = NodeGrant::new(
             "b-on-a",
@@ -427,17 +583,22 @@ mod placed {
             1.0,
         );
         reverse.fs_roots = Vec::new();
-        registry.put_node_grant_once(&reverse).unwrap();
-        let trust = |station: &str, state: &std::path::Path| {
+        registry
+            .put_node_grant_once(&seal(reverse, &gateway, now()).unwrap())
+            .unwrap();
+        let trust = |station: &str, state: &std::path::Path, sealer: &Arc<StationSealer>| {
             let trust = Trust::new(TrustConfig::new(
                 state,
                 station,
-                Arc::new(RegistrySource::new(Arc::clone(&registry), None, None)),
+                source(&registry, &authority, Some(Arc::clone(sealer))),
             ));
             trust.refresh().unwrap();
             trust
         };
-        let (a_trust, b_trust) = (trust("a", a_state.path()), trust("b", b_state.path()));
+        let (a_trust, b_trust) = (
+            trust("a", a_state.path(), &a_sealer),
+            trust("b", b_state.path(), &b_sealer),
+        );
         let mut a_limits = NodeLimits::default();
         a_limits.listen = vec!["tcp://127.0.0.1:0".to_owned()];
         let a = start(NodeParts::new(
@@ -473,7 +634,8 @@ mod placed {
 
         let links = NodeLinks::default();
         let nodes = RegistryNodes::new(Arc::clone(&registry), "a", a_state.path())
-            .with_life(Duration::from_millis(100));
+            .with_life(Duration::from_millis(100))
+            .checked_by(Arc::new(TrustChecker(authority.trust())));
         let client = Plugins::scan(&[])
             .station_nodes(Arc::new(nodes.through(links.clone())))
             .theater_transport("b-host", &TheaterAccess::Station("b".to_owned()))
@@ -516,6 +678,9 @@ mod placed {
         }
         fn key_file(&self) -> std::path::PathBuf {
             self.inner.key_file()
+        }
+        fn repair_key_file(&self) -> std::path::PathBuf {
+            self.inner.repair_key_file()
         }
         fn timeout(&self) -> Duration {
             self.inner.timeout()

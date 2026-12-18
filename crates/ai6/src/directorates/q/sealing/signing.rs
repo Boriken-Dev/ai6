@@ -244,6 +244,9 @@ pub enum Purpose {
     /// Certifies the device keys of the people who answer secret prompts: the gateway's key. Only
     /// a root certifies it.
     SecretFrontends,
+    /// Signs what a node of a Station's host answers by: the grants, the people's answers and the
+    /// enrolled keys. The gateway's key; a Station holds none.
+    HostGrants,
 }
 
 impl Purpose {
@@ -257,6 +260,7 @@ impl Purpose {
             Self::Headquarters => "headquarters",
             Self::SecretPrompts => "secret-prompts",
             Self::SecretFrontends => "secret-frontends",
+            Self::HostGrants => "host-grants",
         }
     }
 
@@ -461,6 +465,26 @@ pub struct StationCertificate {
     /// M's certificate, when M issued it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer: Option<Certificate>,
+}
+
+/// A Station's answers key with the certificate that names it: what signs the documents a Station
+/// writes about itself.
+#[derive(Clone)]
+pub struct StationSigner {
+    key: Arc<SigningKey>,
+    certificate: StationCertificate,
+}
+
+impl StationSigner {
+    /// `key`, certified by `certificate`.
+    pub fn new(key: Arc<SigningKey>, certificate: StationCertificate) -> Self {
+        Self { key, certificate }
+    }
+
+    /// Signs `message`: the certificate as JSON and the signature as hex.
+    pub fn sign_statement(&self, message: &[u8]) -> (String, String) {
+        (self.certificate.to_json(), hex(&self.key.sign(message)))
+    }
 }
 
 impl StationCertificate {
@@ -784,6 +808,55 @@ impl Trust {
     }
 }
 
+impl Trust {
+    /// Whether `signature` (hex) is the gateway's over `message` at `now`: made by a key a pinned
+    /// root certified for [`Purpose::HostGrants`], current and not revoked.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not hold, in words that name no secret.
+    pub fn verify_host_statement(
+        &self,
+        certificate: &Certificate,
+        message: &[u8],
+        signature: &str,
+        now: f64,
+    ) -> Result<(), String> {
+        let key = self.certified(certificate, Purpose::HostGrants, now)?;
+        let signature = unhex(signature).ok_or("the signature is not hex")?;
+        if key.verify(message, &signature) {
+            Ok(())
+        } else {
+            Err("the signature does not hold".to_owned())
+        }
+    }
+
+    /// Whether `signature` (hex) is Station `station`'s over `message` at `now`: made by the key its
+    /// certificate names, which a pinned root (or M's key a root certified) signed, current and not
+    /// revoked. The certificate's purposes are returned, so a caller can ask for more
+    /// ([`Purpose::Headquarters`]).
+    ///
+    /// # Errors
+    ///
+    /// Why it does not hold, in words that name no secret.
+    pub fn verify_station_statement(
+        &self,
+        station: &str,
+        held: &StationCertificate,
+        message: &[u8],
+        signature: &str,
+        now: f64,
+    ) -> Result<BTreeSet<Purpose>, String> {
+        let certified = self.certified_station(station, held, false, now)?;
+        let signature = unhex(signature).ok_or("the signature is not hex")?;
+        if certified.answers.verify(message, &signature) {
+            Ok(held.certificate.purposes.clone())
+        } else {
+            Err("the signature does not hold".to_owned())
+        }
+    }
+}
+
 /// A Station's trust as it is kept in [`TRUST_FILE`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -992,6 +1065,23 @@ impl Signer {
         &self.certificate
     }
 
+    /// Signs `message` as the gateway of host grants: the certificate as JSON and the signature
+    /// as hex.
+    ///
+    /// # Errors
+    ///
+    /// When this signer's certificate does not allow [`Purpose::HostGrants`].
+    pub fn sign_host_statement(&self, message: &[u8]) -> Result<(String, String), String> {
+        if !self.certificate.purposes.contains(&Purpose::HostGrants) {
+            return Err(
+                "this signer's certificate does not allow host-grants: certify its key \
+                        for that purpose with `ai6 secret-trust certify`"
+                    .to_owned(),
+            );
+        }
+        Ok((self.certificate.to_json(), hex(&self.key.sign(message))))
+    }
+
     /// The signature and certificate copies that make `copies` a signed record of `scope` at
     /// `revision` in `term`.
     pub(super) fn sign_record(
@@ -1152,6 +1242,11 @@ fn epoch_message(epoch: u64) -> Vec<u8> {
     let mut out = EPOCH_TAG.to_vec();
     out.extend_from_slice(&epoch.to_be_bytes());
     out
+}
+
+/// `message` signed by `key`, as hex.
+pub(super) fn sign_statement(key: &SigningKey, message: &[u8]) -> String {
+    hex(&key.sign(message))
 }
 
 /// The copies that sign a Station's answer `label` (`ok` or `error`) with `body` to request `id`.

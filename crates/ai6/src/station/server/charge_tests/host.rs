@@ -40,6 +40,22 @@ impl Recorded {
 
 impl HostRun for Recorded {
     fn run(&self, station: &str, spec: &RunSpec) -> Result<Output, String> {
+        // Reading a manifest to show the approver is not one of the acts under test.
+        if spec.argv.get(3).map(String::as_str) == Some("manifest") {
+            let read = crate::station::node::repair::Report::Manifest(
+                crate::station::node::repair::ManifestReport {
+                    release: "r9".to_owned(),
+                    sha256: "ab".repeat(32),
+                    files: 1,
+                    summary: "release r9; 1 files:\n  cd bin/ai6".to_owned(),
+                },
+            );
+            return Ok(Output {
+                code: Some(0),
+                stdout: guatiao::Bytes(serde_json::to_vec(&read).unwrap()),
+                ..Output::default()
+            });
+        }
         self.ran
             .lock()
             .unwrap()

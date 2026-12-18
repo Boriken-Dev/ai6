@@ -2339,6 +2339,58 @@ pub struct NodeLimits {
     #[schema(title = "Audit spool", format = "bytes")]
     #[map(default = NodeLimits::default().spool_max)]
     pub spool_max: Limit,
+    /// Whether Headquarters holds the default grant on this node (`info`, files under the roots
+    /// below, `exec`, `shell`, `session`). Off, Headquarters holds only what a person's grant says.
+    #[schema(title = "Headquarters default grant")]
+    #[map(default = NodeLimits::default().headquarters_grant)]
+    pub headquarters_grant: bool,
+    /// Directories, besides the Station's log directory and the release staging directory
+    /// (`<install_dir>/incoming`), that the default grant's file operations reach. The Station's
+    /// state, identity and configuration directories and the installed releases are never default
+    /// roots: nothing a peer can write there is believed.
+    #[schema(title = "Default file roots")]
+    #[map(default = NodeLimits::default().file_roots)]
+    pub file_roots: Vec<String>,
+    /// Seconds the node's last good copy of the Registry's grants answers while the Registry cannot
+    /// be read; past it only the grants made on the host answer.
+    #[schema(title = "Grant cache life", format = "seconds")]
+    #[map(default = NodeLimits::default().cache_life)]
+    pub cache_life: Seconds,
+    /// Keys that proved themselves and were refused that the node remembers.
+    #[schema(title = "Strangers kept")]
+    #[map(default = NodeLimits::default().strangers_kept)]
+    pub strangers_kept: u32,
+    /// Seconds over which refused keys from one source are counted into a single audit record.
+    #[schema(title = "Stranger audit window", format = "seconds")]
+    #[map(default = NodeLimits::default().stranger_window)]
+    pub stranger_window: Seconds,
+    /// Audit records the node queues before it refuses what asks to be audited.
+    #[schema(title = "Audit queue")]
+    #[map(default = NodeLimits::default().audit_queue)]
+    pub audit_queue: u32,
+    /// Bytes of a command the audit record keeps whole; a longer one is kept to this length
+    /// beside the SHA-256 of all of it.
+    #[schema(title = "Audited command bytes", format = "bytes")]
+    #[map(default = NodeLimits::default().command_audit_bytes)]
+    pub command_audit_bytes: u32,
+    /// Consecutive check-ins a new release's Station must make, with its process restarted, before
+    /// the release counts as healthy.
+    #[schema(title = "Release health check-ins")]
+    #[map(default = NodeLimits::default().health_stable)]
+    pub health_stable: u32,
+    /// Seconds a command asked of a host runs when the asker names no limit.
+    #[schema(title = "Host command time", format = "seconds")]
+    #[map(default = NodeLimits::default().host_wait)]
+    pub host_wait: Seconds,
+    /// Bytes of each output stream a command asked of a host keeps.
+    #[schema(title = "Host command output", format = "bytes")]
+    #[map(default = NodeLimits::default().host_output)]
+    pub host_output: Limit,
+    /// Seconds the node waits after answering a repair before it restarts a service, so the answer
+    /// leaves first.
+    #[schema(title = "Repair answer grace", format = "seconds")]
+    #[map(default = NodeLimits::default().answer_grace)]
+    pub answer_grace: Seconds,
 }
 
 impl Default for NodeLimits {
@@ -2354,6 +2406,17 @@ impl Default for NodeLimits {
             refresh: Seconds::new(30),
             repair_request_life: Seconds::new(86_400),
             spool_max: Limit::at(10 * MIB),
+            headquarters_grant: true,
+            file_roots: Vec::new(),
+            cache_life: Seconds::new(86_400),
+            strangers_kept: 64,
+            stranger_window: Seconds::new(60),
+            audit_queue: 1024,
+            command_audit_bytes: 2048,
+            health_stable: 3,
+            host_wait: Seconds::new(120),
+            host_output: Limit::at(256 * 1024),
+            answer_grace: Seconds::new(2),
         }
     }
 }
@@ -2397,6 +2460,18 @@ impl NodeLimits {
         if self.repair_request_life.0.is_zero() {
             return Err("station.node.repair_request_life: seconds past 0".to_owned());
         }
+        for (key, zero) in [
+            ("cache_life", self.cache_life.0.is_zero()),
+            ("stranger_window", self.stranger_window.0.is_zero()),
+            ("host_wait", self.host_wait.0.is_zero()),
+            ("audit_queue", self.audit_queue == 0),
+            ("health_stable", self.health_stable == 0),
+            ("command_audit_bytes", self.command_audit_bytes == 0),
+        ] {
+            if zero {
+                return Err(format!("station.node.{key}: above 0"));
+            }
+        }
         for (key, text) in [
             ("station_unit", &self.station_unit),
             ("node_unit", &self.node_unit),
@@ -2404,6 +2479,27 @@ impl NodeLimits {
             if text.as_deref().is_some_and(|text| text.trim().is_empty()) {
                 return Err(format!("station.node.{key}: not empty"));
             }
+            // A unit's name reaches a service manager and, on Windows, a command line: it is a
+            // name, not a command.
+            if text.as_deref().is_some_and(|text| {
+                text.len() > 128
+                    || !text.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '@' | ':' | '-')
+                    })
+            }) {
+                return Err(format!(
+                    "station.node.{key}: letters, digits, space and . _ @ : -, at most 128"
+                ));
+            }
+        }
+        if self.install_dir.as_deref().is_some_and(|dir| {
+            dir.chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%'))
+        }) {
+            return Err(
+                "station.node.install_dir: no control character and none of \" & | < > ^ %"
+                    .to_owned(),
+            );
         }
         if self.listen.iter().any(|entry| entry.trim().is_empty())
             || self.dial.iter().any(|entry| entry.trim().is_empty())

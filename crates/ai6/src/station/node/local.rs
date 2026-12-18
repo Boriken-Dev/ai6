@@ -3,18 +3,33 @@
 //!
 //! They are a file in the node's directory, read again at every question when it changed, and
 //! they merge with the Registry's grants. A grant made here is audited at the node's next contact
-//! with the Registry (`station.host.grant.local`).
+//! with the Registry (`station.host.grant.local`), whatever it says of itself: the node tells the
+//! Registry of every grant by its content, including one that ended or was taken away before
+//! the contact, and remembers which contents it told in a file of its own.
+//!
+//! Nothing a peer can write reaches these files: the shipped default grant's file roots exclude
+//! the node's directory.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::collections::BTreeSet;
+
 use bohio::policy::Grant;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{NodeError, grant, settings};
 
 /// The file of local grants, in the node's directory.
 pub const LOCAL_FILE: &str = "local-grants.json";
+
+/// Every grant `ai6 theater grant` made, one JSON object a line, appended and never rewritten: what
+/// the node audits from, so a grant made and taken away between two contacts is still told.
+pub const HISTORY_FILE: &str = "local-grants.log";
+
+/// The contents of the grants the node already told the Registry of, by SHA-256.
+pub const TOLD_FILE: &str = "local-grants.told";
 
 /// One grant made on this host.
 #[non_exhaustive]
@@ -42,9 +57,9 @@ pub struct LocalGrant {
     pub expires_at: Option<f64>,
     /// When it was made, as Unix seconds.
     pub issued_at: f64,
-    /// Whether the Registry has been told of it.
+    /// The operating-system user who made it, as `ai6 theater grant` saw them.
     #[serde(default)]
-    pub audited: bool,
+    pub made_by: String,
 }
 
 impl LocalGrant {
@@ -60,8 +75,18 @@ impl LocalGrant {
             forward_listen: Vec::new(),
             expires_at: None,
             issued_at: now,
-            audited: false,
+            made_by: String::new(),
         }
+    }
+
+    /// SHA-256 of what the grant says, hex: how the node knows it told of it.
+    #[must_use]
+    pub fn digest(&self) -> String {
+        let bytes = serde_json::to_vec(self).unwrap_or_default();
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// Whether the grant still holds at `now`.
@@ -162,6 +187,7 @@ impl LocalGrants {
         peer_id(&new.peer)?;
         let mut all = self.all().map_err(io_error)?;
         all.retain(|held| held.peer != new.peer);
+        self.remember(&new)?;
         all.push(new);
         self.write(&all)
     }
@@ -182,19 +208,75 @@ impl LocalGrants {
         Ok(removed)
     }
 
-    /// Marks every grant as told to the Registry.
+    fn history_path(&self) -> PathBuf {
+        self.path.with_file_name(HISTORY_FILE)
+    }
+
+    fn remember(&self, grant: &LocalGrant) -> Result<(), NodeError> {
+        use std::io::Write as _;
+        let mut line =
+            serde_json::to_string(grant).map_err(|error| NodeError::new(error.to_string()))?;
+        line.push('\n');
+        let path = self.history_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(io_error)?;
+        file.write_all(line.as_bytes()).map_err(io_error)?;
+        crate::private_file::restrict(&path).map_err(io_error)
+    }
+
+    /// Every grant the host's files say, by content: what is in the grants file now and every one
+    /// that was ever made with `ai6 theater grant`, ended or not.
     ///
     /// # Errors
     ///
-    /// The file cannot be read or written.
-    pub fn mark_audited(&self, peers: &[String]) -> Result<(), NodeError> {
-        let mut all = self.all().map_err(io_error)?;
-        for held in &mut all {
-            if peers.contains(&held.peer) {
-                held.audited = true;
-            }
+    /// The grants file exists and cannot be read.
+    pub fn seen(&self) -> io::Result<Vec<super::trust::LocalGrantNotice>> {
+        let mut found: Vec<LocalGrant> = self.all()?;
+        if let Ok(text) = std::fs::read_to_string(self.history_path()) {
+            found.extend(
+                text.lines()
+                    .filter_map(|line| serde_json::from_str::<LocalGrant>(line).ok()),
+            );
         }
-        self.write(&all)
+        let mut digests = BTreeSet::new();
+        Ok(found
+            .into_iter()
+            .filter_map(|grant| {
+                let digest = grant.digest();
+                digests
+                    .insert(digest.clone())
+                    .then_some(super::trust::LocalGrantNotice { grant, digest })
+            })
+            .collect())
+    }
+
+    /// The contents of the grants already told to the Registry.
+    #[must_use]
+    pub fn told(&self) -> BTreeSet<String> {
+        std::fs::read_to_string(self.path.with_file_name(TOLD_FILE))
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
+    /// Keeps `told` as the contents already told.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be written.
+    pub fn remember_told(&self, told: &BTreeSet<String>) -> Result<(), NodeError> {
+        let text = told
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        crate::private_file::replace(&self.path.with_file_name(TOLD_FILE), text.as_bytes())
+            .map_err(io_error)
     }
 
     fn write(&self, all: &[LocalGrant]) -> Result<(), NodeError> {

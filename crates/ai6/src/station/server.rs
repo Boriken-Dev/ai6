@@ -1119,8 +1119,13 @@ where
         .clone()
         .unwrap_or_else(|| state_dir.clone());
     // Without a key this Station serves everything but logins sealed to it, and says why.
+    let mut node_checker: Option<Arc<dyn crate::directorates::registry::node_grants::Checker>> =
+        None;
     match logins::open_vault(&sealing_dir, &intake, &station_id, &policy_handle) {
         Ok(vault) => {
+            node_checker = Some(Arc::new(
+                crate::directorates::registry::node_seal::VaultChecker(Arc::clone(&vault)),
+            ));
             config.station.credentials.accounts.logins =
                 std::mem::take(&mut config.station.credentials.accounts.logins)
                     .into_builder()
@@ -1130,13 +1135,17 @@ where
         Err(error) => tracing::warn!(%error, "this Station has no sealing key"),
     }
     let provider_configs = config.station.limits().providers.clone();
-    let nodes = crate::station::node::theater::RegistryNodes::new(
+    let mut nodes = crate::station::node::theater::RegistryNodes::new(
         Arc::clone(&intake),
         station_id.clone(),
         state_dir.clone(),
     )
     .with_life(config.station.limits().node.refresh.0)
+    .with_command_audit_bytes(config.station.limits().node.command_audit_bytes as usize)
     .through(config.station.node_links.clone());
+    if let Some(checker) = node_checker {
+        nodes = nodes.checked_by(checker);
+    }
     let plugins = Arc::new(
         plugin_policy
             .scan(&config.plugin_paths)

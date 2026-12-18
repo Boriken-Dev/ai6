@@ -94,6 +94,10 @@ pub struct RepairRequest {
     /// What the person said with the decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_note: Option<String>,
+    /// What the approver is shown of what the request changes, read from the host when the request
+    /// was filed: for an install, the manifest's release, its SHA-256 and every file with its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 impl RepairRequest {
@@ -107,11 +111,11 @@ impl RepairRequest {
         asked_by: impl Into<String>,
         reason: impl Into<String>,
     ) -> Self {
-        let verb = verb.into();
+        let (station, verb) = (station.into(), verb.into());
         Self {
             id: id.into(),
-            station: station.into(),
-            args_sha256: Self::digest(&verb, &args),
+            args_sha256: Self::digest(&station, &verb, &args),
+            station,
             verb,
             args,
             asked_by: asked_by.into(),
@@ -122,7 +126,15 @@ impl RepairRequest {
             decided_by: None,
             decided_at: None,
             decision_note: None,
+            summary: None,
         }
+    }
+
+    /// The request with what the approver is shown of what it changes.
+    #[must_use]
+    pub fn summarised(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
+        self
     }
 
     /// The request asked at `now`, lapsing after `life` seconds.
@@ -133,15 +145,21 @@ impl RepairRequest {
         self
     }
 
-    /// SHA-256 of `verb` and `args`, each followed by a NUL byte, as lowercase hex.
+    /// SHA-256 of `station`, `verb` and `args`, each preceded by its length in eight bytes, so an
+    /// argument that holds a NUL or looks like the next one never reads as another list; as
+    /// lowercase hex.
     #[must_use]
-    pub fn digest(verb: &str, args: &[String]) -> String {
+    pub fn digest(station: &str, verb: &str, args: &[String]) -> String {
         let mut hash = Sha256::new();
-        hash.update(verb.as_bytes());
-        hash.update([0]);
+        let mut part = |bytes: &[u8]| {
+            hash.update((bytes.len() as u64).to_be_bytes());
+            hash.update(bytes);
+        };
+        part(station.as_bytes());
+        part(verb.as_bytes());
+        part(&(args.len() as u64).to_be_bytes());
         for argument in args {
-            hash.update(argument.as_bytes());
-            hash.update([0]);
+            part(argument.as_bytes());
         }
         hash.finalize()
             .iter()
@@ -174,6 +192,8 @@ pub enum Decided {
     Unknown,
     /// It was not waiting: it stood in this state.
     Closed(RepairState),
+    /// The decider is who asked: nobody approves their own request.
+    OwnRequest,
 }
 
 /// What taking an approved repair came to.
@@ -188,6 +208,8 @@ pub enum Taken {
     NotApproved(RepairState),
     /// It was approved for other arguments than the ones now asked.
     OtherArguments,
+    /// It is for another Station's host.
+    OtherStation,
 }
 
 /// The requests for a person's decision the Registry keeps.
@@ -271,6 +293,10 @@ pub trait RepairRequestStore: FactorStore {
                 outcome = Decided::Closed(state);
                 return Ok(FactorChange::Keep);
             }
+            if request.asked_by == by {
+                outcome = Decided::OwnRequest;
+                return Ok(FactorChange::Keep);
+            }
             request.state = if approve {
                 RepairState::Approved
             } else {
@@ -294,11 +320,12 @@ pub trait RepairRequestStore: FactorStore {
     fn take_repair_approval(
         &self,
         id: &str,
+        station: &str,
         verb: &str,
         args: &[String],
         now: f64,
     ) -> io::Result<Taken> {
-        let digest = RepairRequest::digest(verb, args);
+        let digest = RepairRequest::digest(station, verb, args);
         let mut outcome = Taken::Unknown;
         self.factor_update(FAMILY, id, &mut |held| {
             let Some(text) = held else {
@@ -306,6 +333,12 @@ pub trait RepairRequestStore: FactorStore {
                 return Ok(FactorChange::Keep);
             };
             let mut request = decode(text)?;
+            // The Station is compared before the approval is used up: asking for another Station's
+            // host with this ID spends nothing.
+            if request.station != station {
+                outcome = Taken::OtherStation;
+                return Ok(FactorChange::Keep);
+            }
             let state = request.state_at(now);
             if state != RepairState::Approved {
                 outcome = Taken::NotApproved(state);
@@ -372,7 +405,7 @@ mod tests {
         // Not decided: nothing to take.
         assert_eq!(
             registry
-                .take_repair_approval("rr-1", "install", &args(), 11.0)
+                .take_repair_approval("rr-1", "far-host", "install", &args(), 11.0)
                 .unwrap(),
             Taken::NotApproved(RepairState::Pending)
         );
@@ -396,6 +429,7 @@ mod tests {
             registry
                 .take_repair_approval(
                     "rr-1",
+                    "far-host",
                     "install",
                     &["r5".to_owned(), "def".to_owned()],
                     14.0
@@ -405,19 +439,19 @@ mod tests {
         );
         assert_eq!(
             registry
-                .take_repair_approval("rr-1", "rollback", &args(), 14.0)
+                .take_repair_approval("rr-1", "far-host", "rollback", &args(), 14.0)
                 .unwrap(),
             Taken::OtherArguments
         );
         assert!(matches!(
             registry
-                .take_repair_approval("rr-1", "install", &args(), 15.0)
+                .take_repair_approval("rr-1", "far-host", "install", &args(), 15.0)
                 .unwrap(),
             Taken::Done(_)
         ));
         assert_eq!(
             registry
-                .take_repair_approval("rr-1", "install", &args(), 16.0)
+                .take_repair_approval("rr-1", "far-host", "install", &args(), 16.0)
                 .unwrap(),
             Taken::NotApproved(RepairState::Taken),
             "an approval is used once"
@@ -435,7 +469,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .take_repair_approval("rr-2", "install", &args(), 22.0)
+                .take_repair_approval("rr-2", "far-host", "install", &args(), 22.0)
                 .unwrap(),
             Taken::NotApproved(RepairState::Denied)
         );
@@ -457,7 +491,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .take_repair_approval("rr-4", "install", &args(), 110.0)
+                .take_repair_approval("rr-4", "far-host", "install", &args(), 110.0)
                 .unwrap(),
             Taken::NotApproved(RepairState::Lapsed),
             "an approval nobody took lapses with the request"

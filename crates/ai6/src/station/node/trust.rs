@@ -1,15 +1,20 @@
 //! Who may reach the node and what each may do: AI6's grants, answered at every connection and
 //! stream.
 //!
-//! The Registry holds the grants ([`NodeGrant`](crate::directorates::registry::node_grants)) and
-//! the signed record of each Station's node. The node reads them into a [`Snapshot`] every
-//! `[node] refresh` and answers Bohío's `Keys` and `Grants` from it, so a grant taken away in the
-//! Registry ends at the next refresh and the next re-check of a running stream. Two things keep
-//! it answering when the Registry cannot be read: the last good snapshot, kept in the node's
-//! directory, and the grants made on the host ([`local`](super::local)). With neither, nothing is
+//! The Registry holds the signed documents ([`node_grants`](crate::directorates::registry::node_grants)):
+//! the grants, the people's answers and the enrolled keys, signed by the gateway, and each
+//! Station's node record, signed by that Station. The node reads them into a [`Snapshot`] every
+//! `[node] refresh`, keeps what its own trust roots vouch for and answers Bohío's `Keys` and
+//! `Grants` from it, so a grant taken away in the Registry ends at the next refresh and the next
+//! re-check of a running stream. Whoever can write the Registry can write a document, never a
+//! signature a pinned root vouches for: a document that does not verify is ignored and reported.
+//!
+//! Two things keep the node answering when the Registry cannot be read: the last good snapshot,
+//! kept in the node's directory for `[node] cache_life` (past it only the host's own grants
+//! answer), and the grants made on the host ([`local`](super::local)). With neither, nothing is
 //! accepted: a question that cannot be answered is refused.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,20 +27,19 @@ use coqui_peer::{KeyMaterial, PeerId};
 use serde::{Deserialize, Serialize};
 
 use super::audit::{Actors, AuditSink};
-use super::local::{LocalGrants, unix_now};
+use super::local::{LocalGrant, LocalGrants, unix_now};
 use super::{NodeError, grant, settings};
+use crate::directorates::q::sealing::Vault;
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::node_grants::{
-    BohioKey, BohioKeyState, HostAnswer, NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject,
-    StationNode,
+    BohioKey, BohioKeyState, Checker, GrantDoc, HostAnswer, HostDocuments, NodeGrant,
+    NodeGrantStore as _, NodeScope, NodeSubject, Role, Sealer, StationNode, check,
 };
+use crate::directorates::registry::node_seal::{VaultChecker, VaultSealer};
 use crate::directorates::registry::store::AuditRecord;
 
 /// The last good snapshot, in the node's directory.
 pub const CACHE_FILE: &str = "grants.json";
-
-/// Most keys that proved themselves and were refused that the node remembers.
-pub const STRANGERS_KEPT: usize = 64;
 
 /// The audit action of a grant made on the host, recorded when the Registry answers again.
 pub const LOCAL_GRANT_ACTION: &str = "station.host.grant.local";
@@ -43,7 +47,7 @@ pub const LOCAL_GRANT_ACTION: &str = "station.host.grant.local";
 /// The audit action of a key a person enrolled that a node saw complete a handshake.
 pub const KEY_PROVED_ACTION: &str = "station.host.key.proved";
 
-/// What the node reads from the Registry, whole.
+/// What the node reads from the Registry, whole, and has checked.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,38 +56,74 @@ pub struct Snapshot {
     pub taken_at: f64,
     /// The Stations' node records whose signature held.
     pub nodes: Vec<StationNode>,
-    /// The grants not taken away.
+    /// The Stations whose certificate marks them Headquarters-eligible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eligible: Vec<String>,
+    /// The grants not taken away, whose signature held.
     pub grants: Vec<NodeGrant>,
-    /// The Station that held the Headquarters lease when it was read; none when it had expired.
+    /// The Station that held the Headquarters lease when it was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headquarters: Option<String>,
-    /// The Bohío client keys people enrolled, pending and proven.
+    /// When that lease ends, as Unix seconds; judged at each question, so a lease that lapsed in
+    /// the dark ends there too.
+    #[serde(default)]
+    pub headquarters_until: f64,
+    /// The Bohío client keys people enrolled, whose signature held; proven when a Station's
+    /// signed proof held too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<BohioKey>,
     /// The gateway's answers to whether a person holds `station.host` on a Station.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<HostAnswer>,
+    /// The newest signing time seen for each document (`family/key`): an older copy of it, put
+    /// back by someone who can write the Registry, is ignored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: BTreeMap<String, f64>,
+    /// The documents left out, each with why. Not kept.
+    #[serde(skip)]
+    pub refused: Vec<String>,
 }
 
 impl Snapshot {
     /// Whether `other` holds the same facts, whenever it was read.
     fn same_facts(&self, other: &Self) -> bool {
         self.nodes == other.nodes
+            && self.eligible == other.eligible
             && self.grants == other.grants
             && self.headquarters == other.headquarters
+            && self.headquarters_until.to_bits() == other.headquarters_until.to_bits()
             && self.keys == other.keys
             && self.answers == other.answers
+            && self.floors == other.floors
     }
+
+    /// The Station that holds the Headquarters lease at `now`.
+    #[must_use]
+    pub fn headquarters_at(&self, now: f64) -> Option<&str> {
+        self.headquarters
+            .as_deref()
+            .filter(|_| now < self.headquarters_until)
+    }
+}
+
+/// What a local grant told the Registry: the grant, in full, and who made it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalGrantNotice {
+    /// The grant, as the host's file says it.
+    pub grant: LocalGrant,
+    /// SHA-256 of the grant's content: what the node remembers as told.
+    pub digest: String,
 }
 
 /// Where the node reads and writes what lives in the Registry.
 pub trait Source: Send + Sync {
-    /// Everything the node asks of the Registry, at `now`.
+    /// Everything the node asks of the Registry, at `now`, checked. `floors` are the newest
+    /// signing times the node saw before.
     ///
     /// # Errors
     ///
     /// The Registry cannot be read.
-    fn snapshot(&self, now: f64) -> io::Result<Snapshot>;
+    fn snapshot(&self, now: f64, floors: &BTreeMap<String, f64>) -> io::Result<Snapshot>;
 
     /// Keeps this node's signed record current.
     ///
@@ -94,23 +134,16 @@ pub trait Source: Send + Sync {
         Ok(())
     }
 
-    /// Makes `grant` once: a grant that was made before, or taken away, is not made again.
-    ///
-    /// # Errors
-    ///
-    /// The Registry cannot be written.
-    fn seed(&self, grant: &NodeGrant) -> io::Result<()>;
-
-    /// Records that a grant to `peer` was made on the host at `at`.
+    /// Records that `notice` was made on the host.
     ///
     /// # Errors
     ///
     /// The audit record cannot be written.
-    fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>;
+    fn audit_local_grant(&self, station: &str, notice: &LocalGrantNotice) -> io::Result<()>;
 
     /// Takes `peer` as proved by a handshake seen at `seen_at` if a person enrolled it and the
-    /// enrolment was still pending then; the person, when it was. A key nobody enrolled proves
-    /// nothing.
+    /// enrolment was still pending then, and signs this Station's proof of it; the person, when it
+    /// was. A key nobody enrolled proves nothing.
     ///
     /// # Errors
     ///
@@ -131,9 +164,6 @@ pub trait Source: Send + Sync {
     }
 }
 
-/// Signs a Station's node record with the Station's identity.
-pub type Signer = Arc<dyn Fn(StationNode) -> Result<StationNode, String> + Send + Sync>;
-
 /// How the node's record describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Described {
@@ -141,63 +171,207 @@ pub struct Described {
     pub station: String,
     /// The node's id.
     pub node_id: String,
+    /// The id of the key this Station's repairs dial with.
+    pub repair_id: String,
     /// Where it can be reached.
     pub endpoints: Vec<String>,
     /// The account it runs as.
     pub account: String,
     /// The AI6 version.
     pub version: String,
+    /// The `ai6` the node runs, by absolute path.
+    pub program: String,
+    /// The bootstrap file it runs with.
+    pub config: String,
 }
 
-/// The Registry as the node's source.
-pub struct RegistrySource {
-    registry: Arc<dyn RegistryBackend>,
-    described: Option<Described>,
-    signer: Option<Signer>,
+/// What a node believes the Registry's documents by, and signs its own with.
+#[derive(Clone)]
+pub struct NodeTrust {
+    /// Checks a document's signature against the roots this Station pins.
+    pub checker: Arc<dyn Checker>,
+    /// Signs this Station's own documents (its node record, the proof of a key); none when it holds
+    /// no key to.
+    pub sealer: Option<Arc<dyn Sealer>>,
+    /// The vault whose revocations are read before a document is checked, when there is one.
+    pub vault: Option<Arc<Vault>>,
 }
 
-impl RegistrySource {
-    /// A source over `registry`. `described` and `signer` together keep the node's record
-    /// published; without them it reads and does not publish.
+impl NodeTrust {
+    /// The trust of `vault`: its roots and revocations, and its key when it holds one.
     #[must_use]
-    pub fn new(
-        registry: Arc<dyn RegistryBackend>,
-        described: Option<Described>,
-        signer: Option<Signer>,
-    ) -> Self {
+    pub fn of_vault(vault: Arc<Vault>) -> Self {
         Self {
-            registry,
-            described,
-            signer,
+            checker: Arc::new(VaultChecker(Arc::clone(&vault))),
+            sealer: Some(Arc::new(VaultSealer(Arc::clone(&vault)))),
+            vault: Some(vault),
         }
     }
 }
 
-impl Source for RegistrySource {
-    fn snapshot(&self, now: f64) -> io::Result<Snapshot> {
-        let mut nodes = Vec::new();
-        for node in self.registry.station_nodes()? {
-            match crate::station::identity::check_station_node(&node, None) {
-                Ok(()) => nodes.push(node),
-                Err(()) => tracing::warn!(
-                    station = %node.station,
-                    "a Station's node record does not verify and is ignored"
-                ),
-            }
+/// The Registry as the node's source, checked by the Station's own trust roots and signed with its
+/// key.
+pub struct RegistrySource {
+    registry: Arc<dyn RegistryBackend>,
+    described: Option<Described>,
+    trust: Option<NodeTrust>,
+}
+
+impl RegistrySource {
+    /// A source over `registry`. `described` and `trust` together keep the node's record
+    /// published; without `trust` (the Station's trust roots) the source believes no document it
+    /// reads.
+    #[must_use]
+    pub fn new(
+        registry: Arc<dyn RegistryBackend>,
+        described: Option<Described>,
+        trust: Option<NodeTrust>,
+    ) -> Self {
+        Self {
+            registry,
+            described,
+            trust,
         }
-        let headquarters = self
-            .registry
-            .headquarters()?
-            .filter(|lease| lease.expires() > now)
-            .map(|lease| lease.station().to_owned());
-        Ok(Snapshot {
-            taken_at: now,
-            nodes,
-            grants: self.registry.node_grants()?,
-            headquarters,
-            keys: self.registry.bohio_keys()?,
-            answers: self.registry.host_answers()?,
-        })
+    }
+}
+
+/// Reads `docs` into a snapshot of what `checker` vouches for, at `now`: a document that is not
+/// signed by the role it needs, is kept under another key, or is older than one already seen is
+/// left out and named in `refused`.
+#[must_use]
+pub fn assemble(
+    docs: &HostDocuments,
+    checker: Option<&dyn Checker>,
+    floors: &BTreeMap<String, f64>,
+    now: f64,
+) -> Snapshot {
+    let mut snapshot = Snapshot {
+        taken_at: now,
+        floors: floors.clone(),
+        ..Snapshot::default()
+    };
+    for key in &docs.unreadable {
+        snapshot.refused.push(format!("{key}: unreadable"));
+    }
+    let Some(checker) = checker else {
+        if !docs.nodes.is_empty() || !docs.grants.is_empty() || !docs.keys.is_empty() {
+            snapshot.refused.push(
+                "this Station pins no root to check the Registry's documents against".to_owned(),
+            );
+        }
+        return snapshot;
+    };
+    let fresh = |snapshot: &mut Snapshot, family: &str, key: &str, at: f64| -> bool {
+        let id = format!("{family}/{key}");
+        let held = snapshot.floors.get(&id).copied().unwrap_or(f64::MIN);
+        if at < held {
+            snapshot
+                .refused
+                .push(format!("{id}: older than one already seen"));
+            return false;
+        }
+        snapshot.floors.insert(id, at);
+        true
+    };
+    for (key, node) in &docs.nodes {
+        let role = Role::Station(node.station.clone());
+        match check(node, key, &role, checker, now) {
+            Ok(signed) => {
+                let at = node.seal.as_ref().map_or(0.0, |seal| seal.at);
+                if fresh(&mut snapshot, "station_nodes", key, at) {
+                    if signed.headquarters_eligible {
+                        snapshot.eligible.push(node.station.clone());
+                    }
+                    snapshot.nodes.push(node.clone());
+                }
+            }
+            Err(why) => snapshot.refused.push(format!("station_nodes/{key}: {why}")),
+        }
+    }
+    for (key, doc) in &docs.grants {
+        let verdict = match doc {
+            GrantDoc::Live(grant) => check(grant.as_ref(), key, &Role::Gateway, checker, now)
+                .map(|_| grant.seal.as_ref().map_or(0.0, |seal| seal.at)),
+            GrantDoc::Ended(end) => check(end, key, &Role::Gateway, checker, now)
+                .map(|_| end.seal.as_ref().map_or(0.0, |seal| seal.at)),
+        };
+        match verdict {
+            Ok(at) => {
+                if fresh(&mut snapshot, "node_grants", key, at)
+                    && let GrantDoc::Live(grant) = doc
+                {
+                    snapshot.grants.push((**grant).clone());
+                }
+            }
+            Err(why) => snapshot.refused.push(format!("node_grants/{key}: {why}")),
+        }
+    }
+    for (key, held) in &docs.keys {
+        match check(held, key, &Role::Gateway, checker, now) {
+            Ok(_) => {
+                let at = held.seal.as_ref().map_or(0.0, |seal| seal.at);
+                if !fresh(&mut snapshot, "bohio_keys", key, at) {
+                    continue;
+                }
+                let BohioKeyState::Pending { expires_at } = held.state else {
+                    continue;
+                };
+                let mut kept = held.clone();
+                if let Some(proof) = &held.proof {
+                    let role = Role::Station(proof.station.clone());
+                    let holds = check(proof, key, &role, checker, now).is_ok()
+                        && proof.enrolled_at.to_bits() == held.enrolled_at.to_bits()
+                        && proof.at >= held.enrolled_at
+                        && proof.at <= expires_at;
+                    if !holds {
+                        snapshot.refused.push(format!(
+                            "bohio_keys/{key}: its proof does not hold; the key counts as not proved"
+                        ));
+                        kept.proof = None;
+                    }
+                }
+                snapshot.keys.push(kept);
+            }
+            Err(why) => snapshot.refused.push(format!("bohio_keys/{key}: {why}")),
+        }
+    }
+    for (key, answer) in &docs.answers {
+        match check(answer, key, &Role::Gateway, checker, now) {
+            Ok(_) => {
+                let at = answer.seal.as_ref().map_or(0.0, |seal| seal.at);
+                if fresh(&mut snapshot, "node_people", key, at) {
+                    snapshot.answers.push(answer.clone());
+                }
+            }
+            Err(why) => snapshot.refused.push(format!("node_people/{key}: {why}")),
+        }
+    }
+    snapshot
+}
+
+impl Source for RegistrySource {
+    fn snapshot(&self, now: f64, floors: &BTreeMap<String, f64>) -> io::Result<Snapshot> {
+        let docs = self.registry.host_documents()?;
+        if let Some(vault) = self.trust.as_ref().and_then(|trust| trust.vault.as_ref()) {
+            // Revocations are read first; a Registry that cannot give them leaves what is kept.
+            let _ = vault
+                .trust()
+                .refresh_revocations(self.registry.as_ref(), now);
+        }
+        let mut snapshot = assemble(
+            &docs,
+            self.trust.as_ref().map(|trust| &*trust.checker),
+            floors,
+            now,
+        );
+        if let Some(lease) = self.registry.headquarters()? {
+            snapshot.headquarters = Some(lease.station().to_owned());
+            snapshot.headquarters_until = lease.expires();
+        }
+        for why in &snapshot.refused {
+            tracing::warn!(%why, "a document of the Registry is not believed");
+        }
+        Ok(snapshot)
     }
 
     fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
@@ -207,9 +381,14 @@ impl Source for RegistrySource {
         let BohioKeyState::Pending { expires_at } = key.state else {
             return Ok(None);
         };
-        if seen_at < key.enrolled_at || seen_at > expires_at {
+        if key.proven() || seen_at < key.enrolled_at || seen_at > expires_at {
             return Ok(None);
         }
+        let Some(sealer) = self.trust.as_ref().and_then(|trust| trust.sealer.as_ref()) else {
+            return Err(io::Error::other(
+                "this Station holds no key to sign the proof of a key with",
+            ));
+        };
         // The record is written before the key is taken: a proof that cannot be told is not made.
         let station = if station.is_empty() {
             "unknown"
@@ -222,7 +401,10 @@ impl Source for RegistrySource {
             .take(16)
             .collect();
         self.registry.record_audit(&AuditRecord {
-            id: format!("host-key-proved-{digest}-{}", (seen_at * 1000.0) as u64),
+            id: format!(
+                "host-key-proved-{station}-{digest}-{}",
+                (seen_at * 1000.0) as u64
+            ),
             actor: format!("person:{}", key.person),
             action: KEY_PROVED_ACTION.to_owned(),
             operation: String::new(),
@@ -230,7 +412,8 @@ impl Source for RegistrySource {
             target: format!("station:{station} key={peer}"),
             at: unix_now(),
         })?;
-        self.registry.prove_bohio_key(peer, seen_at)
+        self.registry
+            .prove_bohio_key(peer, seen_at, station, Some(&**sealer))
     }
 
     fn audit(&self, record: &AuditRecord) -> io::Result<()> {
@@ -238,52 +421,81 @@ impl Source for RegistrySource {
     }
 
     fn publish(&self) -> io::Result<()> {
-        let (Some(described), Some(signer)) = (&self.described, &self.signer) else {
+        let (Some(described), Some(trust)) = (&self.described, &self.trust) else {
             return Ok(());
         };
+        let Some(sealer) = &trust.sealer else {
+            return Ok(());
+        };
+        let now = unix_now();
         let wanted = StationNode::unsigned(
             &described.station,
             &described.node_id,
             described.endpoints.clone(),
             &described.account,
             &described.version,
-            unix_now(),
-        );
+            now,
+        )
+        .repairing(&described.repair_id)
+        .running(&described.program, &described.config);
         if let Some(held) = self.registry.station_node(&described.station)?
             && held.same_node(&wanted)
-            && crate::station::identity::check_station_node(&held, None).is_ok()
+            && held.seal.as_ref().is_some_and(|seal| {
+                now - seal.at < PUBLISH_AGAIN
+                    && check(
+                        &held,
+                        &described.station,
+                        &Role::Station(described.station.clone()),
+                        &*trust.checker,
+                        now,
+                    )
+                    .is_ok()
+            })
         {
             return Ok(());
         }
-        let signed = signer(wanted).map_err(io::Error::other)?;
+        let signed = crate::directorates::registry::node_grants::seal(wanted, &**sealer, now)
+            .map_err(io::Error::other)?;
         self.registry.publish_station_node(&signed)
     }
 
-    fn seed(&self, grant: &NodeGrant) -> io::Result<()> {
-        self.registry.put_node_grant_once(grant).map(|_| ())
-    }
-
-    fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()> {
-        let digest: String = peer
-            .trim_start_matches("sha256:")
-            .chars()
-            .take(16)
-            .collect();
+    fn audit_local_grant(&self, station: &str, notice: &LocalGrantNotice) -> io::Result<()> {
+        let grant = &notice.grant;
         let record = AuditRecord {
             id: format!(
-                "host-grant-local-{station}-{digest}-{}",
-                (at * 1000.0) as u64
+                "host-grant-local-{station}-{}-{}",
+                notice.digest.chars().take(16).collect::<String>(),
+                uuid::Uuid::new_v4().simple()
             ),
             actor: format!("station:{station}"),
             action: LOCAL_GRANT_ACTION.to_owned(),
             operation: String::new(),
             resource: Some(format!("station:{station}")),
-            target: peer.to_owned(),
+            target: format!(
+                "peer={} allow={} fs_roots={} programs={} forward_connect={} forward_listen={} \
+                 expires_at={} issued_at={} made_by={} sha256={}",
+                grant.peer,
+                grant.allow.join(","),
+                grant.fs_roots.join(","),
+                grant.programs.join(","),
+                grant.forward_connect.join(","),
+                grant.forward_listen.join(","),
+                grant
+                    .expires_at
+                    .map_or_else(|| "never".to_owned(), |end| end.to_string()),
+                grant.issued_at,
+                grant.made_by,
+                notice.digest,
+            ),
             at: unix_now(),
         };
         self.registry.record_audit(&record)
     }
 }
+
+/// A node record signed this long ago is signed again, though nothing in it changed: a record a
+/// node cannot refresh is not believed for ever.
+const PUBLISH_AGAIN: f64 = 12.0 * 3600.0;
 
 /// A key that proved itself and was refused.
 #[derive(Debug, Clone, PartialEq)]
@@ -310,6 +522,12 @@ pub struct TrustConfig {
     pub source: Arc<dyn Source>,
     /// The directories the default grant confines file operations to.
     pub default_roots: Vec<String>,
+    /// Whether Headquarters holds the default grant on this node.
+    pub headquarters_grant: bool,
+    /// How long the last good snapshot answers, in seconds; none for ever.
+    pub cache_life: Option<f64>,
+    /// How many keys that proved themselves and were refused the node remembers.
+    pub strangers_kept: usize,
     /// The time.
     pub clock: Clock,
 }
@@ -327,6 +545,9 @@ impl TrustConfig {
             station: station.into(),
             source,
             default_roots: Vec::new(),
+            headquarters_grant: true,
+            cache_life: None,
+            strangers_kept: 64,
             clock: Arc::new(unix_now),
         }
     }
@@ -335,6 +556,27 @@ impl TrustConfig {
     #[must_use]
     pub fn default_roots(mut self, roots: Vec<String>) -> Self {
         self.default_roots = roots;
+        self
+    }
+
+    /// Whether Headquarters holds the default grant.
+    #[must_use]
+    pub fn headquarters_grant(mut self, held: bool) -> Self {
+        self.headquarters_grant = held;
+        self
+    }
+
+    /// The last good snapshot answers for `seconds` after it was read.
+    #[must_use]
+    pub fn cache_life(mut self, seconds: Option<f64>) -> Self {
+        self.cache_life = seconds;
+        self
+    }
+
+    /// Remembers `kept` keys that proved themselves and were refused.
+    #[must_use]
+    pub fn strangers_kept(mut self, kept: usize) -> Self {
+        self.strangers_kept = kept;
         self
     }
 
@@ -354,8 +596,10 @@ pub struct Trust {
     source: Arc<dyn Source>,
     clock: Clock,
     default_roots: Vec<String>,
+    headquarters_grant: bool,
+    cache_life: Option<f64>,
+    strangers_kept: usize,
     snapshot: RwLock<Option<Arc<Snapshot>>>,
-    seeded: AtomicBool,
     dark: AtomicBool,
     strangers: Mutex<VecDeque<Stranger>>,
 }
@@ -378,6 +622,9 @@ impl Trust {
             station,
             source,
             default_roots,
+            headquarters_grant,
+            cache_life,
+            strangers_kept,
             clock,
         } = config;
         let cache = settings::dir(&state_dir).join(CACHE_FILE);
@@ -389,9 +636,11 @@ impl Trust {
             source,
             clock,
             default_roots,
+            headquarters_grant,
+            cache_life,
+            strangers_kept,
             dark: AtomicBool::new(kept.is_some()),
             snapshot: RwLock::new(kept),
-            seeded: AtomicBool::new(false),
             strangers: Mutex::new(VecDeque::new()),
         })
     }
@@ -413,8 +662,8 @@ impl Trust {
             .collect()
     }
 
-    /// Remembers that `peer` proved its key and was refused, newest last, up to
-    /// [`STRANGERS_KEPT`].
+    /// Remembers that `peer` proved its key and was refused, newest last, up to the most the
+    /// node keeps.
     pub fn note_stranger(&self, peer: &PeerId, source: Option<SocketAddr>) {
         let mut seen = self
             .strangers
@@ -426,14 +675,14 @@ impl Trust {
             source,
             at: (self.clock)(),
         });
-        while seen.len() > STRANGERS_KEPT {
+        while seen.len() > self.strangers_kept {
             seen.pop_front();
         }
     }
 
-    /// Reads the Registry again. On success the node's record is current, the default grant is
-    /// made once, grants made on the host are told to the Registry and the snapshot replaces the
-    /// last one; on failure the last one stays and answers.
+    /// Reads the Registry again. On success the node's record is current, grants made on the host
+    /// are told to the Registry and the snapshot replaces the last one; on failure the last one
+    /// stays and answers, for as long as `cache_life` lets it.
     ///
     /// # Errors
     ///
@@ -443,13 +692,11 @@ impl Trust {
         if let Err(error) = self.source.publish() {
             tracing::warn!(%error, "the node's record could not be published");
         }
-        if !self.seeded.load(Ordering::SeqCst) {
-            match self.source.seed(&self.default_grant(now)) {
-                Ok(()) => self.seeded.store(true, Ordering::SeqCst),
-                Err(error) => tracing::warn!(%error, "the default grant could not be made"),
-            }
-        }
-        let snapshot = match self.source.snapshot(now) {
+        let floors = self
+            .current()
+            .map(|held| held.floors.clone())
+            .unwrap_or_default();
+        let snapshot = match self.source.snapshot(now, &floors) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 self.dark.store(true, Ordering::SeqCst);
@@ -459,13 +706,14 @@ impl Trust {
         self.dark.store(false, Ordering::SeqCst);
         self.keep(snapshot);
         self.prove_strangers(now);
-        self.tell_of_local_grants(now);
+        self.tell_of_local_grants();
         Ok(())
     }
 
     /// Takes the keys a person enrolled that have since completed a handshake with this node as
     /// proved: the node saw the key prove itself, so its holder has the private key. The proof is
-    /// the Registry's to keep; the snapshot is read again when one was made.
+    /// this Station's, signed, and the Registry's to keep; the snapshot is read again when one was
+    /// made.
     fn prove_strangers(&self, now: f64) {
         let Some(snapshot) = self.current() else {
             return;
@@ -474,6 +722,7 @@ impl Trust {
         for stranger in self.strangers() {
             let pending = snapshot.keys.iter().any(|key| {
                 key.id == stranger.peer
+                    && !key.proven()
                     && matches!(key.state, BohioKeyState::Pending { expires_at }
                         if stranger.at >= key.enrolled_at && stranger.at <= expires_at)
             });
@@ -489,8 +738,11 @@ impl Trust {
                 Err(error) => tracing::warn!(%error, "a key a person enrolled could not be proved"),
             }
         }
-        if proved && let Ok(fresh) = self.source.snapshot(now) {
-            self.keep(fresh);
+        if proved {
+            let floors = snapshot.floors.clone();
+            if let Ok(fresh) = self.source.snapshot(now, &floors) {
+                self.keep(fresh);
+            }
         }
     }
 
@@ -500,13 +752,24 @@ impl Trust {
         self.dark.load(Ordering::SeqCst)
     }
 
-    /// The snapshot answers come from now.
+    /// The snapshot answers come from now, whatever its age.
     #[must_use]
     pub fn current(&self) -> Option<Arc<Snapshot>> {
         self.snapshot
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The snapshot answers come from at `now`: none when it is older than `cache_life`, which
+    /// leaves the host's own grants alone.
+    #[must_use]
+    pub fn fresh(&self, now: f64) -> Option<Arc<Snapshot>> {
+        let snapshot = self.current()?;
+        match self.cache_life {
+            Some(life) if now - snapshot.taken_at > life => None,
+            _ => Some(snapshot),
+        }
     }
 
     fn keep(&self, snapshot: Snapshot) {
@@ -521,8 +784,11 @@ impl Trust {
         *held = Some(Arc::new(snapshot));
     }
 
-    /// The grant every Station gives Headquarters on its own node, once.
-    fn default_grant(&self, now: f64) -> NodeGrant {
+    /// What Headquarters holds on this node unless a person's grant says otherwise: the node's own
+    /// grant, made by the node and signed by nobody. It is never in the Registry, so nothing
+    /// written there adds to it.
+    #[must_use]
+    pub fn default_grant(&self) -> NodeGrant {
         let mut grant = NodeGrant::new(
             format!("default:{}", self.station),
             NodeScope::Station(self.station.clone()),
@@ -531,37 +797,42 @@ impl Trust {
                 .map(str::to_owned)
                 .to_vec(),
             format!("station:{}", self.station),
-            now,
+            0.0,
         );
         grant.fs_roots.clone_from(&self.default_roots);
         grant
     }
 
-    fn tell_of_local_grants(&self, now: f64) {
-        let Ok(all) = self.local.all() else { return };
-        let untold: Vec<_> = all
-            .iter()
-            .filter(|held| !held.audited && held.live(now))
-            .collect();
-        let mut told = Vec::new();
-        for held in untold {
-            match self
-                .source
-                .audit_local_grant(&self.station, &held.peer, held.issued_at)
-            {
-                Ok(()) => told.push(held.peer.clone()),
+    fn tell_of_local_grants(&self) {
+        let seen = match self.local.seen() {
+            Ok(seen) => seen,
+            Err(error) => {
+                tracing::warn!(%error, "the local grants cannot be read, so they are not told");
+                return;
+            }
+        };
+        let mut told = self.local.told();
+        let mut changed = false;
+        for notice in seen {
+            if told.contains(&notice.digest) {
+                continue;
+            }
+            match self.source.audit_local_grant(&self.station, &notice) {
+                Ok(()) => {
+                    told.insert(notice.digest);
+                    changed = true;
+                }
                 Err(error) => tracing::warn!(%error, "a local grant could not be audited"),
             }
         }
-        if !told.is_empty()
-            && let Err(error) = self.local.mark_audited(&told)
-        {
-            tracing::warn!(%error, "the local grants could not be marked as audited");
+        if changed && let Err(error) = self.local.remember_told(&told) {
+            tracing::warn!(%error, "the local grants told could not be kept");
         }
     }
 
-    /// The subjects `peer` is, by the snapshot: a Station whose signed node record names its
-    /// key, and Headquarters when that Station holds the lease.
+    /// The subjects `peer` is, by the snapshot: a Station whose signed node record names its key;
+    /// and Headquarters, only for the repair key a Headquarters-eligible Station's signed record
+    /// names, while that Station holds the lease.
     fn subjects(&self, snapshot: &Snapshot, peer: &str, now: f64) -> Vec<NodeSubject> {
         let mut subjects = Vec::new();
         // A person's key counts once a node saw it complete a handshake, and only while the
@@ -578,49 +849,61 @@ impl Trust {
                 subjects.push(NodeSubject::Person(key.person.clone()));
             }
         }
-        for node in snapshot.nodes.iter().filter(|node| node.node_id == peer) {
-            subjects.push(NodeSubject::Station(node.station.clone()));
-            if snapshot.headquarters.as_deref() == Some(node.station.as_str()) {
+        for node in &snapshot.nodes {
+            if node.node_id == peer {
+                subjects.push(NodeSubject::Station(node.station.clone()));
+            }
+            if !node.repair_id.is_empty()
+                && node.repair_id == peer
+                && snapshot.headquarters_at(now) == Some(node.station.as_str())
+                && snapshot.eligible.contains(&node.station)
+            {
                 subjects.push(NodeSubject::Headquarters);
             }
         }
         subjects
     }
 
-    /// What `peer` may do: the Registry's grants that apply to its subjects on this node, and the
-    /// host's own, together; none when nothing applies.
+    /// What `peer` may do: the Registry's grants that apply to its subjects on this node, the node's
+    /// own default for Headquarters, and the host's own, together; none when nothing applies.
+    /// A file of host grants that cannot be read is reported and leaves the others in force.
     ///
     /// # Errors
     ///
-    /// The host's grants cannot be read.
+    /// Never; the type keeps the question that can fail apart from the answer none.
     pub fn grant_of(&self, peer: &PeerId) -> io::Result<Option<Grant>> {
         let now = (self.clock)();
         let text = peer.to_string();
         let mut grants = Vec::new();
-        if let Some(snapshot) = self.current() {
+        if let Some(snapshot) = self.fresh(now) {
             let subjects = self.subjects(&snapshot, &text, now);
-            for held in &snapshot.grants {
-                if held.node.covers(&self.station)
+            let default = self.headquarters_grant.then(|| self.default_grant());
+            let held = snapshot.grants.iter().chain(default.iter()).filter(|held| {
+                held.node.covers(&self.station)
                     && held.live(now)
                     && subjects.contains(&held.subject)
-                {
-                    match grant::build(
-                        &held.allow,
-                        &held.fs_roots,
-                        &held.programs,
-                        &held.forward_connect,
-                        &held.forward_listen,
-                    ) {
-                        Ok(one) => grants.push(one),
-                        Err(error) => {
-                            tracing::warn!(grant = %held.id, %error, "a grant names something Bohío does not have")
-                        }
+            });
+            for held in held {
+                match grant::build(
+                    &held.allow,
+                    &held.fs_roots,
+                    &held.programs,
+                    &held.forward_connect,
+                    &held.forward_listen,
+                ) {
+                    Ok(one) => grants.push(one),
+                    Err(error) => {
+                        tracing::warn!(grant = %held.id, %error, "a grant names something Bohío does not have")
                     }
                 }
             }
         }
-        if let Some(local) = self.local.grant_of(&text, now)? {
-            grants.push(local);
+        match self.local.grant_of(&text, now) {
+            Ok(Some(local)) => grants.push(local),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "the grants made on this host cannot be read and are left out")
+            }
         }
         Ok((!grants.is_empty()).then(|| grant::union(&grants)))
     }
@@ -638,9 +921,17 @@ impl Keys for Trust {
 
 impl Actors for Trust {
     fn actor_of(&self, peer: &str) -> String {
-        if let Some(snapshot) = self.current() {
+        let now = (self.clock)();
+        if let Some(snapshot) = self.fresh(now) {
             if let Some(node) = snapshot.nodes.iter().find(|node| node.node_id == peer) {
-                let kind = if snapshot.headquarters.as_deref() == Some(node.station.as_str()) {
+                return format!("station:{}", node.station);
+            }
+            if let Some(node) = snapshot
+                .nodes
+                .iter()
+                .find(|node| !node.repair_id.is_empty() && node.repair_id == peer)
+            {
+                let kind = if snapshot.headquarters_at(now) == Some(node.station.as_str()) {
                     "headquarters"
                 } else {
                     "station"

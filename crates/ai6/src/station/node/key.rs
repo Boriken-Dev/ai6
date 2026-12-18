@@ -42,3 +42,37 @@ pub fn open(state_dir: &Path) -> Result<Identity, NodeError> {
 pub fn id(state_dir: &Path) -> Result<PeerId, NodeError> {
     open(state_dir).map(|identity| identity.peer_id())
 }
+
+/// The repair key's file, in the state directory.
+pub const REPAIR_KEY_FILE: &str = "repair.key";
+
+/// Where this Station's repair key is kept.
+#[must_use]
+pub fn repair_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(REPAIR_KEY_FILE)
+}
+
+/// The key this Station's repairs of other Stations' hosts dial with, made when the file is not
+/// there. It is not the node's key: a Theater on another Station's host dials with that one and is
+/// the Station and nothing more, while this one is Headquarters (when the Station holds the lease)
+/// and is used only by `HostService`, which M's tools and people's repairs go through.
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn open_repair(state_dir: &Path) -> Result<Identity, NodeError> {
+    std::fs::create_dir_all(state_dir)
+        .map_err(|error| NodeError::new(format!("{}: {error}", state_dir.display())))?;
+    let file = repair_path(state_dir);
+    crate::private_file::open_link_key(&file, Method::DEFAULT)
+        .map_err(|error| NodeError::new(format!("{}: {error}", file.display())))
+}
+
+/// The repair key's id, `sha256:` and the hash of its public key.
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn repair_id(state_dir: &Path) -> Result<PeerId, NodeError> {
+    open_repair(state_dir).map(|identity| identity.peer_id())
+}
