@@ -2503,6 +2503,20 @@ pub mod theater {                          // another Station's host as a Theate
     pub struct StationHost;                 // Environment over the node: ::new(station, nodes, life); describe() is `Waiting` with the grant to make when the node grants nothing;
                                             // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
 }
+pub mod host {                              // another Station's host, asked by M's tools and by people through Headquarters; `HostService` is the one place that judges it
+    pub enum Ask { Status, Logs { lines: Option<u32> }, ConfigCheck, Restart, Rollback { release: Option<String> }, Install { release, manifest: String, manifest_sha256: String }, Exec { argv, cwd, timeout_ms } }   // Serialize/Deserialize, tag `verb` (kebab-case); verb(), args() (what a decision covers), command() (`ai6 theater repair …` for the verbs), check()
+    pub struct HostReply { pub verb: String, pub ok: bool, code: Option<i64>, stdout: String, stderr: String, truncated: bool, timed_out: bool }   // what the command left; stdout and stderr are data from the host
+    pub enum Outcome { Ran(HostReply), Waiting { request: Box<RepairRequest>, rule: String }, Refused { reason: String } }   // tag `outcome`; Waiting: the profile holds the verb for a person's decision
+    pub struct HostRequest { pub id, station /* the Headquarters that takes it */, target /* whose host */, actor /* person:<id> */: String, ask: Ask, reason: String, request: Option<String> }   // the relayed form, deny_unknown_fields
+    pub struct HostAnswer { pub id, station_id: String, status: u16, outcome: Option<Outcome>, error: Option<String> }
+    pub trait HostRun: Send + Sync { fn run(&self, station: &str, spec: &RunSpec) -> Result<Output, String>; }   // Plugins::set_host_run(..) replaces the default
+    pub struct NodeRun;                     // ::new(Arc<Plugins>): HostRun over the Station's Theater, `access = { station }`
+    pub struct HostService;                 // ::new(run, registry, policy: Arc<EffectivePolicy>, request_life)
+    impl HostService { pub fn ask(&self, actor: &str, station: &str, ask: &Ask, reason: &str, approved: Option<&str>) -> Result<Outcome, String>; }   // judge_station_repair(verb); Take: audit first (`station.host.act`, actor as given) then run; Decide: file `repair_requests`, or use `approved` once for exactly these arguments; Refuse: the rule's line
+    pub const REQUEST_ACTION: &str;         // station.host.repair.request
+    pub const DECIDE_ACTION: &str;          // station.host.repair.decide
+    pub fn decision_record(station: &str, by: &str, id: &str, approve: bool) -> AuditRecord;
+}
 pub mod repair {                            // `ai6 theater repair`: releases, the health wait, rollback; one JSON object per verb
     pub const RELEASES: &str; CURRENT: &str /* "current" */; NODE: &str /* "node" */; HISTORY: &str; PARTIAL: &str /* ".partial" */;
     pub const ANSWER_GRACE: Duration;       // 2 s: the node restarts its own unit after its answer is out
@@ -2573,6 +2587,15 @@ a dark Registry keeps the last holder. A person's key reaches this node only whe
 `station.host` and has not lapsed (`host_answer_life`): with none, the key is refused. The node proves a stranger at its next refresh, not in the
 link's thread. `EffectivePolicy::judge_node_grant(allow) -> Result<Vec<SettingFinding>, String>` judges `facts.grant.reaches` (the permissions of
 a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`): findings to report, or the refusal line.
+`EffectivePolicy::judge_station_repair(verb) -> Result<RepairWay, String>` judges the facts `repair.unattended` and `repair.permitted`
+(each the verb as a one-item list; `RepairFacts::VERBS` names the nine a profile may hold): `RepairWay::Take` (in both lists), `Decide(SettingFinding)`
+(outside `unattended`; a person decides) or `Refuse(line)` (outside `permitted`, naming policy, layer and rule). The default profile takes `status`, `logs`,
+`config-check`, `restart` and `exec`, holds `install`, `rollback`, `power` and `account`. Requests for a decision are the factor family `repair_requests`
+(`registry::repair_requests`: `RepairRequest`, `RepairState`, trait `RepairRequestStore`: `put_repair_request`, `repair_request(id)`, `repair_requests()`,
+`decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, verb, args, now) -> Taken` (once; only for the
+arguments decided on)); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
+`station_repair` are in M's charge only (`AreaDesk::host`), audited as `charge:m`; the Headquarters Station's worker answers people's relayed `HostRequest`s
+(`GET /v1/station/host/next`, `POST /v1/station/host/{id}/result`) with `HostService`.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
 workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
 beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the

@@ -507,6 +507,7 @@ the charge's lease. A Mission outside the charge's scope answers as one that doe
 | `wake_charge` | Wakes another charge, with an optional note | any | Operations whose Missions it holds | Stations that hold its Missions, with no note or an AI6 code only |
 | `notify_person` | Files a Report in the charge's scope for a person, saying what it found, did and could not do | yes | yes | yes |
 | `verify_mission`, `redispatch` | Decide a Mission waiting for its outcome | any Operation | never | its Operation |
+| `station_host_status`, `station_host_logs`, `station_host_exec`, `station_repair` | Read, run a command on, or repair another Station's host through its node, judged by the repair profile in force ([Repairing a Station's host from Headquarters](stations.md#repairing-a-stations-host-from-headquarters)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
 
 Outcomes are an Operation's: its 00 is the first to verify its own Missions. A Station's charge
 decides none, and a `settle_mission` on a Mission waiting for its outcome is refused; with no

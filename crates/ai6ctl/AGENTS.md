@@ -51,6 +51,11 @@ WebSocket attachments connect directly. API requests continue to use the person'
   `invite` prints a one-use link by default. `pin [--clear]` shows or withdraws a PIN.
   `pending` shows pairing status and PIN slots, and `pending CODE` inspects a device joiner.
   Use `approve CODE` or `deny CODE` after inspection, or `submit [SLOT] PIN` for a PIN slot.
+- `ai6ctl stations host STATION status|logs [--lines N]|repair VERB|requests|decide REQUEST [--deny]` reads and repairs a Station's host through
+  Universal Exports, which mails the ask to Headquarters (needs `station.host`; `decide` needs `approval.decide`). `repair` takes
+  `restart`, `config-check`, `rollback [--release R]` or `install --release R --manifest PATH --manifest-sha256 HEX` with `--reason` and
+  `--request ID` (a request a person approved). What the host printed goes to standard output with control characters replaced; the
+  command fails when the act ran and failed, or when the profile refused it. A verb the profile holds prints the request and exits `0`.
 - `ai6ctl station <STATION_ID>` prints one visible Station row (no header); exit `1` if absent.
 - `ai6ctl agents --operation <OPERATION_ID>` prints `GET /v1/user/operations/{id}/agents`
   as tab-separated `AGENT POSTED DONE FAILED BLOWN ABANDONED STALLED LOST QUARANTINED BUDGET_STOPS

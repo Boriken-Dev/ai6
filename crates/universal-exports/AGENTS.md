@@ -283,6 +283,12 @@ pub struct BohioKeysView { keys: Vec<BohioKey> }
 | `GET /v1/user/me/bohio-keys` | sign-in | the person's own keys, `pending` or `proven` |
 | `POST /v1/user/me/bohio-keys` | the person's own sign-in (an API key is `403`) | audits `station.host.key.enrol`; the key is pending for `[unex.gateway] bohio_key_proof_wait` until a node sees it complete a handshake; `201`, `200` when the person already holds it, `409` when another does |
 | `DELETE /v1/user/me/bohio-keys/{key}` | sign-in | audits `station.host.key.remove`; `404` for a key the person does not hold |
+| `POST /v1/user/stations/{id}/host/status` | `station.host` on `station:<id>` | audits `station.host.ask`, mails the ask to the active Headquarters Station (never the target), which reads the target's host through its node: `200` with the `Outcome` (`ran`), `404` for a Station not in the Registry, `502` when the host cannot be reached, `504` when Headquarters did not answer within `[unex.gateway] host_act_wait` |
+| `POST /v1/user/stations/{id}/host/logs` | the same | body `{"lines": N}` optional; the same answers |
+| `POST /v1/user/stations/{id}/host/repair` | the same | body `{"ask": {"verb": "restart"\|"config-check"\|"rollback"\|"install"\|"exec"\|…}, "reason": …, "request": …}`; the repair profile judges the verb: `200` ran, `202` held (the `Outcome::Waiting` carries the request a person decides), `403` refused (`Outcome::Refused` names policy, layer and rule), `400` for an ask not well formed (an install without its manifest's SHA-256) |
+| `GET /v1/user/stations/{id}/host/requests` | `station.host` | the requests for the Station's host, each in the state it stands in now (`pending`, `approved`, `denied`, `taken`, `lapsed`) |
+| `POST /v1/user/stations/{id}/host/requests/{request}/decide` | `approval.decide` on `station:<id>` | body `{"approve": bool, "note": …}`; audits `station.host.repair.decide` first, decides once (`409` for a request not waiting, `404` for none of this Station's), and wakes M `repair_decided:<request>` |
+| `GET /v1/station/host/next`, `POST /v1/station/host/{id}/result` | a Station's token | the relay Headquarters takes people's host asks from and answers through (mail kinds `host` and `host_answer`, post `host:<headquarters>`) |
 
 Every route audits before it acts and does nothing when it cannot. The gateway asks every `[unex.gateway] host_recheck` (and
 after each grant) whether each person who holds a key and a grant to a node holds `station.host` on that Station, and writes the answer

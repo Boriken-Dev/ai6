@@ -1089,6 +1089,46 @@ that runs the node needs the right to restart exactly the Station's and the node
 rule on Linux) or, on Windows, `schtasks /End` then `/Run`. A Station whose check-ins cannot be read
 (the Registry is down) is never called healthy.
 
+### Repairing a Station's host from Headquarters
+
+M, Headquarters's charge, and people with `station.host` on a Station reach that Station's host
+through its node to read its status and log, run a command, and run the verbs of `ai6 theater
+repair`. Every act runs on the target's host over its node (a [Theater on another Station's
+host](#theaters-on-another-stations-host)), started by the Headquarters Station: the gateway holds no
+node key and never reaches the target. The target's node grants Headquarters what the act needs
+(`exec`, with `info` and the file permissions, and the `ai6` program on its `PATH`), like any other Station.
+
+| Who | How |
+| --- | --- |
+| M | `station_host_status`, `station_host_logs`, `station_host_exec` and `station_repair` (restart, config-check, rollback, install), in M's charge only; a Station's or an Operation's charge has none of them |
+| A person | `POST /v1/user/stations/{id}/host/status`, `/logs` and `/repair`, relayed to the active Headquarters Station as pairing is; `ai6ctl stations host ID status\|logs\|repair VERB\|requests\|decide REQUEST`; the Host tab of the Station's page in Outer Office |
+| Moneypenny | Nothing: she has no host tool, and none of these routes is offered to her; nothing runs in the background |
+
+Every act is written to the audit log before it runs (`station.host.act`, the asker as actor, the
+target as `station:<id>`, the command in the record) and does not run when the record cannot be
+written. M's acts are audited as `charge:m`, a person's as `person:<id>`.
+
+**The repair profile decides each verb.** The profile in force judges the verb as two facts (`facts`
+section): `repair.unattended` lists the verbs that run without a person, and `repair.permitted` lists
+the verbs the profile allows at all. The `default` profile ships with `status`, `logs`,
+`config-check`, `restart` and `exec` unattended, and `install`, `rollback`, `power` and `account`
+held for a person (`power` and `account` are verbs a profile may name; nothing in AI6 runs them yet); a verb outside `repair.permitted` is refused, naming the profile, its layer and
+the rule. Each rule is data a person edits like any other: a profile may hold `restart` for a decision,
+refuse `exec`, or take everything (`open` does).
+
+**A verb that waits** files a request (record family `repair_requests`: the Station, the verb, the
+SHA-256 of the arguments, who asked, why, and later who decided). The answer to the asker says the
+request waits (`202` through the gateway). A person with `approval.decide` on `station:<id>` decides it
+(`POST /v1/user/stations/{id}/host/requests/{request}/decide`, `ai6ctl stations host ID decide
+REQUEST`, or the Host tab), and the decision is audited first. M is woken `repair_decided:<request>`;
+asking again with the request's ID and the same arguments runs the act once. A decision covers
+exactly the verb and arguments it was made for (an install names its manifest's SHA-256, which
+`ai6 theater repair install --manifest-sha256` checks again on the host), is used once, and a request
+nobody decided or took lapses after `[node] repair_request_life` (24 hours by default).
+
+Through the gateway, `[unex.gateway] host_act_wait` bounds how long a person's request waits for
+Headquarters's answer and `host_acts_waiting` how many wait at once.
+
 ## Provider libraries: pins and publishers
 
 A Station runs every provider library it loads with its own privileges, so it checks them
