@@ -458,13 +458,25 @@ fn lineage_of(state: &DaemonState, operation: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// What a Run of `agent` starts from: its roster `env`, with its loadout's `env` over it, and the
-/// platform variables the Station passes every harness (`[harness] os_env`) where they are not
-/// set. The issue of secrets after this takes only secrets' and pool accounts' variables away,
-/// which a loadout's `env` cannot name, so what is here reaches an exposed Run too.
+/// The key of the catalog entry a Run of `agent` is handed: the entry its Mission names (`asked`),
+/// else the Agent's `loadout`, else the entry declared under its codename. A key no entry is
+/// declared under is no loadout at all; a Run that is handed a name no entry has is refused by
+/// [`super::loadout_run::issue`].
+pub(super) fn loadout_key(asked: Option<&str>, agent: &Agent) -> String {
+    asked
+        .or(agent.loadout.as_deref())
+        .unwrap_or(&agent.id)
+        .to_owned()
+}
+
+/// What a Run handed the catalog entry `key` (from [`loadout_key`]) starts from: its roster
+/// `env`, with its loadout's `env` over it, and the platform variables the Station passes every
+/// harness (`[harness] os_env`) where they are not set. The issue of secrets after this takes
+/// only secrets' and pool accounts' variables away, which a loadout's `env` cannot name, so what
+/// is here reaches an exposed Run too.
 pub(super) fn run_environment(
     state: &DaemonState,
-    agent: &str,
+    key: &str,
     operation: Option<&str>,
     roster: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
@@ -474,7 +486,7 @@ pub(super) fn run_environment(
         .credentials
         .catalog
         .as_ref()
-        .and_then(|catalog| catalog.for_agent(agent).ok())
+        .and_then(|catalog| catalog.entry(key).ok())
     {
         environment.extend(
             loadout
@@ -663,31 +675,31 @@ pub(super) fn issue_for_charge(
     issue_for(state, holder, agent, on, None, site, environment).map(drop)
 }
 
-/// Whether the loadout the configuration declares for `agent` is loaded on this Station: a Run
+/// Whether the loadout entry `loadout` (a key from [`loadout_key`]) the configuration declares is loaded on this Station: a Run
 /// started without it would have no credential and no tool environment and say nothing.
 ///
 /// # Errors
 ///
-/// Which part is missing (the catalog, the loadout, a secret or an overlay), naming the Agent.
-pub(super) fn loadout_ready(state: &DaemonState, agent: &str) -> Result<(), String> {
-    if !state.config.declares_loadout(agent) {
+/// Which part is missing (the catalog, the loadout, a secret or an overlay), naming the loadout.
+pub(super) fn loadout_ready(state: &DaemonState, loadout: &str) -> Result<(), String> {
+    if !state.config.declares_loadout(loadout) {
         return Ok(());
     }
     let Some(declared) = state.config.declared_loadouts() else {
         return Ok(());
     };
-    let Ok(declared_loadout) = declared.for_agent(agent) else {
+    let Ok(declared_loadout) = declared.entry(loadout) else {
         return Ok(());
     };
     let missing = |what: String| {
         Err(format!(
-            "the loadout of Agent {agent:?} is not loaded on this Station yet: {what}"
+            "the loadout {loadout:?} is not loaded on this Station yet: {what}"
         ))
     };
     let Some(loaded) = state.station.credentials.catalog() else {
         return missing("catalog".to_owned());
     };
-    if loaded.for_agent(agent).is_err() {
+    if loaded.entry(loadout).is_err() {
         return missing("loadout".to_owned());
     }
     for name in declared_loadout.secret_names() {
@@ -703,7 +715,8 @@ pub(super) fn loadout_ready(state: &DaemonState, agent: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// Why `agent_id` in `operation_id` cannot start here yet for want of what its launch needs, or
+/// Why `agent_id` in `operation_id`, working under the loadout `asked` (its Mission's, else its
+/// Agent's), cannot start here yet for want of what its launch needs, or
 /// `None`: its loadout is not loaded, a secret it names is not defined, or an MCP server of its
 /// loadout runs a program its launch environment's `PATH` does not reach. A brief placed with it
 /// waits with the reason until an operator fixes the setup.
@@ -711,24 +724,31 @@ pub(super) fn intake_gap(
     state: &DaemonState,
     operation_id: &str,
     agent_id: &str,
+    asked: Option<&str>,
 ) -> Option<String> {
     let agent = state.roster.agent(Some(operation_id), agent_id).ok()?;
-    if let Err(reason) = loadout_ready(state, &agent.id) {
+    let key = loadout_key(asked, &agent);
+    if let Err(reason) = loadout_ready(state, &key) {
         return Some(reason);
     }
     let catalog = state.station.credentials.catalog()?;
-    let loadout = catalog.for_agent(&agent.id).ok()?;
+    if let Some(asked) = asked.filter(|name| catalog.entry(name).is_err()) {
+        return Some(format!(
+            "the loadout {asked:?} its brief names is not declared on this Station"
+        ));
+    }
+    let loadout = catalog.entry(&key).ok()?;
     if let Some(name) = loadout
         .secret_names()
         .iter()
         .find(|name| !catalog.knows_secret(name))
     {
         return Some(format!(
-            "the loadout of Agent {:?} names secret {name}, which no `[secret.{name}]` defines",
-            agent.id
+            "the loadout {:?} names secret {name}, which no `[secret.{name}]` defines",
+            key
         ));
     }
-    let environment = run_environment(state, &agent.id, Some(operation_id), &agent.env);
+    let environment = run_environment(state, &key, Some(operation_id), &agent.env);
     let run = catalog.run_loadout(loadout).ok()?;
     run.mcp_servers.iter().find_map(|server| {
         let program = server.command.first()?;
@@ -750,6 +770,10 @@ fn issue_for(
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
+    let key = loadout_key(
+        loadout_of.and_then(|(mission, _)| mission.loadout.as_deref()),
+        agent,
+    );
     let desk = &state.station.credentials;
     let trial = loadout_of.is_some_and(|(mission, _)| mission.trial.is_some());
     let mission_id = holder.id;
@@ -767,7 +791,7 @@ fn issue_for(
     }
     let Some(catalog) = &desk.catalog else {
         if !trial {
-            loadout_ready(state, &agent.id)?;
+            loadout_ready(state, &key)?;
         }
         remember_masks(state, mission_id, None, environment);
         return Ok(Vec::new());
@@ -787,7 +811,7 @@ fn issue_for(
             state,
             (catalog, &broker),
             mission,
-            &agent.id,
+            &key,
             exposure,
             reserved.as_ref(),
             environment,
@@ -1118,7 +1142,7 @@ fn issue_loadout(
     state: &DaemonState,
     (catalog, broker): (&LoadoutCatalog, &SecretBroker),
     mission: &Mission,
-    agent: &str,
+    loadout_key: &str,
     exposure: &ExposureGate,
     reserved: Option<&BTreeSet<String>>,
     environment: &mut BTreeMap<String, String>,
@@ -1126,7 +1150,7 @@ fn issue_loadout(
 ) -> Result<Vec<String>, String> {
     let mission_id = mission.mission_id.to_string();
     let loadout = catalog
-        .for_agent(agent)
+        .entry(loadout_key)
         .ok()
         .filter(|loadout| !loadout.secret_names().is_empty());
     let Some(loadout) = loadout else {
@@ -1184,8 +1208,9 @@ fn issue_loadout(
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
                 tracing::warn!(
-                    "secret {:?} is left out for Mission {mission_id:?}: Agent {agent:?} \
-                     draws from an account pool, so its variable {} is left to the pool account",
+                    "secret {:?} is left out for Mission {mission_id:?}: its Agent (loadout \
+                     {loadout_key:?}) draws from an account pool, so its variable {} is left to \
+                     the pool account",
                     definition.name(),
                     definition.env()
                 );
@@ -1208,7 +1233,7 @@ fn issue_loadout(
         let lease = broker
             .lease_names_named(loadout, &names, request)
             .map_err(|error| {
-                format!("Agent {agent:?}'s credentials could not be leased: {error}")
+                format!("loadout {loadout_key:?}'s credentials could not be leased: {error}")
             })?;
         leases.hand_over(lease, None, &ordinary, environment)?;
         leased.extend(names);
@@ -1282,7 +1307,13 @@ fn issue_loadout(
     }
 
     if !leased.is_empty() {
-        record(state, mission, agent, &leased, &approvals);
+        record(
+            state,
+            mission,
+            mission.agent_id.as_deref().unwrap_or(loadout_key),
+            &leased,
+            &approvals,
+        );
     }
     Ok(withheld)
 }

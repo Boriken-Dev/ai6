@@ -4941,6 +4941,7 @@ mod tests {
     fn test_agent_role(id: &str, purpose: &str) -> AgentRole {
         AgentRole {
             require_approval_before_done: false,
+            loadouts: None,
             deliverables: Vec::new(),
             id: id.to_owned(),
             purpose: purpose.to_owned(),

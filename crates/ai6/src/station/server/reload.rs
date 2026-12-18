@@ -265,10 +265,10 @@ impl LiveConfig {
         self.lock().catalog.clone().flatten()
     }
 
-    /// Whether the configuration the Station follows declares a loadout for `agent`.
-    pub(super) fn declares_loadout(&self, agent: &str) -> bool {
+    /// Whether the configuration the Station follows declares the loadout entry `loadout`.
+    pub(super) fn declares_loadout(&self, loadout: &str) -> bool {
         self.declared_loadouts()
-            .is_some_and(|catalog| catalog.for_agent(agent).is_ok())
+            .is_some_and(|catalog| catalog.entry(loadout).is_ok())
     }
 
     /// The roster the Station runs now, when it reads one.

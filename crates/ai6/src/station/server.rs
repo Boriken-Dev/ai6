@@ -158,8 +158,8 @@ use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
-    BriefGeneration, NewRun, PromptRecord, RanOn, RunEnd, RunEndKind, RunError, RunHistory,
-    RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
+    BriefGeneration, NewRun, PromptRecord, RanLoadout, RanOn, RunEnd, RunEndKind, RunError,
+    RunHistory, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
@@ -2566,8 +2566,14 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 continue;
             }
         };
-        let waits = accounts::intake_hold(state, &operation_id, &agent_id)
-            .or_else(|| credentials::intake_gap(state, &operation_id, &agent_id));
+        let waits = accounts::intake_hold(state, &operation_id, &agent_id).or_else(|| {
+            credentials::intake_gap(
+                state,
+                &operation_id,
+                &agent_id,
+                brief.data.loadout.as_deref(),
+            )
+        });
         accounts::note_waiting(state, &brief.key(), &operation_id, waits.as_deref());
         if waits.is_some() {
             continue;
@@ -3008,6 +3014,7 @@ fn record_resumed_start(
     handler: &str,
     provider_id: &RunId,
     prompt: PromptRecord,
+    loadout: Option<RanLoadout>,
 ) -> bool {
     let Some(hold) = run_hold(state, mission_id) else {
         return true;
@@ -3021,12 +3028,14 @@ fn record_resumed_start(
         },
         prompt,
     );
-    if let Err(error) = state.intake.update_run(
-        &hold.id,
-        &state.station_id,
-        hold.fence,
-        RunUpdate::default().started(start),
-    ) {
+    let mut update = RunUpdate::default().started(start);
+    if let Some(loadout) = loadout {
+        update = update.loadout(loadout);
+    }
+    if let Err(error) = state
+        .intake
+        .update_run(&hold.id, &state.station_id, hold.fence, update)
+    {
         match error {
             // The Run went to another Station while its harness started: nothing here may go on.
             RunError::Stale | RunError::HeldBy(_) | RunError::BriefMoved { .. } => {
@@ -4702,6 +4711,9 @@ fn create_intake_mission(
         missions
             .reopen(mission_id.as_str(), agent_id, brief.prompt(), &digest)
             .map_err(|error| format!("could not queue the Mission's next run: {error:?}"))?;
+        missions
+            .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
+            .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
         return missions
             .record_name(
                 mission_id.as_str(),
@@ -4714,6 +4726,9 @@ fn create_intake_mission(
         missions
             .execute(mission_id.as_str(), Some(agent_id))
             .map_err(|error| format!("could not queue the Mission again: {error:?}"))?;
+        missions
+            .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
+            .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
         return missions
             .record_brief_digest(mission_id.as_str(), &digest)
             .map(drop)
@@ -4740,6 +4755,9 @@ fn create_intake_mission(
             trial,
         )
         .map_err(|error| format!("could not create Mission from brief: {error:?}"))?;
+    missions
+        .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
+        .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
     missions
         .record_name(
             mission_id.as_str(),
@@ -6222,6 +6240,8 @@ async fn start_mission(
             "a review runs only on this Station's own host",
         ));
     }
+    // The catalog entry the Run is handed: its Mission's, else its Agent's.
+    let loadout_key = credentials::loadout_key(mission.loadout.as_deref(), &agent);
     // Before anything is opened for the Run: a Mission that cannot have what it is issued
     // waits with the reason, and an operator's fix lets it go on.
     let overlay_commands = !review
@@ -6230,18 +6250,18 @@ async fn start_mission(
     let issued = if review || trial.is_some() {
         None
     } else {
-        if let Err(reason) = credentials::loadout_ready(&state, &agent.id) {
+        if let Err(reason) = credentials::loadout_ready(&state, &loadout_key) {
             agents::note_waiting(&state, &mission, Some(reason.clone()));
             return Err(conflict(&reason));
         }
         let (worker, worker_agent, worker_operation) = (
             state.clone(),
-            agent.id.clone(),
+            loadout_key.clone(),
             mission.operation_id.clone(),
         );
         let worker_environment = credentials::run_environment(
             &state,
-            &agent.id,
+            &loadout_key,
             mission.operation_id.as_deref(),
             &agent.env,
         );
@@ -6317,6 +6337,7 @@ async fn start_mission(
             },
             clearance: (!hosted_by_runner).then_some(clearance),
             review,
+            loadout: mission.loadout.as_deref(),
         };
         match routes::choose_for_start(
             &state,
@@ -6408,21 +6429,22 @@ async fn start_mission(
     };
     // What its Agent's loadout hands the harness: refused here, with the reason, when the handler
     // cannot apply a part the loadout does not accept as unenforced.
-    let run_loadout = if trial.is_some() {
-        trials::sandbox()
+    let (run_loadout, ran_loadout) = if trial.is_some() {
+        (trials::sandbox(), None)
     } else if review || held_to_reading {
-        crate::directorates::section_00::loadout::RunLoadout::default()
+        (
+            crate::directorates::section_00::loadout::RunLoadout::default(),
+            None,
+        )
     } else {
         match loadout_run::issue(
             &state,
-            mission_id.as_str(),
-            mission.operation_id.as_deref(),
-            &agent.id,
-            &agent.clearance,
+            &mission,
+            &agent,
             plan.mode == ExecutionMode::RemoteHands,
             handler.as_deref(),
         ) {
-            Ok(loadout) => loadout,
+            Ok(issued) => (issued.loadout, issued.ran),
             Err(reason) => {
                 agents::note_waiting(&state, &mission, Some(reason.clone()));
                 return Err(conflict(&reason));
@@ -6572,7 +6594,7 @@ async fn start_mission(
     initial_context.extend(request.initial_context);
     let configured = credentials::run_environment(
         &state,
-        &agent.id,
+        &loadout_key,
         mission.operation_id.as_deref(),
         &agent.env,
     );
@@ -7425,6 +7447,9 @@ async fn start_mission(
     if let Some(account) = accounts::held(&state, &mission_id) {
         new_run = new_run.account(account);
     }
+    if let Some(ran) = ran_loadout.clone() {
+        new_run = new_run.loadout(ran);
+    }
     if let Some(brief) = brief_claim(&state, &mission_id) {
         new_run = new_run.brief(brief);
     }
@@ -7678,6 +7703,7 @@ fn resume_route(
         },
         clearance: (!on_runner).then_some(agent.clearance.as_str()),
         review: vetting::is_review_mission(mission),
+        loadout: mission.loadout.as_deref(),
     };
     let last_account = state
         .intake
@@ -7741,6 +7767,7 @@ async fn resume_mission(
         Some(on) => unrouted_agent.on_route(&on.route),
         None => unrouted_agent.clone(),
     };
+    let resume_loadout_key = credentials::loadout_key(mission.loadout.as_deref(), &resume_agent);
     let _reservation = if state
         .runs
         .lock()
@@ -7798,7 +7825,7 @@ async fn resume_mission(
                 operation.working_directory.clone(),
                 credentials::run_environment(
                     &state,
-                    &resume_agent.id,
+                    &resume_loadout_key,
                     mission.operation_id.as_deref(),
                     &resume_agent.env,
                 ),
@@ -7958,10 +7985,11 @@ async fn resume_mission(
     let mut resumed_context = None;
     let mut resumed_theater_environment = None;
     if !review && reattach.is_none() {
-        credentials::loadout_ready(&state, &resume_agent.id).map_err(|reason| conflict(&reason))?;
+        credentials::loadout_ready(&state, &resume_loadout_key)
+            .map_err(|reason| conflict(&reason))?;
         let (worker, worker_agent, worker_operation) = (
             state.clone(),
-            resume_agent.id.clone(),
+            resume_loadout_key.clone(),
             mission.operation_id.clone(),
         );
         let commands = !held_to_reading
@@ -8098,19 +8126,21 @@ async fn resume_mission(
         )),
     };
     // A harness started again is handed its Agent's loadout again; one still running keeps what it has.
-    let resumed_loadout = if review || held_to_reading || reattach.is_some() {
-        crate::directorates::section_00::loadout::RunLoadout::default()
+    let (resumed_loadout, resumed_ran) = if review || held_to_reading || reattach.is_some() {
+        (
+            crate::directorates::section_00::loadout::RunLoadout::default(),
+            None,
+        )
     } else {
-        loadout_run::issue(
+        let issued = loadout_run::issue(
             &state,
-            mission_id.as_str(),
-            mission.operation_id.as_deref(),
-            &resume_agent.id,
-            &resume_agent.clearance,
+            &mission,
+            &resume_agent,
             resume_mode == ExecutionMode::RemoteHands,
             in_process.as_ref().map(|(_, handler)| handler.as_ref()),
         )
-        .map_err(|reason| conflict(&reason))?
+        .map_err(|reason| conflict(&reason))?;
+        (issued.loadout, issued.ran)
     };
     // Its web policy is read again: a change to the Operation or the brief applies at once.
     let resumed_web = if review || held_to_reading || mission.trial.is_some() {
@@ -8648,6 +8678,7 @@ async fn resume_mission(
             &handler_provider,
             &run_id,
             resume_prompt,
+            resumed_ran,
         );
     if !held {
         close_replaced(&mission_id, replaced).await;
@@ -13357,6 +13388,7 @@ queue = 1
             "mock-agent",
             &RunId::try_new("provider-id-1").unwrap(),
             PromptRecord::new("go on", 100),
+            None,
         );
 
         // The resume is told it lost the Run, so it starts no pump; the status write says the
@@ -15068,6 +15100,7 @@ handler = \"mock-agent\"
                 "G",
                 &AgentRole {
                     require_approval_before_done: false,
+                    loadouts: None,
                     deliverables: Vec::new(),
                     id: "case-officer".to_owned(),
                     purpose: "Coordinate this Operation's work".to_owned(),

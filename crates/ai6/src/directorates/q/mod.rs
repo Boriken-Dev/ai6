@@ -246,10 +246,11 @@ impl RunEnv {
     }
 }
 
-/// One Agent's named sandbox, MCP servers, overlays and secret references.
+/// One catalog entry: a purpose-named bundle of sandbox, MCP servers, overlays and secret
+/// references that a Mission names and its Runs are handed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loadout {
-    agent: String,
+    id: String,
     sandbox: Option<String>,
     mcp: Vec<String>,
     overlays: Vec<String>,
@@ -261,7 +262,7 @@ pub struct Loadout {
 
 impl Loadout {
     /// The variables this loadout adds only to Runs of `operation` or a descendant
-    /// (`[loadout.<agent>.operation.<id>] env`), the nearest Operation's over its ancestors'.
+    /// (`[loadout.<id>.operation.<id>] env`), the nearest Operation's over its ancestors'.
     pub fn env_in(&self, operation: Option<&str>, lineage: &[String]) -> BTreeMap<String, String> {
         let mut found = BTreeMap::new();
         let Some(operation) = operation else {
@@ -279,9 +280,9 @@ impl Loadout {
         found
     }
 
-    /// Returns the configured Agent codename.
-    pub fn agent(&self) -> &str {
-        &self.agent
+    /// The catalog ID the entry is declared under (`[loadout.<id>]`).
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     /// Returns the optional sandbox profile name.
@@ -334,7 +335,7 @@ impl Loadout {
     /// account's credentials come from a secret.
     pub fn for_secrets(pool: &AccountPool, account: &Account, secrets: Vec<String>) -> Self {
         Self {
-            agent: format!("pool:{}/{}", pool.id(), account.name()),
+            id: format!("pool:{}/{}", pool.id(), account.name()),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -349,7 +350,7 @@ impl Loadout {
     /// them and nothing else.
     pub fn for_route(agent: &str, secrets: &[String]) -> Self {
         Self {
-            agent: format!("route:{agent}"),
+            id: format!("route:{agent}"),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -673,12 +674,32 @@ impl LoadoutCatalog {
         build_catalog(document, None, limits)
     }
 
-    /// Returns the exact Agent loadout or a schema error when none is declared.
-    pub fn for_agent(&self, agent: &str) -> Result<&Loadout, QError> {
-        self.loadouts.get(agent).ok_or_else(|| {
-            QError::new(QErrorKind::Schema, None)
-                .because(format!("no [loadout.{agent}] is declared"))
+    /// Returns the catalog entry `id` or a schema error when none is declared.
+    pub fn entry(&self, id: &str) -> Result<&Loadout, QError> {
+        self.loadouts.get(id).ok_or_else(|| {
+            QError::new(QErrorKind::Schema, None).because(format!("no [loadout.{id}] is declared"))
         })
+    }
+
+    /// The entry a Run of `agent` is handed: the one its Mission names (`asked`), else its
+    /// Agent's `loadout` key (`agent_default`), else the entry declared under the Agent's codename,
+    /// which is what a record keyed by Agent before entries had purpose names reads as. `None`
+    /// when none of the three is declared.
+    ///
+    /// # Errors
+    ///
+    /// A name that is asked for, or that the Agent's key gives, and is not declared: it is never
+    /// swapped for another.
+    pub fn resolve(
+        &self,
+        asked: Option<&str>,
+        agent: &str,
+        agent_default: Option<&str>,
+    ) -> Result<Option<&Loadout>, QError> {
+        if let Some(id) = asked.or(agent_default) {
+            return self.entry(id).map(Some);
+        }
+        Ok(self.loadouts.get(agent))
     }
 
     /// Returns the named sandbox profile, or `None` when the loadout has none.
@@ -691,10 +712,10 @@ impl LoadoutCatalog {
 
     /// Returns an Agent's declared MCP servers in loadout order.
     pub fn servers_for(&self, loadout: &Loadout) -> Result<Vec<&McpServer>, QError> {
-        if self.loadouts.get(&loadout.agent) != Some(loadout) {
+        if self.loadouts.get(&loadout.id) != Some(loadout) {
             return Err(QError::new(QErrorKind::Schema, None).because(format!(
                 "loadout {:?} is not the one this catalog declares",
-                loadout.agent
+                loadout.id
             )));
         }
         loadout
@@ -704,7 +725,7 @@ impl LoadoutCatalog {
                 self.servers.get(name).ok_or_else(|| {
                     QError::new(QErrorKind::Schema, None).because(format!(
                         "loadout {:?}: mcp server {name:?} is not defined",
-                        loadout.agent
+                        loadout.id
                     ))
                 })
             })
@@ -832,7 +853,7 @@ impl LoadoutCatalogBuilder {
                     .check_run_env(env, Limit::UNBOUNDED)
                     .map_err(|reason| {
                         QError::new(QErrorKind::Schema, None)
-                            .because(format!("loadout {:?}: {reason}", loadout.agent))
+                            .because(format!("loadout {:?}: {reason}", loadout.id))
                     })?;
             }
         }
@@ -1309,7 +1330,7 @@ struct RawLoadout {
     operation: BTreeMap<String, RawOperationEnv>,
 }
 
-/// `[loadout.<agent>.operation.<id>]`: what is added in that Operation only.
+/// `[loadout.<id>.operation.<id>]`: what is added in that Operation only.
 #[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
@@ -1494,7 +1515,7 @@ fn build_catalog(
         && document.overlay.is_empty()
     {
         return Err(QError::new(QErrorKind::Schema, path).because(
-            "declare at least one [loadout.<agent>], [pool.<id>], [secret.<name>], \
+            "declare at least one [loadout.<id>], [pool.<id>], [secret.<name>], \
              [secret_provider.<name>] or [overlay.<name>]",
         ));
     }
@@ -1638,7 +1659,7 @@ fn build_catalog_parts(
         loadouts.insert(
             name.clone(),
             Loadout {
-                agent: name,
+                id: name,
                 sandbox: raw.sandbox,
                 mcp: raw.mcp,
                 overlays: raw.overlays,
@@ -1865,13 +1886,13 @@ fn build_catalog_parts(
         {
             return Err(QError::new(QErrorKind::Schema, path).because(format!(
                 "loadout {:?}: sandbox {name:?} is not defined by a [sandbox.<name>]",
-                loadout.agent
+                loadout.id
             )));
         }
         if let Some(name) = loadout.mcp.iter().find(|name| !servers.contains_key(*name)) {
             return Err(QError::new(QErrorKind::Schema, path).because(format!(
                 "loadout {:?}: mcp server {name:?} is not defined by an [mcp.<name>]",
-                loadout.agent
+                loadout.id
             )));
         }
     }
@@ -1897,7 +1918,7 @@ fn build_catalog_parts(
             .check_run_env(&loadout.env, chars)
             .map_err(|reason| {
                 QError::new(QErrorKind::Schema, path.clone())
-                    .because(format!("loadout {:?}: {reason}", loadout.agent))
+                    .because(format!("loadout {:?}: {reason}", loadout.id))
             })?;
     }
     Ok(catalog)
@@ -2045,9 +2066,88 @@ deny = ["git push --force"]
             "[loadout.007]\nenv = { PATH = \"/opt/tools/bin\", TOOL_MODE = \"\" }\n",
         )
         .unwrap();
-        let env = catalog.for_agent("007").unwrap().env();
+        let env = catalog.entry("007").unwrap().env();
         assert_eq!(env.values()["PATH"], "/opt/tools/bin");
         assert_eq!(env.values()["TOOL_MODE"], "", "an empty value is a value");
+    }
+
+    const CATALOG: &str = r#"
+[loadout.007]
+mcp = ["files"]
+
+[loadout.read-only]
+sandbox = "ro"
+mcp = ["files"]
+
+[loadout.review-tools]
+mcp = ["files", "diff"]
+
+[sandbox.ro]
+read_only = ["$WORKTREE"]
+
+[mcp.files]
+command = ["mcp-files"]
+
+[mcp.diff]
+command = ["mcp-diff"]
+"#;
+
+    #[test]
+    fn a_mission_names_a_loadout_apart_from_its_agent() {
+        let catalog = LoadoutCatalog::from_text(Format::Toml, CATALOG).unwrap();
+        let id = |asked, agent, key| {
+            catalog
+                .resolve(asked, agent, key)
+                .map(|found| found.map(|loadout| loadout.id().to_owned()))
+        };
+        // A Mission's own name wins over the Agent's key, which wins over the codename.
+        assert_eq!(
+            id(Some("read-only"), "007", Some("review-tools")).unwrap(),
+            Some("read-only".to_owned())
+        );
+        assert_eq!(
+            id(None, "007", Some("review-tools")).unwrap(),
+            Some("review-tools".to_owned()),
+            "the Agent's `loadout` key is its default"
+        );
+        // A record keyed by an Agent's codename before entries had purpose names is still its
+        // default, and the same entry is named like any other.
+        assert_eq!(id(None, "007", None).unwrap(), Some("007".to_owned()));
+        assert_eq!(
+            id(Some("007"), "008", None).unwrap(),
+            Some("007".to_owned())
+        );
+        assert_eq!(id(None, "008", None).unwrap(), None, "no entry applies");
+        // A name that is not declared is never swapped for another entry.
+        for (asked, key) in [(Some("missing"), None), (None, Some("missing"))] {
+            let error = id(asked, "007", key).unwrap_err().to_string();
+            assert!(error.contains("[loadout.missing]"), "{error}");
+        }
+        // The entry is the same whichever Agent runs it, and has no Agent of its own.
+        let entry = catalog.entry("review-tools").unwrap();
+        assert_eq!(entry.id(), "review-tools");
+        assert_eq!(entry.mcp_names(), ["files", "diff"]);
+    }
+
+    #[test]
+    fn a_revision_follows_what_a_run_is_handed_from_the_entry() {
+        let revision = |text: &str, id: &str| {
+            let catalog = LoadoutCatalog::from_text(Format::Toml, text).unwrap();
+            catalog.revision(catalog.entry(id).unwrap()).unwrap()
+        };
+        let base = revision(CATALOG, "read-only");
+        assert_eq!(base, revision(CATALOG, "read-only"), "it is a digest");
+        assert_eq!(base.len(), 16);
+        assert_ne!(base, revision(CATALOG, "review-tools"));
+        // A server or profile the entry names changing changes it, though the entry's own record
+        // does not.
+        let changed = CATALOG.replace("read_only = [\"$WORKTREE\"]", "read_only = [\"/usr\"]");
+        assert_ne!(base, revision(&changed, "read-only"));
+        let changed = CATALOG.replace("command = [\"mcp-files\"]", "command = [\"mcp-files2\"]");
+        assert_ne!(base, revision(&changed, "read-only"));
+        // An entry another entry's change does not reach keeps its revision.
+        let changed = CATALOG.replace("command = [\"mcp-diff\"]", "command = [\"mcp-diff2\"]");
+        assert_eq!(base, revision(&changed, "read-only"));
     }
 
     #[test]
@@ -2159,7 +2259,7 @@ deny = ["git push --force"]
     fn loadout_references_resolve_and_keep_declared_server_order() {
         let catalog =
             LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, GOOD).unwrap();
-        let loadout = catalog.for_agent("007").unwrap();
+        let loadout = catalog.entry("007").unwrap();
 
         assert_eq!(loadout.sandbox_name(), Some("worktree-rw"));
         assert_eq!(loadout.mcp_names(), ["filesystem", "shell"]);
@@ -2258,14 +2358,14 @@ deny = ["git push --force"]
         }
         let catalog =
             LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, GOOD).unwrap();
-        let error = catalog.for_agent("nobody").unwrap_err();
+        let error = catalog.entry("nobody").unwrap_err();
         assert!(error.reason().unwrap().contains("nobody"));
         let foreign = LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
             "[loadout.other]\nenv = { A = 'b' }",
         )
         .unwrap()
-        .for_agent("other")
+        .entry("other")
         .unwrap()
         .clone();
         assert!(
@@ -2328,7 +2428,7 @@ deny = ["git push --force"]
             (Format::Yaml, yaml),
         ] {
             let catalog = read(format, text).unwrap();
-            assert!(catalog.for_agent("007").is_ok(), "{format}");
+            assert!(catalog.entry("007").is_ok(), "{format}");
         }
         assert_eq!(
             read(Format::Json, toml).unwrap_err().kind(),
@@ -2341,7 +2441,7 @@ deny = ["git push --force"]
             let path = directory.path().join(name);
             std::fs::write(&path, text).unwrap();
             let catalog = LoadoutCatalog::load(&path, &ConfigLimits::default()).unwrap();
-            assert!(catalog.for_agent("007").is_ok(), "{name}");
+            assert!(catalog.entry("007").is_ok(), "{name}");
         }
         let odd = directory.path().join("a.txt");
         std::fs::write(&odd, toml).unwrap();

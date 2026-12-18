@@ -759,8 +759,8 @@ env = \"DAVE_KEY\"
         assert_eq!(named.len(), 11, "and nothing else: {named:?}");
         assert!(loaded.settings.theaters.find("good").is_some());
         assert!(loaded.settings.theaters.find("stale").is_none());
-        assert!(loaded.settings.loadouts.for_agent("007").is_ok());
-        assert!(loaded.settings.loadouts.for_agent("008").is_err());
+        assert!(loaded.settings.loadouts.entry("007").is_ok());
+        assert!(loaded.settings.loadouts.entry("008").is_err());
         assert!(loaded.roster.agent(Some("G"), "007").is_ok());
         assert!(
             loaded.roster.agent(Some("G"), "008").is_err(),

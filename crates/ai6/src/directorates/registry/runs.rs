@@ -516,6 +516,36 @@ impl fmt::Display for RanOn {
     }
 }
 
+/// The catalog loadout a Run was handed at launch: the entry's ID and the revision of what it
+/// held then, so a later change to the entry does not rewrite what the Run had.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
+pub struct RanLoadout {
+    /// The entry's ID (`[loadout.<id>]`).
+    pub id: String,
+    /// A digest of everything the Run was handed from it: its servers, sandbox profile, overlays,
+    /// secret names (never values) and environment.
+    pub revision: String,
+}
+
+impl RanLoadout {
+    /// The entry `id` at `revision`.
+    pub fn new(id: impl Into<String>, revision: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            revision: revision.into(),
+        }
+    }
+}
+
+impl fmt::Display for RanLoadout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} revision {}", self.id, self.revision)
+    }
+}
+
 /// One Agent Run as stored in the shared Registry.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -630,6 +660,10 @@ pub struct RunRecord {
     /// that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restrictions: Option<Vec<Restriction>>,
+    /// The catalog loadout the Run was handed at launch, with the revision of it the Run was
+    /// handed then. Absent on a record that predates it, and on a Run handed none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<RanLoadout>,
     /// The brief claim the Run works under. A write to the Run is refused once the brief is
     /// claimed again, by this Station or another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -993,6 +1027,7 @@ pub struct NewRun {
     start: Option<RunStart>,
     ran_on: Option<RanOn>,
     restrictions: Option<Vec<Restriction>>,
+    loadout: Option<RanLoadout>,
     pub(super) brief: Option<BriefGeneration>,
 }
 
@@ -1022,6 +1057,7 @@ impl NewRun {
             start: None,
             ran_on: None,
             restrictions: None,
+            loadout: None,
             brief: None,
         }
     }
@@ -1089,6 +1125,12 @@ impl NewRunBuilder {
     /// Records the restrictions the Run's exposure policy holds an exposed Run to.
     pub fn restrictions(mut self, restrictions: Vec<Restriction>) -> Self {
         self.0.restrictions = Some(restrictions);
+        self
+    }
+
+    /// Records the catalog loadout, and its revision, the Run is handed at launch.
+    pub fn loadout(mut self, loadout: RanLoadout) -> Self {
+        self.0.loadout = Some(loadout);
         self
     }
 
@@ -1181,6 +1223,7 @@ pub struct RunUpdate {
     ended_by: Option<RunEnd>,
     last_activity_at: Option<f64>,
     brief: Option<BriefGeneration>,
+    loadout: Option<RanLoadout>,
 }
 
 impl RunUpdate {
@@ -1188,6 +1231,12 @@ impl RunUpdate {
     /// under a new claim. The Registry checks the claim is this Station's before it binds.
     pub fn brief(mut self, brief: BriefGeneration) -> Self {
         self.brief = Some(brief);
+        self
+    }
+
+    /// Records the catalog loadout, and its revision, a harness started again is handed.
+    pub fn loadout(mut self, loadout: RanLoadout) -> Self {
+        self.loadout = Some(loadout);
         self
     }
 
@@ -1573,6 +1622,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         starts: new.start.into_iter().collect(),
         ran_on: new.ran_on,
         restrictions: new.restrictions,
+        loadout: new.loadout,
         brief: new.brief,
     }
 }
@@ -1648,6 +1698,9 @@ pub(super) fn apply_fenced(
     }
     if let Some(brief) = update.brief {
         record.brief = Some(brief);
+    }
+    if let Some(loadout) = update.loadout {
+        record.loadout = Some(loadout);
     }
     if let Some(provider) = update.provider_id {
         record.provider_id = Some(provider);

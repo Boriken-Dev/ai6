@@ -324,6 +324,7 @@ class WireBoardMissionHistory {
     this.route,
     this.rosterRevision,
     this.restrictions = const [],
+    this.loadout,
     this.account,
     this.state,
     this.changes,
@@ -381,6 +382,9 @@ class WireBoardMissionHistory {
   /// The restrictions its Operation's exposure policy held an exposed Run to when it started; absent for a Run recorded before this was kept.
   final List<String> restrictions;
 
+  /// The catalog loadout it was handed at launch and the revision of it then; absent for a Run recorded before this was kept, and for one handed none.
+  final WireBoardMissionHistoryLoadout? loadout;
+
   /// The account it drew from, when it drew from a pool.
   final WireBoardMissionHistoryAccount? account;
 
@@ -427,6 +431,7 @@ class WireBoardMissionHistory {
     route: json['route'] == null ? null : WireBoardMissionHistoryRoute.fromJson(json['route'] as Map<String, dynamic>),
     rosterRevision: json['roster_revision'] == null ? null : json['roster_revision'] as String,
     restrictions: json['restrictions'] == null ? const [] : [for (final item0 in json['restrictions'] as List<dynamic>) item0 as String],
+    loadout: json['loadout'] == null ? null : WireBoardMissionHistoryLoadout.fromJson(json['loadout'] as Map<String, dynamic>),
     account: json['account'] == null ? null : WireBoardMissionHistoryAccount.fromJson(json['account'] as Map<String, dynamic>),
     state: json['state'] == null ? null : json['state'] as String,
     changes: json['changes'] == null ? null : (json['changes'] as num).toInt(),
@@ -485,6 +490,25 @@ class WireBoardMissionHistoryRoute {
     handler: json['handler'] as String,
     model: json['model'] == null ? null : json['model'] as String,
     pool: json['pool'] == null ? null : json['pool'] as String,
+  );
+}
+
+/// The catalog loadout it was handed at launch and the revision of it then; absent for a Run recorded before this was kept, and for one handed none.
+class WireBoardMissionHistoryLoadout {
+  const WireBoardMissionHistoryLoadout({
+    required this.id,
+    required this.revision,
+  });
+
+  /// The entry's ID (`[loadout.<id>]`).
+  final String id;
+
+  /// A digest of everything the Run was handed from it: its servers, sandbox profile, overlays, secret names (never values) and environment.
+  final String revision;
+
+  factory WireBoardMissionHistoryLoadout.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryLoadout(
+    id: json['id'] as String,
+    revision: json['revision'] as String,
   );
 }
 

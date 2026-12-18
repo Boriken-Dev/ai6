@@ -51,6 +51,10 @@ pub struct BriefData {
     /// The Operation whose Agent wrote the brief, for a brief written through a compartment.
     #[serde(default)]
     pub from_operation: Option<String>,
+    /// The catalog loadout (`[loadout.<id>]`) the Mission's Runs are handed, as the person who made
+    /// the Mission named it; its Agent's loadout when left out.
+    #[serde(default)]
+    pub loadout: Option<String>,
     /// What a reviewer's turn reviews.
     #[serde(default, rename = "mission_review")]
     pub panel: Option<PanelTarget>,
@@ -89,6 +93,7 @@ impl Serialize for BriefData {
             self.exposure.is_some(),
             self.follow_up.is_some(),
             self.from_operation.is_some(),
+            self.loadout.is_some(),
             self.panel.is_some(),
             self.retakes.is_some(),
             self.review.is_some(),
@@ -120,6 +125,7 @@ impl Serialize for BriefData {
         entry!("exposure", self.exposure);
         entry!("follow_up", self.follow_up);
         entry!("from_operation", self.from_operation);
+        entry!("loadout", self.loadout);
         entry!("mission_review", self.panel);
         entry!("retakes", self.retakes);
         entry!("review", self.review);

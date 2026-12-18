@@ -455,7 +455,7 @@ fn list_here(
             .map_err(|error| {
                 format!(
                     "the secrets of loadout {:?} could not be leased: {error}",
-                    loadout.agent()
+                    loadout.id()
                 )
             })?;
         for name in &names {

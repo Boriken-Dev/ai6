@@ -300,7 +300,7 @@ fn a_loadout_issues_overlays_its_document_defines() {
     );
     let catalog = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &text).unwrap();
     assert_eq!(
-        catalog.for_agent("007").unwrap().overlay_names(),
+        catalog.entry("007").unwrap().overlay_names(),
         ["rust", "engineering"]
     );
     let engineering = catalog.overlay("Engineering").unwrap();

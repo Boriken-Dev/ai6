@@ -2619,6 +2619,17 @@
           "x-section": "limits",
           "x-advanced": true
         },
+        "loadout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "record:loadouts",
+          "title": "Loadout",
+          "description": "The loadout its Runs get when their Mission names none: a `[loadout.<id>]` of the catalog. Left empty, the loadout named for this Agent's codename, if there is one.",
+          "x-section": "duties",
+          "x-advanced": true
+        },
         "limits": {
           "type": "object",
           "properties": {
@@ -2974,6 +2985,19 @@
           "description": "What every Mission of this role is to deliver, each a kind or `kind:target`: `branch`, `commit_on:BRANCH`, `comment:TEXT`, `artifact:URL`, `approval` or `file:PATH`. A Run that ends done leaves its Mission to be verified against them.",
           "x-advanced": true,
           "default": []
+        },
+        "loadouts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "format": "record:loadouts",
+          "title": "Loadouts",
+          "description": "The loadouts its Missions may run with, each a `[loadout.<id>]` of the catalog. Leave it unset for any.",
+          "x-advanced": true
         }
       },
       "additionalProperties": false
@@ -19972,6 +19996,16 @@
           "type": "string",
           "title": "Policy instructions",
           "description": "Instructions for performing this role. These do not grant permissions."
+        },
+        "loadouts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The catalog loadouts (`[loadout.<id>]`) its Agents accept for this role's Missions; `None` accepts any. A Mission naming another is refused when it is made, naming this role."
         }
       },
       "additionalProperties": false,

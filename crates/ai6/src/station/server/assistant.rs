@@ -1247,7 +1247,10 @@ impl Desk {
         }
         // As a Chief of Staff review, the harness keeps only what reaches its model.
         let mut environment = vetting::review_environment(&credentials::run_environment(
-            &state, &agent.id, None, &agent.env,
+            &state,
+            &credentials::loadout_key(None, &agent),
+            None,
+            &agent.env,
         ));
         // What a route sets is how it reaches its model, whatever its name.
         if let Some(on) = &on {
@@ -1601,6 +1604,7 @@ impl Desk {
             refuses: &refuses,
             clearance: None,
             review: false,
+            loadout: None,
         };
         let (on, same) = routes::for_conversation(state, None, &agent, earlier, &place)?;
         let agent = agent.on_route(&on.route);

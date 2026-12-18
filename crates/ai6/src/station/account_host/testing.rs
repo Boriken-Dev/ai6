@@ -212,7 +212,7 @@ pub(crate) fn lease_of(names: &[&str]) -> Arc<SecretLease> {
         "reader" => Ok(keeper.clone()),
         other => Err(format!("no provider {other:?}")),
     });
-    let loadout = catalog.for_agent("007").expect("the loadout").clone();
+    let loadout = catalog.entry("007").expect("the loadout").clone();
     let request = SecretLeaseRequest::with_ttl("station-test", "call-1", Duration::from_secs(300))
         .expect("a lease request");
     Arc::new(

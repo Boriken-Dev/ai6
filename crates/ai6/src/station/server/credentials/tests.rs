@@ -175,7 +175,7 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
         crate::bounds::TimeLimit::UNBOUNDED,
         None,
     );
-    let loadout = catalog.for_agent("007").unwrap();
+    let loadout = catalog.entry("007").unwrap();
     let lease = broker
         .lease_names(loadout, &["db".to_owned(), "api".to_owned()], request())
         .unwrap();
@@ -277,7 +277,7 @@ fn a_reserved_field_a_cycle_a_taken_name_and_an_unknown_field_are_refused() {
     assert_eq!(
         broker
             .lease_names(
-                catalog.for_agent("007").unwrap(),
+                catalog.entry("007").unwrap(),
                 &["odd".to_owned()],
                 request()
             )
@@ -358,7 +358,7 @@ fn a_run_is_leased_only_the_secrets_its_operation_lists_and_no_os_variable_outsi
          [secret.gh]\noperations = ['G']\n[secret.shared]\n",
     )
     .unwrap();
-    let loadout = catalog.for_agent("007").unwrap();
+    let loadout = catalog.entry("007").unwrap();
     let (gh, shared) = (catalog.secret("gh"), catalog.secret("shared"));
     let lineage = |list: &[&str]| list.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>();
     // A secret is for the Operations it lists and their descendants; one that lists none is

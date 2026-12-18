@@ -138,6 +138,9 @@ pub struct Agent {
     pub max_concurrent: Option<usize>,
     /// The one account pool this Agent's Runs draw from, when it is pinned to one.
     pub pool: Option<String>,
+    /// The catalog loadout (`[loadout.<id>]`) its Runs get when their Mission names none; `None`
+    /// takes the loadout whose ID is this Agent's codename, when there is one.
+    pub loadout: Option<String>,
     /// The UTC date (`YYYY-MM-DD`) its model reaches end of life; from that day the Agent
     /// goes to desk duty or retires, as `on_retire` says.
     pub retire_on: Option<String>,
@@ -568,6 +571,7 @@ impl Agent {
             budget: Budget::default(),
             max_concurrent: None,
             pool: None,
+            loadout: None,
             retire_on: None,
             on_retire: OnRetire::Desk,
             retire_warning_days: DEFAULT_RETIRE_WARNING_DAYS,
@@ -656,6 +660,10 @@ pub struct AgentRole {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub deliverables: Vec<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) its Agents accept for this role's Missions; `None`
+    /// accepts any. A Mission naming another is refused when it is made, naming this role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadouts: Option<Vec<String>>,
 }
 
 fn review_choice_is_empty(choice: &ReviewChoice) -> bool {
@@ -677,6 +685,7 @@ impl AgentRole {
             review: ReviewChoice::default(),
             require_approval_before_done: false,
             deliverables: Vec::new(),
+            loadouts: None,
         }
     }
 
@@ -692,6 +701,20 @@ impl AgentRole {
     pub fn requiring_approval_before_done(mut self, required: bool) -> Self {
         self.require_approval_before_done = required;
         self
+    }
+
+    /// This role with `loadouts` as the catalog loadouts its Missions may run with.
+    #[must_use]
+    pub fn loadouts(mut self, loadouts: Option<Vec<String>>) -> Self {
+        self.loadouts = loadouts;
+        self
+    }
+
+    /// Whether a Mission of this role may run with the catalog loadout `loadout`.
+    pub fn accepts_loadout(&self, loadout: &str) -> bool {
+        self.loadouts
+            .as_ref()
+            .is_none_or(|accepted| accepted.iter().any(|name| name == loadout))
     }
 
     /// This role with `review` choosing its Missions' review policies.
@@ -3094,6 +3117,15 @@ pub(crate) struct AgentDefinition {
     /// The one account pool its Runs draw from, when it is tied to one.
     #[schema(title = "Account pool", section = "limits", advanced)]
     pool: Option<String>,
+    /// The loadout its Runs get when their Mission names none: a `[loadout.<id>]` of the
+    /// catalog. Left empty, the loadout named for this Agent's codename, if there is one.
+    #[schema(
+        title = "Loadout",
+        section = "duties",
+        format = "record:loadouts",
+        advanced
+    )]
+    loadout: Option<String>,
     /// When its Runs count as stuck.
     #[schema(title = "Watchdog", section = "limits", advanced)]
     #[map(default)]
@@ -3175,6 +3207,10 @@ pub(crate) struct AgentRoleDefinition {
     #[schema(title = "Deliverables", advanced)]
     #[map(default)]
     deliverables: Vec<String>,
+    /// The loadouts its Missions may run with, each a `[loadout.<id>]` of the catalog. Leave it
+    /// unset for any.
+    #[schema(title = "Loadouts", advanced, format = "record:loadouts")]
+    loadouts: Option<Vec<String>>,
 }
 
 /// Text several roles' policies share: a `[fragment.<name>]` table. A policy takes it in where
@@ -3275,6 +3311,7 @@ impl AgentRoleDefinition {
             review: self.review,
             require_approval_before_done: self.require_approval_before_done,
             deliverables: self.deliverables,
+            loadouts: self.loadouts,
         };
         role.validate()
             .map_err(|validation| error(format!("{source}: {validation}")))?;
@@ -3563,6 +3600,10 @@ fn resolve_agent(
             .pool
             .clone()
             .or_else(|| base.as_ref().and_then(|agent| agent.pool.clone())),
+        loadout: definition
+            .loadout
+            .clone()
+            .or_else(|| base.as_ref().and_then(|agent| agent.loadout.clone())),
         retire_on: definition
             .retire_on
             .clone()
@@ -4636,6 +4677,42 @@ sources = {{ jira = \"GUA\" }}\n",
         );
 
         assert!(Roster::read_dir(&directory.0).is_err());
+    }
+
+    #[test]
+    fn an_agent_names_its_default_loadout_and_a_role_the_loadouts_it_accepts() {
+        let directory = TestDirectory::new();
+        directory.write(
+            "agents.toml",
+            "[agent.007]\nloadout = \"review-tools\"\n[agent.008]\nextends = \"007\"\n\
+             [agent.009]\nextends = \"007\"\nloadout = \"read-only\"\n[agent.010]\n\
+             [role.any]\npurpose = \"p\"\npolicy = \"x\"\n\
+             [role.picky]\npurpose = \"p\"\npolicy = \"x\"\nloadouts = [\"read-only\"]\n\
+             [role.none]\npurpose = \"p\"\npolicy = \"x\"\nloadouts = []\n",
+        );
+        let roster = Roster::read_dir(&directory.0).unwrap();
+        let default_of = |id: &str| roster.agent(None, id).unwrap().loadout.clone();
+        assert_eq!(default_of("007").as_deref(), Some("review-tools"));
+        assert_eq!(
+            default_of("008").as_deref(),
+            Some("review-tools"),
+            "extended"
+        );
+        assert_eq!(
+            default_of("009").as_deref(),
+            Some("read-only"),
+            "its own wins"
+        );
+        assert_eq!(
+            default_of("010"),
+            None,
+            "the codename's entry, if there is one"
+        );
+        // A role that lists nothing accepts any; one that lists names accepts those only.
+        assert!(roster.roles["any"].accepts_loadout("anything"));
+        assert!(roster.roles["picky"].accepts_loadout("read-only"));
+        assert!(!roster.roles["picky"].accepts_loadout("review-tools"));
+        assert!(!roster.roles["none"].accepts_loadout("read-only"));
     }
 
     #[test]

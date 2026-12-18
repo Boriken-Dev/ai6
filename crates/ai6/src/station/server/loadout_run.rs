@@ -7,6 +7,9 @@
 use super::DaemonState;
 use crate::AgentEvent;
 use crate::TimelineDetailKey;
+use crate::directorates::m::mission::Mission;
+use crate::directorates::m::roster::Agent;
+use crate::directorates::registry::runs::RanLoadout;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{AgentHandler, clearance_runs_commands};
 use crate::directorates::section_00::loadout::{
@@ -45,39 +48,79 @@ pub(super) fn decide(
     })
 }
 
-/// The loadout of a Run of `agent`, refused with the reason when its handler cannot apply a part
-/// the loadout does not accept as unenforced. Reports each weakening to the log and the timeline.
+/// What [`issue`] gave a Run.
+#[derive(Debug, Default)]
+pub(super) struct Issued {
+    /// What the harness is handed.
+    pub(super) loadout: RunLoadout,
+    /// The catalog entry the Run was handed, at the revision it held, for the Run's record;
+    /// `None` when no entry applies to it.
+    pub(super) ran: Option<RanLoadout>,
+}
+
+/// The loadout of a Run of `agent`: the catalog entry its Mission names (`asked`), else the
+/// Agent's own, refused with the reason when no such entry is declared, when the Mission's role
+/// does not accept it, or when its handler cannot apply a part the loadout does not accept as
+/// unenforced. Reports each part it accepts as unenforced to the log and the timeline.
 pub(super) fn issue(
     state: &DaemonState,
-    mission_id: &str,
-    operation: Option<&str>,
-    agent: &str,
-    clearance: &str,
+    mission: &Mission,
+    agent: &Agent,
     remote_hands: bool,
     handler: Option<&dyn AgentHandler>,
-) -> Result<RunLoadout, String> {
+) -> Result<Issued, String> {
+    let mission_id = mission.mission_id.as_str();
+    let operation = mission.operation_id.as_deref();
+    let asked = mission.loadout.as_deref();
     let Some(catalog) = state.station.credentials.catalog() else {
-        return Ok(RunLoadout::default());
+        return match asked {
+            Some(asked) => Err(format!(
+                "the loadout {asked:?} its brief names is not declared on this Station"
+            )),
+            None => Ok(Issued::default()),
+        };
     };
-    let Ok(loadout) = catalog.for_agent(agent) else {
-        return Ok(RunLoadout::default());
+    let loadout = catalog
+        .resolve(asked, &agent.id, agent.loadout.as_deref())
+        .map_err(|error| format!("the loadout of Agent {:?}: {error}", agent.id))?;
+    let Some(loadout) = loadout else {
+        return Ok(Issued::default());
     };
+    if let Some(role) = mission.role_id.as_deref()
+        && let Ok(role) = state.roster.role(role)
+        && !role.accepts_loadout(loadout.id())
+    {
+        return Err(format!(
+            "role {:?} does not accept the loadout {:?}",
+            role.id,
+            loadout.id()
+        ));
+    }
+    let id = loadout.id();
     let declared = catalog
         .run_loadout(loadout)
-        .map_err(|error| format!("the loadout of Agent {agent:?}: {error}"))?;
+        .map_err(|error| format!("the loadout {id:?}: {error}"))?;
+    let ran = catalog
+        .revision(loadout)
+        .map(|revision| RanLoadout::new(id, revision))
+        .map_err(|error| format!("the loadout {id:?}: {error}"))?;
     let support = handler
         .map(|handler| handler.loadout_support())
         .transpose()
         .map_err(|error| {
-            format!("the handler of Agent {agent:?} did not declare its loadout support: {error}")
+            format!(
+                "the handler of Agent {:?} did not declare its loadout support: {error}",
+                agent.id
+            )
         })?;
     let wanted = !declared.is_empty();
-    let decided = decide(declared, clearance, remote_hands, support.as_ref())
-        .map_err(|reason| format!("the loadout of Agent {agent:?}: {reason}"))?;
+    let decided = decide(declared, &agent.clearance, remote_hands, support.as_ref())
+        .map_err(|reason| format!("the loadout {id:?}: {reason}"))?;
     if wanted && decided.loadout.is_empty() {
         tracing::warn!(
-            "Mission {mission_id:?} works at clearance {clearance:?}, which runs no command, \
-             so it gets none of its Agent's loadout (MCP servers and sandbox profile)"
+            "Mission {mission_id:?} works at clearance {:?}, which runs no command, \
+             so it gets none of its loadout {id:?} (MCP servers and sandbox profile)",
+            agent.clearance
         );
     }
     for line in &decided.weakened {
@@ -97,7 +140,10 @@ pub(super) fn issue(
             }
         }
     }
-    Ok(decided.loadout)
+    Ok(Issued {
+        loadout: decided.loadout,
+        ran: Some(ran),
+    })
 }
 
 /// What a handler's event says of a granted MCP server that did not attach.
@@ -166,6 +212,9 @@ pub(super) fn note_server_event(state: &DaemonState, mission_id: &str, event: &A
 
 #[cfg(test)]
 mod tests {
+    use super::super::placement_tests::{empty_book, pinned_brief};
+    use super::super::tests::wait_for_verifying;
+    use super::super::{schedule_intake_once, schedule_queued_once};
     use super::*;
     use crate::directorates::section_00::loadout::{
         ACCEPT_MCP_DENY, LoadoutMcp, LoadoutSandbox, ServerReport,
@@ -301,5 +350,105 @@ mod tests {
             Some(ServerEvent::OptionalMissing(words)) if words.contains("\"files\"")
         ));
         assert_eq!(told.kind, SERVER_OPTIONAL_MISSING);
+    }
+
+    const AGENTS: &str = "[role.writer]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
+         [agent.007]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\nroles = [\"writer\"]\n\
+         loadout = \"review-tools\"\n";
+
+    const CATALOG: &str = "[loadout.review-tools]\nenv = { REVIEW = \"1\" }\n\
+         [loadout.read-only]\nenv = { READ_ONLY = \"1\" }\n";
+
+    /// A Station with `CATALOG` and the brief `id`, which names `loadout`, filed and queued.
+    fn queued(
+        root: &std::path::Path,
+        agents: &str,
+        (id, loadout): (&str, Option<&str>),
+    ) -> (DaemonState, String) {
+        let mut state = empty_book(root, agents);
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    CATALOG,
+                )
+                .unwrap(),
+            )
+            .build();
+        let mut brief = pinned_brief(&format!("loadout-{id}-{}", std::process::id()), &[]);
+        brief.role = Some("writer".to_owned());
+        brief.data.loadout = loadout.map(str::to_owned);
+        state.intake.submit_brief(&brief).unwrap();
+        schedule_intake_once(&state);
+        (state, brief.key())
+    }
+
+    #[tokio::test]
+    async fn a_run_records_the_loadout_revision_it_launched_with() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            CATALOG,
+        )
+        .unwrap();
+        let revision = |id: &str| catalog.revision(catalog.entry(id).unwrap()).unwrap();
+        for (id, named, expected) in [
+            ("named", Some("read-only"), "read-only"),
+            ("default", None, "review-tools"),
+        ] {
+            let directory = root.path().join(id);
+            std::fs::create_dir_all(&directory).unwrap();
+            let (state, key) = queued(&directory, AGENTS, (id, named));
+            assert_eq!(
+                super::super::tests::mission_state(&state, &key)
+                    .loadout
+                    .as_deref(),
+                named,
+                "the Mission keeps the name its brief gave"
+            );
+            schedule_queued_once(&state).await;
+            wait_for_verifying(&state, &key).await;
+            let run = state.intake.latest_run(&key).unwrap().unwrap();
+            assert_eq!(
+                run.loadout,
+                Some(RanLoadout::new(expected, revision(expected))),
+                "{id}: the Run says which entry, at which revision, it was handed"
+            );
+        }
+        assert_ne!(revision("read-only"), revision("review-tools"));
+    }
+
+    #[tokio::test]
+    async fn a_role_that_lists_its_loadouts_refuses_another_at_the_start_naming_the_role() {
+        let root = tempfile::tempdir().unwrap();
+        let agents = AGENTS.replace(
+            "policy = \"Write it.\"\n",
+            "policy = \"Write it.\"\nloadouts = [\"review-tools\"]\n",
+        );
+        let (state, key) = queued(root.path(), &agents, ("refused", Some("read-only")));
+        schedule_queued_once(&state).await;
+        let mission = super::super::tests::mission_state(&state, &key);
+        let waiting = mission.waiting.expect("the Mission waits with the reason");
+        assert!(
+            waiting.contains("role \"writer\"") && waiting.contains("\"read-only\""),
+            "{waiting}"
+        );
+        assert!(
+            state.intake.latest_run(&key).unwrap().is_none(),
+            "no Run was opened"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_loadout_a_brief_names_that_is_not_declared_holds_the_brief_naming_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, key) = queued(root.path(), AGENTS, ("absent", Some("missing")));
+        let reason = super::super::credentials::intake_gap(&state, "G", "007", Some("missing"))
+            .expect("the brief waits");
+        assert!(reason.contains("\"missing\""), "{reason}");
+        assert!(state.intake.latest_run(&key).unwrap().is_none());
     }
 }

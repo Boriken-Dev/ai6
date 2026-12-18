@@ -2763,7 +2763,7 @@ mod tests {
             |settings| settings.loadouts,
         );
         assert_eq!(loadouts, record_value::<LoadoutCatalog>(json));
-        let agent = loadouts.for_agent("007").unwrap();
+        let agent = loadouts.entry("007").unwrap();
         assert_eq!(loadouts.servers_for(agent).unwrap().len(), 1);
         assert!(loadouts.knows_secret("token"));
     }

@@ -38,6 +38,9 @@ pub(super) struct Place<'a> {
     pub(super) clearance: Option<&'a str>,
     /// The Run is a review, which is issued no credential.
     pub(super) review: bool,
+    /// The catalog loadout its Mission names, whose overlays count as private work too; `None`
+    /// for a Run that names none, which has its Agent's.
+    pub(super) loadout: Option<&'a str>,
 }
 
 /// The route a Run runs on, and what is needed to run on it.
@@ -118,7 +121,11 @@ pub(super) fn implicit_pool_named(pool: &str, handler: &str) -> AccountPool {
 
 /// Why a Run of `agent` in `operation` is private work, when it is: its Operation is marked
 /// private, or an overlay its loadout or Operation issues is.
-fn private_work(state: &DaemonState, operation: Option<&str>, agent: &Agent) -> Option<String> {
+fn private_work(
+    state: &DaemonState,
+    operation: Option<&str>,
+    (agent, asked): (&Agent, Option<&str>),
+) -> Option<String> {
     // An Operation that cannot be read is private work: the check fails closed.
     let operation = match operation.map(|id| state.roster.operation(id)) {
         Some(Ok(operation)) => Some(operation),
@@ -130,7 +137,7 @@ fn private_work(state: &DaemonState, operation: Option<&str>, agent: &Agent) -> 
     }
     let catalog = state.station.credentials.catalog()?;
     let loadout = catalog
-        .for_agent(&agent.id)
+        .entry(&super::credentials::loadout_key(asked, agent))
         .ok()
         .map(|loadout| loadout.overlay_names().to_vec())
         .unwrap_or_default();
@@ -175,7 +182,7 @@ fn standing_of(
         }
     }
     if route.trains_on_input
-        && let Some(why) = private_work(state, operation, agent)
+        && let Some(why) = private_work(state, operation, (agent, place.loadout))
     {
         return Err(format!(
             "its source trains on what it is sent, and {why}: unmark the route, or the private work"
@@ -298,6 +305,7 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
         refuses: &|_| None,
         clearance: None,
         review: false,
+        loadout: None,
     };
     for facts in agents {
         let Ok(agent) = state.roster.agent(Some(operation), &facts.id) else {
@@ -446,6 +454,7 @@ pub(super) fn choose_for_start(
             refuses: &refuses,
             clearance: place.clearance,
             review: place.review,
+            loadout: place.loadout,
         };
         if let Ok(on) = choose(state, operation, agent, &avoiding) {
             return Ok(on);
@@ -484,6 +493,7 @@ pub(super) fn hold(state: &DaemonState, operation: Option<&str>, agent: &Agent) 
         refuses: &|_| None,
         clearance: None,
         review: false,
+        loadout: None,
     };
     let found = survey(state, operation, agent, &place);
     found.open.is_empty().then(|| none_open(agent, &found))
@@ -502,6 +512,7 @@ pub(super) fn room_after_limit(
         refuses: &|route| (!available.contains(&route.handler)).then(|| "no handler".to_owned()),
         clearance: None,
         review: false,
+        loadout: None,
     };
     let found = survey(state, operation, agent, &place);
     let carrying = found

@@ -68,8 +68,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
-    MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, Requirements, Resources, Restriction,
-    RouteRef, RunEnd, RunStart, StationReport,
+    MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout, Requirements, Resources,
+    Restriction, RouteRef, RunEnd, RunStart, StationReport,
 };
 pub use ai6_diptel::station::{RuleView, SettingFinding, SettingsStatus};
 
@@ -202,6 +202,10 @@ pub struct MissionRun {
     /// absent for a Run recorded before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restrictions: Option<Vec<Restriction>>,
+    /// The catalog loadout it was handed at launch and the revision of it then; absent for a Run
+    /// recorded before this was kept, and for one handed none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<RanLoadout>,
     /// The account it drew from, when it drew from a pool.
     pub account: Option<AccountRef>,
     /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.

@@ -399,6 +399,7 @@ fn open(
             refuses: &refuses,
             clearance: None,
             review: false,
+            loadout: None,
         };
         let (route, _) = routes::for_conversation(state, operation, &agent, None, &place)?;
         agent = agent.on_route(&route.route);
@@ -430,7 +431,12 @@ fn open(
         .get(),
     );
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
-    let mut environment = credentials::run_environment(state, &agent.id, operation, &agent.env);
+    let mut environment = credentials::run_environment(
+        state,
+        &credentials::loadout_key(None, &agent),
+        operation,
+        &agent.env,
+    );
     if let Some(on) = &on {
         environment.extend(on.route.env.values().clone());
     }
@@ -909,6 +915,7 @@ fn route_check(
         refuses: &refuses,
         clearance: None,
         review: false,
+        loadout: None,
     };
     let (_, stayed) =
         routes::for_conversation(state, operation, &agent, kept.route.as_ref(), &place)?;

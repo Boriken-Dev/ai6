@@ -28,7 +28,7 @@ impl LoadoutCatalog {
                 let profile = self.sandbox_for(loadout).ok_or_else(|| {
                     QError::new(QErrorKind::Schema, None).because(format!(
                         "loadout {:?}: sandbox {name:?} is not defined",
-                        loadout.agent()
+                        loadout.id()
                     ))
                 })?;
                 Some(LoadoutSandbox {
@@ -44,6 +44,45 @@ impl LoadoutCatalog {
             sandbox,
             accepted: loadout.accepted().to_vec(),
         })
+    }
+
+    /// The revision of `loadout`: a digest of everything a Run handed it is given, so a Run's
+    /// record says which version of an entry it ran with. It covers the entry's ID, its MCP
+    /// servers, sandbox profile, accepted parts, overlays, secret names (never values) and
+    /// environment, so a change to any of them, or to a server or profile it names, gives
+    /// another revision.
+    ///
+    /// # Errors
+    ///
+    /// As [`run_loadout`](Self::run_loadout).
+    pub fn revision(&self, loadout: &Loadout) -> Result<String, QError> {
+        use sha2::{Digest, Sha256};
+        let run = self.run_loadout(loadout)?;
+        let operations: std::collections::BTreeMap<
+            &str,
+            &std::collections::BTreeMap<String, String>,
+        > = loadout
+            .operation_env
+            .iter()
+            .map(|(operation, env)| (operation.as_str(), env.values()))
+            .collect();
+        let text = serde_json::to_vec(&(
+            loadout.id(),
+            &run,
+            loadout.overlay_names(),
+            loadout.secret_names(),
+            loadout.env().values(),
+            operations,
+        ))
+        .map_err(|error| {
+            QError::new(QErrorKind::Schema, None)
+                .because(format!("loadout {:?}: {error}", loadout.id()))
+        })?;
+        Ok(Sha256::digest(&text)
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
     }
 }
 
@@ -76,9 +115,7 @@ network = ["example.org"]
 "#,
         )
         .unwrap();
-        let issued = catalog
-            .run_loadout(catalog.for_agent("007").unwrap())
-            .unwrap();
+        let issued = catalog.run_loadout(catalog.entry("007").unwrap()).unwrap();
         assert_eq!(issued.mcp_servers.len(), 1);
         assert_eq!(issued.mcp_servers[0].name, "filesystem");
         assert_eq!(
@@ -117,11 +154,7 @@ network = ["example.org"]
             "[loadout.007]\nsecrets=['x']",
         )
         .unwrap();
-        assert!(
-            catalog
-                .run_loadout(other.for_agent("007").unwrap())
-                .is_err()
-        );
+        assert!(catalog.run_loadout(other.entry("007").unwrap()).is_err());
     }
 
     #[test]
@@ -133,7 +166,7 @@ network = ["example.org"]
         .unwrap();
         assert!(
             catalog
-                .run_loadout(catalog.for_agent("007").unwrap())
+                .run_loadout(catalog.entry("007").unwrap())
                 .unwrap()
                 .is_empty()
         );
@@ -174,9 +207,7 @@ optional = true
 "#,
         )
         .unwrap();
-        let issued = catalog
-            .run_loadout(catalog.for_agent("007").unwrap())
-            .unwrap();
+        let issued = catalog.run_loadout(catalog.entry("007").unwrap()).unwrap();
         assert_eq!(
             issued
                 .mcp_servers

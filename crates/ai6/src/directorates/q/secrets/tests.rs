@@ -106,7 +106,7 @@ fn catalog(extra: &str) -> LoadoutCatalog {
 }
 
 fn loadout(catalog: &LoadoutCatalog) -> crate::directorates::q::Loadout {
-    catalog.for_agent("007").unwrap().clone()
+    catalog.entry("007").unwrap().clone()
 }
 
 fn request() -> SecretLeaseRequest {
@@ -162,7 +162,7 @@ fn a_provider_that_does_not_lease_is_read_and_has_nothing_to_revoke() {
     );
     let lease = broker
         .lease_names(
-            &catalog_with_reader().for_agent("r").unwrap().clone(),
+            &catalog_with_reader().entry("r").unwrap().clone(),
             &["plain".to_owned()],
             request(),
         )
@@ -238,11 +238,7 @@ fn an_unknown_provider_or_an_empty_value_is_refused() {
     );
     assert_eq!(
         broker
-            .lease_names(
-                catalog.for_agent("x").unwrap(),
-                &["lost".to_owned()],
-                request()
-            )
+            .lease_names(catalog.entry("x").unwrap(), &["lost".to_owned()], request())
             .err(),
         Some(SecretError::Backend)
     );
@@ -306,7 +302,7 @@ fn an_empty_request_leases_nothing() {
     let vault = Vault::default();
     let empty = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]")
         .unwrap()
-        .for_agent("007")
+        .entry("007")
         .unwrap()
         .clone();
     let lease = broker(&vault, "").lease(&empty, request()).unwrap();
@@ -365,7 +361,7 @@ fn the_built_ins_read_a_file_a_variable_and_an_inline_value() {
         dir.path().join("token").to_string_lossy()
     ))
     .unwrap();
-    let loadout = catalog.for_agent("007").unwrap();
+    let loadout = catalog.entry("007").unwrap();
     let broker = builtins(&catalog, dir.path());
     let read = |name: &str| {
         broker
@@ -593,11 +589,7 @@ fn a_failed_lease_names_the_secret_it_failed_on() {
     let catalog = catalog(text);
     let broker = broker(&vault, text);
     let failure = broker
-        .lease_names_named(
-            catalog.for_agent("x").unwrap(),
-            &["lost".to_owned()],
-            request(),
-        )
+        .lease_names_named(catalog.entry("x").unwrap(), &["lost".to_owned()], request())
         .unwrap_err();
     assert_eq!(failure.secret.as_deref(), Some("lost"));
     assert_eq!(failure.error, SecretError::Backend);
@@ -607,7 +599,7 @@ fn a_failed_lease_names_the_secret_it_failed_on() {
     );
     let undeclared = broker
         .lease_names_named(
-            catalog.for_agent("x").unwrap(),
+            catalog.entry("x").unwrap(),
             &["other".to_owned()],
             request(),
         )

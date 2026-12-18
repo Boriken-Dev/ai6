@@ -194,6 +194,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "aliases": ["bond"],
             "extends": "base",
             "handler": "claude",
+            "loadout": "review-tools",
             "model": "opus",
             "models": ["opus", "sonnet"],
             "effort": "high",
@@ -236,6 +237,7 @@ fn full_example(record: ConfigRecord) -> Value {
         }),
         ConfigRecord::Role => json!({
             "purpose": "Runs cases",
+            "loadouts": ["review-tools", "read-only"],
             "require_approval_before_done": true,
             "deliverables": ["branch", "file:report.md"],
             "policy": "Follow the brief",

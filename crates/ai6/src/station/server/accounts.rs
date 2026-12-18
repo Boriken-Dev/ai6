@@ -2648,6 +2648,7 @@ pool = "nowhere"
             refuses: &|_| None,
             clearance: None,
             review: false,
+            loadout: None,
         };
         let reason = routes::choose(&state, Some("G"), &agent, &place).unwrap_err();
         assert!(
@@ -2686,6 +2687,7 @@ priority = 1
             refuses: &|_| None,
             clearance: None,
             review: false,
+            loadout: None,
         };
         routes::choose(&state, Some("G"), &agent, &place).map(|on| on.route.model)
     }
@@ -2699,6 +2701,7 @@ priority = 1
             refuses: &|_| None,
             clearance: None,
             review: false,
+            loadout: None,
         };
         let pick = || {
             routes::choose_for_start(&state, Some("G"), &agent, &place, "m-1")
@@ -3060,6 +3063,7 @@ secret = "history-codex-b"
             refuses: &|_| None,
             clearance: None,
             review: false,
+            loadout: None,
         };
         let one = crate::directorates::m::roster::RouteRef::new(
             "mock-pooled",

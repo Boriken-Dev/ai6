@@ -68,6 +68,11 @@ pub struct CreateMission {
     /// for beside `issue` or `create_issue`, which number the Mission by the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// The catalog loadout (`[loadout.<id>]`) its Runs are handed, in place of its Agent's. It needs
+    /// the loadout to be readable by the person (`config.read` on `config:loadout`), and a role
+    /// that lists the loadouts it accepts refuses another, naming the role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<String>,
 }
 
 /// What creating a Mission answers.

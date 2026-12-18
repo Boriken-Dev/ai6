@@ -269,3 +269,94 @@ async fn a_requested_handle_is_taken_and_a_taken_or_malformed_one_is_refused() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(served.registry.list_new().unwrap().len(), 2);
 }
+
+/// The creator in `ROLES` may also read the loadout catalog; the viewer may not.
+const LOADOUT_ROLES: &str = r#"
+    [role.loadout-reader]
+    actions = ["config.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:loadout"
+    role = "loadout-reader"
+"#;
+
+#[tokio::test]
+async fn a_mission_names_a_loadout_its_person_may_read_and_its_role_accepts() {
+    use std::sync::Arc;
+
+    use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+    let config = tempfile::tempdir().unwrap();
+    let source = Arc::new(
+        SqlProvider::open(&format!(
+            "sqlite:{}",
+            config.path().join("config.db").display()
+        ))
+        .unwrap(),
+    );
+    let put = |record, key: &str, value| {
+        source
+            .put(record, &ConfigScope::Global, key, &crate::rec(value))
+            .unwrap();
+    };
+    put(ConfigRecord::Operation, "G", json!({}));
+    put(
+        ConfigRecord::Role,
+        "picky",
+        json!({"purpose": "p", "policy": "x", "loadouts": ["read-only"]}),
+    );
+    put(
+        ConfigRecord::Role,
+        "open",
+        json!({"purpose": "p", "policy": "x"}),
+    );
+    let served = crate::controls::tests::served_with_roster(
+        &format!("{ROLES}{LOADOUT_ROLES}"),
+        Some(source.clone()),
+    )
+    .await;
+    let asking = |role: &str, loadout: &str| json!({"title": "Review", "prompt": "Read it.", "role": role, "loadout": loadout});
+
+    // A person who may not read the catalog may not name from it.
+    let (status, refused) = create(&served, &served.viewer, asking("open", "read-only")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert!(refused.to_string().contains("config:loadout"), "{refused}");
+
+    // One who may, names it, and the brief carries it for the Station.
+    let (status, created) = create(&served, &served.operator, asking("picky", "read-only")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    let queued = served
+        .registry
+        .list_new()
+        .unwrap()
+        .into_iter()
+        .find(|brief| brief.key() == created["mission_id"].as_str().unwrap())
+        .expect("queued");
+    assert_eq!(queued.data.loadout.as_deref(), Some("read-only"));
+
+    // A role that lists what it accepts refuses another entry, naming the role at the mint.
+    let (status, refused) = create(&served, &served.operator, asking("picky", "wide")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused.to_string().contains("picky") && refused.to_string().contains("wide"),
+        "{refused}"
+    );
+    let (status, created) = create(&served, &served.operator, asking("open", "wide")).await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "a role that lists none accepts any: {created}"
+    );
+
+    // A Mission that names none carries none, and a blank name is no name.
+    let (status, created) = create(
+        &served,
+        &served.operator,
+        json!({"title": "Plain", "prompt": "Do it."}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    let (status, _) = create(&served, &served.operator, asking("open", " ")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

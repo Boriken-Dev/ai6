@@ -1192,6 +1192,10 @@ enum MissionsCommand {
         /// several. A verifier checks them before the Mission is done.
         #[arg(long = "deliverable")]
         deliverables: Vec<String>,
+        /// The catalog loadout (a `loadout` record) its Runs are handed, in place of its Agent's;
+        /// a role may accept only some.
+        #[arg(long)]
+        loadout: Option<String>,
     },
     /// Find Missions, newest first, among those you may read: by Operation, Agent, state, a piece
     /// of the handle, a tracker item or words in the brief or the outcome. Every filter given
@@ -1361,6 +1365,7 @@ fn create_body(
         }),
         deliverables: Vec::new(),
         handle: None,
+        loadout: None,
     })
 }
 
@@ -1731,8 +1736,21 @@ fn ran_line(run: &MissionRun) -> Option<String> {
     ))
 }
 
+/// The catalog loadout a run was handed at launch and the revision of it then, when recorded.
+fn loadout_line(run: &MissionRun) -> Option<String> {
+    let loadout = run.loadout.as_ref()?;
+    Some(format!(
+        "LOADOUT\t{}\t{}",
+        plain(&loadout.id),
+        plain(&loadout.revision)
+    ))
+}
+
 fn print_ran(run: &MissionRun) {
     if let Some(line) = ran_line(run) {
+        println!("{line}");
+    }
+    if let Some(line) = loadout_line(run) {
         println!("{line}");
     }
 }
@@ -2398,6 +2416,7 @@ async fn run() -> Result<(), String> {
                     issue_title,
                     issue_body,
                     deliverables,
+                    loadout,
                 }),
             ..
         } => {
@@ -2411,6 +2430,7 @@ async fn run() -> Result<(), String> {
             )?;
             body.deliverables = deliverables;
             body.handle = handle;
+            body.loadout = loadout;
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             let mut url = server.clone();
             url.path_segments_mut()
