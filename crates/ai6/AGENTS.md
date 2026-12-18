@@ -677,6 +677,7 @@ pub struct Agent {
     pub budget: Budget,                           // layered over the Operation's
     pub max_concurrent: Option<usize>,
     pub pool: Option<String>,                     // pins one account pool; inherited through `extends`
+    pub loadout: Option<String>,                  // the catalog loadout its Runs get when their Mission names none; inherited through `extends`; None takes the entry named for its codename
     pub routes: Vec<AgentRoute>,                  // `[[agent.ID.route]]`, in place of `handler`; empty for one handler
     pub balance: RouteBalance,                    // Headroom (default) | RoundRobin | Priority
     pub retire_on: Option<String>,                // UTC date YYYY-MM-DD the model reaches end of life
@@ -741,11 +742,14 @@ pub struct AgentRole {
     pub policy: String,
     pub require_approval_before_done: bool,       // a done with no green ink decided in that run is held
     pub deliverables: Vec<String>,                // each `kind` or `kind:target` every Mission of the role owes; validated
+    pub loadouts: Option<Vec<String>>,            // the catalog loadouts its Agents accept for its Missions; None accepts any
 }
 impl AgentRole {
     pub fn deliverables(self, Vec<String>) -> Self;
     pub fn new(id: impl Into<String>, purpose: impl Into<String>, policy: impl Into<String>) -> Self;
     pub fn requiring_approval_before_done(self, bool) -> Self;
+    pub fn loadouts(self, Option<Vec<String>>) -> Self;
+    pub fn accepts_loadout(&self, loadout: &str) -> bool;   // true when `loadouts` is None or lists it
     pub fn validate(&self) -> Result<(), RosterError>;
 }
 #[non_exhaustive]
@@ -2201,7 +2205,7 @@ every type that implements each family (a blanket impl: nothing to write for it)
 // with their keys in order and written back byte for byte:
 pub struct BriefData { pub trial: Option<Trial> /* "ai6_trial" */, pub asked_at: Option<i64>, pub compartment: Option<String>,
     pub deliverables: Option<Vec<String>>, pub exposure: Option<Vec<String>>, pub follow_up: Option<FollowUp>,
-    pub from_operation: Option<String>, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
+    pub from_operation: Option<String>, pub loadout: Option<String> /* the catalog loadout the Mission's Runs are handed */, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
     pub review: Option<ReviewChoice>, pub sleeper: Option<SleeperOrigin>, pub source: Option<SourceOrigin>,
     pub vetting_review: Option<ReviewTarget>, pub extras: BTreeMap<String, Opaque> /* keys of a brief dropped in by hand, never read */ }
                              // Default; is_empty(); item() -> Option<&str>: the tracker item (its Source's, else the one it follows up)
@@ -3133,6 +3137,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
     pub ran_on: Option<RanOn>,               // the roster revision and route (handler, model, pool) the Run started on; absent before it was kept
     pub restrictions: Option<Vec<Restriction>>,   // what its Operation's exposure policy held an exposed Run to at the start (empty: none); absent before it was kept
+    pub loadout: Option<RanLoadout>,              // the catalog entry the Run was handed and its revision then; absent before it was kept, and on a Run handed none
     pub brief: Option<BriefGeneration>,   // the brief claim it was launched under; absent for a Mission with no brief
 }
 #[non_exhaustive] pub struct BriefGeneration { pub key: String, pub generation: u32 }
@@ -3143,6 +3148,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     // resumed Run, checked against the lease like any write. The Station quiesces such a Run through `fence_out` (harness detached, Run
     // not cancelled, `fenced` on the timeline) and refuses its gate requests and tracker writes.
 #[non_exhaustive] pub struct RanOn { pub revision: Option<String>, pub route: RouteRef }   // RanOn::new(revision, route); Display `revision N, route R`; on a Run record and a charge record
+#[non_exhaustive] pub struct RanLoadout { pub id: String, pub revision: String }   // RanLoadout::new(id, revision); Display `ID revision R`; on a Run record, written at launch and again when a harness is started again
 #[non_exhaustive] pub struct RunStart { pub at: f64, pub handler: String, pub station: String,
     pub history: RunHistory, pub prompt: PromptRecord, pub workspace: Option<WorkspaceNotes> }
     // new(at, handler, station, history, prompt); workspace(notes) keeps the notes unless they are empty. Added at a Run's first
@@ -3190,7 +3196,7 @@ pub struct NewRun   // NewRun::new(run_id, mission_id, station); NewRun::builder
                         //   .provider_id(id) .theater(id) .number(n, predecessor)
                         //   .operation(id)
                         //   .exposure(Vec<Exposure>) .launch(RunLaunch) .account(AccountRef)
-                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>) .brief(BriefGeneration)
+                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>) .loadout(RanLoadout) .brief(BriefGeneration)
 pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_until(f64) .brief(BriefGeneration)
                           //   .exposed(Vec<Exposure>) (adds sources not yet recorded)
                           //   .launch(RunLaunch) .recent(Vec<String>) .checkpoint(SafeHouseCheckpoint, at)
@@ -5313,7 +5319,7 @@ impl QError {
 }
 pub struct Loadout;
 impl Loadout {
-    pub fn agent(&self) -> &str;
+    pub fn id(&self) -> &str;   // the catalog ID it is declared under; the "pool:<id>/<name>" or "route:<agent>" of one built for an account or route
     pub fn sandbox_name(&self) -> Option<&str>;
     pub fn mcp_names(&self) -> &[String];
     pub fn overlay_names(&self) -> &[String];   // [overlay.<name>] names, as declared
@@ -5562,7 +5568,14 @@ impl LoadoutCatalog {
     pub fn check_run_env(&self, env: &RunEnv, chars: Limit) -> Result<(), String>;   // refuses a credential's, secret's, pool account's or AI6_ variable
     pub fn pools(&self) -> impl Iterator<Item = &AccountPool>;
     pub fn pool(&self, id: &str) -> Option<&AccountPool>;
-    pub fn for_agent(&self, agent: &str) -> Result<&Loadout, QError>;
+    pub fn entry(&self, id: &str) -> Result<&Loadout, QError>;   // the catalog entry `[loadout.<id>]`
+    /// The entry a Run is handed: the Mission's (`asked`), else the Agent's `loadout` key, else the entry named for
+    /// the Agent's codename (a record keyed by Agent before entries had purpose names); `None` when none is
+    /// declared; Err for a name asked for or keyed that is not declared, never swapped for another.
+    pub fn resolve(&self, asked: Option<&str>, agent: &str, agent_default: Option<&str>) -> Result<Option<&Loadout>, QError>;
+    /// A 16-hex digest of what a Run handed `loadout` is given (servers, profile, accepted parts, overlays, secret
+    /// names, env); another when any, or a server or profile it names, changes.
+    pub fn revision(&self, loadout: &Loadout) -> Result<String, QError>;
     pub fn sandbox_for(&self, loadout: &Loadout) -> Option<&SandboxProfile>;
     pub fn servers_for(&self, loadout: &Loadout) -> Result<Vec<&McpServer>, QError>;
     pub fn loadouts(&self) -> impl Iterator<Item = &Loadout>;
@@ -5653,7 +5666,7 @@ marks `x-sensitive` is a `SecretRef`, read before the instance is built; one lea
 is refused. An instance may not take a loaded provider's ID. A provider's own error text is never
 shown: the broker answers `SecretError::Backend`, and a build refusal says only which provider.
 
-Loadouts use strict `[loadout.<agent>]`, `[sandbox.<name>]`, `[mcp.<name>]`,
+Loadouts use strict `[loadout.<id>]`, `[sandbox.<name>]`, `[mcp.<name>]`,
 `[secret.<name>]` (`env`, `green_ink`, `kinds` and `targets` (globs, only with `green_ink`),
 `provider` (an instance or a loaded provider; default `file`), `key` (default the name), and that
 provider's fields flat beside them, refused for a built-in that does not take them), `[secret_provider.<name>]`
@@ -6563,7 +6576,8 @@ item, a standing Sleeper's window): the new prompt, the Agent, `Mission.brief_di
 manifest's Run hold and runner let go, so the next start records a run after the last
 (`InvalidTransition` otherwise). `record_brief_digest(id, digest)` records `Mission.brief_digest`
 (`Option<String>`, serde default: the brief the Mission runs from; the same brief claimed
-again is a lapse recovered, not a run). A
+again is a lapse recovered, not a run). `record_loadout(id, Option<&str>)` records `Mission.loadout` (`Option<String>`, serde default: the catalog
+loadout its brief names, which its Runs are handed in place of its Agent's; a Mission with none takes the Agent's). A
 parked Mission leaves `Parked` through `Working`, `Failed`, `Abandoned` or `requeue_for`,
 and any transition clears `parked_until`.
 `quarantined` means Medical or an operator stopped the work because its Agent is

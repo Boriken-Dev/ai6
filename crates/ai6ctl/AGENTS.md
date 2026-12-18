@@ -153,7 +153,7 @@ WebSocket attachments connect directly. API requests continue to use the person'
   detail) and prints the findings made since; at the end of the wait it says the Station has not
   answered. `ai6ctl missions verify <MISSION> <done|redispatch|failed> --reason <TEXT> [--amend <TEXT>]
   [--run <RUN>] [--operation <ID>]` posts `.../verify` and prints `MISSION run N: DECISION by PERSON`; `--reason` is
-  required, `--amend` only with `redispatch`; a `RECOMMENDED` line shows what an Operation charge at `desk` clearance advises. `ai6ctl missions create` takes `--deliverable KIND[:TARGET]`,
+  required, `--amend` only with `redispatch`; a `RECOMMENDED` line shows what an Operation charge at `desk` clearance advises. `ai6ctl missions create` takes `--loadout ID` (the catalog loadout its Runs are handed, in place of its Agent's) and `--deliverable KIND[:TARGET]`,
   repeatable.
 - `ai6ctl reports show ID -o md` prints a Report's Markdown document; `reports export DIR (--scope|--words|...)` writes each
   Report the listing names as `DIR/KIND/ID.md` (Reports listed by their markings alone are counted, not written);

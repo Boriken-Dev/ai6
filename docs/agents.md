@@ -965,7 +965,7 @@ compare within the suite. The usual green ink review applies.
 
 ## Credentials
 
-Q issues each Run the credentials its Agent's loadout names, as leases, and nothing
+Q issues each Run the credentials its loadout names, as leases, and nothing
 else of its own: harness keys or tokens, git and forge tokens. The loadouts are `loadout` records of
 the configuration provider (Outer Office's Roster page, `ai6ctl`, `/v1/user/roster/loadouts`); in the import form:
 
@@ -1000,7 +1000,7 @@ dir = "/etc/ai6/secrets"
   credentials only in that one's Runs, and a lease asked for another Operation's secret is
   refused without its value. A secret that lists none is every Operation's, which the startup log
   names as a weakening. What a loadout adds to the environment for one Operation alone goes in
-  `[loadout.<agent>.operation.<id>] env = { ... }`; a Run's environment is built from the Agent and
+  `[loadout.<id>.operation.<operation>] env = { ... }`; a Run's environment is built from the Agent and
   its Operation, never the union of every Operation's. Station variables reach a Run only through
   the `[harness] os_env` allowlist.
 - What the Station keeps of a Run's words (a charge's logbook, a Mission's reason and report) has
@@ -1426,9 +1426,42 @@ env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
 - A [Chief of Staff review](#chief-of-staff) and [Moneypenny](assistant.md#where-she-runs) keep only
   what reaches the model of this table too, `PATH` among it.
 
+### Loadouts are catalog entries a Mission chooses
+
+A `[loadout.<id>]` is an entry of a catalog, named for its purpose (`review-tools`, `read-only`),
+with no Agent field. Its servers, sandbox profile, overlays, secrets and `env` are what a Run
+handed it gets, whichever Agent runs it.
+
+```toml
+[agent.007]
+loadout = "review-tools"                    # the entry its Runs get when their Mission names none
+
+[role.reviewer]
+purpose = "Reads and comments"
+policy = "Comment; change nothing."
+loadouts = ["read-only", "review-tools"]    # the entries its Agents accept; unset accepts any
+```
+
+- **A Mission names its loadout.** Whoever may create the Mission (`mission.create` on its
+  Operation) may name an entry they may read (`config.read` on `config:loadout`):
+  `POST /v1/user/operations/{operation_id}/missions` takes `loadout`, and `ai6ctl missions create
+  --loadout ID` sends it. The brief carries it in its `data`, and the Mission keeps it for every
+  Run, a retry and a resume included. A role that lists `loadouts` refuses another entry when the
+  Mission is made, naming the role; the Station checks again when the Run starts.
+- **A Mission that names none takes its Agent's `loadout`**, and an Agent with none takes the entry
+  declared under its codename, which is what a record keyed by an Agent before entries had names reads
+  as. Such records are not rewritten and no version changes; an Agent's own `loadout` key is what a
+  new setup uses. A name no entry is declared under holds the Mission with the reason, and is never
+  swapped for another entry.
+- **A Run records what it was handed.** `loadout` on a Run record is the entry's `id` and its
+  `revision`, a digest of the servers, sandbox profile, accepted parts, overlays, secret names (never
+  values) and `env` the Run was given. `ai6ctl missions show` prints it as a `LOADOUT` line beside the
+  roster revision, and a later change to the entry does not rewrite it. A harness started again records
+  the entry it was handed then.
+
 ### MCP servers and a sandbox profile
 
-For each Mission Run, the handler applies the parts of the Agent's `mcp` and `sandbox` loadout that
+For each Mission Run, the handler applies the parts of the loadout's `mcp` and `sandbox` that
 the harness supports. The harness enforces those controls.
 
 ```toml

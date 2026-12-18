@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A loadout is a catalog entry named for its purpose, not an Agent: `[loadout.<id>]` has no Agent field, and a Mission names the entry its Runs are handed. `POST /v1/user/operations/{operation_id}/missions` and `ai6ctl missions create --loadout ID` take `loadout` (it needs `config.read` on `config:loadout`; the brief carries it as `data.loadout`). An Agent's optional `loadout` key is the default for a Mission that names none, and a record keyed by an Agent's codename keeps working as that Agent's default, unchanged. A role's optional `loadouts` list is the entries its Agents accept: a Mission that names another is refused when it is made, naming the role, and again when its Run starts. Each Run record keeps `loadout` (`id` and `revision`, a digest of what it was handed), and `ai6ctl missions show` prints it as a `LOADOUT` line.
+
 ### Changed
 
 - The SQL Registry and roster run on the shared `coqui-db` library instead of a copy of its connection, transaction, TLS and migration code. The tables, the lock key of the migration and the revisions are as they were, so a database a Station already runs opens unchanged. `ai6::PostgresTestSchema` and `ai6::directorates::registry::sql::redact` are gone: tests use `coqui_db::testing::TestSchema` and the gateway's messages use `coqui_db::location::redact`.
