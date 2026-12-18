@@ -573,3 +573,58 @@ async fn a_run_whose_brief_was_claimed_again_elsewhere_is_quiesced_not_cancelled
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);
 }
+
+#[tokio::test]
+async fn a_reentered_window_is_not_settled_with_the_previous_windows_outcome() {
+    use crate::directorates::registry::brief_data::SleeperOrigin;
+    use crate::directorates::registry::store::Reentry;
+
+    let root = tempfile::tempdir().unwrap();
+    let (state, mission_id) = verifying(root.path(), "reentered").await;
+    // The window's Run is judged failed and its brief filed so.
+    let verdict = MissionVerdict::new(
+        OutcomeVerdict::FailedVerification,
+        "person-m",
+        state.clock.now() as f64,
+        None,
+    );
+    state
+        .intake
+        .record_verdict("G", &mission_id, &verdict)
+        .unwrap();
+    verdicts::settle_held(&state);
+    wait_for_state(&state, &mission_id, MissionState::Failed).await;
+    let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
+    assert_eq!(filed.state, "failed", "{filed:?}");
+
+    // The standing brief is entered again for the next window, whose Run is not registered yet.
+    let queued = state
+        .intake
+        .requeue_failed(&mission_id, &|filed| {
+            let mut next = filed.clone();
+            next.data.sleeper = Some(SleeperOrigin {
+                operation: "G".to_owned(),
+                name: "daily".to_owned(),
+                window: "20261202T0300Z".to_owned(),
+                manual: None,
+                event: None,
+                standing: true,
+                resume: false,
+                definition: None,
+                sweep: None,
+            });
+            next
+        })
+        .unwrap();
+    assert!(matches!(queued, Reentry::Queued(_)), "{queued:?}");
+
+    // Observing the ended Mission must not file the previous window's outcome on it.
+    assert!(!file_settled_brief(&state, &mission_id).unwrap());
+    let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
+    assert_eq!(filed.state, "new", "left for dispatch: {filed:?}");
+    assert!(filed.outcome.is_none(), "{filed:?}");
+    assert!(state.intake.lease(&mission_id).unwrap().is_none());
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}

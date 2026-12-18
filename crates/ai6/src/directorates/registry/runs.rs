@@ -2660,6 +2660,7 @@ mod tests {
         a_verdict_names_the_run_it_judges_behind_a_newer_lost_attempt,
         a_probe_and_a_recommendation_name_the_run_they_judge,
         a_word_on_a_run_whose_brief_moved_is_refused,
+        an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for,
         a_final_report_is_kept_by_its_run_and_cut_when_long,
         every_start_is_recorded_with_its_prompt_and_kept_within_bounds,
     );
@@ -3141,6 +3142,46 @@ mod tests {
             );
         }
         assert_eq!(registry.run("v-1").unwrap().unwrap().verdict, None);
+    }
+
+    fn an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for(store: &dyn Store) {
+        let registry = store.handle();
+        registry.submit_brief(&brief("window")).unwrap();
+        let lease = registry
+            .claim_with_lease(None, "station-a", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        let key = lease.key().to_owned();
+        let claimed = registry.read_claimed(&key).unwrap().unwrap();
+        let open = |id: &str, mission: &str, number: u32, window: Option<&str>| {
+            let mut new = NewRun::builder(id, mission, "station-a")
+                .operation("G")
+                .number(number, None);
+            if let Some(window) = window {
+                new = new.window(window);
+            }
+            registry.open_run_at(new.build(), TTL, NOW).unwrap();
+        };
+        // An earlier window's Run, another Mission's Run, and a Run nobody registered.
+        open("w-earlier", &key, 1, Some("20261201T0300Z"));
+        open("w-other", "other-mission", 1, None);
+        let outcome = crate::MissionOutcome::bare(true);
+        let finish = |run: &str| {
+            registry
+                .finish_run(&claimed, &outcome, true, None, Some("station-a"), run)
+                .unwrap()
+        };
+        for run in ["w-earlier", "w-other", "w-unregistered"] {
+            assert!(!finish(run), "{run} answers another window or Mission");
+        }
+        let filed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "claimed", "nothing was filed: {filed:?}");
+        assert!(registry.lease(&key).unwrap().is_some());
+
+        open("w-now", &key, 2, None);
+        assert!(finish("w-now"));
+        let filed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "done", "{filed:?}");
     }
 
     fn every_start_is_recorded_with_its_prompt_and_kept_within_bounds(store: &dyn Store) {

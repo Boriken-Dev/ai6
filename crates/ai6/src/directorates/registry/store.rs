@@ -1672,6 +1672,25 @@ pub trait BriefStore {
         station: Option<&str>,
     ) -> io::Result<bool>;
 
+    /// As [`BriefStore::finish`] for an outcome that belongs to one Run and the window it
+    /// answered: in the same transaction (or under the same lock), `false`, filing nothing,
+    /// unless `run` is a Run of this brief's Mission whose window is the window the brief is
+    /// queued for now. A standing brief entered again for a later window therefore takes no
+    /// outcome of an earlier window's Run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for Registry I/O and serialization failures.
+    fn finish_run(
+        &self,
+        brief: &Brief,
+        outcome: &MissionOutcome,
+        ok: bool,
+        transcript: Option<&[u8]>,
+        station: Option<&str>,
+        run: &str,
+    ) -> io::Result<bool>;
+
     /// The brief filed under `key`, in whatever state it is.
     ///
     /// # Errors
@@ -2708,25 +2727,19 @@ impl BriefStore for FileRegistry {
         transcript: Option<&[u8]>,
         station: Option<&str>,
     ) -> io::Result<bool> {
-        let _registry_lock = self.lock()?;
-        if let Some(station) = station {
-            let key = brief.key();
-            let lease = self.lease(&key)?;
-            let claimed = self
-                .root
-                .join("claimed")
-                .join(format!("{key}.json"))
-                .is_file();
-            if lease
-                .as_ref()
-                .is_none_or(|lease| lease.station() != station)
-                || !claimed
-            {
-                return Ok(false);
-            }
-        }
-        finish_locked(self, brief, outcome, ok, transcript)?;
-        Ok(true)
+        self.finish_checked(brief, outcome, ok, transcript, station, None)
+    }
+
+    fn finish_run(
+        &self,
+        brief: &Brief,
+        outcome: &MissionOutcome,
+        ok: bool,
+        transcript: Option<&[u8]>,
+        station: Option<&str>,
+        run: &str,
+    ) -> io::Result<bool> {
+        self.finish_checked(brief, outcome, ok, transcript, station, Some(run))
     }
 
     fn request_cancel(&self, key: &str, at: f64) -> io::Result<bool> {
@@ -2782,6 +2795,61 @@ impl BriefStore for FileRegistry {
         }
         Ok(requests)
     }
+}
+
+impl FileRegistry {
+    /// [`BriefStore::finish`], and with `run` also [`BriefStore::finish_run`]: the Run is read
+    /// under the same lock that files the outcome.
+    fn finish_checked(
+        &self,
+        brief: &Brief,
+        outcome: &MissionOutcome,
+        ok: bool,
+        transcript: Option<&[u8]>,
+        station: Option<&str>,
+        run: Option<&str>,
+    ) -> io::Result<bool> {
+        let _registry_lock = self.lock()?;
+        if let Some(run) = run {
+            super::runs::validate_run_id(run, &self.current_limits().runs)?;
+            let key = brief.key();
+            let queued_for = self.read_claimed(&key)?;
+            let record = super::runs::read_run(&self.run_path(run), &self.current_limits().runs)?;
+            if !run_answers_window(record.as_ref(), &key, queued_for.as_ref().unwrap_or(brief)) {
+                return Ok(false);
+            }
+        }
+        if let Some(station) = station {
+            let key = brief.key();
+            let lease = self.lease(&key)?;
+            let claimed = self
+                .root
+                .join("claimed")
+                .join(format!("{key}.json"))
+                .is_file();
+            if lease
+                .as_ref()
+                .is_none_or(|lease| lease.station() != station)
+                || !claimed
+            {
+                return Ok(false);
+            }
+        }
+        finish_locked(self, brief, outcome, ok, transcript)?;
+        Ok(true)
+    }
+}
+
+/// Whether `run` is a Run of the Mission `key` that answered the window `brief` is queued for
+/// now (none, for a brief no Sleeper queued).
+pub(crate) fn run_answers_window(
+    run: Option<&super::runs::RunRecord>,
+    key: &str,
+    brief: &Brief,
+) -> bool {
+    run.is_some_and(|run| {
+        run.mission_id == key && run.window.as_deref() == super::sleepers::window_of(brief)
+    })
 }
 
 /// Where a claimed brief's cancel request is kept.

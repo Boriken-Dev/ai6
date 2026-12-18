@@ -4919,6 +4919,9 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
     };
     let outcome = terminal_outcome(state, mission_id, &mission);
     let done = mission.state == MissionState::Done;
+    // The Run the outcome is of, and so the window it answered.
+    let run = state.intake.latest_run(mission_id)?;
+    let run_id = run.as_ref().map(|run| run.id.as_str());
     match filed.state.as_str() {
         "failed" => {
             let refiled = state.intake.refile_lost(mission_id, &outcome, done);
@@ -4928,6 +4931,11 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
             refiled
         }
         "new" => {
+            // A standing brief entered again for a later window is queued for dispatch: the
+            // outcome of the window that ended is not the new window's.
+            if !answers_window(&run, mission_id, &filed.brief) {
+                return Ok(false);
+            }
             let meta = LeaseMeta::mission(mission_id);
             let Some(lease) = state.intake.claim_with_lease(
                 Some(mission_id),
@@ -4938,11 +4946,14 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
             else {
                 return Ok(false);
             };
-            Ok(finish_intake_claim(state, &lease, &outcome, done).is_some())
+            Ok(finish_intake_claim_for(state, &lease, &outcome, done, run_id).is_some())
         }
         // The Mission ended here and its claim is still held: a verdict that came after the end
         // (or a restart in between) left it, and nothing else would file it.
         "claimed" => {
+            if !answers_window(&run, mission_id, &filed.brief) {
+                return Ok(false);
+            }
             let Some(lease) = state
                 .intake
                 .lease(mission_id)?
@@ -4950,7 +4961,7 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
             else {
                 return Ok(false);
             };
-            Ok(finish_intake_claim(state, &lease, &outcome, done).is_some())
+            Ok(finish_intake_claim_for(state, &lease, &outcome, done, run_id).is_some())
         }
         _ => Ok(false),
     }
@@ -4962,11 +4973,38 @@ fn finish_intake_claim(
     outcome: &MissionOutcome,
     ok: bool,
 ) -> Option<()> {
+    finish_intake_claim_for(state, lease, outcome, ok, None)
+}
+
+/// Whether `run` is a Run of `mission_id` that answered the window `brief` is queued for.
+fn answers_window(
+    run: &Option<crate::directorates::registry::runs::RunRecord>,
+    mission_id: &str,
+    brief: &crate::directorates::registry::store::Brief,
+) -> bool {
+    crate::directorates::registry::store::run_answers_window(run.as_ref(), mission_id, brief)
+}
+
+/// As [`finish_intake_claim`], for an outcome of the Run `run`: the Registry files it only when
+/// that Run answered the window the brief is queued for now, and files nothing when no Run is
+/// named for it.
+fn finish_intake_claim_for(
+    state: &DaemonState,
+    lease: &Lease,
+    outcome: &MissionOutcome,
+    ok: bool,
+    run: Option<&str>,
+) -> Option<()> {
     let brief = state.intake.read_claimed(lease.key()).ok()??;
-    let finished = state
-        .intake
-        .finish(&brief, outcome, ok, None, Some(lease.station()))
-        .ok()?;
+    let finished = match run {
+        Some(run) => state
+            .intake
+            .finish_run(&brief, outcome, ok, None, Some(lease.station()), run),
+        None => state
+            .intake
+            .finish(&brief, outcome, ok, None, Some(lease.station())),
+    }
+    .ok()?;
     if finished && !ok {
         standing::attempt_failed(state, &brief, outcome);
     }

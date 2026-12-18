@@ -390,8 +390,60 @@ fn set_proposal_state(
     Ok(())
 }
 
-#[cfg(test)]
 impl SqlRegistry {
+    /// [`BriefStore::finish`], and with `run` also [`BriefStore::finish_run`]: the Run and the
+    /// brief's window are read in the transaction that files the outcome.
+    fn finish_checked(
+        &self,
+        brief: &Brief,
+        outcome: &MissionOutcome,
+        ok: bool,
+        transcript: Option<&[u8]>,
+        station: Option<&str>,
+        run: Option<&str>,
+    ) -> io::Result<bool> {
+        if let Some(run) = run {
+            crate::directorates::registry::runs::validate_run_id(run, &self.current_limits().runs)?;
+        }
+        self.write(|tx, revision| {
+            let key = brief.key();
+            if let Some(run) = run {
+                let queued_for = match tx.query_opt(
+                    "SELECT brief, provenance FROM ai6_briefs WHERE key = $1",
+                    &[key.as_str().into()],
+                )? {
+                    Some(row) => stored_brief(&row.text(0)?, row.opt_text(1)?)?,
+                    None => brief.clone(),
+                };
+                let record = super::runs::run_in(tx, run, &self.current_limits().runs)?;
+                if !crate::directorates::registry::store::run_answers_window(
+                    record.as_ref(),
+                    &key,
+                    &queued_for,
+                ) {
+                    return Ok(false);
+                }
+            }
+            if let Some(station) = station {
+                let held = lease_in(tx, &key)?.is_some_and(|lease| lease.station() == station);
+                if !held || !is_claimed(tx, &key)? {
+                    return Ok(false);
+                }
+            }
+            finish_in(
+                tx,
+                brief,
+                outcome,
+                ok,
+                transcript,
+                revision,
+                &self.current_limits().briefs,
+            )?;
+            Ok(true)
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn drop_brief(&self, key: &str, record: &str) {
         self.write(|tx, revision| {
             tx.execute(
@@ -1213,25 +1265,19 @@ impl BriefStore for SqlRegistry {
         transcript: Option<&[u8]>,
         station: Option<&str>,
     ) -> io::Result<bool> {
-        self.write(|tx, revision| {
-            if let Some(station) = station {
-                let key = brief.key();
-                let held = lease_in(tx, &key)?.is_some_and(|lease| lease.station() == station);
-                if !held || !is_claimed(tx, &key)? {
-                    return Ok(false);
-                }
-            }
-            finish_in(
-                tx,
-                brief,
-                outcome,
-                ok,
-                transcript,
-                revision,
-                &self.current_limits().briefs,
-            )?;
-            Ok(true)
-        })
+        self.finish_checked(brief, outcome, ok, transcript, station, None)
+    }
+
+    fn finish_run(
+        &self,
+        brief: &Brief,
+        outcome: &MissionOutcome,
+        ok: bool,
+        transcript: Option<&[u8]>,
+        station: Option<&str>,
+        run: &str,
+    ) -> io::Result<bool> {
+        self.finish_checked(brief, outcome, ok, transcript, station, Some(run))
     }
 
     fn request_cancel(&self, key: &str, at: f64) -> io::Result<bool> {
