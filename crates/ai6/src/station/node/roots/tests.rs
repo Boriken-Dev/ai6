@@ -18,7 +18,6 @@ fn the_default_roots_exclude_the_state_identity_and_configuration_directories_an
     let layout = layout();
     let roots = default_roots(&layout, &[]);
     assert!(roots.refused.is_empty());
-    assert_eq!(roots.roots.len(), 2, "{:?}", roots.roots);
     for root in &roots.roots {
         let root = Path::new(root);
         for held in layout.protected() {
@@ -33,6 +32,7 @@ fn the_default_roots_exclude_the_state_identity_and_configuration_directories_an
             }
         }
     }
+    assert_eq!(roots.roots.len(), 2, "{:?}", roots.roots);
     assert_eq!(roots.roots[0], text(layout.logs()));
     let install = layout.install_dir.clone().unwrap();
     assert_eq!(roots.roots[1], text(install.join("incoming")));
