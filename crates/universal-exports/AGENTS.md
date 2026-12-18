@@ -623,9 +623,9 @@ audit record; it travels only in the control frame to the Station.
 Routing: the Station holding the Mission's latest Run record (highest run), else
 the Station holding a brief lease whose `mission_id` matches, else the Headquarters Station;
 Stations whose check-in is older than 45 seconds are passed over, and with none the request
-is refused `503` with `Retry-After: 15`. When the request names `run_id` and the
+is refused `503` with `Retry-After: 15`. The route's `{mission_id}` may be a Run's UID or handle (`<handle>.<n>`): the control acts on that Run's Mission with the Run bound as `run_id`; an ID naming a Mission and a Run is `409` naming both, one naming nothing is `404`. When the request names `run_id` and the
 Registry knows another Run as current, it is refused `409`; otherwise the
-current one is attached. The Mission must be known under the Operation of the route: a
+current one is attached. A control handed out again to a restarted Station whose Run has since been replaced is settled `rejected` (`ai6::wire::controls::ENDED_RUN`). The Mission must be known under the Operation of the route: a
 Run record's `operation`, its brief lease's `operation` metadata, its queued brief's
 `operation` or a board entry names it, and none of them names another. Otherwise it is `404`,
 refused before anything is routed, audited or queued, with no Station or Run in the body. A

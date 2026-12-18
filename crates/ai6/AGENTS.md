@@ -2235,6 +2235,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              // (SQL narrows by `state`); BriefSearch { operation, agent, state, handle /* piece, or a former one whole */,
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
                              // has Default (everything, unbounded) and `matches(&FiledBrief, named_uid)`
+                             // finish_run(brief, outcome, ok, transcript, station, run) -> bool: as finish, and false unless `run` is a Run of the brief's Mission that answered the window the brief is queued for now (checked in the filing transaction)
                              // refile_lost(key, outcome, ok) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost
                              // request_cancel(key, at) -> io::Result<bool>: keeps the first time a cancel of the
                              //   claimed brief was asked (false: not claimed); finishing forgets it, a lapse back to

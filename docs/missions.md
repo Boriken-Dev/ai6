@@ -372,7 +372,7 @@ Run record; failing that, the Station holding its brief's lease; failing that, t
 Headquarters Station. A Station that has gone dark is passed over. That Station is the
 authority: it checks that the Mission is in its book under that Operation, that it still
 holds the Run's lease with its fencing token and, when the request named a
-`run_id`, that the Run is still the Mission's current one, then applies the
+`run_id` (a Run's UID, or its provider's ID; the route may name a Run's UID or handle in place of the Mission, which binds that Run), that the Run is still the Mission's current one (`rejected: the Run it was for has ended` when a newer Run exists, also for a control handed out again after a restart), then applies the
 control and reports `applied` or `rejected` with the Mission's state and a reason. A cancel of a Run a
 [field runner](theaters.md#the-field-runner) supervises (live here or waiting to re-attach) is `applied` only
 once the runner reports the Run ended or gone; a runner that cannot be asked, or still runs it after
