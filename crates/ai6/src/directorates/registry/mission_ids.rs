@@ -1741,10 +1741,13 @@ mod tests {
             .enter_brief(&brief("gone"), &MissionEntry::person(Some("G")))
             .unwrap();
         assert_eq!(handle_of(&entered), "G-1");
-        rusqlite::Connection::open(&path)
-            .unwrap()
-            .execute("DELETE FROM ai6_briefs", [])
-            .unwrap();
+        coqui_db::Database::builder(
+            coqui_db::Location::parse(&format!("sqlite:{}", path.display())).unwrap(),
+        )
+        .open()
+        .unwrap()
+        .write(|tx| tx.execute("DELETE FROM ai6_briefs", &[]))
+        .unwrap();
         assert!(registry.list_new().unwrap().is_empty());
         assert_eq!(person(&registry, Some("G")), "G-2");
     }

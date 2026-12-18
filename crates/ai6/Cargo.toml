@@ -31,9 +31,9 @@ tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
-sqlite = ["dep:rusqlite"]
+sqlite = ["coqui-db/sqlite"]
 # A Registry and roster kept in PostgreSQL, shared by every Station of an HA deployment.
-postgres = ["dep:tokio-postgres", "dep:tokio", "tokio/sync", "tokio/time", "dep:tokio-rustls", "dep:rustls", "dep:rustls-native-certs"]
+postgres = ["coqui-db/postgres"]
 cli = ["daemon", "publisher", "cables-mcp", "station-tls", "sqlite", "postgres", "dep:clap", "tokio/signal", "dep:coqui-acp-bridge", "dep:cabuya", "dep:agentic-peer", "dep:coqui-transport", "dep:coqui-transport-web", "dep:coqui-peer-webcrypto", "dep:tracing-subscriber"]
 
 [[bin]]
@@ -145,18 +145,16 @@ ring = { version = "0.17.14", optional = true }
 base64 = { workspace = true, optional = true }
 coqui-peer-tls = { workspace = true, optional = true, features = ["pin"] }
 coqui-builder.workspace = true
+# The SQL Registry and roster's database layer; `sqlite` and `postgres` turn its drivers on.
+coqui-db.workspace = true
 crypto_box = { workspace = true, optional = true }
 time = { workspace = true, features = ["formatting"] }
 rustls = { workspace = true, optional = true }
 globset.workspace = true
 lru.workspace = true
-rusqlite = { workspace = true, optional = true }
-rustls-native-certs = { workspace = true, optional = true }
 rustls-pki-types.workspace = true
 rustls-webpki.workspace = true
 webpki-root-certs = { workspace = true, optional = true }
-tokio-postgres = { workspace = true, optional = true }
-tokio-rustls = { workspace = true, optional = true }
 regex.workspace = true
 subtle = { workspace = true, optional = true }
 sysinfo = { workspace = true, optional = true }
@@ -203,6 +201,8 @@ coqui-aos = { workspace = true, features = ["test-support"] }
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio.workspace = true
 rcgen.workspace = true
+# A schema of its own on a PostgreSQL test server, and a connection to run statements on it.
+coqui-db = { workspace = true, features = ["testing"] }
 rustls.workspace = true
 # The access plugins are libraries to load, never to link: depending on them has Cargo build
 # each one beside the test binaries, where the plugin tests scan for them.

@@ -240,7 +240,7 @@ impl<'a> Imports<'a> {
                             && path.iter().any(|token| {
                                 matches!(
                                     token.text,
-                                    "db" | "rusqlite" | "toml" | "serde_yaml" | "guatiao"
+                                    "db" | "coqui_db" | "toml" | "serde_yaml" | "guatiao"
                                 )
                             }) =>
                     {

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::sql::SqlOptions;
-use crate::directorates::registry::sql::db::{Clock, Database, Location, Tx};
+use crate::directorates::registry::sql::db::{Clock, Database, Tx};
 
 const SOURCE: &str = "SQL configuration";
 
@@ -50,8 +50,8 @@ struct Records {
 
 /// A table of a family a release renamed that still holds records: they would be ignored, so
 /// the rename is named instead.
-fn refuse_renamed_tables(tx: &mut Tx<'_>) -> io::Result<()> {
-    let present = crate::directorates::registry::sql::db::schema_objects(tx)?;
+fn refuse_renamed_tables(db: &Database, tx: &mut Tx<'_>) -> io::Result<()> {
+    let present = db.objects(tx)?;
     for (old, new) in RENAMED_TABLES {
         let name = format!("ai6_config_{old}");
         if present.contains(&name) && !tx.query(&format!("SELECT 1 FROM {name}"), &[])?.is_empty() {
@@ -168,14 +168,12 @@ impl SqlOptions {
     ///
     /// As [`SqlOptions::open_sql_registry`].
     pub fn open_sql_config(&self, location: &str) -> io::Result<SqlProvider> {
-        let location = Location::parse(location).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a SQL configuration location starts with sqlite: or postgres://",
-            )
-        })?;
         Ok(SqlProvider {
-            db: Database::open(location, self)?,
+            db: Database::open(
+                location,
+                "a SQL configuration location starts with sqlite: or postgres://",
+                self,
+            )?,
         })
     }
 }
@@ -303,7 +301,7 @@ impl ConfigProvider for SqlProvider {
         let rows = self
             .db
             .read(|tx| {
-                refuse_renamed_tables(tx)?;
+                refuse_renamed_tables(&self.db, tx)?;
                 records(tx)
             })
             .map_err(failed)?;
@@ -314,7 +312,7 @@ impl ConfigProvider for SqlProvider {
         let rows = self
             .db
             .read(|tx| {
-                refuse_renamed_tables(tx)?;
+                refuse_renamed_tables(&self.db, tx)?;
                 records(tx)
             })
             .map_err(failed)?;

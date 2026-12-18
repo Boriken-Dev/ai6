@@ -154,7 +154,7 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
         .located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let shown = ai6::directorates::registry::sql::redact(&location);
+    let shown = coqui_db::location::redact(&location);
     let options = sql_options(
         settings,
         settings.located.value.provider.password.as_ref(),

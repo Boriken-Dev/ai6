@@ -929,9 +929,9 @@ async fn fleets(unex: Option<ai6::UnexLimits>) -> Vec<Fleet> {
         .filter(|url| !url.trim().is_empty())
     {
         // A schema of its own, so that what another test leaves, or is doing, is not counted.
-        let schema = ai6::PostgresTestSchema::create(&server)
+        let schema = coqui_db::testing::TestSchema::create(&server)
             .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
-        let location = schema.location();
+        let location = schema.location().as_str().to_owned();
         all.push(
             fleet(
                 "postgres",

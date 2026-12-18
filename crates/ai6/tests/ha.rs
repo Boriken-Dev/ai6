@@ -289,19 +289,8 @@ struct Schema {
 }
 
 /// Runs `sql` on the test server, which takes a connection without TLS.
-fn admin(server: &str, sql: &str) -> Result<(), tokio_postgres::Error> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a runtime");
-    runtime.block_on(async {
-        let (client, connection) = tokio_postgres::connect(server, tokio_postgres::NoTls).await?;
-        let driver = tokio::spawn(connection);
-        let result = client.batch_execute(sql).await;
-        drop(client);
-        let _ = driver.await;
-        result
-    })
+fn admin(server: &str, sql: &str) -> Result<(), coqui_db::Error> {
+    coqui_db::testing::admin(&coqui_db::Location::parse(server)?, sql)
 }
 
 impl Schema {
@@ -816,9 +805,11 @@ fn an_agent_edit_reaches_two_stations_on_sqlite_without_a_restart() {
     let path = dir.path().join("ai6.db");
     let location = format!("sqlite:{}", path.display());
     an_agent_edit_reaches_both_stations(&location, &|| {
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection
-            .execute_batch(&format!("BEGIN IMMEDIATE; {PAST_THE_CHECKS} COMMIT;"))
+        // The layer's own write runs in an IMMEDIATE transaction, as a writer outside AI6 does.
+        coqui_db::Database::builder(coqui_db::Location::parse(&location).unwrap())
+            .open()
+            .unwrap()
+            .write(|tx| tx.batch(PAST_THE_CHECKS))
             .unwrap();
     });
 }

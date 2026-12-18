@@ -46,6 +46,8 @@ required-features = ["cli"]
 
 [dependencies]
 ai6 = { path = "../ai6", features = ["link-key", "daemon"] }
+# `location::redact`, for the locations the gateway prints.
+coqui-db.workspace = true
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, optional = true }
 agent-client-protocol = { workspace = true }
@@ -97,6 +99,8 @@ webpki-root-certs = { workspace = true }
 [dev-dependencies]
 # The SQLite Registry and roster the gateway's unit tests run against.
 ai6 = { path = "../ai6", features = ["sqlite"] }
+# A schema of its own on a PostgreSQL test server.
+coqui-db = { workspace = true, features = ["testing"] }
 # The shared sign-in vectors every consumer of the policy runs.
 coqui-access-signin = { workspace = true, features = ["test-support"] }
 # The loopback HTTP endpoint unmodified A2A clients use, driven against Liaison in its tests.

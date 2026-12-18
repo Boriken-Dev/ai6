@@ -28,7 +28,15 @@ use crate::directorates::m::vetting::{VettingPolicy, VettingScope};
 use crate::directorates::q::AccountPool;
 use crate::directorates::registry::cables::CrossOperation;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-use crate::directorates::registry::sql::{TlsMode, is_postgres, redact, tls_mode};
+use coqui_db::location::redact;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+use coqui_db::{Location, TlsMode};
+
+/// Whether `location` names a PostgreSQL server, even one whose parameters the layer refuses.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn is_postgres(location: &str) -> bool {
+    location.starts_with("postgres://") || location.starts_with("postgresql://")
+}
 
 /// How a bootstrap secret reference supplies its secret.
 #[non_exhaustive]
@@ -97,10 +105,11 @@ impl SqlTls {
             let Some(location) = location.filter(|loc| is_postgres(loc)) else {
                 return Self::NoneOrVerified;
             };
-            match tls_mode(location) {
+            match Location::parse(location).map(|location| location.tls_mode()) {
                 Ok(TlsMode::Disable) => Self::Disable,
                 Ok(TlsMode::Require) => Self::Require,
-                Ok(TlsMode::VerifyFull) | Err(_) => Self::NoneOrVerified,
+                // A mode the layer refuses is no downgrade; opening the database says so.
+                _ => Self::NoneOrVerified,
             }
         }
         #[cfg(not(any(feature = "sqlite", feature = "postgres")))]

@@ -15,8 +15,6 @@ CREATE TABLE IF NOT EXISTS ai6_clock (
     name TEXT PRIMARY KEY,
     revision BIGINT NOT NULL
 );
-INSERT INTO ai6_clock (name, revision) VALUES ('registry', 0), ('config', 0)
-    ON CONFLICT (name) DO NOTHING;
 
 -- The brief queue: state is new, held, claimed, done or failed. held is the record of a
 -- brief vetting held (its Operation, the vetting and when); clearance lists the finding kinds

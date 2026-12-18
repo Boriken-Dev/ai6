@@ -148,7 +148,6 @@ impl SettingsNotice {
     /// A report from a SQL location, with the location redacted for display.
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub fn sql(what: &str, location: &str, line: &str) -> Self {
-        use crate::directorates::registry::sql;
         let setting = match line {
             "the PostgreSQL connection is not encrypted (sslmode=disable)" => Self::configured(
                 "sslmode is set to disable (default verify-full): the connection is unencrypted",
@@ -160,7 +159,10 @@ impl SettingsNotice {
             }
             _ => Self::risk(line),
         };
-        setting.in_context(&format!("the {what} at {}", sql::redact(location)))
+        setting.in_context(&format!(
+            "the {what} at {}",
+            coqui_db::location::redact(location)
+        ))
     }
 
     /// Names the scope of a report.

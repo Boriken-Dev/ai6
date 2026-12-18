@@ -3001,13 +3001,20 @@ mod tests {
         let path = dir.path().join("registry.db");
         let registry =
             super::super::sql::SqlRegistry::open(&format!("sqlite:{}", path.display())).unwrap();
-        let connection = rusqlite::Connection::open(path).unwrap();
+        let connection = coqui_db::Database::builder(
+            coqui_db::Location::parse(&format!("sqlite:{}", path.display())).unwrap(),
+        )
+        .open()
+        .unwrap();
         approval_json_compatibility(&registry, |state, id| {
-            connection.query_row(
-                "SELECT record FROM ai6_approvals WHERE operation = 'G' AND id = ?1 AND state = ?2",
-                [id, state],
-                |row| row.get(0),
-            ).unwrap()
+            connection
+                .read_one(
+                    "SELECT record FROM ai6_approvals WHERE operation = 'G' AND id = $1 AND state = $2",
+                    &[id.into(), state.into()],
+                )
+                .unwrap()[0]
+                .text(0)
+                .unwrap()
         });
     }
 

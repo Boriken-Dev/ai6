@@ -1359,7 +1359,7 @@ mod tests {
     fn an_edit_in_a_shared_sql_roster_reaches_every_station(location: &str) {
         use crate::directorates::m::config::stored::json;
         use crate::directorates::m::config::{ConfigRecord, ConfigScope, SqlProvider};
-        use crate::directorates::registry::sql::db::{Clock, Database, Location};
+        use crate::directorates::registry::sql::db::{Clock, Database};
         use crate::directorates::registry::sql::{SqlOptions, SqlRegistry};
 
         let admin = SqlProvider::open(location).unwrap();
@@ -1418,8 +1418,7 @@ mod tests {
         }
 
         // A writer outside AI6 that skips the checks: the row lands, the revision moves.
-        let db =
-            Database::open(Location::parse(location).unwrap(), &SqlOptions::default()).unwrap();
+        let db = Database::open(location, "a SQL location", &SqlOptions::default()).unwrap();
         db.write(Clock::Config, |tx, revision| {
             tx.execute(
                 "INSERT INTO ai6_config_agent (key, definition, revision) VALUES ($1, $2, $3)",

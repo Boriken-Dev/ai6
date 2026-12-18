@@ -1474,7 +1474,7 @@ fn open_provider(
         bootstrap.provider.password.as_ref(),
         "provider",
     )?;
-    let shown = ai6::directorates::registry::sql::redact(location);
+    let shown = coqui_db::location::redact(location);
     let provider = options.open_config(location).map_err(|error| {
         let message = format!("the configuration provider at {shown} cannot be opened: {error}");
         OpenFailure::of(message, &error)
@@ -1527,7 +1527,7 @@ fn open_registry(
         "Registry",
     )?;
     let registry = options.open_registry(&location).map_err(|error| {
-        let location = ai6::directorates::registry::sql::redact(&location);
+        let location = coqui_db::location::redact(&location);
         OpenFailure::of(
             format!("the Registry at {location} cannot be opened: {error}"),
             &error,
@@ -1718,7 +1718,7 @@ fn import_pins(
         return Err(format!(
             "the configuration provider at {} takes no changes: add the entries `ai6 plugins pin` \
              prints to its plugins file instead",
-            ai6::directorates::registry::sql::redact(&location)
+            coqui_db::location::redact(&location)
         ));
     }
     let mut report = String::new();

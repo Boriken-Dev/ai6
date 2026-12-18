@@ -250,6 +250,7 @@ dependencies = [
  "coqui-acp-provider",
  "coqui-aos",
  "coqui-builder",
+ "coqui-db",
  "coqui-net-acl",
  "coqui-peer",
  "coqui-peer-tls",
@@ -273,10 +274,8 @@ dependencies = [
  "regex",
  "ring",
  "rmcp",
- "rusqlite",
  "rustix",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "rustls-webpki",
  "schemars 1.2.3",
@@ -289,8 +288,6 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
- "tokio-postgres",
- "tokio-rustls",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
@@ -1978,6 +1975,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "coqui-db"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=8257ee2af20e64f3e6abb160f501f6b7ab524c95#8257ee2af20e64f3e6abb160f501f6b7ab524c95"
+dependencies = [
+ "coqui-builder",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-postgres",
+ "tokio-rustls",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -6987,6 +7001,7 @@ dependencies = [
  "coqui-access-signin-plugin",
  "coqui-access-totp",
  "coqui-acp-api",
+ "coqui-db",
  "coqui-peer",
  "coqui-transport-web",
  "futures",

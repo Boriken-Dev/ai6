@@ -14538,12 +14538,18 @@ queue = 1
         worker_check_in(&state, "worker-b", (0, 2), &["remote-harness"]);
         let key = queue_brief(&state, "doomed", None);
         // A database whose leases table refuses every new row, as a leftover NOT NULL column does.
-        let other = rusqlite::Connection::open(&database).unwrap();
+        let other = coqui_db::Database::builder(
+            coqui_db::Location::parse(&format!("sqlite:{}", database.display())).unwrap(),
+        )
+        .open()
+        .unwrap();
         other
-            .execute_batch(
-                "CREATE TRIGGER refuse_leases BEFORE INSERT ON ai6_brief_leases \
-                 BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: ai6_brief_leases.attempt'); END",
-            )
+            .write(|tx| {
+                tx.batch(
+                    "CREATE TRIGGER refuse_leases BEFORE INSERT ON ai6_brief_leases \
+                     BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: ai6_brief_leases.attempt'); END",
+                )
+            })
             .unwrap();
         let failures = |state: &DaemonState| {
             health::degradations(state)
@@ -14576,7 +14582,9 @@ queue = 1
         assert!(schedule_intake_once(&state));
         assert!(failures(&state).unwrap().reason.contains("2 time(s)"));
 
-        other.execute_batch("DROP TRIGGER refuse_leases").unwrap();
+        other
+            .write(|tx| tx.batch("DROP TRIGGER refuse_leases"))
+            .unwrap();
         assert!(schedule_intake_once(&state));
         assert!(
             state.intake.lease(&key).unwrap().is_some(),

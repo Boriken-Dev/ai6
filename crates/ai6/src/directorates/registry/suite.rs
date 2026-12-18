@@ -229,7 +229,7 @@ impl Store for SqliteStore {
 #[cfg(feature = "postgres")]
 pub(crate) struct PostgresStore {
     server: String,
-    schema: String,
+    schema: coqui_db::testing::TestSchema,
 }
 
 #[cfg(feature = "postgres")]
@@ -237,8 +237,7 @@ impl PostgresStore {
     /// A new schema, or `None` when no server is named.
     pub(crate) fn new() -> Option<Self> {
         let server = postgres_server()?;
-        let schema = format!("ai6_test_{}", uuid::Uuid::new_v4().simple());
-        super::sql::postgres_admin(&server, &format!("CREATE SCHEMA {schema}"))
+        let schema = coqui_db::testing::TestSchema::create(&server)
             .unwrap_or_else(|error| panic!("{POSTGRES_URL_ENV} cannot be reached: {error}"));
         Some(Self { server, schema })
     }
@@ -251,12 +250,13 @@ impl PostgresStore {
 
     /// Runs `sql` as the server's own user.
     pub(crate) fn admin(&self, sql: &str) -> std::io::Result<()> {
-        super::sql::postgres_admin(&self.server, sql)
+        let server = coqui_db::Location::parse(&self.server)?;
+        Ok(coqui_db::testing::admin(&server, sql)?)
     }
 
     /// This store's schema.
     pub(crate) fn schema(&self) -> &str {
-        &self.schema
+        self.schema.name()
     }
 
     /// [`location`](Self::location), signing in as `role` with `password`.
@@ -270,7 +270,7 @@ impl PostgresStore {
     /// [`location`](Self::location) with more server settings for each run.
     pub(crate) fn location_with(&self, settings: &[(&str, &str)]) -> String {
         let separator = if self.server.contains('?') { '&' } else { '?' };
-        let mut options = format!("-c%20search_path%3D{}", self.schema);
+        let mut options = format!("-c%20search_path%3D{}", self.schema.name());
         for (name, value) in settings {
             options.push_str(&format!(
                 "%20-c%20{name}%3D{}",
@@ -297,16 +297,6 @@ impl Store for PostgresStore {
                 .open_sql_registry(&self.location())
                 .expect("a PostgreSQL Registry"),
         )
-    }
-}
-
-#[cfg(feature = "postgres")]
-impl Drop for PostgresStore {
-    fn drop(&mut self) {
-        let _ = super::sql::postgres_admin(
-            &self.server,
-            &format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema),
-        );
     }
 }
 

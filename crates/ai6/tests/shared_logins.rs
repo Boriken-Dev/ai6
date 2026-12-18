@@ -365,20 +365,7 @@ fn a_login_renews_on_one_station_then_on_the_other_on_postgres() {
     };
     let name = format!("ai6_logins_{}", uuid::Uuid::new_v4().simple());
     let admin = |sql: String| {
-        let server = server.clone();
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async move {
-                let (client, connection) = tokio_postgres::connect(&server, tokio_postgres::NoTls)
-                    .await
-                    .unwrap();
-                let driver = tokio::spawn(connection);
-                client.batch_execute(&sql).await.unwrap();
-                drop(client);
-                let _ = driver.await;
-            });
+        coqui_db::testing::admin(&coqui_db::Location::parse(&server).unwrap(), &sql).unwrap();
     };
     admin(format!("CREATE SCHEMA {name}"));
     let separator = if server.contains('?') { '&' } else { '?' };

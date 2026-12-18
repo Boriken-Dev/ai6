@@ -19,7 +19,8 @@
 //! (`verify-full`, the default: TLS with the server's certificate checked against the
 //! platform's roots, or only `sslrootcert=PATH` when given; `require`: TLS without checking
 //! the certificate; `disable`: no TLS). A password not in the location comes from
-//! [`SqlOptionsBuilder::password`]. [`redact`] hides its password for messages.
+//! [`SqlOptionsBuilder::password`]. `coqui_db::location::redact` hides its password for
+//! messages.
 
 mod accounts;
 mod agent_links;
@@ -39,8 +40,8 @@ mod knowledge;
 mod ledgers;
 mod mission_issues;
 mod oo_preferences;
-#[cfg(feature = "postgres")]
-mod postgres;
+#[cfg(all(test, feature = "postgres"))]
+mod postgres_tests;
 mod principals;
 mod purge;
 mod records;
@@ -63,7 +64,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
-use db::{Clock, Database, Location, Tx};
+use db::{Clock, Database, Tx};
 
 use super::backend::Limited;
 use super::limits::{LiveLimits, RegistryLimits};
@@ -112,10 +113,6 @@ impl Default for SqlOptions {
     }
 }
 
-#[cfg_attr(
-    not(feature = "postgres"),
-    allow(dead_code, reason = "only PostgreSQL connections read these")
-)]
 impl SqlOptions {
     /// Timeouts derived from a Headquarters lease of `lease`.
     pub fn for_lease(lease: Duration) -> Self {
@@ -132,10 +129,6 @@ impl SqlOptions {
         &self.limits
     }
 
-    pub(crate) fn busy_timeout(&self) -> Duration {
-        self.busy_timeout
-    }
-
     pub(crate) fn password(&self) -> Option<&str> {
         self.password.as_deref().map(String::as_str)
     }
@@ -144,34 +137,27 @@ impl SqlOptions {
         self.lease / divisor
     }
 
-    pub(crate) fn statement_timeout(&self) -> Duration {
-        self.fraction(4)
-    }
-
-    pub(crate) fn lock_timeout(&self) -> Duration {
-        self.fraction(4)
-    }
-
-    pub(crate) fn idle_in_transaction_timeout(&self) -> Duration {
-        self.fraction(4)
-    }
-
-    pub(crate) fn connect_timeout(&self) -> Duration {
-        self.fraction(6)
-    }
-
-    pub(crate) fn keepalives_idle(&self) -> Duration {
-        whole_seconds(self.fraction(6))
-    }
-
-    pub(crate) fn keepalives_interval(&self) -> Duration {
-        whole_seconds(self.fraction(60))
-    }
-
-    pub(crate) fn tcp_user_timeout(&self) -> Duration {
-        self.fraction(4)
+    /// The database layer's settings: the timeouts above, one connection for each handle. The
+    /// layer rounds a keepalive up to whole seconds.
+    #[cfg_attr(
+        not(any(feature = "sqlite", feature = "postgres")),
+        allow(dead_code, reason = "only a database that can be opened reads these")
+    )]
+    pub(crate) fn settings(&self) -> coqui_db::Settings {
+        let mut settings = coqui_db::Settings::default();
+        settings.statement_timeout = self.fraction(4);
+        settings.lock_timeout = self.fraction(4);
+        settings.idle_in_transaction_timeout = self.fraction(4);
+        settings.connect_timeout = self.fraction(6);
+        settings.keepalives_idle = self.fraction(6);
+        settings.keepalives_interval = self.fraction(60);
+        settings.tcp_user_timeout = self.fraction(4);
+        settings.busy_timeout = self.busy_timeout;
+        settings.pool_size = 1;
+        settings
     }
 }
+
 /// Builds a [`SqlOptions`]: set what differs from the defaults, then [`build`](Self::build).
 #[derive(Debug, Clone)]
 #[must_use]
@@ -222,198 +208,6 @@ impl SqlOptionsBuilder {
     }
 }
 
-/// `duration` rounded up to whole seconds, one at least. A TCP keepalive time is whole seconds
-/// on Linux and macOS, and a shorter one is truncated to 0, which `setsockopt` refuses with
-/// `EINVAL`: the connection then never opens.
-fn whole_seconds(duration: Duration) -> Duration {
-    Duration::from_secs(duration.as_secs() + u64::from(duration.subsec_nanos() > 0))
-        .max(Duration::from_secs(1))
-}
-
-/// What a location asks of TLS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TlsMode {
-    /// Encrypted, with the server's certificate verified against the trusted roots and its
-    /// name: the default.
-    VerifyFull,
-    /// Encrypted, with any certificate accepted.
-    Require,
-    /// Not encrypted.
-    Disable,
-}
-
-/// One query parameter of a location, decoded, with the pair as written.
-pub(crate) struct Parameter<'a> {
-    pub(crate) key: String,
-    pub(crate) value: String,
-    #[cfg_attr(
-        not(feature = "postgres"),
-        allow(
-            dead_code,
-            reason = "only a PostgreSQL connection rebuilds its location"
-        )
-    )]
-    pub(crate) written: &'a str,
-}
-
-/// A location before its query, and its query parameters.
-pub(crate) fn parameters(location: &str) -> io::Result<(&str, Vec<Parameter<'_>>)> {
-    let (base, query) = location.split_once('?').unwrap_or((location, ""));
-    let mut pairs = Vec::new();
-    for written in query.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = written.split_once('=').unwrap_or((written, ""));
-        pairs.push(Parameter {
-            key: decode(key)?,
-            value: decode(value)?,
-            written,
-        });
-    }
-    Ok((base, pairs))
-}
-
-fn decode(text: &str) -> io::Result<String> {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let byte = text
-                .get(index + 1..index + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| invalid_input("a location has a malformed %-escape"))?;
-            decoded.push(byte);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).map_err(|_| invalid_input("a location is not UTF-8"))
-}
-
-pub(crate) fn invalid_input(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message.into())
-}
-
-/// The TLS a PostgreSQL location asks for.
-///
-/// # Errors
-///
-/// `InvalidInput` for an `sslmode` other than `verify-full`, `require` or `disable`.
-pub(crate) fn tls_mode(location: &str) -> io::Result<TlsMode> {
-    let mut mode = TlsMode::VerifyFull;
-    for parameter in parameters(location)?.1 {
-        if parameter.key == "sslmode" {
-            mode = match parameter.value.as_str() {
-                "verify-full" => TlsMode::VerifyFull,
-                "require" => TlsMode::Require,
-                "disable" => TlsMode::Disable,
-                other => {
-                    return Err(invalid_input(format!(
-                        "sslmode {other:?} is not supported: use verify-full (the default), require or disable"
-                    )));
-                }
-            };
-        }
-    }
-    Ok(mode)
-}
-
-pub(crate) fn is_postgres(location: &str) -> bool {
-    location.starts_with("postgres://") || location.starts_with("postgresql://")
-}
-
-/// `location` with any password it carries replaced by `***`, for messages and logs.
-pub fn redact(location: &str) -> String {
-    if !is_postgres(location) {
-        return location.to_owned();
-    }
-    let (scheme, rest) = location.split_once("://").unwrap_or(("", location));
-    let end = rest.find(['/', '?']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    let authority = match authority.rsplit_once('@') {
-        Some((userinfo, host)) => match userinfo.split_once(':') {
-            Some((user, _)) => format!("{user}:***@{host}"),
-            None => authority.to_owned(),
-        },
-        None => authority.to_owned(),
-    };
-    let tail = match tail.split_once('?') {
-        Some((path, query)) => {
-            let query = query
-                .split('&')
-                .map(|pair| match pair.split_once('=') {
-                    Some(("password", _)) => "password=***".to_owned(),
-                    _ => pair.to_owned(),
-                })
-                .collect::<Vec<_>>()
-                .join("&");
-            format!("{path}?{query}")
-        }
-        None => tail.to_owned(),
-    };
-    format!("{scheme}://{authority}{tail}")
-}
-
-/// A schema of its own on a PostgreSQL test server, dropped with this value: what a test of
-/// another crate opens its Registry in so that its records are not counted with another test's.
-/// It is test support, not part of the API (hence hidden); the Registry suite makes its own.
-///
-/// `location` is the server's, as `AI6_TEST_POSTGRES_URL` gives it, and its user may create
-/// schemas.
-#[cfg(feature = "postgres")]
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct PostgresTestSchema {
-    server: String,
-    schema: String,
-}
-
-#[cfg(feature = "postgres")]
-#[doc(hidden)]
-impl PostgresTestSchema {
-    /// Makes a schema named for this run on the server at `server`.
-    ///
-    /// # Errors
-    ///
-    /// When the server cannot be reached or refuses to create a schema.
-    pub fn create(server: &str) -> io::Result<Self> {
-        let schema = format!("ai6_test_{}", uuid::Uuid::new_v4().simple());
-        postgres::admin(server, &format!("CREATE SCHEMA {schema}"))?;
-        Ok(Self {
-            server: server.to_owned(),
-            schema,
-        })
-    }
-
-    /// The location of a Registry in this schema: the server, with the schema first on the search
-    /// path.
-    #[must_use]
-    pub fn location(&self) -> String {
-        let separator = if self.server.contains('?') { '&' } else { '?' };
-        format!(
-            "{}{separator}options=-c%20search_path%3D{}",
-            self.server, self.schema
-        )
-    }
-}
-
-#[cfg(feature = "postgres")]
-impl Drop for PostgresTestSchema {
-    fn drop(&mut self) {
-        let _ = postgres::admin(
-            &self.server,
-            &format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema),
-        );
-    }
-}
-
-/// Runs `sql` on a run of its own at the PostgreSQL `location`.
-#[cfg(all(test, feature = "postgres"))]
-pub(crate) fn postgres_admin(location: &str, sql: &str) -> io::Result<()> {
-    postgres::admin(location, sql)
-}
-
 /// The Registry kept in a SQLite or PostgreSQL database.
 ///
 /// Open one per Station with [`SqlRegistry::open`]; every handle on the same database sees
@@ -450,11 +244,12 @@ impl SqlOptions {
     /// `postgres`) or the schema is newer than this build, and the database's own error when
     /// it cannot be reached or its certificate is not trusted.
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry> {
-        let location = Location::parse(location).ok_or_else(|| {
-            invalid_input("a SQL Registry location starts with sqlite: or postgres://")
-        })?;
         Ok(SqlRegistry {
-            db: Database::open(location, self)?,
+            db: Database::open(
+                location,
+                "a SQL Registry location starts with sqlite: or postgres://",
+                self,
+            )?,
             limits: LiveLimits::new(self.limits.clone()),
         })
     }
@@ -464,7 +259,8 @@ impl SqlRegistry {
     /// The transactions this handle has made, and the statements it ran.
     #[cfg(test)]
     pub(crate) fn tally(&self) -> (u64, u64) {
-        self.db.tally().totals()
+        let stats = self.db.tally();
+        (stats.transactions, stats.statements)
     }
 
     fn read<T, E: From<io::Error>>(
@@ -557,15 +353,6 @@ mod tests {
     fn a_password_never_reaches_a_message_and_sql_tls_is_classified() {
         use crate::directorates::m::policies::views::SqlTls;
         assert_eq!(
-            redact("postgres://ai6:s3cret@db.internal:5432/ai6?sslmode=require&password=two"),
-            "postgres://ai6:***@db.internal:5432/ai6?sslmode=require&password=***"
-        );
-        assert_eq!(redact("postgres://ai6@db/ai6"), "postgres://ai6@db/ai6");
-        assert_eq!(
-            redact("sqlite:C:/state/registry.db"),
-            "sqlite:C:/state/registry.db"
-        );
-        assert_eq!(
             SqlTls::of(Some("postgres://ai6@db/ai6")),
             SqlTls::NoneOrVerified
         );
@@ -588,10 +375,9 @@ mod tests {
             SqlTls::Require
         );
         assert_eq!(
-            tls_mode("postgres://ai6@db/ai6?sslmode=prefer")
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidInput
+            SqlTls::of(Some("postgres://ai6@db/ai6?sslmode=prefer")),
+            SqlTls::NoneOrVerified,
+            "a mode the layer refuses is not a downgrade"
         );
         assert!(
             !format!(
@@ -606,46 +392,35 @@ mod tests {
     }
 
     #[test]
-    fn timeouts_follow_the_headquarters_lease() {
-        let options = SqlOptions::for_lease(Duration::from_secs(60));
-        assert_eq!(options.lock_timeout(), Duration::from_secs(15));
+    fn the_database_settings_follow_the_headquarters_lease() {
+        let settings = SqlOptions::for_lease(Duration::from_secs(60)).settings();
+        assert_eq!(settings.statement_timeout, Duration::from_secs(15));
+        assert_eq!(settings.lock_timeout, Duration::from_secs(15));
         assert_eq!(
-            options.idle_in_transaction_timeout(),
+            settings.idle_in_transaction_timeout,
             Duration::from_secs(15)
         );
-        assert_eq!(options.connect_timeout(), Duration::from_secs(10));
+        assert_eq!(settings.tcp_user_timeout, Duration::from_secs(15));
+        assert_eq!(settings.connect_timeout, Duration::from_secs(10));
+        assert_eq!(settings.keepalives_idle, Duration::from_secs(10));
+        assert_eq!(settings.keepalives_interval, Duration::from_secs(1));
+        assert_eq!(settings.pool_size, 1, "one connection for each handle");
         assert_eq!(
-            SqlOptions::for_lease(Duration::from_secs(2)).lock_timeout(),
+            settings.busy_timeout,
+            crate::bootstrap::DEFAULT_SQLITE_BUSY_TIMEOUT
+        );
+        let short = SqlOptions::for_lease(Duration::from_secs(2)).settings();
+        assert_eq!(
+            short.lock_timeout,
             Duration::from_millis(500),
             "a short lease gives short timeouts"
         );
-    }
-
-    #[test]
-    fn keepalives_are_whole_seconds_whatever_the_lease() {
-        for lease in [
-            Duration::from_millis(500),
-            Duration::from_secs(3),
-            Duration::from_secs(30),
-            Duration::from_secs(60),
-            Duration::from_secs(61),
-        ] {
-            let options = SqlOptions::for_lease(lease);
-            for keepalive in [options.keepalives_idle(), options.keepalives_interval()] {
-                assert!(
-                    keepalive >= Duration::from_secs(1) && keepalive.subsec_nanos() == 0,
-                    "a {lease:?} lease gave a keepalive of {keepalive:?}: Linux refuses 0 seconds"
-                );
-            }
-        }
-        let options = SqlOptions::for_lease(Duration::from_secs(60));
-        assert_eq!(options.keepalives_idle(), Duration::from_secs(10));
-        assert_eq!(options.keepalives_interval(), Duration::from_secs(1));
-        assert_eq!(
-            SqlOptions::for_lease(Duration::from_secs(3)).keepalives_idle(),
-            Duration::from_secs(1),
-            "a short lease still probes every second at least"
-        );
+        let busy = SqlOptions::default()
+            .into_builder()
+            .busy_timeout(Duration::from_secs(7))
+            .build()
+            .settings();
+        assert_eq!(busy.busy_timeout, Duration::from_secs(7));
     }
 
     /// Runs `case` on SQLite and, when a server is named, on PostgreSQL, with the location.
@@ -796,7 +571,7 @@ mod tests {
 
             let again = SqlRegistry::open(location).unwrap();
             assert!(table_answers(&again, "ai6_issue_proposals"));
-            let objects = again.db.read(db::schema_objects).unwrap();
+            let objects = again.db.read(|tx| again.db.objects(tx)).unwrap();
             assert!(objects.contains("ai6_timeline_order"), "{objects:?}");
             assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
             assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
@@ -836,7 +611,7 @@ mod tests {
             let again = SqlRegistry::open(location).unwrap();
             assert!(table_answers(&again, "ai6_gateway_mail"));
             assert!(table_answers(&again, "ai6_gateway_frames"));
-            let objects = again.db.read(db::schema_objects).unwrap();
+            let objects = again.db.read(|tx| again.db.objects(tx)).unwrap();
             for name in [
                 "ai6_factors_revision",
                 "ai6_gateway_mail_revision",
@@ -891,7 +666,7 @@ mod tests {
             let revision = clock_revision(&old);
 
             let again = SqlRegistry::open(location).unwrap();
-            let objects = again.db.read(db::schema_objects).unwrap();
+            let objects = again.db.read(|tx| again.db.objects(tx)).unwrap();
             assert!(objects.contains("ai6_controls_revision"), "{objects:?}");
             assert!(objects.contains("ai6_controls_station"), "{objects:?}");
             assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
@@ -1437,7 +1212,7 @@ mod tests {
                 let search = reports.iter().find(|fact| fact.0 == "search").unwrap();
                 assert_eq!(search.1, "tsvector");
             }
-            let objects = registry.db.read(db::schema_objects).unwrap();
+            let objects = registry.db.read(|tx| registry.db.objects(tx)).unwrap();
             for index in [
                 "ai6_agent_links_person",
                 "ai6_agent_links_peer",
@@ -1640,60 +1415,36 @@ mod tests {
 
     #[test]
     fn the_two_schemas_name_the_same_tables_and_indexes() {
-        let names = |schema: &str| -> std::collections::BTreeSet<String> {
-            db::statements(schema)
-                .unwrap()
+        let named = |dialect: coqui_db::Dialect| -> Vec<String> {
+            let schema = db::schema_of(dialect).unwrap();
+            let names: Vec<String> = schema
+                .statements(dialect)
                 .iter()
-                .filter_map(|statement| statement.creates.clone())
-                .collect()
-        };
-        let postgres = names(include_str!("sql/schema/postgres.sql"));
-        assert_eq!(postgres, names(include_str!("sql/schema/sqlite.sql")));
-        assert!(postgres.contains("ai6_schema"), "{postgres:?}");
-        assert!(postgres.contains("ai6_timeline_order"), "{postgres:?}");
-        for schema in [
-            include_str!("sql/schema/postgres.sql"),
-            include_str!("sql/schema/sqlite.sql"),
-        ] {
-            let statements = db::statements(schema).unwrap();
-            let seeds = statements.iter().filter(|s| s.creates.is_none()).count();
-            assert_eq!(seeds, 1, "one statement fills the clock");
-            assert_eq!(statements[0].creates.as_deref(), Some("ai6_schema"));
-            let columns = |table: &str| {
-                statements
-                    .iter()
-                    .find(|s| s.creates.as_deref() == Some(table))
-                    .and_then(|s| s.columns.clone())
-                    .unwrap()
-            };
-            assert_eq!(
-                columns("ai6_mission_proposals"),
-                [
-                    "operation",
-                    "id",
-                    "state",
-                    "proposal",
-                    "created_at",
-                    "revision"
-                ],
-                "table constraints are not columns"
-            );
+                .map(|statement| {
+                    // `CREATE [VIRTUAL|UNIQUE] TABLE|INDEX IF NOT EXISTS NAME ...`
+                    let (_, rest) = statement.split_once(" IF NOT EXISTS ").unwrap();
+                    rest.split_whitespace().next().unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(names[0], "ai6_schema", "the version table comes first");
             assert!(
-                statements
+                schema
+                    .statements(dialect)
                     .iter()
-                    .filter(|s| s.creates.as_deref() == Some("ai6_timeline_order"))
-                    .all(|s| s.columns.is_none()),
-                "an index has no columns of its own"
+                    .all(|statement| statement.starts_with("CREATE ")),
+                "the clock's rows are the seed, not the schema file's"
             );
-        }
+            names
+        };
+        let postgres = named(coqui_db::Dialect::Postgres);
+        let sqlite = named(coqui_db::Dialect::Sqlite);
         assert_eq!(
-            db::statements(include_str!("sql/schema/sqlite.sql"))
-                .unwrap()
-                .iter()
-                .find(|s| s.creates.as_deref() == Some("ai6_reports_search"))
-                .and_then(|s| s.columns.clone())
-                .unwrap(),
-            ["id", "words"]
+            postgres.iter().collect::<std::collections::BTreeSet<_>>(),
+            sqlite.iter().collect::<std::collections::BTreeSet<_>>()
+        );
+        assert!(
+            postgres.contains(&"ai6_timeline_order".to_owned()),
+            "{postgres:?}"
         );
     }
 

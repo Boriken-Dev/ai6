@@ -95,7 +95,7 @@ static POSTGRES_PAIRS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_ne
 #[allow(dead_code)]
 enum Keep {
     Directory(tempfile::TempDir),
-    Schema(ai6::PostgresTestSchema),
+    Schema(coqui_db::testing::TestSchema),
 }
 
 /// One gateway process: its address, and the gateway itself.
@@ -257,9 +257,9 @@ pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) 
                 .ok()
                 .filter(|url| !url.trim().is_empty())?;
             // A schema of its own, so what another case leaves, or is doing, is not counted.
-            let schema = ai6::PostgresTestSchema::create(&server)
+            let schema = coqui_db::testing::TestSchema::create(&server)
                 .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
-            let location = schema.location();
+            let location = schema.location().as_str().to_owned();
             (
                 Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
                 Keep::Schema(schema),
