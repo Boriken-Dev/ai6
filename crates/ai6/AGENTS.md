@@ -7579,7 +7579,11 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   does not read), `refuse refused by policy "P" (LAYER): SECTION KEY is V; "P" expects R`,
   `report outside policy "P": SECTION KEY is V; "P" expects R (layer LAYER)`, and a count line
   `N refused, M reported, K errors`. Exit 1 on an unreadable record, a refusal or an error, else
-  `every record reads and the policy refuses nothing` and 0; nothing is changed. A record whose absence would drop
+  `every record reads and the policy refuses nothing` and 0; nothing is changed. It also judges the charge
+  rule (`station::config_check::check_charge_coverage`): an `error charge: M has no charge`, and an `error charge:
+  Station ID has no charge` when the Station checked has neither `station:ID` nor `station:*`; a `note charge:` when
+  the Agent of M's charge (on a `control` Station) or of this Station's needs a handler no provider library
+  found is named for (`ai6_agent_<handler>`). A record whose absence would drop
   a check (`tls`, `access`, `plugin`, `station`, `registry`, `roster`, and an `unex` record that sets `authorizer`,
   `sign_in_policy` or `proxy_user_header`) is never left out: the load fails and says `the FAMILY record is not
   left out: why`. A loadout that is left out takes its Agent.

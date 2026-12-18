@@ -232,7 +232,9 @@ runs, a refusal, or files that wait for a restart).
   historical.
 - **Theaters** lists each Theater with what it can do, why it cannot be used, and any setting looser than
   its default.
-- **Charge** is the Station's charge, as the Charges page draws it: live, decisions and logbook.
+- **Charge** is the Station's charge, as the Charges page draws it: live, decisions and logbook. A Station
+  with no charge shows the gap in the error colour, "No Chief of Station keeps Station X", with **Add charge**,
+  which opens the Charges record form with the scope filled in.
 - **Runtime settings** is the Station's capacity and resource limits, and its full `station` record.
 - **Overrides** lists, for each kind of record a Station may have of its own, which records every Station
   reads and which this Station overrides. It shows what an override changes, edits it for this Station and

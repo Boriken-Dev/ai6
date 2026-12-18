@@ -424,7 +424,10 @@ took is also kept on the charge's record until its turn ends, so a Station that 
 turn leaves it for the charge's next wake, which delivers it as a `control` event.
 
 **Outer Office** shows charges on its Charges page (Machines in the rail): one card for M's, each Operation's
-and each Station's with its Run's state (running while a Station holds its lease, stopped while none does),
+and each Station's (a Station kept by the template says so, and the template itself is "Every Station without
+its own"), and, for each charge M or a Station must have and none gives, a card in the error colour ("No Chief
+of Station keeps Station X", "M has no charge") with an **Add charge** action that opens the Charges record
+form with the scope filled in; the attention list carries the same gap as `charge_missing`. A card has its Run's state (running while a Station holds its lease, stopped while none does),
 the Agent and its route, the Station it runs on, when it last woke and what that turn recorded. Its detail
 has a Live tab (an **Open in chat** button that opens the chat panel talking to the charge's Run; the
 panel also lists every charge one may converse with under **Talking to**. The attachment above is drawn as

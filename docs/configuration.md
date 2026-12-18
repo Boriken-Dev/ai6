@@ -2227,6 +2227,14 @@ settings, and an `unex` record that sets an `authorizer`, a `sign_in_policy` or 
 and why. The command exits non-zero when it names anything or refuses, so a deployment can run
 it before it activates a build.
 
+The command also judges that M and every Station have a charge ([Charges](charges.md#configuration)):
+it is an error when there is no `m` record, and when the Station checked (`--station`, or the
+bootstrap file's `[station] id`) has neither its own `station:<id>` record nor the `station:*`
+template. A note says when the Agent of M's charge, or of this Station's, needs a handler that no
+provider library found on `[station.plugins] paths` is named for (only a running Station knows its
+handlers, so that is a note, never an error), and the same for M's Agent on a Station that holds the
+`control` role, which would keep M once it took Headquarters.
+
 Records are managed with `ai6ctl`, through Universal Exports and under the person's actions, as
 `kubectl` manages a cluster through its API server. A kind is a family's name (`charge`, `agent`,
 `loadout`), or its plural.

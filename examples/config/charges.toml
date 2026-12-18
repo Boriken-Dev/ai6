@@ -1,0 +1,16 @@
+# Charges: M and every Station always have one; an Operation's is optional. A charge is a
+# standing Run that keeps its scope, kept by an Agent of agents.toml. docs/charges.md.
+
+# M's charge: the chief of every Station's charge. It runs on the Station that holds the
+# Headquarters lease.
+[charge.m]
+agent = "007"
+
+# The template: the charge of every Station with no [charge."station:<id>"] table of its own.
+# Each Station runs it under its own scope, so its claim, lease and logbook are its own.
+[charge."station:*"]
+agent = "007"
+
+# A waking is optional: "none" gives no timer, and the charge still wakes on events, Cables and
+# a person's Run now.
+# wake_every = "none"
