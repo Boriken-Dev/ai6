@@ -27,6 +27,8 @@ mod agents;
 mod api_keys;
 mod approvals;
 mod briefs;
+#[cfg(test)]
+mod catalog;
 mod charges;
 mod controls;
 pub(crate) mod db;

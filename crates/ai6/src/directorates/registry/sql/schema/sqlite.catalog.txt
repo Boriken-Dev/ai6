@@ -1,0 +1,517 @@
+# columns
+column ai6_access_tokens digest TEXT 1 0 
+column ai6_access_tokens record TEXT 1 0 
+column ai6_access_tokens revision INTEGER 1 0 
+column ai6_access_tokens token_id TEXT 0 1 
+column ai6_accounts account TEXT 1 2 
+column ai6_accounts pool TEXT 1 1 
+column ai6_accounts record TEXT 1 0 
+column ai6_accounts revision INTEGER 1 0 
+column ai6_agent_link_codes digest TEXT 1 1 
+column ai6_agent_link_codes expires REAL 1 0 
+column ai6_agent_link_codes person TEXT 1 0 
+column ai6_agent_link_codes revision INTEGER 1 0 
+column ai6_agent_links link_id TEXT 1 1 
+column ai6_agent_links peer TEXT 1 0 
+column ai6_agent_links person TEXT 1 0 
+column ai6_agent_links record TEXT 1 0 
+column ai6_agent_links revision INTEGER 1 0 
+column ai6_agent_records agent TEXT 0 1 
+column ai6_agent_records record TEXT 1 0 
+column ai6_agent_records revision INTEGER 1 0 
+column ai6_agent_roles id TEXT 1 2 
+column ai6_agent_roles operation TEXT 1 1 
+column ai6_agent_roles revision INTEGER 1 0 
+column ai6_agent_roles role TEXT 1 0 
+column ai6_api_keys id TEXT 0 1 
+column ai6_api_keys owner TEXT 1 0 
+column ai6_api_keys record TEXT 1 0 
+column ai6_api_keys revision INTEGER 1 0 
+column ai6_approvals id TEXT 1 2 
+column ai6_approvals mission TEXT 1 0 
+column ai6_approvals operation TEXT 1 1 
+column ai6_approvals record TEXT 1 0 
+column ai6_approvals revision INTEGER 1 0 
+column ai6_approvals seq INTEGER 1 0 
+column ai6_approvals state TEXT 1 0 
+column ai6_assistant_log at_micros INTEGER 1 0 
+column ai6_assistant_log bytes INTEGER 1 0 
+column ai6_assistant_log conversation TEXT 1 0 
+column ai6_assistant_log entry TEXT 1 0 
+column ai6_assistant_log id TEXT 0 1 
+column ai6_assistant_log person TEXT 1 0 
+column ai6_assistant_log revision INTEGER 1 0 
+column ai6_audit at REAL 1 0 
+column ai6_audit id TEXT 0 1 
+column ai6_audit record TEXT 1 0 
+column ai6_audit revision INTEGER 1 0 
+column ai6_brief_leases expires REAL 1 0 
+column ai6_brief_leases key TEXT 0 1 
+column ai6_brief_leases meta TEXT 1 0 
+column ai6_brief_leases number INTEGER 1 0 
+column ai6_brief_leases revision INTEGER 1 0 
+column ai6_brief_leases station TEXT 1 0 
+column ai6_briefs brief TEXT 1 0 
+column ai6_briefs cancel_requested_at REAL 0 0 
+column ai6_briefs claims INTEGER 1 0 0
+column ai6_briefs clearance TEXT 0 0 
+column ai6_briefs finished_provenance TEXT 0 0 
+column ai6_briefs held TEXT 0 0 
+column ai6_briefs key TEXT 0 1 
+column ai6_briefs outcome TEXT 0 0 
+column ai6_briefs provenance TEXT 0 0 
+column ai6_briefs report_attempts INTEGER 1 0 0
+column ai6_briefs reported INTEGER 1 0 0
+column ai6_briefs revision INTEGER 1 0 
+column ai6_briefs state TEXT 1 0 
+column ai6_briefs transcript BLOB 0 0 
+column ai6_cable_quotas key TEXT 0 1 
+column ai6_cable_quotas revision INTEGER 1 0 
+column ai6_cable_quotas tokens REAL 1 0 
+column ai6_cable_quotas updated REAL 1 0 
+column ai6_cables cable TEXT 1 0 
+column ai6_cables created_at REAL 1 0 
+column ai6_cables expires_at REAL 1 0 
+column ai6_cables id TEXT 0 1 
+column ai6_cables idempotency_key TEXT 1 0 
+column ai6_cables revision INTEGER 1 0 
+column ai6_cables sender_agent TEXT 1 0 
+column ai6_charges record TEXT 1 0 
+column ai6_charges revision INTEGER 1 0 
+column ai6_charges scope TEXT 0 1 
+column ai6_class_authorizations created_at REAL 1 0 
+column ai6_class_authorizations id TEXT 1 2 
+column ai6_class_authorizations operation TEXT 1 1 
+column ai6_class_authorizations record TEXT 1 0 
+column ai6_class_authorizations revision INTEGER 1 0 
+column ai6_clearance_grants agent TEXT 1 2 
+column ai6_clearance_grants operation TEXT 1 1 
+column ai6_clearance_grants record TEXT 1 0 
+column ai6_clearance_grants revision INTEGER 1 0 
+column ai6_clock name TEXT 0 1 
+column ai6_clock revision INTEGER 1 0 
+column ai6_config_access definition TEXT 1 0 
+column ai6_config_access key TEXT 1 2 
+column ai6_config_access revision INTEGER 1 0 
+column ai6_config_access scope TEXT 1 1 ''
+column ai6_config_agent definition TEXT 1 0 
+column ai6_config_agent key TEXT 1 2 
+column ai6_config_agent revision INTEGER 1 0 
+column ai6_config_agent scope TEXT 1 1 ''
+column ai6_config_assistant definition TEXT 1 0 
+column ai6_config_assistant key TEXT 1 2 
+column ai6_config_assistant revision INTEGER 1 0 
+column ai6_config_assistant scope TEXT 1 1 ''
+column ai6_config_cables definition TEXT 1 0 
+column ai6_config_cables key TEXT 1 2 
+column ai6_config_cables revision INTEGER 1 0 
+column ai6_config_cables scope TEXT 1 1 ''
+column ai6_config_cache definition TEXT 1 0 
+column ai6_config_cache key TEXT 1 2 
+column ai6_config_cache revision INTEGER 1 0 
+column ai6_config_cache scope TEXT 1 1 ''
+column ai6_config_charge definition TEXT 1 0 
+column ai6_config_charge key TEXT 1 2 
+column ai6_config_charge revision INTEGER 1 0 
+column ai6_config_charge scope TEXT 1 1 ''
+column ai6_config_compartment definition TEXT 1 0 
+column ai6_config_compartment key TEXT 1 2 
+column ai6_config_compartment revision INTEGER 1 0 
+column ai6_config_compartment scope TEXT 1 1 ''
+column ai6_config_cover definition TEXT 1 0 
+column ai6_config_cover key TEXT 1 2 
+column ai6_config_cover revision INTEGER 1 0 
+column ai6_config_cover scope TEXT 1 1 ''
+column ai6_config_fragment definition TEXT 1 0 
+column ai6_config_fragment key TEXT 1 2 
+column ai6_config_fragment revision INTEGER 1 0 
+column ai6_config_fragment scope TEXT 1 1 ''
+column ai6_config_loadout definition TEXT 1 0 
+column ai6_config_loadout key TEXT 1 2 
+column ai6_config_loadout revision INTEGER 1 0 
+column ai6_config_loadout scope TEXT 1 1 ''
+column ai6_config_mcp definition TEXT 1 0 
+column ai6_config_mcp key TEXT 1 2 
+column ai6_config_mcp revision INTEGER 1 0 
+column ai6_config_mcp scope TEXT 1 1 ''
+column ai6_config_operation definition TEXT 1 0 
+column ai6_config_operation key TEXT 1 2 
+column ai6_config_operation revision INTEGER 1 0 
+column ai6_config_operation scope TEXT 1 1 ''
+column ai6_config_operation_access definition TEXT 1 0 
+column ai6_config_operation_access key TEXT 1 2 
+column ai6_config_operation_access revision INTEGER 1 0 
+column ai6_config_operation_access scope TEXT 1 1 ''
+column ai6_config_overlay definition TEXT 1 0 
+column ai6_config_overlay key TEXT 1 2 
+column ai6_config_overlay revision INTEGER 1 0 
+column ai6_config_overlay scope TEXT 1 1 ''
+column ai6_config_plugin definition TEXT 1 0 
+column ai6_config_plugin key TEXT 1 2 
+column ai6_config_plugin revision INTEGER 1 0 
+column ai6_config_plugin scope TEXT 1 1 ''
+column ai6_config_policies definition TEXT 1 0 
+column ai6_config_policies key TEXT 1 2 
+column ai6_config_policies revision INTEGER 1 0 
+column ai6_config_policies scope TEXT 1 1 ''
+column ai6_config_pool definition TEXT 1 0 
+column ai6_config_pool key TEXT 1 2 
+column ai6_config_pool revision INTEGER 1 0 
+column ai6_config_pool scope TEXT 1 1 ''
+column ai6_config_registry definition TEXT 1 0 
+column ai6_config_registry key TEXT 1 2 
+column ai6_config_registry revision INTEGER 1 0 
+column ai6_config_registry scope TEXT 1 1 ''
+column ai6_config_review definition TEXT 1 0 
+column ai6_config_review key TEXT 1 2 
+column ai6_config_review revision INTEGER 1 0 
+column ai6_config_review scope TEXT 1 1 ''
+column ai6_config_role definition TEXT 1 0 
+column ai6_config_role key TEXT 1 2 
+column ai6_config_role revision INTEGER 1 0 
+column ai6_config_role scope TEXT 1 1 ''
+column ai6_config_roster definition TEXT 1 0 
+column ai6_config_roster key TEXT 1 2 
+column ai6_config_roster revision INTEGER 1 0 
+column ai6_config_roster scope TEXT 1 1 ''
+column ai6_config_sandbox definition TEXT 1 0 
+column ai6_config_sandbox key TEXT 1 2 
+column ai6_config_sandbox revision INTEGER 1 0 
+column ai6_config_sandbox scope TEXT 1 1 ''
+column ai6_config_secret definition TEXT 1 0 
+column ai6_config_secret key TEXT 1 2 
+column ai6_config_secret revision INTEGER 1 0 
+column ai6_config_secret scope TEXT 1 1 ''
+column ai6_config_secret_provider definition TEXT 1 0 
+column ai6_config_secret_provider key TEXT 1 2 
+column ai6_config_secret_provider revision INTEGER 1 0 
+column ai6_config_secret_provider scope TEXT 1 1 ''
+column ai6_config_station definition TEXT 1 0 
+column ai6_config_station key TEXT 1 2 
+column ai6_config_station revision INTEGER 1 0 
+column ai6_config_station scope TEXT 1 1 ''
+column ai6_config_theater definition TEXT 1 0 
+column ai6_config_theater key TEXT 1 2 
+column ai6_config_theater revision INTEGER 1 0 
+column ai6_config_theater scope TEXT 1 1 ''
+column ai6_config_tls definition TEXT 1 0 
+column ai6_config_tls key TEXT 1 2 
+column ai6_config_tls revision INTEGER 1 0 
+column ai6_config_tls scope TEXT 1 1 ''
+column ai6_config_unex definition TEXT 1 0 
+column ai6_config_unex key TEXT 1 2 
+column ai6_config_unex revision INTEGER 1 0 
+column ai6_config_unex scope TEXT 1 1 ''
+column ai6_controls control_id TEXT 1 1 
+column ai6_controls record TEXT 1 0 
+column ai6_controls revision INTEGER 1 0 
+column ai6_controls station TEXT 1 0 
+column ai6_controls status TEXT 1 0 
+column ai6_factors doc_key TEXT 1 2 
+column ai6_factors family TEXT 1 1 
+column ai6_factors revision INTEGER 1 0 
+column ai6_factors text TEXT 1 0 
+column ai6_final_reports mission_id TEXT 1 0 
+column ai6_final_reports record TEXT 1 0 
+column ai6_final_reports revision INTEGER 1 0 
+column ai6_final_reports run_id TEXT 0 1 
+column ai6_gateway_frames at REAL 1 0 
+column ai6_gateway_frames frame BLOB 1 0 
+column ai6_gateway_frames revision INTEGER 1 0 
+column ai6_gateway_frames seq INTEGER 1 2 
+column ai6_gateway_frames stream TEXT 1 1 
+column ai6_gateway_mail addressee TEXT 1 0 
+column ai6_gateway_mail body TEXT 1 0 
+column ai6_gateway_mail expires REAL 1 0 
+column ai6_gateway_mail kind TEXT 1 0 
+column ai6_gateway_mail mail_id TEXT 0 1 
+column ai6_gateway_mail revision INTEGER 1 0 
+column ai6_headquarters expires REAL 1 0 
+column ai6_headquarters id INTEGER 0 1 
+column ai6_headquarters revision INTEGER 1 0 
+column ai6_headquarters station TEXT 1 0 
+column ai6_headquarters term INTEGER 1 0 
+column ai6_incidents agent TEXT 0 1 
+column ai6_incidents history TEXT 1 0 
+column ai6_incidents revision INTEGER 1 0 
+column ai6_issue_cursors cursor TEXT 1 0 
+column ai6_issue_cursors operation TEXT 1 1 
+column ai6_issue_cursors revision INTEGER 1 0 
+column ai6_issue_cursors tracker TEXT 1 2 
+column ai6_issue_outbox id TEXT 0 1 
+column ai6_issue_outbox record TEXT 1 0 
+column ai6_issue_outbox revision INTEGER 1 0 
+column ai6_issue_outbox state TEXT 1 0 
+column ai6_issue_proposals id TEXT 0 1 
+column ai6_issue_proposals mission_id TEXT 1 0 
+column ai6_issue_proposals record TEXT 1 0 
+column ai6_issue_proposals revision INTEGER 1 0 
+column ai6_issue_proposals state TEXT 1 0 
+column ai6_issue_questions mission_id TEXT 0 1 
+column ai6_issue_questions questions TEXT 1 0 
+column ai6_issue_questions revision INTEGER 1 0 
+column ai6_issue_replies mission_id TEXT 0 1 
+column ai6_issue_replies replies TEXT 1 0 
+column ai6_issue_replies revision INTEGER 1 0 
+column ai6_logbooks reports TEXT 1 0 
+column ai6_logbooks revision INTEGER 1 0 
+column ai6_logbooks station TEXT 0 1 
+column ai6_mission_counters last INTEGER 1 0 
+column ai6_mission_counters name TEXT 0 1 
+column ai6_mission_counters revision INTEGER 1 0 
+column ai6_mission_ids entry TEXT 0 0 
+column ai6_mission_ids folded TEXT 0 1 
+column ai6_mission_ids handle TEXT 1 0 
+column ai6_mission_ids mission_id TEXT 1 0 
+column ai6_mission_ids revision INTEGER 1 0 
+column ai6_mission_issues links TEXT 1 0 
+column ai6_mission_issues mission_id TEXT 0 1 
+column ai6_mission_issues revision INTEGER 1 0 
+column ai6_mission_proposals created_at REAL 1 0 
+column ai6_mission_proposals id TEXT 1 2 
+column ai6_mission_proposals operation TEXT 1 1 
+column ai6_mission_proposals proposal TEXT 1 0 
+column ai6_mission_proposals revision INTEGER 1 0 
+column ai6_mission_proposals state TEXT 1 0 
+column ai6_mission_reviews gate TEXT 1 2 
+column ai6_mission_reviews mission_id TEXT 1 1 
+column ai6_mission_reviews record TEXT 1 0 
+column ai6_mission_reviews revision INTEGER 1 0 
+column ai6_mission_tombstones handle TEXT 1 0 
+column ai6_mission_tombstones mission_id TEXT 0 1 
+column ai6_mission_tombstones operation TEXT 1 0 
+column ai6_mission_tombstones revision INTEGER 1 0 
+column ai6_oo_preferences person TEXT 1 1 
+column ai6_oo_preferences record TEXT 1 0 
+column ai6_oo_preferences revision INTEGER 1 0 
+column ai6_principals id TEXT 0 1 
+column ai6_principals record TEXT 1 0 
+column ai6_principals revision INTEGER 1 0 
+column ai6_quarantines agent TEXT 1 1 
+column ai6_quarantines record TEXT 1 0 
+column ai6_quarantines revision INTEGER 1 0 
+column ai6_quarantines scope TEXT 1 2 
+column ai6_report_clearances record TEXT 1 0 
+column ai6_report_clearances revision INTEGER 1 0 
+column ai6_report_clearances subject TEXT 0 1 
+column ai6_report_links kind TEXT 1 2 
+column ai6_report_links report_id TEXT 1 1 
+column ai6_report_links target TEXT 1 3 
+column ai6_report_sources record TEXT 1 0 
+column ai6_report_sources reliability TEXT 1 0 
+column ai6_report_sources revision INTEGER 1 0 
+column ai6_report_sources source_key TEXT 0 1 
+column ai6_report_versions id TEXT 1 1 
+column ai6_report_versions record TEXT 1 0 
+column ai6_report_versions report_revision INTEGER 1 2 
+column ai6_report_versions revision INTEGER 1 0 
+column ai6_reports created REAL 1 0 
+column ai6_reports credibility INTEGER 0 0 
+column ai6_reports deadline REAL 0 0 
+column ai6_reports id TEXT 0 1 
+column ai6_reports kind TEXT 1 0 
+column ai6_reports priority TEXT 1 0 
+column ai6_reports record TEXT 1 0 
+column ai6_reports revision INTEGER 1 0 
+column ai6_reports run_id TEXT 1 0 
+column ai6_reports scope TEXT 1 0 
+column ai6_reports source_key TEXT 1 0 
+column ai6_reports state TEXT 1 0 
+column ai6_reports updated REAL 1 0 
+column ai6_reports words TEXT 1 0 ''
+column ai6_reports_search id  0 0 
+column ai6_reports_search words  0 0 
+column ai6_reports_search_config k  1 1 
+column ai6_reports_search_config v  0 0 
+column ai6_reports_search_content c0  0 0 
+column ai6_reports_search_content c1  0 0 
+column ai6_reports_search_content id INTEGER 0 1 
+column ai6_reports_search_data block BLOB 0 0 
+column ai6_reports_search_data id INTEGER 0 1 
+column ai6_reports_search_docsize id INTEGER 0 1 
+column ai6_reports_search_docsize sz BLOB 0 0 
+column ai6_reports_search_idx pgno  0 0 
+column ai6_reports_search_idx segid  1 1 
+column ai6_reports_search_idx term  1 2 
+column ai6_roster_holds agent TEXT 1 2 
+column ai6_roster_holds operation TEXT 1 1 
+column ai6_roster_holds record TEXT 1 0 
+column ai6_roster_holds revision INTEGER 1 0 
+column ai6_roster_holds route TEXT 1 3 
+column ai6_run_contexts content TEXT 1 0 
+column ai6_run_contexts conversation TEXT 1 0 
+column ai6_run_contexts filed_micros INTEGER 1 0 
+column ai6_run_contexts operation TEXT 1 0 
+column ai6_run_contexts record TEXT 1 0 
+column ai6_run_contexts revision INTEGER 1 0 
+column ai6_run_contexts run TEXT 0 1 
+column ai6_run_ledger_lines line TEXT 1 0 
+column ai6_run_ledger_lines mission TEXT 1 1 
+column ai6_run_ledger_lines revision INTEGER 1 0 
+column ai6_run_ledger_lines seq INTEGER 1 2 
+column ai6_run_ledgers bytes INTEGER 1 0 
+column ai6_run_ledgers cut INTEGER 1 0 
+column ai6_run_ledgers header TEXT 1 0 
+column ai6_run_ledgers mission TEXT 0 1 
+column ai6_run_ledgers next_seq INTEGER 1 0 
+column ai6_run_ledgers operation TEXT 1 0 
+column ai6_run_ledgers revision INTEGER 1 0 
+column ai6_run_ledgers updated_micros INTEGER 1 0 
+column ai6_runs mission_id TEXT 1 0 
+column ai6_runs record TEXT 1 0 
+column ai6_runs revision INTEGER 1 0 
+column ai6_runs run_id TEXT 0 1 
+column ai6_schema version INTEGER 1 0 
+column ai6_sealed_values name TEXT 0 1 
+column ai6_sealed_values record TEXT 1 0 
+column ai6_sealed_values revision INTEGER 1 0 
+column ai6_sealing_keys record TEXT 1 0 
+column ai6_sealing_keys revision INTEGER 1 0 
+column ai6_sealing_keys station TEXT 0 1 
+column ai6_sleeper_authorizations name TEXT 1 2 
+column ai6_sleeper_authorizations operation TEXT 1 1 
+column ai6_sleeper_authorizations record TEXT 1 0 
+column ai6_sleeper_authorizations revision INTEGER 1 0 
+column ai6_source_cursors cursor TEXT 1 0 
+column ai6_source_cursors operation TEXT 1 1 
+column ai6_source_cursors provider TEXT 1 2 
+column ai6_source_cursors revision INTEGER 1 0 
+column ai6_source_cursors updated REAL 1 0 
+column ai6_station_settings max_concurrent_missions INTEGER 1 0 
+column ai6_station_settings max_cpu_percent INTEGER 1 0 
+column ai6_station_settings min_free_memory_mb INTEGER 1 0 
+column ai6_station_settings revision INTEGER 1 0 
+column ai6_station_settings station TEXT 0 1 
+column ai6_stations record TEXT 1 0 
+column ai6_stations revision INTEGER 1 0 
+column ai6_stations station TEXT 0 1 
+column ai6_timeline at_micros INTEGER 1 0 
+column ai6_timeline event TEXT 1 0 
+column ai6_timeline id TEXT 0 1 
+column ai6_timeline operation TEXT 1 0 
+column ai6_timeline revision INTEGER 1 0 
+column ai6_trial_suites id TEXT 1 2 
+column ai6_trial_suites operation TEXT 1 1 
+column ai6_trial_suites record TEXT 1 0 
+column ai6_usage ledger TEXT 1 0 
+column ai6_usage mission TEXT 1 2 
+column ai6_usage operation TEXT 1 1 
+column ai6_usage revision INTEGER 1 0 
+# indexes
+index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links (peer)
+index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
+index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys (owner)
+index ai6_approvals_mission ai6_approvals CREATE INDEX ai6_approvals_mission ON ai6_approvals (operation, mission, seq)
+index ai6_assistant_log_conversation ai6_assistant_log CREATE INDEX ai6_assistant_log_conversation ON ai6_assistant_log (conversation, at_micros, id)
+index ai6_assistant_log_order ai6_assistant_log CREATE INDEX ai6_assistant_log_order ON ai6_assistant_log (at_micros, id)
+index ai6_assistant_log_person ai6_assistant_log CREATE INDEX ai6_assistant_log_person ON ai6_assistant_log (person)
+index ai6_audit_at ai6_audit CREATE INDEX ai6_audit_at ON ai6_audit (at, id)
+index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs (state)
+index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables (expires_at)
+index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON ai6_controls (revision)
+index ai6_controls_station ai6_controls CREATE INDEX ai6_controls_station ON ai6_controls (station, status)
+index ai6_factors_revision ai6_factors CREATE INDEX ai6_factors_revision ON ai6_factors (family, revision)
+index ai6_gateway_frames_at ai6_gateway_frames CREATE INDEX ai6_gateway_frames_at ON ai6_gateway_frames (at)
+index ai6_gateway_frames_revision ai6_gateway_frames CREATE INDEX ai6_gateway_frames_revision ON ai6_gateway_frames (stream, revision)
+index ai6_gateway_mail_addressee ai6_gateway_mail CREATE INDEX ai6_gateway_mail_addressee ON ai6_gateway_mail (addressee, revision)
+index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_expires ON ai6_gateway_mail (expires)
+index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail (revision)
+index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox (state)
+index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links (kind, target)
+index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_reports (scope, created)
+index ai6_run_contexts_conversation ai6_run_contexts CREATE INDEX ai6_run_contexts_conversation ON ai6_run_contexts (conversation)
+index ai6_run_contexts_order ai6_run_contexts CREATE INDEX ai6_run_contexts_order ON ai6_run_contexts (filed_micros, run)
+index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission)
+index ai6_runs_mission ai6_runs CREATE INDEX ai6_runs_mission ON ai6_runs (mission_id)
+index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline (operation, at_micros, id)
+index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)
+index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
+index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
+index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
+index sqlite_autoindex_ai6_agent_link_codes_1 ai6_agent_link_codes 
+index sqlite_autoindex_ai6_agent_links_1 ai6_agent_links 
+index sqlite_autoindex_ai6_agent_records_1 ai6_agent_records 
+index sqlite_autoindex_ai6_agent_roles_1 ai6_agent_roles 
+index sqlite_autoindex_ai6_api_keys_1 ai6_api_keys 
+index sqlite_autoindex_ai6_approvals_1 ai6_approvals 
+index sqlite_autoindex_ai6_assistant_log_1 ai6_assistant_log 
+index sqlite_autoindex_ai6_audit_1 ai6_audit 
+index sqlite_autoindex_ai6_brief_leases_1 ai6_brief_leases 
+index sqlite_autoindex_ai6_briefs_1 ai6_briefs 
+index sqlite_autoindex_ai6_cable_quotas_1 ai6_cable_quotas 
+index sqlite_autoindex_ai6_cables_1 ai6_cables 
+index sqlite_autoindex_ai6_cables_2 ai6_cables 
+index sqlite_autoindex_ai6_charges_1 ai6_charges 
+index sqlite_autoindex_ai6_class_authorizations_1 ai6_class_authorizations 
+index sqlite_autoindex_ai6_clearance_grants_1 ai6_clearance_grants 
+index sqlite_autoindex_ai6_clock_1 ai6_clock 
+index sqlite_autoindex_ai6_config_access_1 ai6_config_access 
+index sqlite_autoindex_ai6_config_agent_1 ai6_config_agent 
+index sqlite_autoindex_ai6_config_assistant_1 ai6_config_assistant 
+index sqlite_autoindex_ai6_config_cables_1 ai6_config_cables 
+index sqlite_autoindex_ai6_config_cache_1 ai6_config_cache 
+index sqlite_autoindex_ai6_config_charge_1 ai6_config_charge 
+index sqlite_autoindex_ai6_config_compartment_1 ai6_config_compartment 
+index sqlite_autoindex_ai6_config_cover_1 ai6_config_cover 
+index sqlite_autoindex_ai6_config_fragment_1 ai6_config_fragment 
+index sqlite_autoindex_ai6_config_loadout_1 ai6_config_loadout 
+index sqlite_autoindex_ai6_config_mcp_1 ai6_config_mcp 
+index sqlite_autoindex_ai6_config_operation_1 ai6_config_operation 
+index sqlite_autoindex_ai6_config_operation_access_1 ai6_config_operation_access 
+index sqlite_autoindex_ai6_config_overlay_1 ai6_config_overlay 
+index sqlite_autoindex_ai6_config_plugin_1 ai6_config_plugin 
+index sqlite_autoindex_ai6_config_policies_1 ai6_config_policies 
+index sqlite_autoindex_ai6_config_pool_1 ai6_config_pool 
+index sqlite_autoindex_ai6_config_registry_1 ai6_config_registry 
+index sqlite_autoindex_ai6_config_review_1 ai6_config_review 
+index sqlite_autoindex_ai6_config_role_1 ai6_config_role 
+index sqlite_autoindex_ai6_config_roster_1 ai6_config_roster 
+index sqlite_autoindex_ai6_config_sandbox_1 ai6_config_sandbox 
+index sqlite_autoindex_ai6_config_secret_1 ai6_config_secret 
+index sqlite_autoindex_ai6_config_secret_provider_1 ai6_config_secret_provider 
+index sqlite_autoindex_ai6_config_station_1 ai6_config_station 
+index sqlite_autoindex_ai6_config_theater_1 ai6_config_theater 
+index sqlite_autoindex_ai6_config_tls_1 ai6_config_tls 
+index sqlite_autoindex_ai6_config_unex_1 ai6_config_unex 
+index sqlite_autoindex_ai6_controls_1 ai6_controls 
+index sqlite_autoindex_ai6_factors_1 ai6_factors 
+index sqlite_autoindex_ai6_final_reports_1 ai6_final_reports 
+index sqlite_autoindex_ai6_gateway_frames_1 ai6_gateway_frames 
+index sqlite_autoindex_ai6_gateway_mail_1 ai6_gateway_mail 
+index sqlite_autoindex_ai6_incidents_1 ai6_incidents 
+index sqlite_autoindex_ai6_issue_cursors_1 ai6_issue_cursors 
+index sqlite_autoindex_ai6_issue_outbox_1 ai6_issue_outbox 
+index sqlite_autoindex_ai6_issue_proposals_1 ai6_issue_proposals 
+index sqlite_autoindex_ai6_issue_questions_1 ai6_issue_questions 
+index sqlite_autoindex_ai6_issue_replies_1 ai6_issue_replies 
+index sqlite_autoindex_ai6_logbooks_1 ai6_logbooks 
+index sqlite_autoindex_ai6_mission_counters_1 ai6_mission_counters 
+index sqlite_autoindex_ai6_mission_ids_1 ai6_mission_ids 
+index sqlite_autoindex_ai6_mission_ids_2 ai6_mission_ids 
+index sqlite_autoindex_ai6_mission_issues_1 ai6_mission_issues 
+index sqlite_autoindex_ai6_mission_proposals_1 ai6_mission_proposals 
+index sqlite_autoindex_ai6_mission_reviews_1 ai6_mission_reviews 
+index sqlite_autoindex_ai6_mission_tombstones_1 ai6_mission_tombstones 
+index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
+index sqlite_autoindex_ai6_principals_1 ai6_principals 
+index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
+index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
+index sqlite_autoindex_ai6_report_links_1 ai6_report_links 
+index sqlite_autoindex_ai6_report_sources_1 ai6_report_sources 
+index sqlite_autoindex_ai6_report_versions_1 ai6_report_versions 
+index sqlite_autoindex_ai6_reports_1 ai6_reports 
+index sqlite_autoindex_ai6_roster_holds_1 ai6_roster_holds 
+index sqlite_autoindex_ai6_run_contexts_1 ai6_run_contexts 
+index sqlite_autoindex_ai6_run_ledger_lines_1 ai6_run_ledger_lines 
+index sqlite_autoindex_ai6_run_ledgers_1 ai6_run_ledgers 
+index sqlite_autoindex_ai6_runs_1 ai6_runs 
+index sqlite_autoindex_ai6_sealed_values_1 ai6_sealed_values 
+index sqlite_autoindex_ai6_sealing_keys_1 ai6_sealing_keys 
+index sqlite_autoindex_ai6_sleeper_authorizations_1 ai6_sleeper_authorizations 
+index sqlite_autoindex_ai6_source_cursors_1 ai6_source_cursors 
+index sqlite_autoindex_ai6_station_settings_1 ai6_station_settings 
+index sqlite_autoindex_ai6_stations_1 ai6_stations 
+index sqlite_autoindex_ai6_timeline_1 ai6_timeline 
+index sqlite_autoindex_ai6_trial_suites_1 ai6_trial_suites 
+index sqlite_autoindex_ai6_usage_1 ai6_usage 
+# views

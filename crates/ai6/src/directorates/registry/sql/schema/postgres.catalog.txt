@@ -1,0 +1,506 @@
+# columns
+column ai6_access_tokens digest text NO 
+column ai6_access_tokens record text NO 
+column ai6_access_tokens revision bigint NO 
+column ai6_access_tokens token_id text NO 
+column ai6_accounts account text NO 
+column ai6_accounts pool text NO 
+column ai6_accounts record text NO 
+column ai6_accounts revision bigint NO 
+column ai6_agent_link_codes digest text NO 
+column ai6_agent_link_codes expires double precision NO 
+column ai6_agent_link_codes person text NO 
+column ai6_agent_link_codes revision bigint NO 
+column ai6_agent_links link_id text NO 
+column ai6_agent_links peer text NO 
+column ai6_agent_links person text NO 
+column ai6_agent_links record text NO 
+column ai6_agent_links revision bigint NO 
+column ai6_agent_records agent text NO 
+column ai6_agent_records record text NO 
+column ai6_agent_records revision bigint NO 
+column ai6_agent_roles id text NO 
+column ai6_agent_roles operation text NO 
+column ai6_agent_roles revision bigint NO 
+column ai6_agent_roles role text NO 
+column ai6_api_keys id text NO 
+column ai6_api_keys owner text NO 
+column ai6_api_keys record text NO 
+column ai6_api_keys revision bigint NO 
+column ai6_approvals id text NO 
+column ai6_approvals mission text NO 
+column ai6_approvals operation text NO 
+column ai6_approvals record text NO 
+column ai6_approvals revision bigint NO 
+column ai6_approvals seq bigint NO 
+column ai6_approvals state text NO 
+column ai6_assistant_log at_micros bigint NO 
+column ai6_assistant_log bytes bigint NO 
+column ai6_assistant_log conversation text NO 
+column ai6_assistant_log entry text NO 
+column ai6_assistant_log id text NO 
+column ai6_assistant_log person text NO 
+column ai6_assistant_log revision bigint NO 
+column ai6_audit at double precision NO 
+column ai6_audit id text NO 
+column ai6_audit record text NO 
+column ai6_audit revision bigint NO 
+column ai6_brief_leases expires double precision NO 
+column ai6_brief_leases key text NO 
+column ai6_brief_leases meta text NO 
+column ai6_brief_leases number bigint NO 
+column ai6_brief_leases revision bigint NO 
+column ai6_brief_leases station text NO 
+column ai6_briefs brief text NO 
+column ai6_briefs cancel_requested_at double precision YES 
+column ai6_briefs claims bigint NO 0
+column ai6_briefs clearance text YES 
+column ai6_briefs finished_provenance text YES 
+column ai6_briefs held text YES 
+column ai6_briefs key text NO 
+column ai6_briefs outcome text YES 
+column ai6_briefs provenance text YES 
+column ai6_briefs report_attempts bigint NO 0
+column ai6_briefs reported bigint NO 0
+column ai6_briefs revision bigint NO 
+column ai6_briefs state text NO 
+column ai6_briefs transcript bytea YES 
+column ai6_cable_quotas key text NO 
+column ai6_cable_quotas revision bigint NO 
+column ai6_cable_quotas tokens double precision NO 
+column ai6_cable_quotas updated double precision NO 
+column ai6_cables cable text NO 
+column ai6_cables created_at double precision NO 
+column ai6_cables expires_at double precision NO 
+column ai6_cables id text NO 
+column ai6_cables idempotency_key text NO 
+column ai6_cables revision bigint NO 
+column ai6_cables sender_agent text NO 
+column ai6_charges record text NO 
+column ai6_charges revision bigint NO 
+column ai6_charges scope text NO 
+column ai6_class_authorizations created_at double precision NO 
+column ai6_class_authorizations id text NO 
+column ai6_class_authorizations operation text NO 
+column ai6_class_authorizations record text NO 
+column ai6_class_authorizations revision bigint NO 
+column ai6_clearance_grants agent text NO 
+column ai6_clearance_grants operation text NO 
+column ai6_clearance_grants record text NO 
+column ai6_clearance_grants revision bigint NO 
+column ai6_clock name text NO 
+column ai6_clock revision bigint NO 
+column ai6_config_access definition text NO 
+column ai6_config_access key text NO 
+column ai6_config_access revision bigint NO 
+column ai6_config_access scope text NO ''::text
+column ai6_config_agent definition text NO 
+column ai6_config_agent key text NO 
+column ai6_config_agent revision bigint NO 
+column ai6_config_agent scope text NO ''::text
+column ai6_config_assistant definition text NO 
+column ai6_config_assistant key text NO 
+column ai6_config_assistant revision bigint NO 
+column ai6_config_assistant scope text NO ''::text
+column ai6_config_cables definition text NO 
+column ai6_config_cables key text NO 
+column ai6_config_cables revision bigint NO 
+column ai6_config_cables scope text NO ''::text
+column ai6_config_cache definition text NO 
+column ai6_config_cache key text NO 
+column ai6_config_cache revision bigint NO 
+column ai6_config_cache scope text NO ''::text
+column ai6_config_charge definition text NO 
+column ai6_config_charge key text NO 
+column ai6_config_charge revision bigint NO 
+column ai6_config_charge scope text NO ''::text
+column ai6_config_compartment definition text NO 
+column ai6_config_compartment key text NO 
+column ai6_config_compartment revision bigint NO 
+column ai6_config_compartment scope text NO ''::text
+column ai6_config_cover definition text NO 
+column ai6_config_cover key text NO 
+column ai6_config_cover revision bigint NO 
+column ai6_config_cover scope text NO ''::text
+column ai6_config_fragment definition text NO 
+column ai6_config_fragment key text NO 
+column ai6_config_fragment revision bigint NO 
+column ai6_config_fragment scope text NO ''::text
+column ai6_config_loadout definition text NO 
+column ai6_config_loadout key text NO 
+column ai6_config_loadout revision bigint NO 
+column ai6_config_loadout scope text NO ''::text
+column ai6_config_mcp definition text NO 
+column ai6_config_mcp key text NO 
+column ai6_config_mcp revision bigint NO 
+column ai6_config_mcp scope text NO ''::text
+column ai6_config_operation definition text NO 
+column ai6_config_operation key text NO 
+column ai6_config_operation revision bigint NO 
+column ai6_config_operation scope text NO ''::text
+column ai6_config_operation_access definition text NO 
+column ai6_config_operation_access key text NO 
+column ai6_config_operation_access revision bigint NO 
+column ai6_config_operation_access scope text NO ''::text
+column ai6_config_overlay definition text NO 
+column ai6_config_overlay key text NO 
+column ai6_config_overlay revision bigint NO 
+column ai6_config_overlay scope text NO ''::text
+column ai6_config_plugin definition text NO 
+column ai6_config_plugin key text NO 
+column ai6_config_plugin revision bigint NO 
+column ai6_config_plugin scope text NO ''::text
+column ai6_config_policies definition text NO 
+column ai6_config_policies key text NO 
+column ai6_config_policies revision bigint NO 
+column ai6_config_policies scope text NO ''::text
+column ai6_config_pool definition text NO 
+column ai6_config_pool key text NO 
+column ai6_config_pool revision bigint NO 
+column ai6_config_pool scope text NO ''::text
+column ai6_config_registry definition text NO 
+column ai6_config_registry key text NO 
+column ai6_config_registry revision bigint NO 
+column ai6_config_registry scope text NO ''::text
+column ai6_config_review definition text NO 
+column ai6_config_review key text NO 
+column ai6_config_review revision bigint NO 
+column ai6_config_review scope text NO ''::text
+column ai6_config_role definition text NO 
+column ai6_config_role key text NO 
+column ai6_config_role revision bigint NO 
+column ai6_config_role scope text NO ''::text
+column ai6_config_roster definition text NO 
+column ai6_config_roster key text NO 
+column ai6_config_roster revision bigint NO 
+column ai6_config_roster scope text NO ''::text
+column ai6_config_sandbox definition text NO 
+column ai6_config_sandbox key text NO 
+column ai6_config_sandbox revision bigint NO 
+column ai6_config_sandbox scope text NO ''::text
+column ai6_config_secret definition text NO 
+column ai6_config_secret key text NO 
+column ai6_config_secret revision bigint NO 
+column ai6_config_secret scope text NO ''::text
+column ai6_config_secret_provider definition text NO 
+column ai6_config_secret_provider key text NO 
+column ai6_config_secret_provider revision bigint NO 
+column ai6_config_secret_provider scope text NO ''::text
+column ai6_config_station definition text NO 
+column ai6_config_station key text NO 
+column ai6_config_station revision bigint NO 
+column ai6_config_station scope text NO ''::text
+column ai6_config_theater definition text NO 
+column ai6_config_theater key text NO 
+column ai6_config_theater revision bigint NO 
+column ai6_config_theater scope text NO ''::text
+column ai6_config_tls definition text NO 
+column ai6_config_tls key text NO 
+column ai6_config_tls revision bigint NO 
+column ai6_config_tls scope text NO ''::text
+column ai6_config_unex definition text NO 
+column ai6_config_unex key text NO 
+column ai6_config_unex revision bigint NO 
+column ai6_config_unex scope text NO ''::text
+column ai6_controls control_id text NO 
+column ai6_controls record text NO 
+column ai6_controls revision bigint NO 
+column ai6_controls station text NO 
+column ai6_controls status text NO 
+column ai6_factors doc_key text NO 
+column ai6_factors family text NO 
+column ai6_factors revision bigint NO 
+column ai6_factors text text NO 
+column ai6_final_reports mission_id text NO 
+column ai6_final_reports record text NO 
+column ai6_final_reports revision bigint NO 
+column ai6_final_reports run_id text NO 
+column ai6_gateway_frames at double precision NO 
+column ai6_gateway_frames frame bytea NO 
+column ai6_gateway_frames revision bigint NO 
+column ai6_gateway_frames seq bigint NO 
+column ai6_gateway_frames stream text NO 
+column ai6_gateway_mail addressee text NO 
+column ai6_gateway_mail body text NO 
+column ai6_gateway_mail expires double precision NO 
+column ai6_gateway_mail kind text NO 
+column ai6_gateway_mail mail_id text NO 
+column ai6_gateway_mail revision bigint NO 
+column ai6_headquarters expires double precision NO 
+column ai6_headquarters id bigint NO 
+column ai6_headquarters revision bigint NO 
+column ai6_headquarters station text NO 
+column ai6_headquarters term bigint NO 
+column ai6_incidents agent text NO 
+column ai6_incidents history text NO 
+column ai6_incidents revision bigint NO 
+column ai6_issue_cursors cursor text NO 
+column ai6_issue_cursors operation text NO 
+column ai6_issue_cursors revision bigint NO 
+column ai6_issue_cursors tracker text NO 
+column ai6_issue_outbox id text NO 
+column ai6_issue_outbox record text NO 
+column ai6_issue_outbox revision bigint NO 
+column ai6_issue_outbox state text NO 
+column ai6_issue_proposals id text NO 
+column ai6_issue_proposals mission_id text NO 
+column ai6_issue_proposals record text NO 
+column ai6_issue_proposals revision bigint NO 
+column ai6_issue_proposals state text NO 
+column ai6_issue_questions mission_id text NO 
+column ai6_issue_questions questions text NO 
+column ai6_issue_questions revision bigint NO 
+column ai6_issue_replies mission_id text NO 
+column ai6_issue_replies replies text NO 
+column ai6_issue_replies revision bigint NO 
+column ai6_logbooks reports text NO 
+column ai6_logbooks revision bigint NO 
+column ai6_logbooks station text NO 
+column ai6_mission_counters last bigint NO 
+column ai6_mission_counters name text NO 
+column ai6_mission_counters revision bigint NO 
+column ai6_mission_ids entry text YES 
+column ai6_mission_ids folded text NO 
+column ai6_mission_ids handle text NO 
+column ai6_mission_ids mission_id text NO 
+column ai6_mission_ids revision bigint NO 
+column ai6_mission_issues links text NO 
+column ai6_mission_issues mission_id text NO 
+column ai6_mission_issues revision bigint NO 
+column ai6_mission_proposals created_at double precision NO 
+column ai6_mission_proposals id text NO 
+column ai6_mission_proposals operation text NO 
+column ai6_mission_proposals proposal text NO 
+column ai6_mission_proposals revision bigint NO 
+column ai6_mission_proposals state text NO 
+column ai6_mission_reviews gate text NO 
+column ai6_mission_reviews mission_id text NO 
+column ai6_mission_reviews record text NO 
+column ai6_mission_reviews revision bigint NO 
+column ai6_mission_tombstones handle text NO 
+column ai6_mission_tombstones mission_id text NO 
+column ai6_mission_tombstones operation text NO 
+column ai6_mission_tombstones revision integer NO 
+column ai6_oo_preferences person text NO 
+column ai6_oo_preferences record text NO 
+column ai6_oo_preferences revision bigint NO 
+column ai6_principals id text NO 
+column ai6_principals record text NO 
+column ai6_principals revision bigint NO 
+column ai6_quarantines agent text NO 
+column ai6_quarantines record text NO 
+column ai6_quarantines revision bigint NO 
+column ai6_quarantines scope text NO 
+column ai6_report_clearances record text NO 
+column ai6_report_clearances revision bigint NO 
+column ai6_report_clearances subject text NO 
+column ai6_report_links kind text NO 
+column ai6_report_links report_id text NO 
+column ai6_report_links target text NO 
+column ai6_report_sources record text NO 
+column ai6_report_sources reliability text NO 
+column ai6_report_sources revision bigint NO 
+column ai6_report_sources source_key text NO 
+column ai6_report_versions id text NO 
+column ai6_report_versions record text NO 
+column ai6_report_versions report_revision bigint NO 
+column ai6_report_versions revision bigint NO 
+column ai6_reports created double precision NO 
+column ai6_reports credibility bigint YES 
+column ai6_reports deadline double precision YES 
+column ai6_reports id text NO 
+column ai6_reports kind text NO 
+column ai6_reports priority text NO 
+column ai6_reports record text NO 
+column ai6_reports revision bigint NO 
+column ai6_reports run_id text NO 
+column ai6_reports scope text NO 
+column ai6_reports search tsvector YES 
+column ai6_reports source_key text NO 
+column ai6_reports state text NO 
+column ai6_reports updated double precision NO 
+column ai6_reports words text NO ''::text
+column ai6_roster_holds agent text NO 
+column ai6_roster_holds operation text NO 
+column ai6_roster_holds record text NO 
+column ai6_roster_holds revision bigint NO 
+column ai6_roster_holds route text NO 
+column ai6_run_contexts content text NO 
+column ai6_run_contexts conversation text NO 
+column ai6_run_contexts filed_micros bigint NO 
+column ai6_run_contexts operation text NO 
+column ai6_run_contexts record text NO 
+column ai6_run_contexts revision bigint NO 
+column ai6_run_contexts run text NO 
+column ai6_run_ledger_lines line text NO 
+column ai6_run_ledger_lines mission text NO 
+column ai6_run_ledger_lines revision bigint NO 
+column ai6_run_ledger_lines seq bigint NO 
+column ai6_run_ledgers bytes bigint NO 
+column ai6_run_ledgers cut bigint NO 
+column ai6_run_ledgers header text NO 
+column ai6_run_ledgers mission text NO 
+column ai6_run_ledgers next_seq bigint NO 
+column ai6_run_ledgers operation text NO 
+column ai6_run_ledgers revision bigint NO 
+column ai6_run_ledgers updated_micros bigint NO 
+column ai6_runs mission_id text NO 
+column ai6_runs record text NO 
+column ai6_runs revision bigint NO 
+column ai6_runs run_id text NO 
+column ai6_schema version bigint NO 
+column ai6_sealed_values name text NO 
+column ai6_sealed_values record text NO 
+column ai6_sealed_values revision bigint NO 
+column ai6_sealing_keys record text NO 
+column ai6_sealing_keys revision bigint NO 
+column ai6_sealing_keys station text NO 
+column ai6_sleeper_authorizations name text NO 
+column ai6_sleeper_authorizations operation text NO 
+column ai6_sleeper_authorizations record text NO 
+column ai6_sleeper_authorizations revision bigint NO 
+column ai6_source_cursors cursor text NO 
+column ai6_source_cursors operation text NO 
+column ai6_source_cursors provider text NO 
+column ai6_source_cursors revision bigint NO 
+column ai6_source_cursors updated double precision NO 
+column ai6_station_settings max_concurrent_missions bigint NO 
+column ai6_station_settings max_cpu_percent bigint NO 
+column ai6_station_settings min_free_memory_mb bigint NO 
+column ai6_station_settings revision bigint NO 
+column ai6_station_settings station text NO 
+column ai6_stations record text NO 
+column ai6_stations revision bigint NO 
+column ai6_stations station text NO 
+column ai6_timeline at_micros bigint NO 
+column ai6_timeline event text NO 
+column ai6_timeline id text NO 
+column ai6_timeline operation text NO 
+column ai6_timeline revision bigint NO 
+column ai6_trial_suites id text NO 
+column ai6_trial_suites operation text NO 
+column ai6_trial_suites record text NO 
+column ai6_usage ledger text NO 
+column ai6_usage mission text NO 
+column ai6_usage operation text NO 
+column ai6_usage revision bigint NO 
+# indexes
+index ai6_access_tokens_digest_key ai6_access_tokens CREATE UNIQUE INDEX ai6_access_tokens_digest_key ON ai6_access_tokens USING btree (digest)
+index ai6_access_tokens_pkey ai6_access_tokens CREATE UNIQUE INDEX ai6_access_tokens_pkey ON ai6_access_tokens USING btree (token_id)
+index ai6_accounts_pkey ai6_accounts CREATE UNIQUE INDEX ai6_accounts_pkey ON ai6_accounts USING btree (pool, account)
+index ai6_agent_link_codes_pkey ai6_agent_link_codes CREATE UNIQUE INDEX ai6_agent_link_codes_pkey ON ai6_agent_link_codes USING btree (digest)
+index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links USING btree (peer)
+index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links USING btree (person)
+index ai6_agent_links_pkey ai6_agent_links CREATE UNIQUE INDEX ai6_agent_links_pkey ON ai6_agent_links USING btree (link_id)
+index ai6_agent_records_pkey ai6_agent_records CREATE UNIQUE INDEX ai6_agent_records_pkey ON ai6_agent_records USING btree (agent)
+index ai6_agent_roles_pkey ai6_agent_roles CREATE UNIQUE INDEX ai6_agent_roles_pkey ON ai6_agent_roles USING btree (operation, id)
+index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys USING btree (owner)
+index ai6_api_keys_pkey ai6_api_keys CREATE UNIQUE INDEX ai6_api_keys_pkey ON ai6_api_keys USING btree (id)
+index ai6_approvals_mission ai6_approvals CREATE INDEX ai6_approvals_mission ON ai6_approvals USING btree (operation, mission, seq)
+index ai6_approvals_pkey ai6_approvals CREATE UNIQUE INDEX ai6_approvals_pkey ON ai6_approvals USING btree (operation, id)
+index ai6_assistant_log_conversation ai6_assistant_log CREATE INDEX ai6_assistant_log_conversation ON ai6_assistant_log USING btree (conversation, at_micros, id)
+index ai6_assistant_log_order ai6_assistant_log CREATE INDEX ai6_assistant_log_order ON ai6_assistant_log USING btree (at_micros, id)
+index ai6_assistant_log_person ai6_assistant_log CREATE INDEX ai6_assistant_log_person ON ai6_assistant_log USING btree (person)
+index ai6_assistant_log_pkey ai6_assistant_log CREATE UNIQUE INDEX ai6_assistant_log_pkey ON ai6_assistant_log USING btree (id)
+index ai6_audit_at ai6_audit CREATE INDEX ai6_audit_at ON ai6_audit USING btree (at, id)
+index ai6_audit_pkey ai6_audit CREATE UNIQUE INDEX ai6_audit_pkey ON ai6_audit USING btree (id)
+index ai6_brief_leases_pkey ai6_brief_leases CREATE UNIQUE INDEX ai6_brief_leases_pkey ON ai6_brief_leases USING btree (key)
+index ai6_briefs_pkey ai6_briefs CREATE UNIQUE INDEX ai6_briefs_pkey ON ai6_briefs USING btree (key)
+index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs USING btree (state)
+index ai6_cable_quotas_pkey ai6_cable_quotas CREATE UNIQUE INDEX ai6_cable_quotas_pkey ON ai6_cable_quotas USING btree (key)
+index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables USING btree (expires_at)
+index ai6_cables_pkey ai6_cables CREATE UNIQUE INDEX ai6_cables_pkey ON ai6_cables USING btree (id)
+index ai6_cables_sender_agent_idempotency_key_key ai6_cables CREATE UNIQUE INDEX ai6_cables_sender_agent_idempotency_key_key ON ai6_cables USING btree (sender_agent, idempotency_key)
+index ai6_charges_pkey ai6_charges CREATE UNIQUE INDEX ai6_charges_pkey ON ai6_charges USING btree (scope)
+index ai6_class_authorizations_pkey ai6_class_authorizations CREATE UNIQUE INDEX ai6_class_authorizations_pkey ON ai6_class_authorizations USING btree (operation, id)
+index ai6_clearance_grants_pkey ai6_clearance_grants CREATE UNIQUE INDEX ai6_clearance_grants_pkey ON ai6_clearance_grants USING btree (operation, agent)
+index ai6_clock_pkey ai6_clock CREATE UNIQUE INDEX ai6_clock_pkey ON ai6_clock USING btree (name)
+index ai6_config_access_pkey ai6_config_access CREATE UNIQUE INDEX ai6_config_access_pkey ON ai6_config_access USING btree (scope, key)
+index ai6_config_agent_pkey ai6_config_agent CREATE UNIQUE INDEX ai6_config_agent_pkey ON ai6_config_agent USING btree (scope, key)
+index ai6_config_assistant_pkey ai6_config_assistant CREATE UNIQUE INDEX ai6_config_assistant_pkey ON ai6_config_assistant USING btree (scope, key)
+index ai6_config_cables_pkey ai6_config_cables CREATE UNIQUE INDEX ai6_config_cables_pkey ON ai6_config_cables USING btree (scope, key)
+index ai6_config_cache_pkey ai6_config_cache CREATE UNIQUE INDEX ai6_config_cache_pkey ON ai6_config_cache USING btree (scope, key)
+index ai6_config_charge_pkey ai6_config_charge CREATE UNIQUE INDEX ai6_config_charge_pkey ON ai6_config_charge USING btree (scope, key)
+index ai6_config_compartment_pkey ai6_config_compartment CREATE UNIQUE INDEX ai6_config_compartment_pkey ON ai6_config_compartment USING btree (scope, key)
+index ai6_config_cover_pkey ai6_config_cover CREATE UNIQUE INDEX ai6_config_cover_pkey ON ai6_config_cover USING btree (scope, key)
+index ai6_config_fragment_pkey ai6_config_fragment CREATE UNIQUE INDEX ai6_config_fragment_pkey ON ai6_config_fragment USING btree (scope, key)
+index ai6_config_loadout_pkey ai6_config_loadout CREATE UNIQUE INDEX ai6_config_loadout_pkey ON ai6_config_loadout USING btree (scope, key)
+index ai6_config_mcp_pkey ai6_config_mcp CREATE UNIQUE INDEX ai6_config_mcp_pkey ON ai6_config_mcp USING btree (scope, key)
+index ai6_config_operation_access_pkey ai6_config_operation_access CREATE UNIQUE INDEX ai6_config_operation_access_pkey ON ai6_config_operation_access USING btree (scope, key)
+index ai6_config_operation_pkey ai6_config_operation CREATE UNIQUE INDEX ai6_config_operation_pkey ON ai6_config_operation USING btree (scope, key)
+index ai6_config_overlay_pkey ai6_config_overlay CREATE UNIQUE INDEX ai6_config_overlay_pkey ON ai6_config_overlay USING btree (scope, key)
+index ai6_config_plugin_pkey ai6_config_plugin CREATE UNIQUE INDEX ai6_config_plugin_pkey ON ai6_config_plugin USING btree (scope, key)
+index ai6_config_policies_pkey ai6_config_policies CREATE UNIQUE INDEX ai6_config_policies_pkey ON ai6_config_policies USING btree (scope, key)
+index ai6_config_pool_pkey ai6_config_pool CREATE UNIQUE INDEX ai6_config_pool_pkey ON ai6_config_pool USING btree (scope, key)
+index ai6_config_registry_pkey ai6_config_registry CREATE UNIQUE INDEX ai6_config_registry_pkey ON ai6_config_registry USING btree (scope, key)
+index ai6_config_review_pkey ai6_config_review CREATE UNIQUE INDEX ai6_config_review_pkey ON ai6_config_review USING btree (scope, key)
+index ai6_config_role_pkey ai6_config_role CREATE UNIQUE INDEX ai6_config_role_pkey ON ai6_config_role USING btree (scope, key)
+index ai6_config_roster_pkey ai6_config_roster CREATE UNIQUE INDEX ai6_config_roster_pkey ON ai6_config_roster USING btree (scope, key)
+index ai6_config_sandbox_pkey ai6_config_sandbox CREATE UNIQUE INDEX ai6_config_sandbox_pkey ON ai6_config_sandbox USING btree (scope, key)
+index ai6_config_secret_pkey ai6_config_secret CREATE UNIQUE INDEX ai6_config_secret_pkey ON ai6_config_secret USING btree (scope, key)
+index ai6_config_secret_provider_pkey ai6_config_secret_provider CREATE UNIQUE INDEX ai6_config_secret_provider_pkey ON ai6_config_secret_provider USING btree (scope, key)
+index ai6_config_station_pkey ai6_config_station CREATE UNIQUE INDEX ai6_config_station_pkey ON ai6_config_station USING btree (scope, key)
+index ai6_config_theater_pkey ai6_config_theater CREATE UNIQUE INDEX ai6_config_theater_pkey ON ai6_config_theater USING btree (scope, key)
+index ai6_config_tls_pkey ai6_config_tls CREATE UNIQUE INDEX ai6_config_tls_pkey ON ai6_config_tls USING btree (scope, key)
+index ai6_config_unex_pkey ai6_config_unex CREATE UNIQUE INDEX ai6_config_unex_pkey ON ai6_config_unex USING btree (scope, key)
+index ai6_controls_pkey ai6_controls CREATE UNIQUE INDEX ai6_controls_pkey ON ai6_controls USING btree (control_id)
+index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON ai6_controls USING btree (revision)
+index ai6_controls_station ai6_controls CREATE INDEX ai6_controls_station ON ai6_controls USING btree (station, status)
+index ai6_factors_pkey ai6_factors CREATE UNIQUE INDEX ai6_factors_pkey ON ai6_factors USING btree (family, doc_key)
+index ai6_factors_revision ai6_factors CREATE INDEX ai6_factors_revision ON ai6_factors USING btree (family, revision)
+index ai6_final_reports_pkey ai6_final_reports CREATE UNIQUE INDEX ai6_final_reports_pkey ON ai6_final_reports USING btree (run_id)
+index ai6_gateway_frames_at ai6_gateway_frames CREATE INDEX ai6_gateway_frames_at ON ai6_gateway_frames USING btree (at)
+index ai6_gateway_frames_pkey ai6_gateway_frames CREATE UNIQUE INDEX ai6_gateway_frames_pkey ON ai6_gateway_frames USING btree (stream, seq)
+index ai6_gateway_frames_revision ai6_gateway_frames CREATE INDEX ai6_gateway_frames_revision ON ai6_gateway_frames USING btree (stream, revision)
+index ai6_gateway_mail_addressee ai6_gateway_mail CREATE INDEX ai6_gateway_mail_addressee ON ai6_gateway_mail USING btree (addressee, revision)
+index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_expires ON ai6_gateway_mail USING btree (expires)
+index ai6_gateway_mail_pkey ai6_gateway_mail CREATE UNIQUE INDEX ai6_gateway_mail_pkey ON ai6_gateway_mail USING btree (mail_id)
+index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail USING btree (revision)
+index ai6_headquarters_pkey ai6_headquarters CREATE UNIQUE INDEX ai6_headquarters_pkey ON ai6_headquarters USING btree (id)
+index ai6_incidents_pkey ai6_incidents CREATE UNIQUE INDEX ai6_incidents_pkey ON ai6_incidents USING btree (agent)
+index ai6_issue_cursors_pkey ai6_issue_cursors CREATE UNIQUE INDEX ai6_issue_cursors_pkey ON ai6_issue_cursors USING btree (operation, tracker)
+index ai6_issue_outbox_pkey ai6_issue_outbox CREATE UNIQUE INDEX ai6_issue_outbox_pkey ON ai6_issue_outbox USING btree (id)
+index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox USING btree (state)
+index ai6_issue_proposals_pkey ai6_issue_proposals CREATE UNIQUE INDEX ai6_issue_proposals_pkey ON ai6_issue_proposals USING btree (id)
+index ai6_issue_questions_pkey ai6_issue_questions CREATE UNIQUE INDEX ai6_issue_questions_pkey ON ai6_issue_questions USING btree (mission_id)
+index ai6_issue_replies_pkey ai6_issue_replies CREATE UNIQUE INDEX ai6_issue_replies_pkey ON ai6_issue_replies USING btree (mission_id)
+index ai6_logbooks_pkey ai6_logbooks CREATE UNIQUE INDEX ai6_logbooks_pkey ON ai6_logbooks USING btree (station)
+index ai6_mission_counters_pkey ai6_mission_counters CREATE UNIQUE INDEX ai6_mission_counters_pkey ON ai6_mission_counters USING btree (name)
+index ai6_mission_ids_entry_key ai6_mission_ids CREATE UNIQUE INDEX ai6_mission_ids_entry_key ON ai6_mission_ids USING btree (entry)
+index ai6_mission_ids_pkey ai6_mission_ids CREATE UNIQUE INDEX ai6_mission_ids_pkey ON ai6_mission_ids USING btree (folded)
+index ai6_mission_issues_pkey ai6_mission_issues CREATE UNIQUE INDEX ai6_mission_issues_pkey ON ai6_mission_issues USING btree (mission_id)
+index ai6_mission_proposals_pkey ai6_mission_proposals CREATE UNIQUE INDEX ai6_mission_proposals_pkey ON ai6_mission_proposals USING btree (operation, id)
+index ai6_mission_reviews_pkey ai6_mission_reviews CREATE UNIQUE INDEX ai6_mission_reviews_pkey ON ai6_mission_reviews USING btree (mission_id, gate)
+index ai6_mission_tombstones_pkey ai6_mission_tombstones CREATE UNIQUE INDEX ai6_mission_tombstones_pkey ON ai6_mission_tombstones USING btree (mission_id)
+index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_preferences_pkey ON ai6_oo_preferences USING btree (person)
+index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
+index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_pkey ON ai6_quarantines USING btree (agent, scope)
+index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
+index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
+index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links USING btree (kind, target)
+index ai6_report_sources_pkey ai6_report_sources CREATE UNIQUE INDEX ai6_report_sources_pkey ON ai6_report_sources USING btree (source_key)
+index ai6_report_versions_pkey ai6_report_versions CREATE UNIQUE INDEX ai6_report_versions_pkey ON ai6_report_versions USING btree (id, report_revision)
+index ai6_reports_pkey ai6_reports CREATE UNIQUE INDEX ai6_reports_pkey ON ai6_reports USING btree (id)
+index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_reports USING btree (scope, created)
+index ai6_reports_search ai6_reports CREATE INDEX ai6_reports_search ON ai6_reports USING gin (search)
+index ai6_roster_holds_pkey ai6_roster_holds CREATE UNIQUE INDEX ai6_roster_holds_pkey ON ai6_roster_holds USING btree (operation, agent, route)
+index ai6_run_contexts_conversation ai6_run_contexts CREATE INDEX ai6_run_contexts_conversation ON ai6_run_contexts USING btree (conversation)
+index ai6_run_contexts_order ai6_run_contexts CREATE INDEX ai6_run_contexts_order ON ai6_run_contexts USING btree (filed_micros, run)
+index ai6_run_contexts_pkey ai6_run_contexts CREATE UNIQUE INDEX ai6_run_contexts_pkey ON ai6_run_contexts USING btree (run)
+index ai6_run_ledger_lines_pkey ai6_run_ledger_lines CREATE UNIQUE INDEX ai6_run_ledger_lines_pkey ON ai6_run_ledger_lines USING btree (mission, seq)
+index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers USING btree (updated_micros, mission)
+index ai6_run_ledgers_pkey ai6_run_ledgers CREATE UNIQUE INDEX ai6_run_ledgers_pkey ON ai6_run_ledgers USING btree (mission)
+index ai6_runs_mission ai6_runs CREATE INDEX ai6_runs_mission ON ai6_runs USING btree (mission_id)
+index ai6_runs_pkey ai6_runs CREATE UNIQUE INDEX ai6_runs_pkey ON ai6_runs USING btree (run_id)
+index ai6_sealed_values_pkey ai6_sealed_values CREATE UNIQUE INDEX ai6_sealed_values_pkey ON ai6_sealed_values USING btree (name)
+index ai6_sealing_keys_pkey ai6_sealing_keys CREATE UNIQUE INDEX ai6_sealing_keys_pkey ON ai6_sealing_keys USING btree (station)
+index ai6_sleeper_authorizations_pkey ai6_sleeper_authorizations CREATE UNIQUE INDEX ai6_sleeper_authorizations_pkey ON ai6_sleeper_authorizations USING btree (operation, name)
+index ai6_source_cursors_pkey ai6_source_cursors CREATE UNIQUE INDEX ai6_source_cursors_pkey ON ai6_source_cursors USING btree (operation, provider)
+index ai6_station_settings_pkey ai6_station_settings CREATE UNIQUE INDEX ai6_station_settings_pkey ON ai6_station_settings USING btree (station)
+index ai6_stations_pkey ai6_stations CREATE UNIQUE INDEX ai6_stations_pkey ON ai6_stations USING btree (station)
+index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline USING btree (operation, at_micros, id)
+index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline USING btree (at_micros, id)
+index ai6_timeline_pkey ai6_timeline CREATE UNIQUE INDEX ai6_timeline_pkey ON ai6_timeline USING btree (id)
+index ai6_trial_suites_pkey ai6_trial_suites CREATE UNIQUE INDEX ai6_trial_suites_pkey ON ai6_trial_suites USING btree (operation, id)
+index ai6_usage_pkey ai6_usage CREATE UNIQUE INDEX ai6_usage_pkey ON ai6_usage USING btree (operation, mission)
+# views
