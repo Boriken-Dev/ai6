@@ -3,8 +3,9 @@
 //! them would judge them, with nothing started and nothing changed.
 
 use super::elevation;
-use super::plugins::{PluginPolicy, check_libraries_under};
+use super::plugins::{LibraryCheck, PluginPolicy, check_libraries_under};
 use crate::bootstrap::{Bootstrap, Located};
+use crate::directorates::m::charges::{EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
 use crate::directorates::m::config::ConfigSnapshot;
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
@@ -49,6 +50,7 @@ pub fn check_station(
     for line in scan.failed.iter().chain(&scan.unreadable) {
         check.notices.push(format!("provider libraries: {line}"));
     }
+    check_charge_coverage(&mut check, snapshot, station, &scan.checked);
     let secrets_dir = located.secrets_dir().ok();
     let catalog = (snapshot.settings.loadouts != LoadoutCatalog::default())
         .then_some(&snapshot.settings.loadouts);
@@ -73,6 +75,87 @@ pub fn check_station(
         Err(error) => check.errors.push(error),
     }
     check
+}
+
+/// Judges the rule that M and every Station always have a charge: an error for each of `m` and
+/// `station` (the id checked, when there is one) with no charge, and a notice for a charge whose
+/// Agent needs a handler no provider library found here looks like. The handlers a Station
+/// serves are known only to a running one, so that part names a library by its file name and
+/// is a notice, never an error.
+fn check_charge_coverage(
+    check: &mut PolicyCheck,
+    snapshot: &ConfigSnapshot,
+    station: &str,
+    libraries: &[LibraryCheck],
+) {
+    let roster = &snapshot.roster;
+    let gaps = coverage_gaps(
+        roster.charges().keys(),
+        (!station.is_empty()).then_some(station),
+    );
+    for gap in &gaps {
+        check.errors.push(if gap == M_SCOPE {
+            "charge: M has no charge; add a `[charge.m]` record".to_owned()
+        } else {
+            format!(
+                "charge: Station {station} has no charge; add a `[charge.\"{gap}\"]` record, or a `[charge.\"{EVERY_STATION_SCOPE}\"]` template for every Station without its own"
+            )
+        });
+    }
+    let control = snapshot
+        .settings
+        .station
+        .roles
+        .as_ref()
+        .is_none_or(|roles| roles.iter().any(|role| role == "control"));
+    let mut judged = Vec::new();
+    if !gaps.iter().any(|gap| gap == M_SCOPE) && control {
+        judged.push(("m", roster.charges().get(M_SCOPE).cloned()));
+    }
+    if !station.is_empty() && !gaps.iter().any(|gap| gap != M_SCOPE) {
+        judged.push(("Station", roster.station_charge(station)));
+    }
+    for (whose, charge) in judged {
+        let Some(charge) = charge else { continue };
+        let Ok(agent) = roster.agent(None, &charge.settings.agent) else {
+            continue;
+        };
+        let handlers: Vec<String> = if agent.is_routed() {
+            agent
+                .routes
+                .iter()
+                .map(|route| route.handler.clone())
+                .collect()
+        } else {
+            agent.handler.iter().cloned().collect()
+        };
+        if !handlers.is_empty()
+            && !handlers
+                .iter()
+                .any(|handler| library_for(handler, libraries))
+        {
+            check.notices.push(format!(
+                "charge: the Agent {} of {whose}'s charge needs the handler {} and no provider library found here is named for one (a running Station knows the handlers it has)",
+                charge.settings.agent,
+                handlers.join(" or "),
+            ));
+        }
+    }
+}
+
+/// Whether one of `libraries` is the handler `handler`'s: a file named for the `ai6-agent-<id>`
+/// crate, either spelling of the separator.
+fn library_for(handler: &str, libraries: &[LibraryCheck]) -> bool {
+    let wanted = format!(
+        "ai6_agent_{}",
+        handler.to_ascii_lowercase().replace('-', "_")
+    );
+    libraries.iter().any(|library| {
+        let name = library.path.rsplit(['/', '\\']).next().unwrap_or_default();
+        name.to_ascii_lowercase()
+            .replace('-', "_")
+            .contains(&wanted)
+    })
 }
 
 /// The effective policy a command acts under: the install's, the system file's limits and the stored

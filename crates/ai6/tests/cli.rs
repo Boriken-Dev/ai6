@@ -1441,10 +1441,69 @@ fn config_keeps_only_what_concerns_the_bootstrap_file() {
     }
 }
 
+/// Writes the Agent and the charges every configuration needs: M's, and the `station:*`
+/// template that keeps every Station with no record of its own.
+fn write_charges(dir: &std::path::Path, charges: &str) {
+    std::fs::write(
+        dir.join("agents.toml"),
+        "[role.intake]\npurpose = \"Take in.\"\npolicy = \"Report.\"\n\
+         [agent.007]\nhandler = \"mock-agent\"\nroles = [\"intake\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("charges.toml"), charges).unwrap();
+}
+
+const M_AND_TEMPLATE: &str =
+    "[charge.m]\nagent = \"007\"\n[charge.\"station:*\"]\nagent = \"007\"\n";
+
+#[test]
+fn config_check_fails_naming_a_missing_m_and_this_stations_missing_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "id = \"hq-1\"\n");
+    write_charges(dir.path(), "");
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    let refused = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}{refused}");
+    assert!(said.contains("error charge: M has no charge"), "{said}");
+    assert!(
+        said.contains("error charge: Station hq-1 has no charge") && said.contains("station:hq-1"),
+        "{said}"
+    );
+    assert!(!said.contains("every record reads"), "{said}");
+}
+
+#[test]
+fn config_check_passes_a_station_kept_by_the_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "id = \"hq-1\"\n");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("every record reads"), "{said}");
+    assert!(!said.contains("has no charge"), "{said}");
+    // The handler set is known only to a running Station: a library not named for it is a note.
+    assert!(
+        said.contains("note charge: the Agent 007 of m's charge needs the handler mock-agent")
+            && said.contains("of Station's charge"),
+        "{said}"
+    );
+}
+
 #[test]
 fn config_check_names_what_a_station_on_this_build_would_leave_out_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let file = bootstrap(dir.path(), "");
+    write_charges(dir.path(), M_AND_TEMPLATE);
     std::fs::write(
         dir.path().join("operations.toml"),
         "[operation.G]
@@ -1505,6 +1564,7 @@ mystery = \"hunter2\"
 fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let file = bootstrap(dir.path(), "");
+    write_charges(dir.path(), M_AND_TEMPLATE);
     let check = || {
         ai6()
             .args(["config", "check", "--config"])
