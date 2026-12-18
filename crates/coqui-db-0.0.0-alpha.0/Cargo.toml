@@ -1,0 +1,88 @@
+# coqui-db/. at 8257ee2af20e64f3e6abb160f501f6b7ab524c95, with what it inherits written out.
+[package]
+name = "coqui-db"
+version = "0.0.0-alpha.0"
+description = "One synchronous API over SQLite and PostgreSQL: transactions with a fixed isolation, a schema that brings itself up to date, reconnects, and rustls"
+readme = "README.md"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/coqui-db"
+homepage = "https://boriken-dev.github.io/coqui-db/"
+keywords = ["sql", "sqlite", "postgres", "database"]
+categories = ["database"]
+exclude = [".*", "*.local.*", "/tools/"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
+[features]
+default = []
+sqlite = ["dep:rusqlite", "dep:tracing"]
+postgres = ["dep:tokio-postgres", "dep:tokio-rustls", "dep:rustls", "dep:rustls-native-certs", "dep:tokio", "dep:tracing"]
+testing = ["postgres", "dep:uuid"]
+guatiao = ["dep:guatiao", "guatiao/derive"]
+[dependencies]
+[dependencies.coqui-builder]
+git = "https://github.com/Boriken-Dev/coqui-builder"
+rev = "8b640c314b7a08abaf7e58c66c04c818b4f32ad9"
+features = ["derive", "zeroize"]
+[dependencies.thiserror]
+version = "2"
+default-features = false
+[dependencies.tracing]
+version = "0.1"
+optional = true
+default-features = false
+features = ["std"]
+[dependencies.rusqlite]
+version = "0.41"
+optional = true
+default-features = false
+features = ["bundled", "cache"]
+[dependencies.tokio]
+version = "1"
+optional = true
+default-features = false
+features = ["rt", "net", "time", "sync"]
+[dependencies.tokio-postgres]
+version = "0.7.18"
+optional = true
+default-features = false
+features = ["runtime"]
+[dependencies.tokio-rustls]
+version = "0.26"
+optional = true
+default-features = false
+features = ["ring", "tls12"]
+[dependencies.rustls]
+version = "0.23"
+optional = true
+default-features = false
+features = ["std", "ring"]
+[dependencies.rustls-native-certs]
+version = "0.8"
+optional = true
+[dependencies.uuid]
+version = "1"
+optional = true
+default-features = false
+features = ["std", "v4"]
+[dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "087bb76f425398939936736ceb89f56945b88793"
+optional = true
+[dev-dependencies]
+tempfile = "3"
+rcgen = "0.14"
+[dev-dependencies.tokio]
+version = "1"
+default-features = false
+features = ["macros", "rt", "rt-multi-thread", "time"]
