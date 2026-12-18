@@ -744,7 +744,9 @@ keystore certificate for HTTPS and WebSocket attachments. The default `auto` sen
 usable match to the server's requested CA list and fails naming every match when several
 qualify. `none` sends no certificate. A certificate's hex SHA-1 or SHA-256 thumbprint, or
 a case-insensitive substring of its subject, selects one explicitly. The configured trust
-anchors apply in every mode.
+anchors apply in every mode, and so does the proxy of the environment (`HTTPS_PROXY`,
+`ALL_PROXY`, `NO_PROXY`): through an `http://` proxy's tunnel the TLS session, certificate
+included, is end to end with Universal Exports.
 
 ### Outer Office: `[unex]` and `[oo]`
 

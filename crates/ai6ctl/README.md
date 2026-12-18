@@ -131,8 +131,10 @@ exactly one usable certificate was issued. If several match, the command fails n
 Select one by its SHA-1 or SHA-256 thumbprint or case-insensitive subject substring, or use
 `--client-cert none` to send no certificate. The private key stays in the OS keystore.
 The public roots and any configured CA file are trusted in every mode.
-HTTPS connects directly in `auto` and explicit certificate modes to keep the certificate
-selection scoped to the gateway. With `none`, normal HTTP proxy configuration applies.
+HTTP requests keep the proxy configuration of the environment (`HTTPS_PROXY`, `ALL_PROXY`,
+`NO_PROXY`) in every mode: through an `http://` proxy's tunnel the TLS session, and the
+certificate, is end to end with the gateway. An `https://` proxy that asks for a certificate is
+answered by the same selection rule.
 
 ## Exit status
 

@@ -1934,17 +1934,13 @@ async fn run() -> Result<(), String> {
     let server = server_url(&origin(cli.server.as_deref(), cli.config.as_deref())?)?;
     let authorities = ca_authorities(cli.ca_file.as_deref(), cli.config.as_deref())?;
     let selection = client_certificate(cli.client_cert, cli.config.as_deref())?;
-    let client_identity =
-        server.scheme() == "https" && !matches!(selection, tls::ClientCertificate::None);
     let tls = tls::config(&server, authorities, selection)?;
+    // A configured proxy is kept: through an `http://` proxy's CONNECT tunnel the TLS session,
+    // and so the client certificate, is end to end with Universal Exports. An `https://` proxy
+    // gets the same configuration, so one that asks is answered by the same selection rule.
     let mut builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .use_preconfigured_tls((*tls).clone());
-    // reqwest also uses the preconfigured client resolver for TLS to a forward proxy.
-    // Connect directly when the resolver may prove an operator's identity.
-    if client_identity {
-        builder = builder.no_proxy();
-    }
     let _ = REQUEST_LIMIT.set((cli.timeout, std::time::Instant::now()));
     if cli.timeout > 0.0 {
         builder =

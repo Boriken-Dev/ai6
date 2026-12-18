@@ -2220,6 +2220,16 @@ mod client_certificates {
             args: &[&str],
             env: Option<&str>,
         ) -> std::process::Output {
+            self.health_command(server, ca, args, env).output().unwrap()
+        }
+
+        fn health_command(
+            &self,
+            server: &str,
+            ca: &Path,
+            args: &[&str],
+            env: Option<&str>,
+        ) -> Command {
             let mut command = Command::new(env!("CARGO_BIN_EXE_ai6ctl"));
             command
                 .arg("--server")
@@ -2238,7 +2248,7 @@ mod client_certificates {
             if let Some(value) = env {
                 command.env("UNEX_CLIENT_CERT", value);
             }
-            command.output().unwrap()
+            command
         }
 
         fn gateway(&self, require_certificate: bool) -> (String, PathBuf) {
@@ -2314,6 +2324,86 @@ mod client_certificates {
             });
             (server, server_ca_file)
         }
+    }
+
+    /// A forward proxy on loopback that tunnels `CONNECT` requests and counts them.
+    fn connect_proxy() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let tunnels = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = tunnels.clone();
+        std::thread::spawn(move || {
+            for mut client in listener.incoming().map_while(Result::ok) {
+                client
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if client.read(&mut byte).ok() != Some(1) {
+                        break;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let Some(target) = head
+                    .strip_prefix("CONNECT ")
+                    .and_then(|rest| rest.split(' ').next())
+                else {
+                    continue;
+                };
+                let Ok(upstream) = std::net::TcpStream::connect(target) else {
+                    continue;
+                };
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .unwrap();
+                client.set_read_timeout(None).unwrap();
+                let (mut client_in, mut upstream_out) =
+                    (client.try_clone().unwrap(), upstream.try_clone().unwrap());
+                let (mut upstream_in, mut client_out) = (upstream, client);
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut client_in, &mut upstream_out);
+                    let _ = upstream_out.shutdown(std::net::Shutdown::Write);
+                });
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut upstream_in, &mut client_out);
+                    let _ = client_out.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        });
+        (proxy, tunnels)
+    }
+
+    #[test]
+    fn a_client_certificate_reaches_the_gateway_through_a_configured_proxy() {
+        let Some(keystore) = Keystore::new() else {
+            return;
+        };
+        keystore.add("alice", "01");
+        let (server, ca) = keystore.gateway(true);
+        let (proxy, tunnels) = connect_proxy();
+        let output = keystore
+            .health_command(&server, &ca, &[], None)
+            .env("HTTPS_PROXY", &proxy)
+            .env_remove("https_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            tunnels.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the request did not go through HTTPS_PROXY"
+        );
     }
 
     #[test]

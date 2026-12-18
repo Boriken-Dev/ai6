@@ -31,9 +31,11 @@ name their subjects, thumbprints and keystore labels. Choose a SHA-1 or SHA-256 
 (spaces and colons are accepted) or a case-insensitive substring of the subject to select a
 certificate explicitly. A query must identify exactly one valid client certificate. Use `none`
 to send no client certificate. Windows CNG, macOS Keychain and PKCS#11 keys stay in their
-keystores; the keystore handles any PIN entry. HTTPS connects directly with `auto` or an
-explicit certificate, so a forward proxy cannot request the operator's certificate. With
-`none`, HTTP requests use the normal proxy configuration. API requests continue to use the person's bearer.
+keystores; the keystore handles any PIN entry. HTTP requests keep the proxy the environment
+names (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) in every mode: through an `http://` proxy's
+`CONNECT` tunnel the TLS session, certificate included, is end to end with Universal Exports;
+an `https://` proxy that asks for a certificate is answered by the same selection rule.
+WebSocket attachments connect directly. API requests continue to use the person's bearer.
 
 - `ai6ctl health` checks `GET /health` and prints `Universal Exports is healthy`.
 - `ai6ctl stations` lists visible Station health, HQS status, running/capacity, roles,
