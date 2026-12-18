@@ -1308,7 +1308,8 @@ pub struct IdentitySettings { dir: Option<PathBuf> }
 pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> }
 pub struct SecretSettings { dir: Option<PathBuf> }
 pub struct StationSettings { id: Option<String>, state_dir: Option<PathBuf>, listen: Option<SocketAddr>,
-    plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings }
+    plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings, peers: PeerSettings, node: NodeBootstrap }
+pub struct NodeBootstrap { headquarters: Vec<String> }   // [station.node] headquarters: the Stations this host's node accepts as Headquarters (default none: no Station is); read once at start, out of a Registry writer's reach
 pub struct AccessSettings { chief: Vec<String> }   // [unex.access] chief: always-chief subjects
 pub struct PagesSettings { dir: Option<PathBuf>, origin: Option<String>, listen: Option<SocketAddr> }
 pub struct UnexTlsSettings { certificate: Option<PathBuf>, key: Option<PathBuf> }   // [unex.tls]: PEM files; both or neither
@@ -2578,17 +2579,21 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 `NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (`["tcp://0.0.0.0:17630"]`), `dial` (none), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
-`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `strangers_kept` 64,
+`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself.
 
 Gotchas: a question the node cannot answer is refused (an unreadable local grants file, no snapshot and no cache); a grant
 removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node believes a Registry document only when the roots its Station pins (`trust.json` in the sealing directory) vouch for its signature
-(`trust::assemble`), kept under its own key and not older than one already seen (`Snapshot::floors`): whoever writes the Registry writes
-documents, not signatures. The default grant is the node's own (`Trust::default_grant`, to the repair key of the lease holder, never in the
+(`trust::assemble(docs, checker, floors, now, skew)`), kept under its own key, not signed beyond `now + skew`, not under a certificate serial below the highest seen for its
+signer and not older than one already seen (`Snapshot::floors`, kept in `<state>/node/floors.json` apart from `grants.json` so a restart or a lost copy keeps them; a node
+with none takes its first read as the baseline and logs that it did): whoever writes the Registry writes documents, not signatures. Two records that name one key are
+neither believed. The default grant is the node's own (`Trust::default_grant`, to the repair key of the lease holder, never in the
 Registry; roots: `<state>/logs`, `<install_dir>/incoming`, `[node] file_roots`). `Headquarters` is the repair key (`StationNode::repair_id`) of the lease holder
-when its certificate is Headquarters-eligible; the node key is `station:<id>` only, and Theaters dial with it (`StationHost`), while `HostService` dials
+when its certificate is Headquarters-eligible and this host's bootstrap file names it (`[station.node] headquarters`, `NodeBootstrap`, read once at start, default none;
+`TrustConfig::headquarters_stations`, `RunConfig::headquarters_stations`): the lease row is the Registry's and gives nothing alone. `station::node::roots::default_roots(&Layout, file_roots) -> Roots { roots, refused }`
+leaves out a `[node] file_roots` entry that overlaps the state, identity or configuration directory or `<install_dir>/{releases,current,node}`; the node key is `station:<id>` only, and Theaters dial with it (`StationHost`), while `HostService` dials
 with the repair key (`StationHost::repairing`, `Plugins::repair_transport`). The snapshot answers for `cache_life`, the lease is judged at each question. A person's key reaches this node only when it is proven (a handshake seen after it was enrolled and within
 `[unex.gateway] bohio_key_proof_wait`), a grant names the person, and the gateway's answer in `node_people` for this Station says they hold
 `station.host` and has not lapsed (`host_answer_life`): with none, the key is refused. The node proves a stranger at its next refresh, not in the

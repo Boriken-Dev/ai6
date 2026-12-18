@@ -922,17 +922,39 @@ answers (`node_people`) and the enrolled keys (`bohio_keys`) are signed by the g
 root certified for `host-grants` (`AI6_EXPORTS_SECRET_REQUESTER`, certified with `ai6 secret-trust
 certify --purpose host-grants`); the proof that a key completed a handshake is signed by the Station
 whose node saw it. A document that is unsigned, signed by the wrong kind of signer, kept under a
-key other than the one it names, or older than one the node already saw is ignored and named in
-the node's log, and one that cannot be read leaves the others standing. A Station is Headquarters
-only when its certificate also marks it Headquarters-eligible. A Station with no root pinned
-believes no document of the Registry: only the grants made on the host answer. A gateway with
-no such key writes no grant, answer or key.
+key other than the one it names, signed further ahead of the node's clock than `[node] clock_skew`
+allows (300 seconds by default: the difference two machines' clocks may have, so one far-future
+signature cannot hold a document's place against every later one), signed under a certificate older
+than one the node already saw for the same signer, or older than a copy of the same document the
+node already saw is ignored and named in the node's log, and one that cannot be read leaves the
+others standing. A Station with no root pinned believes no document of the Registry: only the
+grants made on the host answer. A gateway with no such key writes no grant, answer or key.
 
-What is not signed: the Headquarters lease. A writer of the Registry can name another Station that
-holds it, but only a Station whose certificate marks it eligible, and only that Station's own
-repair key, is then Headquarters; the cost of a forged lease is that M's repairs go to a different
-real Station, which is audited. A Station that only dials (`listen = []`) publishes no endpoint, and
-Headquarters reaches it through the link it dials.
+**What a node keeps so a replay fails after a restart.** The newest signing time the node saw of
+each document and the highest certificate serial it saw of each signer (a Station's or the
+gateway's) are kept in `<state>/node/floors.json` (private), apart from the copy of the grants, so a
+restart, a lost or aged copy of the grants or a fresh process keeps them: an older copy of a
+document, and a certificate renewed at a higher serial without revoking the old one, are refused
+from then on. A newer serial seen in one read retires the older ones in that same read. Renewing a
+certificate is still `certify` at the next serial; `revoke` of the old serial is what ends it on a
+node that never saw the new one. **A node with no floor on disk** (a new install, or the file lost)
+takes its first read of the Registry as the baseline: it believes only documents not older than
+what that read shows, and it says so in its log at start. It cannot tell an older copy that someone
+put back before that first read, so install a node while the Registry is read by its owner alone, or
+read the Registry's documents once from a node that already holds floors.
+
+**Which Station is Headquarters is this host's decision.** The lease is not signed, and a writer of
+the Registry can write the row that names any Station. So a Station is Headquarters on a node only
+when all three hold: the node's own bootstrap file names it, its signed record's certificate marks
+it Headquarters-eligible and it holds the lease. The first is `[station.node] headquarters`, a list
+of Station IDs read once at start, in the file no Registry writer can reach; it is empty by
+default, which gives no Station the Headquarters grant on that node until the operator names one.
+The owner chooses it for each host: a host that M repairs names the Station M runs on, and a host
+that is never repaired names none. Certifying a Station with `--headquarters` therefore does not
+make it Headquarters everywhere; to take eligibility away from a Station (for example one whose
+account an Agent's Mission can read), certify it again without `--headquarters`, revoke the old
+serial and leave it off each node's list. A Station that only dials (`listen = []`) publishes no
+endpoint, and Headquarters reaches it through the link it dials.
 
 ### Who may connect
 
@@ -962,8 +984,11 @@ Registry grants is allowed. The lease's end is judged at each question, not when
 Each node gives Headquarters, as its own, the default grant: `info`, `fs.read`, `fs.write`, `exec`,
 `shell` and `session`, with file operations confined to the Station's log directory
 (`<state>/logs`), the staging directory for incoming releases (`<install_dir>/incoming`) and what
-`[node] file_roots` adds. It is never in the Registry, so nothing written there adds to it, and
-`[node] headquarters_grant = false` takes it away. **Never grant file operations on the Station's
+`[node] file_roots` adds. A `file_roots` entry that is, holds or lies in the state directory, the
+identity directory, the directory of the bootstrap file or `<install_dir>/{releases,current,node}`,
+or that is not an absolute path without `..`, is left out and named in the node's log at start. It is never in the Registry, so nothing written there adds to it, and
+`[node] headquarters_grant = false` takes it away. No Station holds it until the host's bootstrap
+file names one under `[station.node] headquarters`. **Never grant file operations on the Station's
 state directory, its identity or configuration directory or the installed releases**: `node.key`,
 `repair.key`, `identity.pem` and the Registry login are there, and whoever reads them is the Station
 on every node, whoever writes `node/local-grants.json` holds any permission with no record. The
