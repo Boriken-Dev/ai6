@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sha2::Digest as _;
-
 use super::*;
 
 #[derive(Default)]
