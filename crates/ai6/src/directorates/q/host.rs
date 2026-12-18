@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentic_host::composed::Composed;
+use agentic_host::environment::State;
 use agentic_host::files::{WriteOptions, list};
 use agentic_host::path::{Rules, Syntax};
 use agentic_host::{
@@ -31,6 +32,8 @@ use crate::directorates::q::transport::{
     Transport, WriteSpec, unsupported,
 };
 
+#[cfg(feature = "host-node")]
+pub mod bohio;
 #[cfg(feature = "host-providers")]
 pub mod ssh;
 
@@ -104,6 +107,94 @@ pub struct Sources {
     pub files: Option<Arc<dyn FilesSource>>,
     /// Terminals.
     pub terminal: Option<Arc<dyn TerminalSource>>,
+}
+
+impl Sources {
+    /// The sources of a host that already is one `environment`: its programs, files and terminals are the
+    /// environment's own, each described as the environment says now. A part the environment does not offer
+    /// is unavailable with the reason: the environment's own words when it cannot be reached or is waiting
+    /// for an approval, else what the host does not offer.
+    pub fn from_environment(provider: &str, environment: Arc<dyn Environment>) -> Self {
+        let part = |of| {
+            Arc::new(EnvironmentPart {
+                provider: provider.to_owned(),
+                environment: Arc::clone(&environment),
+                of,
+            })
+        };
+        Self {
+            provider: provider.to_owned(),
+            exec: Some(part(Part::Programs)),
+            files: Some(part(Part::Files)),
+            terminal: Some(part(Part::Terminals)),
+        }
+    }
+}
+
+/// One of the three parts an environment offers.
+#[derive(Clone, Copy)]
+enum Part {
+    Programs,
+    Files,
+    Terminals,
+}
+
+/// A part of an environment, as the source of the kind it is.
+struct EnvironmentPart {
+    provider: String,
+    environment: Arc<dyn Environment>,
+    of: Part,
+}
+
+impl EnvironmentPart {
+    fn described(&self) -> Result<SourceInfo, ProviderError> {
+        let info = self.environment.describe()?;
+        let (part, what) = match self.of {
+            Part::Programs => (info.exec.clone(), "programs"),
+            Part::Files => (info.files.clone(), "files"),
+            Part::Terminals => (info.terminal.clone(), "terminals"),
+        };
+        Ok(part.unwrap_or_else(|| {
+            let reason = match (&info.state, &info.detail) {
+                (State::Ready, _) => format!(
+                    "the host offers this Station no {what}: the grant it holds there may lack the permission"
+                ),
+                (_, Some(detail)) => detail.clone(),
+                (_, None) => "the host cannot be reached".to_owned(),
+            };
+            SourceInfo::new(&self.provider, &[], &[]).unavailable(&reason)
+        }))
+    }
+}
+
+impl ExecSource for EnvironmentPart {
+    fn describe(&self) -> Result<SourceInfo, ProviderError> {
+        self.described()
+    }
+
+    fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
+        self.environment.start(request)
+    }
+}
+
+impl FilesSource for EnvironmentPart {
+    fn describe(&self) -> Result<SourceInfo, ProviderError> {
+        self.described()
+    }
+
+    fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
+        self.environment.open_dir(path)
+    }
+}
+
+impl TerminalSource for EnvironmentPart {
+    fn describe(&self) -> Result<SourceInfo, ProviderError> {
+        self.described()
+    }
+
+    fn open(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
+        self.environment.open_terminal(request)
+    }
 }
 
 /// How a host with no `uname` of its own is asked for its system: the connection that knows it.
@@ -400,6 +491,9 @@ pub trait Reach: Send + Sync {
     fn forwards(&self) -> bool;
     /// Opens one: a port on the host that reaches `spec.target` on the Station.
     fn forward(&self, spec: &ForwardSpec) -> Result<Forward, ProviderError>;
+    /// Asks the host now what its connection offers, for what [`Reach::forwards`] answers after it. A
+    /// connection that knows without asking does nothing.
+    fn learn(&self) {}
     /// A note for the operator about the key the host showed at first contact, once there is one.
     fn trusted_key_note(&self) -> Option<String>;
 }
@@ -438,18 +532,32 @@ impl Transport for HostTransport {
     }
 
     fn probe(&self) -> Result<Capabilities, ProviderError> {
+        if let Some(reach) = &self.reach {
+            reach.learn();
+        }
         let info = self.environment.describe()?;
         let mut capabilities = self.declared();
         let usable = |part: &Option<SourceInfo>| part.as_ref().is_some_and(|part| part.available);
         capabilities.run &= usable(&info.exec);
         capabilities.files &= usable(&info.files);
         capabilities.terminal &= usable(&info.terminal);
+        // A part the host cannot use is left out of the description, so its reason is asked of the source.
+        let sources = &self.environment.sources;
         for (what, part) in [
-            ("programs", &info.exec),
-            ("files", &info.files),
-            ("terminals", &info.terminal),
+            (
+                "programs",
+                sources.exec.as_ref().map(|source| source.describe()),
+            ),
+            (
+                "files",
+                sources.files.as_ref().map(|source| source.describe()),
+            ),
+            (
+                "terminals",
+                sources.terminal.as_ref().map(|source| source.describe()),
+            ),
         ] {
-            if let Some(part) = part
+            if let Some(Ok(part)) = part
                 && !part.available
             {
                 capabilities.notes.push(format!(

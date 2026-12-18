@@ -1,0 +1,221 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! What a Theater on another Station's host gives besides its sources: the reverse forward over
+//! Bohío's listen protocol, when the node's grant to this Station holds `forward.listen`.
+//!
+//! The link is one of its own, as an ssh Theater's login is: the sources of the Theater hold theirs.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use bohio_client::Open;
+use bohio_client::connect::Connection;
+use bohio_client::dial::{Endpoint, ServerTrust};
+use bohio_client::forward::{Bind, ForwardSettings, RemoteForward, Target};
+use bohio_client::link::Settings as LinkSettings;
+use bohio_proto::protocol::LISTEN;
+use cabuya::auth::{Method, Proof, Trust};
+use coqui_peer::PeerId;
+use guatiao::Status;
+use guatiao::library::ProviderError;
+
+use super::{PlatformProbe, Reach};
+use crate::directorates::q::transport::{Forward, ForwardHandle, ForwardInfo, ForwardSpec};
+
+/// How long the node is given to answer the question of what it offers this Station.
+const OFFERS_WAIT: Duration = Duration::from_secs(10);
+
+/// How this Station gets a link to the node of another Station.
+#[derive(Clone)]
+pub enum Way {
+    /// Dial the node: where it listens, the id it must prove, and the file of this Station's node key.
+    Dial {
+        /// The node's endpoint, as the node record publishes it.
+        endpoint: String,
+        /// The id the node must prove.
+        server: PeerId,
+        /// The file that holds this Station's node key.
+        identity: PathBuf,
+        /// How long dialing and proving take.
+        timeout: Duration,
+    },
+    /// A link a node of this process already holds, to a node that dials in: no forward goes over it.
+    Held(Arc<dyn Open>),
+}
+
+/// Finds the way to the node now; asked at every use, so a node record that changed is followed.
+pub type FindWay = Box<dyn Fn() -> Result<Way, String> + Send + Sync>;
+
+/// A reverse forward over Bohío's listen protocol to the node of another Station.
+pub struct BohioReach {
+    find: FindWay,
+    listen: AtomicBool,
+    link: Mutex<Option<Held>>,
+}
+
+/// The link made for one node, and the node it was made for.
+struct Held {
+    key: (String, PeerId),
+    connection: Arc<Connection>,
+}
+
+impl BohioReach {
+    /// A reach over the way `find` names; nothing touches the network until a forward is opened or
+    /// [`Reach::learn`] runs.
+    pub fn new(find: FindWay) -> Self {
+        Self {
+            find,
+            listen: AtomicBool::new(false),
+            link: Mutex::new(None),
+        }
+    }
+
+    /// The link to the node, made when there is none that is up for the node `find` names now.
+    fn connection(&self) -> Result<Arc<Connection>, ProviderError> {
+        let (endpoint, server, identity, timeout) = match (self.find)().map_err(refused)? {
+            Way::Dial {
+                endpoint,
+                server,
+                identity,
+                timeout,
+            } => (endpoint, server, identity, timeout),
+            Way::Held(_) => {
+                return Err(refused(
+                    "the node dials this Station and no forward goes over the link it holds"
+                        .to_owned(),
+                ));
+            }
+        };
+        let mut held = self.link.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(link) = &*held
+            && link.key == (endpoint.clone(), server)
+            && link.connection.is_up()
+        {
+            return Ok(Arc::clone(&link.connection));
+        }
+        let key = crate::private_file::open_link_key(&identity, Method::DEFAULT)
+            .map_err(|error| refused(format!("{}: {error}", identity.display())))?;
+        let proof = Proof::builder(key)
+            .responders(Trust::pinned([server]))
+            .build()
+            .map_err(|error| refused(format!("the proof cannot be built: {error}")))?;
+        let parsed = Endpoint::parse(&endpoint)
+            .map_err(|error| refused(format!("`{endpoint}` is not an endpoint: {error}")))?;
+        let connection = Arc::new(
+            Connection::connect_with(
+                &parsed,
+                timeout,
+                &proof,
+                &LinkSettings::default(),
+                &ServerTrust::default(),
+            )
+            .map_err(|error| refused(format!("{endpoint} does not take this Station: {error}")))?,
+        );
+        *held = Some(Held {
+            key: (endpoint, server),
+            connection: Arc::clone(&connection),
+        });
+        Ok(connection)
+    }
+}
+
+impl Reach for BohioReach {
+    fn forwards(&self) -> bool {
+        self.listen.load(Ordering::SeqCst)
+    }
+
+    /// Asks the node what it offers this Station now: a forward is offered only when its grant holds
+    /// `forward.listen`.
+    fn learn(&self) {
+        let offers = self
+            .connection()
+            .and_then(|connection| {
+                connection
+                    .opener()
+                    .capabilities(OFFERS_WAIT)
+                    .map_err(|error| refused(error.to_string()))
+            })
+            .map(|capabilities| capabilities.offers.iter().any(|offer| offer == LISTEN))
+            .unwrap_or(false);
+        self.listen.store(offers, Ordering::SeqCst);
+    }
+
+    fn forward(&self, spec: &ForwardSpec) -> Result<Forward, ProviderError> {
+        let link: Arc<dyn Open> = self.connection()?;
+        let host = if spec.remote_host.contains(':') {
+            format!("[{}]", spec.remote_host)
+        } else {
+            spec.remote_host.clone()
+        };
+        let bind: Bind = format!("{host}:{}", spec.remote_port)
+            .parse()
+            .map_err(|_| {
+                refused(format!(
+                    "{:?} is not an address to listen on",
+                    spec.remote_host
+                ))
+            })?;
+        let local: Target = spec
+            .target
+            .parse()
+            .map_err(|_| refused(format!("{:?} is not a target", spec.target)))?;
+        let report: Arc<dyn Fn(&bohio_client::Error) + Send + Sync> = Arc::new(|error| {
+            tracing::warn!(%error, "a connection to a forward over a Station's node could not be bridged");
+        });
+        let forward = RemoteForward::open(link, &bind, &local, &ForwardSettings::default(), report)
+            .map_err(|error| refused(format!("the node refused the forward: {error}")))?;
+        let bound: Bind = forward
+            .address()
+            .parse()
+            .map_err(|_| refused("the node answered an address that is not one".to_owned()))?;
+        let Bind::Tcp { host, port } = bound else {
+            return Err(refused(
+                "the node bound something other than a port".to_owned(),
+            ));
+        };
+        let info = ForwardInfo {
+            remote_host: host,
+            remote_port: port,
+        };
+        Ok(Forward::new(
+            info,
+            Box::new(Closing(Mutex::new(Some(forward)))),
+        ))
+    }
+
+    fn trusted_key_note(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Ends a reverse forward.
+struct Closing(Mutex<Option<RemoteForward>>);
+
+impl ForwardHandle for Closing {
+    /// The forward ends once the connections it carries have, which a connection may take as long as it
+    /// likes: the wait is on a thread of its own, so closing never holds up the caller.
+    fn close(&self) {
+        if let Some(forward) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            std::thread::spawn(move || forward.close());
+        }
+    }
+}
+
+fn refused(text: String) -> ProviderError {
+    ProviderError::new(Status::GUATIAO_ERR_REFUSED, &text)
+}
+
+/// The host's system, asked of the node's description instead of a `uname` there.
+pub fn platform_of(
+    describe: impl Fn() -> Result<(String, String), ProviderError> + Send + Sync + 'static,
+) -> PlatformProbe {
+    Box::new(move || {
+        let (os, arch) = describe()?;
+        let known = |word: String| (word != "unknown").then_some(word);
+        Ok((known(os), known(arch)))
+    })
+}

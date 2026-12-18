@@ -19,6 +19,7 @@
 //! * [`audit`] and [`act`]: the node's events and every act AI6 starts over it, in the audit log.
 //! * [`dial`] and [`refresh`]: the links the node keeps up, and the reads that keep it current.
 //! * [`serve`]: the listeners and the node's threads.
+//! * [`theater`]: another Station's host as a Theater, over that Station's node.
 
 use std::fmt;
 
@@ -33,6 +34,7 @@ pub mod refresh;
 pub mod run;
 pub mod serve;
 pub mod settings;
+pub mod theater;
 pub mod trust;
 
 /// Why the node could not start or answer. The text names a path or an endpoint, never key

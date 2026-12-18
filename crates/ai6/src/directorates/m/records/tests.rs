@@ -566,6 +566,7 @@ fn family_example(record: ConfigRecord) -> Value {
                     "trust_on_first_use": false
                 },
                 "transport": {"provider": "qemu", "config": {}},
+                "station": "worker",
                 "ephemeral": {
                     "provider": "ephemeral-container",
                     "config": {},

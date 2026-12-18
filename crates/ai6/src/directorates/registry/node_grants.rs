@@ -222,6 +222,14 @@ pub struct NodeGrant {
     /// The programs `exec` and `shell` may start; none lets them run any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<String>,
+    /// Where `forward.connect` may reach, as Bohío writes the rules (`HOST:PORT`, a CIDR network, `unix:PATH`);
+    /// none allows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_connect: Vec<String>,
+    /// What `forward.listen` may bind, as Bohío writes the rules (`127.0.0.1:0`, `127.0.0.1:18090-18099`,
+    /// `unix:PATH`); none allows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_listen: Vec<String>,
     /// When the grant ends, as Unix seconds; none does not end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<f64>,
@@ -249,6 +257,8 @@ impl NodeGrant {
             allow,
             fs_roots: Vec::new(),
             programs: Vec::new(),
+            forward_connect: Vec::new(),
+            forward_listen: Vec::new(),
             expires_at: None,
             issued_by: issued_by.into(),
             issued_at,
@@ -414,7 +424,7 @@ impl HostAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum Document {
-    Live(NodeGrant),
+    Live(Box<NodeGrant>),
     Deleted { by: String, at: f64 },
 }
 
@@ -474,7 +484,7 @@ pub trait NodeGrantStore: FactorStore {
         let mut grants = Vec::new();
         for (_, text) in self.factor_documents(GRANTS)? {
             if let Document::Live(grant) = read_document(&text)? {
-                grants.push(grant);
+                grants.push(*grant);
             }
         }
         Ok(grants)
@@ -488,7 +498,7 @@ pub trait NodeGrantStore: FactorStore {
     fn node_grant(&self, id: &str) -> io::Result<Option<NodeGrant>> {
         match self.factor_get(GRANTS, id)? {
             Some(text) => match read_document(&text)? {
-                Document::Live(grant) => Ok(Some(grant)),
+                Document::Live(grant) => Ok(Some(*grant)),
                 Document::Deleted { .. } => Ok(None),
             },
             None => Ok(None),
@@ -509,7 +519,7 @@ pub trait NodeGrantStore: FactorStore {
                 "a node grant must allow something",
             ));
         }
-        let text = write_document(&Document::Live(grant.clone()))?;
+        let text = write_document(&Document::Live(Box::new(grant.clone())))?;
         let mut made = false;
         self.factor_update(GRANTS, &grant.id, &mut |held| {
             made = held.is_none();

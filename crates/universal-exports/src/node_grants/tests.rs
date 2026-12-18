@@ -443,3 +443,41 @@ async fn an_exec_grant_is_judged_by_the_chosen_profile() {
     assert_eq!(status, StatusCode::CREATED, "{made}");
     assert!(made["findings"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_grant_keeps_the_forward_rules_it_was_made_with() {
+    let served = served().await;
+    let body = json!({
+        "subject": "station:peer",
+        "allow": ["info", "forward.listen"],
+        "forward_listen": ["127.0.0.1:0"],
+        "forward_connect": ["127.0.0.1:0"],
+    });
+    let (status, made) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["grant"]["forward_listen"], json!(["127.0.0.1:0"]));
+    let held = served.registry.node_grants().unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].forward_listen, ["127.0.0.1:0"]);
+    assert_eq!(held[0].forward_connect, ["127.0.0.1:0"]);
+
+    // A rule that is not plain text is refused with nothing made.
+    let bad = json!({"subject": "station:peer", "allow": ["info"], "forward_listen": ["a\nb"]});
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(bad),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(served.registry.node_grants().unwrap().len(), 1);
+}

@@ -24,20 +24,29 @@ pub fn permission_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// The grant `allow`, `fs_roots` and `programs` say. Empty `programs` lets `exec` and `shell` run
-/// any program, as Bohío's grants do.
+/// The grant `allow`, `fs_roots`, `programs` and forward rules say. Empty `programs` lets `exec` and
+/// `shell` run any program, as Bohío's grants do; no `forward_connect` or `forward_listen` rule lets
+/// the matching permission reach or bind nothing.
 ///
 /// # Errors
 ///
 /// An unknown permission name.
-pub fn build(allow: &[String], fs_roots: &[String], programs: &[String]) -> Result<Grant, String> {
+pub fn build(
+    allow: &[String],
+    fs_roots: &[String],
+    programs: &[String],
+    forward_connect: &[String],
+    forward_listen: &[String],
+) -> Result<Grant, String> {
     let allowed = allow
         .iter()
         .map(|name| permission(name))
         .collect::<Result<BTreeSet<_>, _>>()?;
     Ok(Grant::allowing(allowed)
         .with_fs_roots(fs_roots.iter().map(String::as_str))
-        .with_programs(programs.iter().map(String::as_str)))
+        .with_programs(programs.iter().map(String::as_str))
+        .with_connect(forward_connect.iter().map(String::as_str))
+        .with_listen(forward_listen.iter().map(String::as_str)))
 }
 
 /// Whether `grant` runs programs, whichever it names.

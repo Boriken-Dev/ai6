@@ -26,6 +26,9 @@ pub(crate) struct TheaterAccessForm {
     /// A template: each Mission gets a fresh Theater made from it.
     #[schema(title = "Made for each Mission")]
     ephemeral: Option<EphemeralForm>,
+    /// Another Station's host, reached through the Bohio node that Station serves.
+    #[schema(title = "Station's host")]
+    station: Option<String>,
 }
 
 /// A transport provider and its settings.

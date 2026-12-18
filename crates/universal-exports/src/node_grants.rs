@@ -61,6 +61,12 @@ pub struct HostGrantRequest {
     /// The programs `exec` and `shell` may start; none lets them start any.
     #[serde(default)]
     pub programs: Vec<String>,
+    /// Where `forward.connect` may reach, as Bohío writes the rules; none allows nothing.
+    #[serde(default)]
+    pub forward_connect: Vec<String>,
+    /// What `forward.listen` may bind, as Bohío writes the rules; none allows nothing.
+    #[serde(default)]
+    pub forward_listen: Vec<String>,
     /// Seconds from now until the grant ends; it does not end when left out.
     #[serde(default)]
     pub expires_in: Option<f64>,
@@ -259,10 +265,12 @@ fn check(request: &HostGrantRequest) -> Result<(), ApiError> {
         .fs_roots
         .iter()
         .chain(&request.programs)
+        .chain(&request.forward_connect)
+        .chain(&request.forward_listen)
         .all(|entry| plain(entry))
     {
         return Err(ApiError::invalid(
-            "a directory or program is not plain text".to_owned(),
+            "a directory, program or forward rule is not plain text".to_owned(),
         ));
     }
     if request
@@ -333,6 +341,8 @@ pub(crate) async fn create(
     );
     grant.fs_roots = request.fs_roots.clone();
     grant.programs = request.programs.clone();
+    grant.forward_connect = request.forward_connect.clone();
+    grant.forward_listen = request.forward_listen.clone();
     grant.expires_at = request.expires_in.map(|seconds| now + seconds);
     audit(
         &gateway,

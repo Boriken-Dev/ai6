@@ -383,6 +383,9 @@ pub struct Plugins {
     _kinds: Option<tempfile::TempDir>,
     /// The effective policy of the program, which an address a source is built with is judged by.
     policy: PolicyHandle,
+    /// How a Theater that is another Station's host finds that Station's node.
+    #[cfg(feature = "host-node")]
+    station_nodes: std::sync::OnceLock<Arc<dyn crate::station::node::theater::StationNodes>>,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -525,6 +528,8 @@ impl Plugins {
             defaults: BTreeMap::new(),
             _kinds: kinds.map(|(dir, _)| dir),
             policy: policy.policy.clone(),
+            #[cfg(feature = "host-node")]
+            station_nodes: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -540,6 +545,8 @@ impl Plugins {
             defaults: BTreeMap::new(),
             _kinds: None,
             policy: PolicyHandle::default(),
+            #[cfg(feature = "host-node")]
+            station_nodes: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -588,6 +595,8 @@ impl Plugins {
             defaults: BTreeMap::new(),
             _kinds: None,
             policy: PolicyHandle::default(),
+            #[cfg(feature = "host-node")]
+            station_nodes: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -1036,6 +1045,17 @@ impl Plugins {
         Ok(sources)
     }
 
+    /// Finds another Station's node through `nodes`, for the Theaters that are that Station's host.
+    #[cfg(feature = "host-node")]
+    #[must_use]
+    pub fn station_nodes(
+        self,
+        nodes: Arc<dyn crate::station::node::theater::StationNodes>,
+    ) -> Self {
+        let _ = self.station_nodes.set(nodes);
+        self
+    }
+
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
     #[cfg(test)]
     pub(crate) fn stand_in(self, id: &str, make: StandIn) -> Self {
@@ -1054,6 +1074,10 @@ impl Plugins {
         access: &crate::directorates::m::theaters::TheaterAccess,
     ) -> Result<crate::directorates::q::transport::TransportClient, String> {
         use crate::directorates::m::theaters::TheaterAccess;
+        #[cfg(feature = "host-node")]
+        if let TheaterAccess::Station(station) = access {
+            return self.station_transport(id, station);
+        }
         let (provider, settings) = access.transport().map_err(|error| error.to_string())?;
         #[cfg(test)]
         if let Some(make) = self
@@ -1090,6 +1114,34 @@ impl Plugins {
         Ok(TransportClient::new(Box::new(HostTransport::new(
             Arc::new(environment),
             reach,
+        ))))
+    }
+
+    /// The transport of Theater `id`, the host of Station `station`: its node's environment, audited,
+    /// with the forward its grant holds.
+    #[cfg(feature = "host-node")]
+    fn station_transport(
+        &self,
+        id: &str,
+        station: &str,
+    ) -> Result<crate::directorates::q::transport::TransportClient, String> {
+        use crate::directorates::q::host::bohio::{BohioReach, platform_of};
+        use crate::station::node::theater::StationHost;
+        let nodes = self.station_nodes.get().ok_or_else(|| {
+            "this Station has no Registry to find another Station's node in".to_owned()
+        })?;
+        let host = Arc::new(StationHost::new(station, Arc::clone(nodes), nodes.life()));
+        let sources = Sources::from_environment("bohio", host.clone());
+        let describing = Arc::clone(&host);
+        let environment =
+            TheaterEnvironment::new(id, sources, false).platform_probe(platform_of(move || {
+                agentic_host::Environment::describe(&*describing).map(|info| (info.os, info.arch))
+            }));
+        let finding = Arc::clone(&host);
+        let reach: Arc<dyn Reach> = Arc::new(BohioReach::new(Box::new(move || finding.way())));
+        Ok(TransportClient::new(Box::new(HostTransport::new(
+            Arc::new(environment),
+            Some(reach),
         ))))
     }
 

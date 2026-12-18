@@ -205,3 +205,120 @@ pub fn handle_for(
         PolicyHandle::new(std::sync::Arc::new(effective))
     })
 }
+
+#[cfg(feature = "station-tls")]
+/// The host an endpoint of a node names: `tcp://HOST:PORT`, `ws://`, `wss://` and the like. A pipe
+/// or a serial line names none.
+fn endpoint_host(endpoint: &str) -> Option<&str> {
+    let (scheme, rest) = endpoint.split_once("://")?;
+    if matches!(scheme, "pipe" | "serial" | "stdio") {
+        return None;
+    }
+    let authority = rest.split(['/', '?']).next()?;
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => inner.split(']').next()?,
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// A note for each Theater that reaches over ssh a host where a Station serves its node: that
+/// Station's node record, which verifies, names the host in one of its endpoints. The Theater
+/// `access = { station = "<id>" }` reaches the same host through the node, with the grants AI6
+/// keeps and the audit AI6 writes, so the note says which to use.
+#[cfg(feature = "station-tls")]
+#[must_use]
+pub fn ssh_theaters_on_station_hosts(
+    theaters: &crate::directorates::m::theaters::Theaters,
+    nodes: &[crate::directorates::registry::node_grants::StationNode],
+) -> Vec<String> {
+    use crate::directorates::m::theaters::TheaterAccess;
+    let mut notes = Vec::new();
+    for theater in theaters.reachable() {
+        let TheaterAccess::Ssh(ssh) = &theater.access else {
+            continue;
+        };
+        for node in nodes {
+            if crate::station::identity::check_station_node(node, None).is_err() {
+                continue;
+            }
+            let there = node.endpoints.iter().any(|endpoint| {
+                endpoint_host(endpoint).is_some_and(|host| host.eq_ignore_ascii_case(&ssh.host))
+            });
+            if there {
+                notes.push(format!(
+                    "Theater {:?} reaches host {} over ssh, where Station {:?} serves a Bohio node: `access = {{ station = {:?} }}` reaches it through the node, with the grants and audit AI6 keeps",
+                    theater.id, ssh.host, node.station, node.station
+                ));
+            }
+        }
+    }
+    notes
+}
+
+#[cfg(all(test, feature = "station-tls"))]
+mod tests {
+    use super::*;
+    use crate::directorates::m::theaters::{SshAccess, Theater, TheaterAccess, Theaters};
+    use crate::directorates::registry::node_grants::StationNode;
+    use crate::station::identity::{open_identity, sign_station_node};
+
+    fn node(station: &str, endpoint: &str) -> StationNode {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = open_identity(dir.path()).unwrap();
+        let record = StationNode::unsigned(
+            station,
+            format!("sha256:{}", "ab".repeat(32)),
+            vec![endpoint.to_owned()],
+            "ai6",
+            "1",
+            1.0,
+        );
+        sign_station_node(&identity, record).unwrap()
+    }
+
+    fn theaters() -> Theaters {
+        let mut theaters = Theaters::default();
+        for (id, host) in [("b-ssh", "HOST-B.example"), ("other", "elsewhere.example")] {
+            theaters
+                .insert(Theater::new(id, TheaterAccess::Ssh(SshAccess::new(host))))
+                .unwrap();
+        }
+        theaters
+    }
+
+    #[test]
+    fn an_ssh_theater_on_a_station_host_is_reported() {
+        let notes =
+            ssh_theaters_on_station_hosts(&theaters(), &[node("b", "tcp://host-b.example:0")]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("\"b-ssh\"") && notes[0].contains("station = \"b\""),
+            "{}",
+            notes[0]
+        );
+    }
+
+    #[test]
+    fn a_record_that_does_not_verify_names_no_host() {
+        let mut forged = node("b", "tcp://host-b.example:0");
+        forged.station = "c".to_owned();
+        assert!(ssh_theaters_on_station_hosts(&theaters(), &[forged]).is_empty());
+        // A node that listens on a pipe names no host.
+        assert!(ssh_theaters_on_station_hosts(&theaters(), &[node("b", "pipe://node")]).is_empty());
+    }
+
+    #[test]
+    fn an_endpoint_names_its_host() {
+        assert_eq!(endpoint_host("tcp://192.0.2.1:0"), Some("192.0.2.1"));
+        assert_eq!(
+            endpoint_host("wss://node.example/path"),
+            Some("node.example")
+        );
+        assert_eq!(endpoint_host("tcp://[::1]:0"), Some("::1"));
+        assert_eq!(endpoint_host("pipe://x"), None);
+        assert_eq!(endpoint_host("not an endpoint"), None);
+    }
+}

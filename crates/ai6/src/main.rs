@@ -544,6 +544,14 @@ enum TheaterCommand {
         /// A program `exec` and `shell` may start; repeat for more. None lets them run any.
         #[arg(long = "program", value_name = "NAME")]
         program: Vec<String>,
+        /// Where `forward.connect` may reach, as Bohío writes the rules (`HOST:PORT`, a CIDR network,
+        /// `unix:PATH`); repeat for more. None allows nothing.
+        #[arg(long = "forward-connect", value_name = "RULE")]
+        forward_connect: Vec<String>,
+        /// What `forward.listen` may bind (`127.0.0.1:0`, `127.0.0.1:18090-18099`, `unix:PATH`);
+        /// repeat for more. None allows nothing.
+        #[arg(long = "forward-listen", value_name = "RULE")]
+        forward_listen: Vec<String>,
         /// How long the grant lasts: seconds, or a number and s, m, h or d. Without it, until
         /// taken away.
         #[arg(long, value_name = "DURATION")]
@@ -1214,7 +1222,12 @@ async fn serve(args: ServeArgs) -> ExitCode {
         eprintln!("ai6: starting degraded, {refused}");
     }
     let node_hosting = host_node_in_process(&located, &opened);
+    let node_links = ai6::station::node::theater::NodeLinks::default();
+    if let Some(ai6::station::node::serve::Hosting::Serving(running, _)) = &node_hosting {
+        node_links.set(Arc::clone(running.node()));
+    }
     let station_config = ai6::StationConfig::builder()
+        .node_links(node_links)
         .node_hosting(
             node_hosting
                 .as_ref()
@@ -1444,6 +1457,7 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 /// record), as a Station starting on it would. Fails when a record is left out, when the
 /// configuration cannot be loaded at all, or when the policy refuses anything.
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
+    use ai6::directorates::registry::node_grants::NodeGrantStore as _;
     let located = load_bootstrap(bootstrap)?;
     let provider = open_provider(&station_provider_location(&located)?, &located.value)
         .map_err(|failure| failure.message)?;
@@ -1471,7 +1485,18 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     if let Some(notice) = &unreadable {
         println!("{notice}: this build would leave them out");
     }
-    let check = ai6::station::config_check::check_station(&located, &snapshot, station);
+    let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
+    // The Registry holds the nodes' records; one that cannot be read leaves the note out.
+    if let Ok(registry) = open_registry(&located)
+        && let Ok(nodes) = registry.station_nodes()
+    {
+        check
+            .notices
+            .extend(ai6::station::config_check::ssh_theaters_on_station_hosts(
+                &snapshot.settings.theaters,
+                &nodes,
+            ));
+    }
     for line in check.lines() {
         println!("{line}");
     }
@@ -2176,9 +2201,19 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
             allow,
             fs_root,
             program,
+            forward_connect,
+            forward_listen,
             expires,
             bootstrap,
-        } => theater_grant(&bootstrap, &peer, allow, fs_root, program, expires),
+        } => theater_grant(
+            &bootstrap,
+            &peer,
+            allow,
+            fs_root,
+            program,
+            (forward_connect, forward_listen),
+            expires,
+        ),
         TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap),
     }
 }
@@ -2231,6 +2266,7 @@ fn theater_grant(
     allow: Vec<String>,
     fs_roots: Vec<String>,
     programs: Vec<String>,
+    (forward_connect, forward_listen): (Vec<String>, Vec<String>),
     expires: Option<String>,
 ) -> ExitCode {
     use ai6::station::node::local::{LocalGrant, LocalGrants, unix_now};
@@ -2241,6 +2277,8 @@ fn theater_grant(
         let mut grant = LocalGrant::new(peer, allow, now);
         grant.fs_roots = fs_roots;
         grant.programs = programs;
+        grant.forward_connect = forward_connect;
+        grant.forward_listen = forward_listen;
         if let Some(span) = expires {
             let span = ai6::station::node::grant::parse_span(&span)?;
             grant.expires_at = Some(now + span.as_secs_f64());
@@ -2289,19 +2327,13 @@ fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
     };
     for held in &local {
         println!(
-            "local     {}  allow {}{}{}{}",
+            "local     {}  allow {}{}{}{}{}{}",
             held.peer,
             held.allow.join(","),
-            if held.fs_roots.is_empty() {
-                String::new()
-            } else {
-                format!("  fs-root {}", held.fs_roots.join(","))
-            },
-            if held.programs.is_empty() {
-                String::new()
-            } else {
-                format!("  program {}", held.programs.join(","))
-            },
+            listed("fs-root", &held.fs_roots),
+            listed("program", &held.programs),
+            listed("forward-connect", &held.forward_connect),
+            listed("forward-listen", &held.forward_listen),
             held.expires_at
                 .map_or_else(String::new, |end| format!("  expires {end:.0}")),
         );
@@ -2315,11 +2347,14 @@ fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
                     .filter(|held| station.is_empty() || held.node.covers(&station))
                 {
                     println!(
-                        "registry  {}  node {}  to {}  allow {}{}",
+                        "registry  {}  node {}  to {}  allow {}{}{}{}{}",
                         held.id,
                         held.node,
                         held.subject,
                         held.allow.join(","),
+                        listed("fs-root", &held.fs_roots),
+                        listed("forward-connect", &held.forward_connect),
+                        listed("forward-listen", &held.forward_listen),
                         held.expires_at
                             .map_or_else(String::new, |end| format!("  expires {end:.0}")),
                     );
@@ -2330,6 +2365,15 @@ fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
         Err(failure) => eprintln!("ai6: the Registry cannot be opened: {}", failure.message),
     }
     ExitCode::SUCCESS
+}
+
+/// `  label a,b` for a list a grant holds, nothing for an empty one.
+fn listed(label: &str, entries: &[String]) -> String {
+    if entries.is_empty() {
+        String::new()
+    } else {
+        format!("  {label} {}", entries.join(","))
+    }
 }
 
 /// Runs `ai6 theater serve`.

@@ -253,6 +253,8 @@ pub struct StationConfig {
     /// How this Station hosts its Bohío node when it serves it itself, reported at check-in; none
     /// when a service of its own does or nothing does.
     node_hosting: Option<&'static str>,
+    /// The node this process serves, through which a node that only dials is reached.
+    node_links: crate::station::node::theater::NodeLinks,
     /// What the bootstrap file holds that this release does not declare, and left out.
     bootstrap_refused: Vec<Degradation>,
     /// The Station's own directories an assistant's interpreters may never read.
@@ -328,6 +330,13 @@ impl StationConfigBuilder {
     /// (`station::node::HOSTING_IN_PROCESS`); `None` reports nothing.
     pub fn node_hosting(mut self, hosting: Option<&'static str>) -> Self {
         self.0.node_hosting = hosting;
+        self
+    }
+
+    /// The node this process serves, held where a Theater that is another Station's host finds it: a
+    /// node that only dials is reached over the link it holds.
+    pub fn node_links(mut self, links: crate::station::node::theater::NodeLinks) -> Self {
+        self.0.node_links = links;
         self
     }
 
@@ -507,6 +516,7 @@ impl Default for StationConfig {
             overlay_keeper: Arc::default(),
             key_file_notices: Vec::new(),
             node_hosting: None,
+            node_links: Default::default(),
             bootstrap_refused: Vec::new(),
             protected_paths: Vec::new(),
             runner_pins: None,
@@ -1118,10 +1128,18 @@ where
         Err(error) => tracing::warn!(%error, "this Station has no sealing key"),
     }
     let provider_configs = config.station.limits().providers.clone();
+    let nodes = crate::station::node::theater::RegistryNodes::new(
+        Arc::clone(&intake),
+        station_id.clone(),
+        state_dir.clone(),
+    )
+    .with_life(config.station.limits().node.refresh.0)
+    .through(config.station.node_links.clone());
     let plugins = Arc::new(
         plugin_policy
             .scan(&config.plugin_paths)
-            .provider_configs(provider_configs),
+            .provider_configs(provider_configs)
+            .station_nodes(Arc::new(nodes)),
     );
     plugins::log_scan_details(plugins.scan_summary());
     for refused in config.station.credentials.check_providers(&plugins) {

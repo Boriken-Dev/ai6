@@ -31,6 +31,12 @@ pub struct LocalGrant {
     /// The programs `exec` and `shell` may start; empty lets them run any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<String>,
+    /// Where `forward.connect` may reach; none allows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_connect: Vec<String>,
+    /// What `forward.listen` may bind; none allows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_listen: Vec<String>,
     /// When the grant ends, as Unix seconds; none does not end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<f64>,
@@ -50,6 +56,8 @@ impl LocalGrant {
             allow,
             fs_roots: Vec::new(),
             programs: Vec::new(),
+            forward_connect: Vec::new(),
+            forward_listen: Vec::new(),
             expires_at: None,
             issued_at: now,
             audited: false,
@@ -68,7 +76,13 @@ impl LocalGrant {
     ///
     /// An unknown permission name.
     pub fn grant(&self) -> Result<Grant, String> {
-        grant::build(&self.allow, &self.fs_roots, &self.programs)
+        grant::build(
+            &self.allow,
+            &self.fs_roots,
+            &self.programs,
+            &self.forward_connect,
+            &self.forward_listen,
+        )
     }
 }
 

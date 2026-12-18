@@ -19,7 +19,8 @@
 //! `{ transport = { provider = "…", config = { … } } }` for any other transport provider.
 //! `{ ephemeral = { provider = "…", config = { … } } }` makes the Theater a template: each
 //! Mission bound to it gets a fresh Theater from a Theater provider (see
-//! [`EphemeralAccess`]).
+//! [`EphemeralAccess`]). `{ station = "<id>" }` is another Station's host, reached through the
+//! Bohío node that Station serves, with the grants that node holds for this Station.
 //! The transport reports what it can do (see
 //! [`Capabilities`]). The other keys state
 //! facts a transport cannot probe: `agents` says where the harness may run, `egress` how the
@@ -56,6 +57,8 @@ pub enum TheaterAccess {
     Transport(TransportAccess),
     /// A template: each Mission gets a fresh Theater made from it, destroyed afterwards.
     Ephemeral(EphemeralAccess),
+    /// Another Station's host, reached through the Bohio node that Station serves: its ID.
+    Station(String),
 }
 
 impl TheaterAccess {
@@ -68,6 +71,10 @@ impl TheaterAccess {
             Self::Transport(access) => Ok((access.provider.clone(), access.config.clone())),
             Self::Ephemeral(_) => Err(TheaterError(
                 "an ephemeral Theater is made per Mission; reach the Theater made from it"
+                    .to_owned(),
+            )),
+            Self::Station(_) => Err(TheaterError(
+                "a Station's host is reached through its node, which the Station finds in the Registry"
                     .to_owned(),
             )),
         }
@@ -681,6 +688,11 @@ impl Theater {
                 None,
                 Some(template.provider.clone()),
             ),
+            TheaterAccess::Station(station) => (
+                TheaterKind::Station,
+                Some(station.clone()),
+                Some("bohio".to_owned()),
+            ),
         };
         TheaterSummary {
             id: self.id.clone(),
@@ -777,6 +789,13 @@ impl Theater {
                         })?;
                 }
             }
+            TheaterAccess::Station(station) => {
+                if crate::directorates::registry::store::validate_station_id(station).is_err() {
+                    return Err(TheaterError(format!(
+                        "Theater {id:?}: station {station:?} is not a Station ID"
+                    )));
+                }
+            }
             TheaterAccess::Ephemeral(template) => {
                 if !word(&template.provider) {
                     return Err(TheaterError(format!(
@@ -871,6 +890,9 @@ pub enum TheaterKind {
     /// A template whose Theaters a Theater provider makes per Mission; see
     /// [`TheaterSummary::provider`].
     Ephemeral,
+    /// Another Station's host, reached through its Bohio node; [`TheaterSummary::host`] is the
+    /// Station.
+    Station,
 }
 
 impl TheaterKind {
@@ -881,6 +903,7 @@ impl TheaterKind {
             Self::Ssh => "ssh",
             Self::Transport => "transport",
             Self::Ephemeral => "ephemeral",
+            Self::Station => "station",
         }
     }
 }
@@ -1562,6 +1585,27 @@ access = { ssh = { host = "t.example", trust_on_first_use = true } }
         assert!(
             refused.contains("a table of settings"),
             "names what it wants: {refused}"
+        );
+    }
+
+    #[test]
+    fn a_station_s_host_is_named_by_the_station_and_reached_through_its_node() {
+        let theaters = Theaters::parse("[theater.b-host]\naccess = { station = \"b\" }\n").unwrap();
+        let theater = theaters.find("b-host").unwrap();
+        assert_eq!(theater.access, TheaterAccess::Station("b".to_owned()));
+        let summary = theater.summary();
+        assert_eq!(summary.access, TheaterKind::Station);
+        assert_eq!(summary.host.as_deref(), Some("b"));
+        assert_eq!(summary.provider.as_deref(), Some("bohio"));
+        // The Registry finds the node; the access itself names no transport.
+        assert!(theater.access.transport().is_err());
+        // An empty Station is not one.
+        let refused = Theaters::parse("[theater.x]\naccess = { station = \"\" }\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("x") && refused.contains("Station ID"),
+            "{refused}"
         );
     }
 }

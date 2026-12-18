@@ -604,7 +604,13 @@ impl Trust {
                     && held.live(now)
                     && subjects.contains(&held.subject)
                 {
-                    match grant::build(&held.allow, &held.fs_roots, &held.programs) {
+                    match grant::build(
+                        &held.allow,
+                        &held.fs_roots,
+                        &held.programs,
+                        &held.forward_connect,
+                        &held.forward_listen,
+                    ) {
                         Ok(one) => grants.push(one),
                         Err(error) => {
                             tracing::warn!(grant = %held.id, %error, "a grant names something Bohío does not have")
