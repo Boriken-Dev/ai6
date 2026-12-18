@@ -2162,6 +2162,14 @@ mod tests {
             ".station.peers.listen",
             "a bound listener has one address, and the invitation must be reachable before any record is",
         ),
+        (
+            ".station.node",
+            "the table for what only this host decides about its node",
+        ),
+        (
+            ".station.node.headquarters",
+            "which Stations this host's node accepts as Headquarters: read once at start, out of reach of anyone who can write the Registry",
+        ),
         (".station.secrets", "the table for the host's secret files"),
         (
             ".station.secrets.dir",
