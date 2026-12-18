@@ -1354,6 +1354,32 @@ mod tests {
 
     #[cfg(feature = "daemon")]
     #[test]
+    fn a_signature_made_for_another_key_does_not_vouch_for_the_name_the_document_carries() {
+        let authority = Authority::new();
+        let a = authority.station("a", true);
+        // Station a signs the statement of key "b" over a record that names Station a: the
+        // signature holds for where the record is kept, so only the record's own name refuses it.
+        let record = node("a", "sha256:1");
+        let statement = statement_of(&record, "b", 5.0).unwrap();
+        let (signer, signature) = a.sign(&statement, 5.0).unwrap();
+        let forged = record.with_seal(Some(Seal {
+            signer,
+            signature,
+            at: 5.0,
+        }));
+        let refused = check(
+            &forged,
+            "b",
+            &Role::Station("a".to_owned()),
+            &authority.checker(),
+            6.0,
+        )
+        .unwrap_err();
+        assert!(refused.contains("is kept under"), "{refused}");
+    }
+
+    #[cfg(feature = "daemon")]
+    #[test]
     fn a_document_counts_only_when_the_right_signer_signed_it_for_its_own_key() {
         let authority = Authority::new();
         let checker = authority.checker();
