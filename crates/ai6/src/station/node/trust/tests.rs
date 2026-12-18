@@ -98,7 +98,10 @@ impl World {
     }
 
     fn trust_of(&self, dir: &Path, source: Arc<dyn Source>) -> Arc<Trust> {
-        Trust::new(TrustConfig::new(dir, "me", source))
+        Trust::new(
+            TrustConfig::new(dir, "me", source)
+                .headquarters_stations(vec!["a".to_owned(), "b".to_owned()]),
+        )
     }
 
     fn source(&self) -> Arc<Flaky> {
@@ -835,4 +838,469 @@ fn a_person_without_station_host_is_refused_at_the_next_question() {
     world.registry.drop_lapsed_host_answers(unix_now()).unwrap();
     trust.refresh().unwrap();
     assert!(!trust.is_accepted(&ana), "no answer was taken for yes");
+}
+
+// ---- what a node believes the Registry's documents by ----
+
+use crate::directorates::q::sealing::{Purpose, SigningKey};
+use crate::directorates::registry::node_seal::SignerSealer;
+
+/// A Station whose certificate is `serial` and Headquarters-eligible when `eligible`, with its own
+/// keys.
+fn peer_with(world: &World, station: &'static str, eligible: bool, serial: u64) -> Peer {
+    Peer {
+        station,
+        sealer: Arc::new(world.authority.station_with(
+            Arc::new(SigningKey::generate()),
+            station,
+            eligible,
+            serial,
+        )),
+        key: NodeKey::generate(Method::DEFAULT).unwrap().peer_id(),
+        repair: NodeKey::generate(Method::DEFAULT).unwrap().peer_id(),
+    }
+}
+
+/// A gateway key certified for `purpose` alone, signed raw: `sign_host_statement` refuses a key
+/// whose certificate lacks host-grants, so a test that wants the document anyway signs unchecked.
+struct RawGateway(crate::directorates::q::sealing::Signer);
+
+impl crate::directorates::registry::node_grants::Sealer for RawGateway {
+    fn sign(&self, statement: &[u8], _at: f64) -> Result<(String, String), String> {
+        Ok(self.0.sign_host_statement_unchecked(statement))
+    }
+}
+
+fn docs_of(world: &World) -> crate::directorates::registry::node_grants::HostDocuments {
+    world.registry.host_documents().unwrap()
+}
+
+#[test]
+fn a_lease_row_for_a_station_the_bootstrap_does_not_name_gives_nothing() {
+    let world = World::new();
+    // Station a is certified Headquarters-eligible, its record is signed and a lease row names it:
+    // every document is genuine, and only this host's own file says whether a is Headquarters here.
+    let a = Peer::new(&world, "a", true);
+    world.registry.publish_station_node(&a.signed()).unwrap();
+    world.registry.elect("a", Duration::from_secs(60)).unwrap();
+    let trust_with = |named: &[&str]| {
+        let state = tempfile::tempdir().unwrap();
+        let trust = Trust::new(
+            TrustConfig::new(state.path(), "me", world.source())
+                .headquarters_stations(named.iter().map(|name| (*name).to_owned()).collect()),
+        );
+        trust.refresh().unwrap();
+        (trust, state)
+    };
+
+    let (unnamed, _state) = trust_with(&[]);
+    assert!(
+        !unnamed.is_accepted(&a.repair),
+        "a lease row alone made an eligible Station Headquarters"
+    );
+    assert_eq!(unnamed.actor_of(&a.repair.to_string()), "station:a");
+    let (other, _state) = trust_with(&["b"]);
+    assert!(
+        !other.is_accepted(&a.repair),
+        "a Station named b admitted a"
+    );
+    let (named, _state) = trust_with(&["a"]);
+    assert!(
+        named.is_accepted(&a.repair),
+        "the named Station was refused"
+    );
+    assert_eq!(named.actor_of(&a.repair.to_string()), "headquarters:a");
+}
+
+#[test]
+fn a_certificate_older_than_one_seen_for_its_signer_is_refused() {
+    let world = World::new();
+    let state = tempfile::tempdir().unwrap();
+    let old = peer_with(&world, "a", true, 1);
+    let renewed = world
+        .authority
+        .station_with(Arc::new(SigningKey::generate()), "a", false, 2);
+    let now = unix_now();
+    let trust = world.trust_of(state.path(), world.source());
+    world
+        .registry
+        .publish_station_node(&seal(old.record(), &*old.sealer, now - 10.0).unwrap())
+        .unwrap();
+    world.registry.elect("a", Duration::from_secs(60)).unwrap();
+    trust.refresh().unwrap();
+    assert!(trust.is_accepted(&old.repair), "serial 1 was refused");
+
+    // The Station is certified again at serial 2, without Headquarters, and signs its record.
+    let mut rotated = old.record();
+    rotated.version = "2".to_owned();
+    world
+        .registry
+        .publish_station_node(&seal(rotated, &renewed, now - 5.0).unwrap())
+        .unwrap();
+    trust.refresh().unwrap();
+    assert!(
+        !trust.is_accepted(&old.repair),
+        "a certificate that lost Headquarters kept it"
+    );
+
+    // The old key signs again, later than anything: only its serial says it is retired.
+    let mut again = old.record();
+    again.version = "3".to_owned();
+    world
+        .registry
+        .publish_station_node(&seal(again, &*old.sealer, now).unwrap())
+        .unwrap();
+    trust.refresh().unwrap();
+    let snapshot = trust.current().unwrap();
+    assert!(
+        snapshot
+            .refused
+            .iter()
+            .any(|why| why.contains("certificate serial 1")),
+        "the retired certificate was not named: {:?}",
+        snapshot.refused
+    );
+    assert!(
+        !trust.is_accepted(&old.repair),
+        "the old certificate signed again"
+    );
+}
+
+#[test]
+fn a_certificate_serial_below_the_floor_is_refused_whenever_its_document_was_signed() {
+    let world = World::new();
+    let old = peer_with(&world, "a", true, 1);
+    let now = unix_now();
+    world
+        .registry
+        .publish_station_node(&seal(old.record(), &*old.sealer, now).unwrap())
+        .unwrap();
+    let checker = world.authority.checker();
+    let held = assemble(
+        &docs_of(&world),
+        Some(&checker),
+        &BTreeMap::new(),
+        now,
+        300.0,
+    );
+    assert_eq!(held.nodes.len(), 1, "{:?}", held.refused);
+    assert_eq!(held.floors.get("serial/station:a"), Some(&1.0));
+    let floors = BTreeMap::from([("serial/station:a".to_owned(), 2.0)]);
+    let kept = assemble(&docs_of(&world), Some(&checker), &floors, now, 300.0);
+    assert!(
+        kept.nodes.is_empty(),
+        "serial 1 stood after serial 2 was seen"
+    );
+}
+
+#[test]
+fn the_replay_floors_are_kept_on_disk_and_a_new_process_keeps_them() {
+    let world = World::new();
+    let state = tempfile::tempdir().unwrap();
+    let a = Peer::new(&world, "a", true);
+    let now = unix_now();
+    let old = seal(a.record(), &*a.sealer, now - 100.0).unwrap();
+    let mut rotated = a.record();
+    rotated.node_id = Peer::new(&world, "a", true).key.to_string();
+    let newer = seal(rotated, &*a.sealer, now - 50.0).unwrap();
+    world.registry.publish_station_node(&newer).unwrap();
+    let first = world.trust_of(state.path(), world.source());
+    assert!(first.floors().is_empty(), "a fresh node held floors");
+    first.refresh().unwrap();
+    assert!(first.floors().contains_key("station_nodes/a"));
+    drop(first);
+
+    // A restart, with the kept copy of the grants gone: someone who can write the Registry puts
+    // the old signed record back before the node reads it.
+    std::fs::remove_file(settings::dir(state.path()).join(CACHE_FILE)).unwrap();
+    world.registry.publish_station_node(&old).unwrap();
+    let second = world.trust_of(state.path(), world.source());
+    second.refresh().unwrap();
+    assert!(
+        !second.is_accepted(&a.key),
+        "a restarted node believed an older copy"
+    );
+    assert!(
+        second
+            .current()
+            .unwrap()
+            .refused
+            .iter()
+            .any(|why| why.contains("older than one already seen")),
+        "the replay was not reported"
+    );
+
+    // A node with no floor at all takes what its first read shows, and says so by holding none
+    // before it.
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let fresh = world.trust_of(fresh_dir.path(), world.source());
+    assert!(fresh.floors().is_empty());
+    fresh.refresh().unwrap();
+    assert!(!fresh.floors().is_empty(), "the first read set no floor");
+}
+
+#[test]
+fn a_document_signed_ahead_of_the_nodes_clock_is_refused() {
+    let world = World::new();
+    let now = unix_now();
+    let gateway = &world.gateway;
+    let early = seal(
+        grant_to("early", NodeSubject::Headquarters),
+        gateway,
+        now + 120.0,
+    )
+    .unwrap();
+    let late = seal(
+        grant_to("late", NodeSubject::Headquarters),
+        gateway,
+        now + 3600.0,
+    )
+    .unwrap();
+    world.registry.put_node_grant_once(&early).unwrap();
+    world.registry.put_node_grant_once(&late).unwrap();
+    let docs = docs_of(&world);
+    let checker = world.authority.checker();
+
+    let kept = assemble(&docs, Some(&checker), &BTreeMap::new(), now, 300.0);
+    let ids: Vec<&str> = kept.grants.iter().map(|grant| grant.id.as_str()).collect();
+    assert_eq!(ids, ["early"], "{:?}", kept.refused);
+    assert!(
+        kept.refused
+            .iter()
+            .any(|why| why.contains("node_grants/late") && why.contains("ahead")),
+        "{:?}",
+        kept.refused
+    );
+    // A far-future signature must not hold the document's place against every later one.
+    assert!(!kept.floors.contains_key("node_grants/late"));
+    let wide = assemble(&docs, Some(&checker), &BTreeMap::new(), now, 7200.0);
+    assert_eq!(wide.grants.len(), 2);
+}
+
+#[test]
+fn two_records_that_name_one_key_are_neither_believed() {
+    let world = World::new();
+    let (a, b) = (Peer::new(&world, "a", false), Peer::new(&world, "b", false));
+    world.registry.publish_station_node(&a.signed()).unwrap();
+    // Station b's own record names the key a's does.
+    let mut claim = b.record();
+    claim.node_id = a.key.to_string();
+    let claim = seal(claim, &*b.sealer, unix_now()).unwrap();
+    world.registry.publish_station_node(&claim).unwrap();
+    let kept = assemble(
+        &docs_of(&world),
+        Some(&world.authority.checker()),
+        &BTreeMap::new(),
+        unix_now(),
+        300.0,
+    );
+    assert!(kept.nodes.is_empty(), "{:?}", kept.nodes);
+    assert!(
+        kept.refused
+            .iter()
+            .any(|why| why.contains("names") || why.contains("named"))
+    );
+}
+
+#[test]
+fn a_gateway_key_certified_only_for_secret_requests_cannot_sign_grants() {
+    let world = World::new();
+    let narrow = RawGateway(world.authority.gateway_signer(Purpose::SecretRequests));
+    let grant = seal(
+        grant_to("g", NodeSubject::Headquarters),
+        &narrow,
+        unix_now(),
+    )
+    .unwrap();
+    world.registry.put_node_grant_once(&grant).unwrap();
+    let kept = assemble(
+        &docs_of(&world),
+        Some(&world.authority.checker()),
+        &BTreeMap::new(),
+        unix_now(),
+        300.0,
+    );
+    assert!(
+        kept.grants.is_empty(),
+        "a key without host-grants signed a grant"
+    );
+    assert!(
+        kept.refused
+            .iter()
+            .any(|why| why.contains("does not allow host-grants")),
+        "{:?}",
+        kept.refused
+    );
+    // The same key with the purpose is believed.
+    let right = SignerSealer(world.authority.gateway_signer(Purpose::HostGrants));
+    let signed = seal(grant_to("h", NodeSubject::Headquarters), &right, unix_now()).unwrap();
+    world.registry.put_node_grant_once(&signed).unwrap();
+    let kept = assemble(
+        &docs_of(&world),
+        Some(&world.authority.checker()),
+        &BTreeMap::new(),
+        unix_now(),
+        300.0,
+    );
+    assert_eq!(kept.grants.len(), 1);
+}
+
+#[test]
+fn the_nodes_real_trust_setup_believes_its_pinned_root_and_a_revocation() {
+    use crate::directorates::q::sealing::{
+        CERTIFICATE_FILE, Certificate, Revocation, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey,
+        Signer, StationCertificate, TRUST_FILE, TrustFile, publish_revocation,
+    };
+    use crate::station::node::run::open_node_vault;
+
+    let registry_dir = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FileRegistry::builder(registry_dir.path()).build());
+    let backend: Arc<dyn RegistryBackend> = Arc::clone(&registry) as Arc<dyn RegistryBackend>;
+    let root = SigningKey::generate();
+    let other_root = SigningKey::generate();
+
+    // What `ai6 secret-trust pin` and `certify-station` leave in a Station's sealing directory.
+    let sealing_dir = tempfile::tempdir().unwrap();
+    let station = |name: &str, dir: &Path| -> StationCertificate {
+        let sealing = SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE)).unwrap();
+        let signing = SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE)).unwrap();
+        let held = StationCertificate {
+            certificate: Certificate::issue_station(
+                &root,
+                name,
+                &sealing.public_key().to_text(),
+                &signing.public_key(),
+                true,
+                1,
+                (0.0, 4_000_000_000.0),
+            ),
+            issuer: None,
+        };
+        crate::directorates::q::sealing::create_private_file(
+            &dir.join(CERTIFICATE_FILE),
+            held.to_json().as_bytes(),
+        )
+        .unwrap();
+        held
+    };
+    TrustFile {
+        roots: vec![root.public_key().to_text()],
+        revocation_refresh: Some(0.0),
+        ..TrustFile::default()
+    }
+    .save(&sealing_dir.path().join(TRUST_FILE))
+    .unwrap();
+    station("me", sealing_dir.path());
+    let vault = open_node_vault(sealing_dir.path(), &backend, "me").unwrap();
+    let source = RegistrySource::new(
+        Arc::clone(&backend),
+        Some(Described {
+            station: "me".to_owned(),
+            node_id: NodeKey::generate(Method::DEFAULT)
+                .unwrap()
+                .peer_id()
+                .to_string(),
+            repair_id: NodeKey::generate(Method::DEFAULT)
+                .unwrap()
+                .peer_id()
+                .to_string(),
+            endpoints: Vec::new(),
+            account: "ai6".to_owned(),
+            version: "1".to_owned(),
+            program: String::new(),
+            config: String::new(),
+        }),
+        Some(NodeTrust::of_vault(vault)),
+    );
+
+    // The node signs its own record with its certificate, and believes it back.
+    source.publish().unwrap();
+    let snapshot = source.snapshot(unix_now(), &BTreeMap::new()).unwrap();
+    assert_eq!(snapshot.nodes.len(), 1, "{:?}", snapshot.refused);
+    assert_eq!(snapshot.eligible, ["me"]);
+
+    // A record signed under another root's certificate for the same Station is not believed.
+    let intruder_dir = tempfile::tempdir().unwrap();
+    let intruder = {
+        let sealing =
+            SealingKey::open_or_create(&intruder_dir.path().join(SEALING_KEY_FILE)).unwrap();
+        let key = Arc::new(SigningKey::generate());
+        StationSealer(crate::directorates::q::sealing::StationSigner::new(
+            Arc::clone(&key),
+            StationCertificate {
+                certificate: Certificate::issue_station(
+                    &other_root,
+                    "other",
+                    &sealing.public_key().to_text(),
+                    &key.public_key(),
+                    true,
+                    1,
+                    (0.0, 4_000_000_000.0),
+                ),
+                issuer: None,
+            },
+        ))
+    };
+    let forged = StationNode::unsigned("other", "sha256:1", Vec::new(), "ai6", "1", 1.0);
+    registry
+        .publish_station_node(&seal(forged, &intruder, unix_now()).unwrap())
+        .unwrap();
+    let snapshot = source.snapshot(unix_now(), &BTreeMap::new()).unwrap();
+    assert_eq!(snapshot.nodes.len(), 1);
+    assert!(
+        snapshot
+            .refused
+            .iter()
+            .any(|why| why.contains("station_nodes/other")),
+        "{:?}",
+        snapshot.refused
+    );
+
+    // The gateway's key, certified by the pinned root for host-grants, signs a grant that holds.
+    let gateway_key = Arc::new(SigningKey::generate());
+    let gateway = SignerSealer(Signer::new(
+        Arc::clone(&gateway_key),
+        Certificate::issue(
+            &root,
+            "gateway",
+            &gateway_key.public_key(),
+            [Purpose::HostGrants].into(),
+            1,
+            (0.0, 4_000_000_000.0),
+        ),
+    ));
+    registry
+        .put_node_grant_once(
+            &seal(
+                grant_to("g", NodeSubject::Headquarters),
+                &gateway,
+                unix_now(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let snapshot = source.snapshot(unix_now(), &BTreeMap::new()).unwrap();
+    assert_eq!(snapshot.grants.len(), 1, "{:?}", snapshot.refused);
+
+    // The root revokes the Station's certificate: the record signed under it is no longer believed.
+    publish_revocation(
+        &*backend,
+        &Revocation::issue(&root, "station:me", 1, unix_now()),
+        "root",
+        unix_now(),
+    )
+    .unwrap();
+    let snapshot = source.snapshot(unix_now(), &BTreeMap::new()).unwrap();
+    assert!(
+        snapshot.nodes.is_empty(),
+        "a record under a revoked certificate stood"
+    );
+    assert!(
+        snapshot
+            .refused
+            .iter()
+            .any(|why| why.contains("station_nodes/me") && why.contains("revoked")),
+        "{:?}",
+        snapshot.refused
+    );
 }

@@ -265,11 +265,14 @@ mod placed {
                     .put_node_grant_once(&seal(grant("a-on-b", allow), &gateway, now()).unwrap())
                     .unwrap();
             }
-            let b_trust = Trust::new(TrustConfig::new(
-                b_state.path(),
-                "b",
-                source(&registry, &authority, Some(Arc::clone(&b))),
-            ));
+            let b_trust = Trust::new(
+                TrustConfig::new(
+                    b_state.path(),
+                    "b",
+                    source(&registry, &authority, Some(Arc::clone(&b))),
+                )
+                .headquarters_stations(vec!["a".to_owned()]),
+            );
             b_trust.refresh().unwrap();
             let mut limits = NodeLimits::default();
             limits.listen = vec!["tcp://127.0.0.1:0".to_owned()];

@@ -2356,6 +2356,12 @@ pub struct NodeLimits {
     #[schema(title = "Grant cache life", format = "seconds")]
     #[map(default = NodeLimits::default().cache_life)]
     pub cache_life: Seconds,
+    /// Seconds a document of the Registry may be signed ahead of this node's clock before the node
+    /// leaves it out: the allowed difference between the signer's clock and this node's. A signature
+    /// further ahead would hold its document's place against every later one.
+    #[schema(title = "Allowed clock skew", format = "seconds")]
+    #[map(default = NodeLimits::default().clock_skew)]
+    pub clock_skew: Seconds,
     /// Keys that proved themselves and were refused that the node remembers.
     #[schema(title = "Strangers kept")]
     #[map(default = NodeLimits::default().strangers_kept)]
@@ -2409,6 +2415,7 @@ impl Default for NodeLimits {
             headquarters_grant: true,
             file_roots: Vec::new(),
             cache_life: Seconds::new(86_400),
+            clock_skew: Seconds::new(300),
             strangers_kept: 64,
             stranger_window: Seconds::new(60),
             audit_queue: 1024,

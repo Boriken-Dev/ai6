@@ -148,6 +148,9 @@ dir = "/var/lib/ai6"                  # identity.pem, peers/ and sealing.key; de
 [station.peers]                       # other Stations: where this one listens
 listen = "0.0.0.0:7443"               # default: none, and it listens for Stations nowhere (pairing options live in the station record's [peers])
 
+[station.node]                        # this host's Bohío node: what the Registry cannot change
+headquarters = ["hq-1"]               # the Stations this node accepts as Headquarters; default none, so no Station is until you name one for this host
+
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
 
@@ -2001,6 +2004,7 @@ dark; a change applies at its restart.
 | `headquarters_grant` | `true` | **Headquarters default grant.** Whether Headquarters holds the default grant on this node (`info`, files under the roots below, `exec`, `shell`, `session`). Off, Headquarters holds only what a person's grant says. |
 | `file_roots` | none | **Default file roots.** Directories, besides the Station's log directory and the release staging directory (`<install_dir>/incoming`), that the default grant's file operations reach. The Station's state, identity and configuration directories and the installed releases are never default roots: nothing a peer can write there is believed. |
 | `cache_life` | 86,400 (a day) | **Grant cache life.** Seconds the node's last good copy of the Registry's grants answers while the Registry cannot be read; past it only the grants made on the host answer. |
+| `clock_skew` | 300 | **Allowed clock skew.** Seconds a document of the Registry may be signed ahead of this node's clock before the node leaves it out: the allowed difference between the signer's clock and this node's. A signature further ahead would hold its document's place against every later one. |
 | `strangers_kept` | 64 | **Strangers kept.** Keys that proved themselves and were refused that the node remembers. |
 | `stranger_window` | 60 | **Stranger audit window.** Seconds over which refused keys from one source are counted into a single audit record. |
 | `audit_queue` | 1,024 | **Audit queue.** Audit records the node queues before it refuses what asks to be audited. |

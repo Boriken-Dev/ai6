@@ -1082,6 +1082,13 @@ impl Signer {
         Ok((self.certificate.to_json(), hex(&self.key.sign(message))))
     }
 
+    /// What [`sign_host_statement`](Self::sign_host_statement) makes without asking the
+    /// certificate's purposes: how a test signs as a key certified for something else.
+    #[cfg(test)]
+    pub(crate) fn sign_host_statement_unchecked(&self, message: &[u8]) -> (String, String) {
+        (self.certificate.to_json(), hex(&self.key.sign(message)))
+    }
+
     /// The signature and certificate copies that make `copies` a signed record of `scope` at
     /// `revision` in `term`.
     pub(super) fn sign_record(

@@ -514,6 +514,25 @@ pub struct StationSettings {
     #[schema(title = "Other Stations")]
     #[map(default)]
     pub peers: PeerSettings,
+    /// `[station.node]`.
+    #[schema(title = "Bohío node")]
+    #[map(default)]
+    pub node: NodeBootstrap,
+}
+
+/// `[station.node]`: what this host's own file decides about its Bohío node. The Registry cannot
+/// change it, which is why it is not in the `station` record's `[node]` table.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct NodeBootstrap {
+    /// The Stations this node accepts as Headquarters: a Station is Headquarters here only when it
+    /// is named, its certificate marks it Headquarters-eligible and it holds the lease. The owner
+    /// chooses it for each host. Default: none, so no Station is Headquarters on this node and the
+    /// default grant reaches no one until the operator names one.
+    #[schema(title = "Headquarters Stations")]
+    #[map(default)]
+    pub headquarters: Vec<String>,
 }
 
 /// `[station.peers]`: where this Station listens for other Stations. A Station listens for

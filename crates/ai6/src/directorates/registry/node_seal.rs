@@ -55,6 +55,8 @@ impl Checker for TrustChecker {
                     .verify_host_statement(&certificate, statement, signature, now)?;
                 Ok(Signed {
                     headquarters_eligible: false,
+                    subject: certificate.subject,
+                    serial: certificate.serial,
                 })
             }
             Role::Station(station) => {
@@ -65,6 +67,8 @@ impl Checker for TrustChecker {
                     .verify_station_statement(station, &held, statement, signature, now)?;
                 Ok(Signed {
                     headquarters_eligible: purposes.contains(&Purpose::Headquarters),
+                    subject: held.certificate.subject.clone(),
+                    serial: held.certificate.serial,
                 })
             }
         }

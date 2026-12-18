@@ -33,13 +33,18 @@ use crate::directorates::q::sealing::Vault;
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::node_grants::{
     BohioKey, BohioKeyState, Checker, GrantDoc, HostAnswer, HostDocuments, NodeGrant,
-    NodeGrantStore as _, NodeScope, NodeSubject, Role, Sealer, StationNode, check,
+    NodeGrantStore as _, NodeScope, NodeSubject, Role, Sealer, Signed, StationNode, check,
 };
 use crate::directorates::registry::node_seal::{VaultChecker, VaultSealer};
 use crate::directorates::registry::store::AuditRecord;
 
 /// The last good snapshot, in the node's directory.
 pub const CACHE_FILE: &str = "grants.json";
+
+/// The replay and certificate-serial floors, in the node's directory: what the node has seen of
+/// each document and of each signer's certificate, kept apart from the snapshot so a lost or aged
+/// snapshot does not lose them.
+pub const FLOORS_FILE: &str = "floors.json";
 
 /// The audit action of a grant made on the host, recorded when the Registry answers again.
 pub const LOCAL_GRANT_ACTION: &str = "station.host.grant.local";
@@ -215,6 +220,7 @@ pub struct RegistrySource {
     registry: Arc<dyn RegistryBackend>,
     described: Option<Described>,
     trust: Option<NodeTrust>,
+    skew: f64,
 }
 
 impl RegistrySource {
@@ -231,19 +237,75 @@ impl RegistrySource {
             registry,
             described,
             trust,
+            skew: DEFAULT_CLOCK_SKEW,
         }
+    }
+
+    /// A document signed more than `seconds` ahead of this node's clock is not believed.
+    #[must_use]
+    pub fn clock_skew(mut self, seconds: f64) -> Self {
+        self.skew = seconds;
+        self
     }
 }
 
+/// The most a node's clock and a signer's may differ, in seconds, before a document is not
+/// believed: what [`assemble`] is given when nothing says otherwise.
+pub const DEFAULT_CLOCK_SKEW: f64 = 300.0;
+
+/// The key a certificate serial floor is kept under in [`Snapshot::floors`].
+fn serial_key(subject: &str) -> String {
+    format!("serial/{subject}")
+}
+
+/// The signers of every document in `docs` whose signature holds, by the role each document needs.
+fn signers(docs: &HostDocuments, checker: &dyn Checker, now: f64) -> Vec<Signed> {
+    let mut held = Vec::new();
+    let mut take = |verdict: Result<Signed, String>| held.extend(verdict.ok());
+    for (key, node) in &docs.nodes {
+        take(check(
+            node,
+            key,
+            &Role::Station(node.station.clone()),
+            checker,
+            now,
+        ));
+    }
+    for (key, doc) in &docs.grants {
+        take(match doc {
+            GrantDoc::Live(grant) => check(grant.as_ref(), key, &Role::Gateway, checker, now),
+            GrantDoc::Ended(end) => check(end, key, &Role::Gateway, checker, now),
+        });
+    }
+    for (key, held_key) in &docs.keys {
+        take(check(held_key, key, &Role::Gateway, checker, now));
+        if let Some(proof) = &held_key.proof {
+            take(check(
+                proof,
+                key,
+                &Role::Station(proof.station.clone()),
+                checker,
+                now,
+            ));
+        }
+    }
+    for (key, answer) in &docs.answers {
+        take(check(answer, key, &Role::Gateway, checker, now));
+    }
+    held
+}
+
 /// Reads `docs` into a snapshot of what `checker` vouches for, at `now`: a document that is not
-/// signed by the role it needs, is kept under another key, or is older than one already seen is
-/// left out and named in `refused`.
+/// signed by the role it needs, is kept under another key, was signed later than `now` plus `skew`
+/// seconds, under a certificate older than one already seen for its signer, or is older than one
+/// already seen is left out and named in `refused`.
 #[must_use]
 pub fn assemble(
     docs: &HostDocuments,
     checker: Option<&dyn Checker>,
     floors: &BTreeMap<String, f64>,
     now: f64,
+    skew: f64,
 ) -> Snapshot {
     let mut snapshot = Snapshot {
         taken_at: now,
@@ -261,24 +323,59 @@ pub fn assemble(
         }
         return snapshot;
     };
-    let fresh = |snapshot: &mut Snapshot, family: &str, key: &str, at: f64| -> bool {
-        let id = format!("{family}/{key}");
-        let held = snapshot.floors.get(&id).copied().unwrap_or(f64::MIN);
-        if at < held {
-            snapshot
-                .refused
-                .push(format!("{id}: older than one already seen"));
-            return false;
+    // A newer certificate of a signer retires the older ones, wherever the newer one is seen: the
+    // floors are raised before any document is judged.
+    for signer in signers(docs, checker, now) {
+        let held = snapshot
+            .floors
+            .entry(serial_key(&signer.subject))
+            .or_insert(f64::MIN);
+        *held = held.max(signer.serial as f64);
+    }
+    let serial_ok = |snapshot: &Snapshot, signed: &Signed| -> Result<(), String> {
+        let newest = snapshot
+            .floors
+            .get(&serial_key(&signed.subject))
+            .copied()
+            .unwrap_or(0.0);
+        if (signed.serial as f64) < newest {
+            return Err(format!(
+                "its signer {} is at certificate serial {}, and serial {newest:.0} was seen",
+                signed.subject, signed.serial
+            ));
         }
-        snapshot.floors.insert(id, at);
-        true
+        Ok(())
     };
+    let admit =
+        |snapshot: &mut Snapshot, family: &str, key: &str, at: f64, signed: &Signed| -> bool {
+            let id = format!("{family}/{key}");
+            if at > now + skew {
+                snapshot.refused.push(format!(
+                    "{id}: signed {:.0} seconds ahead of this node's clock, which allows {skew:.0}",
+                    at - now
+                ));
+                return false;
+            }
+            if let Err(why) = serial_ok(snapshot, signed) {
+                snapshot.refused.push(format!("{id}: {why}"));
+                return false;
+            }
+            let held = snapshot.floors.get(&id).copied().unwrap_or(f64::MIN);
+            if at < held {
+                snapshot
+                    .refused
+                    .push(format!("{id}: older than one already seen"));
+                return false;
+            }
+            snapshot.floors.insert(id, at);
+            true
+        };
     for (key, node) in &docs.nodes {
         let role = Role::Station(node.station.clone());
         match check(node, key, &role, checker, now) {
             Ok(signed) => {
                 let at = node.seal.as_ref().map_or(0.0, |seal| seal.at);
-                if fresh(&mut snapshot, "station_nodes", key, at) {
+                if admit(&mut snapshot, "station_nodes", key, at, &signed) {
                     if signed.headquarters_eligible {
                         snapshot.eligible.push(node.station.clone());
                     }
@@ -288,16 +385,17 @@ pub fn assemble(
             Err(why) => snapshot.refused.push(format!("station_nodes/{key}: {why}")),
         }
     }
+    drop_shared_keys(&mut snapshot);
     for (key, doc) in &docs.grants {
         let verdict = match doc {
             GrantDoc::Live(grant) => check(grant.as_ref(), key, &Role::Gateway, checker, now)
-                .map(|_| grant.seal.as_ref().map_or(0.0, |seal| seal.at)),
+                .map(|signed| (signed, grant.seal.as_ref().map_or(0.0, |seal| seal.at))),
             GrantDoc::Ended(end) => check(end, key, &Role::Gateway, checker, now)
-                .map(|_| end.seal.as_ref().map_or(0.0, |seal| seal.at)),
+                .map(|signed| (signed, end.seal.as_ref().map_or(0.0, |seal| seal.at))),
         };
         match verdict {
-            Ok(at) => {
-                if fresh(&mut snapshot, "node_grants", key, at)
+            Ok((signed, at)) => {
+                if admit(&mut snapshot, "node_grants", key, at, &signed)
                     && let GrantDoc::Live(grant) = doc
                 {
                     snapshot.grants.push((**grant).clone());
@@ -308,21 +406,33 @@ pub fn assemble(
     }
     for (key, held) in &docs.keys {
         match check(held, key, &Role::Gateway, checker, now) {
-            Ok(_) => {
+            Ok(signed) => {
                 let at = held.seal.as_ref().map_or(0.0, |seal| seal.at);
-                if !fresh(&mut snapshot, "bohio_keys", key, at) {
+                if !admit(&mut snapshot, "bohio_keys", key, at, &signed) {
                     continue;
                 }
                 let BohioKeyState::Pending { expires_at } = held.state else {
                     continue;
                 };
+                if snapshot
+                    .nodes
+                    .iter()
+                    .any(|node| node.node_id == *key || node.repair_id == *key)
+                {
+                    snapshot.refused.push(format!(
+                        "bohio_keys/{key}: a Station's signed record names the same key"
+                    ));
+                    continue;
+                }
                 let mut kept = held.clone();
                 if let Some(proof) = &held.proof {
                     let role = Role::Station(proof.station.clone());
-                    let holds = check(proof, key, &role, checker, now).is_ok()
+                    let holds = check(proof, key, &role, checker, now)
+                        .is_ok_and(|signer| serial_ok(&snapshot, &signer).is_ok())
                         && proof.enrolled_at.to_bits() == held.enrolled_at.to_bits()
                         && proof.at >= held.enrolled_at
-                        && proof.at <= expires_at;
+                        && proof.at <= expires_at
+                        && proof.at <= now + skew;
                     if !holds {
                         snapshot.refused.push(format!(
                             "bohio_keys/{key}: its proof does not hold; the key counts as not proved"
@@ -337,9 +447,9 @@ pub fn assemble(
     }
     for (key, answer) in &docs.answers {
         match check(answer, key, &Role::Gateway, checker, now) {
-            Ok(_) => {
+            Ok(signed) => {
                 let at = answer.seal.as_ref().map_or(0.0, |seal| seal.at);
-                if fresh(&mut snapshot, "node_people", key, at) {
+                if admit(&mut snapshot, "node_people", key, at, &signed) {
                     snapshot.answers.push(answer.clone());
                 }
             }
@@ -347,6 +457,35 @@ pub fn assemble(
         }
     }
     snapshot
+}
+
+/// Leaves out the Station records that name a key another believed record names: a Station signs
+/// its own record and may write any id into it, so a key two records claim is nobody's, and an act
+/// by it could be audited under the wrong Station.
+fn drop_shared_keys(snapshot: &mut Snapshot) {
+    let mut named: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for node in &snapshot.nodes {
+        let mut ids = vec![node.node_id.clone()];
+        if !node.repair_id.is_empty() && node.repair_id != node.node_id {
+            ids.push(node.repair_id.clone());
+        }
+        for id in ids {
+            named.entry(id).or_default().push(node.station.clone());
+        }
+    }
+    for (id, stations) in named {
+        if stations.len() < 2 {
+            continue;
+        }
+        for station in &stations {
+            snapshot.nodes.retain(|node| node.station != *station);
+            snapshot.eligible.retain(|held| held != station);
+        }
+        snapshot.refused.push(format!(
+            "station_nodes: the key {id} is named by the records of {}; none of them is believed",
+            stations.join(" and ")
+        ));
+    }
 }
 
 impl Source for RegistrySource {
@@ -363,6 +502,7 @@ impl Source for RegistrySource {
             self.trust.as_ref().map(|trust| &*trust.checker),
             floors,
             now,
+            self.skew,
         );
         if let Some(lease) = self.registry.headquarters()? {
             snapshot.headquarters = Some(lease.station().to_owned());
@@ -524,6 +664,10 @@ pub struct TrustConfig {
     pub default_roots: Vec<String>,
     /// Whether Headquarters holds the default grant on this node.
     pub headquarters_grant: bool,
+    /// The Stations this node accepts as Headquarters, named by its own bootstrap file: a Station
+    /// whose certificate marks it eligible and that holds the lease is Headquarters here only when
+    /// it is listed. None by default, so no Station is.
+    pub headquarters_stations: Vec<String>,
     /// How long the last good snapshot answers, in seconds; none for ever.
     pub cache_life: Option<f64>,
     /// How many keys that proved themselves and were refused the node remembers.
@@ -546,6 +690,7 @@ impl TrustConfig {
             source,
             default_roots: Vec::new(),
             headquarters_grant: true,
+            headquarters_stations: Vec::new(),
             cache_life: None,
             strangers_kept: 64,
             clock: Arc::new(unix_now),
@@ -563,6 +708,13 @@ impl TrustConfig {
     #[must_use]
     pub fn headquarters_grant(mut self, held: bool) -> Self {
         self.headquarters_grant = held;
+        self
+    }
+
+    /// The node accepts `stations` as Headquarters, and no other.
+    #[must_use]
+    pub fn headquarters_stations(mut self, stations: Vec<String>) -> Self {
+        self.headquarters_stations = stations;
         self
     }
 
@@ -597,8 +749,11 @@ pub struct Trust {
     clock: Clock,
     default_roots: Vec<String>,
     headquarters_grant: bool,
+    headquarters_stations: Vec<String>,
     cache_life: Option<f64>,
     strangers_kept: usize,
+    floors_file: PathBuf,
+    floors: Mutex<BTreeMap<String, f64>>,
     snapshot: RwLock<Option<Arc<Snapshot>>>,
     dark: AtomicBool,
     strangers: Mutex<VecDeque<Stranger>>,
@@ -623,12 +778,25 @@ impl Trust {
             source,
             default_roots,
             headquarters_grant,
+            headquarters_stations,
             cache_life,
             strangers_kept,
             clock,
         } = config;
         let cache = settings::dir(&state_dir).join(CACHE_FILE);
+        let floors_file = settings::dir(&state_dir).join(FLOORS_FILE);
         let kept = read_cache(&cache).map(Arc::new);
+        let mut floors = read_floors(&floors_file).unwrap_or_default();
+        if let Some(snapshot) = &kept {
+            raise(&mut floors, &snapshot.floors);
+        }
+        if floors.is_empty() {
+            tracing::warn!(
+                "this node holds no replay floors: it takes its first read of the Registry as the \
+                 baseline, believes only documents not older than that read shows, and cannot tell \
+                 an older copy put back before it"
+            );
+        }
         Arc::new(Self {
             station,
             local: LocalGrants::new(&state_dir),
@@ -637,8 +805,11 @@ impl Trust {
             clock,
             default_roots,
             headquarters_grant,
+            headquarters_stations,
             cache_life,
             strangers_kept,
+            floors_file,
+            floors: Mutex::new(floors),
             dark: AtomicBool::new(kept.is_some()),
             snapshot: RwLock::new(kept),
             strangers: Mutex::new(VecDeque::new()),
@@ -692,10 +863,7 @@ impl Trust {
         if let Err(error) = self.source.publish() {
             tracing::warn!(%error, "the node's record could not be published");
         }
-        let floors = self
-            .current()
-            .map(|held| held.floors.clone())
-            .unwrap_or_default();
+        let floors = self.floors();
         let snapshot = match self.source.snapshot(now, &floors) {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -739,7 +907,7 @@ impl Trust {
             }
         }
         if proved {
-            let floors = snapshot.floors.clone();
+            let floors = self.floors();
             if let Ok(fresh) = self.source.snapshot(now, &floors) {
                 self.keep(fresh);
             }
@@ -772,7 +940,28 @@ impl Trust {
         }
     }
 
+    /// What the node has seen of each document and of each signer's certificate, kept on disk.
+    #[must_use]
+    pub fn floors(&self) -> BTreeMap<String, f64> {
+        self.floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn keep_floors(&self, seen: &BTreeMap<String, f64>) {
+        let mut floors = self.floors.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = floors.clone();
+        raise(&mut floors, seen);
+        if *floors != before
+            && let Err(error) = write_floors(&self.floors_file, &floors)
+        {
+            tracing::warn!(%error, "the node's replay floors could not be kept");
+        }
+    }
+
     fn keep(&self, snapshot: Snapshot) {
+        self.keep_floors(&snapshot.floors);
         let mut held = self
             .snapshot
             .write()
@@ -830,6 +1019,17 @@ impl Trust {
         }
     }
 
+    /// Whether `station` is Headquarters on this node at `now`: this node's bootstrap file names
+    /// it, its signed record's certificate marks it eligible, and it holds the lease. The lease row
+    /// alone is a Registry writer's to write, so it never makes a Station Headquarters here.
+    fn is_headquarters(&self, snapshot: &Snapshot, station: &str, now: f64) -> bool {
+        self.headquarters_stations
+            .iter()
+            .any(|named| named == station)
+            && snapshot.eligible.iter().any(|held| held == station)
+            && snapshot.headquarters_at(now) == Some(station)
+    }
+
     /// The subjects `peer` is, by the snapshot: a Station whose signed node record names its key;
     /// and Headquarters, only for the repair key a Headquarters-eligible Station's signed record
     /// names, while that Station holds the lease.
@@ -855,8 +1055,7 @@ impl Trust {
             }
             if !node.repair_id.is_empty()
                 && node.repair_id == peer
-                && snapshot.headquarters_at(now) == Some(node.station.as_str())
-                && snapshot.eligible.contains(&node.station)
+                && self.is_headquarters(snapshot, &node.station, now)
             {
                 subjects.push(NodeSubject::Headquarters);
             }
@@ -931,7 +1130,7 @@ impl Actors for Trust {
                 .iter()
                 .find(|node| !node.repair_id.is_empty() && node.repair_id == peer)
             {
-                let kind = if snapshot.headquarters_at(now) == Some(node.station.as_str()) {
+                let kind = if self.is_headquarters(&snapshot, &node.station, now) {
                     "headquarters"
                 } else {
                     "station"
@@ -964,6 +1163,37 @@ impl Grants for Trust {
             Err(_) => Err(GrantsError::new("the grants cannot be read")),
         }
     }
+}
+
+/// The floors file's content.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FloorsFile {
+    floors: BTreeMap<String, f64>,
+}
+
+/// Raises each floor of `held` to the higher of it and `seen`'s.
+fn raise(held: &mut BTreeMap<String, f64>, seen: &BTreeMap<String, f64>) {
+    for (id, at) in seen {
+        let floor = held.entry(id.clone()).or_insert(*at);
+        *floor = floor.max(*at);
+    }
+}
+
+fn read_floors(path: &Path) -> Option<BTreeMap<String, f64>> {
+    let file: FloorsFile = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some(file.floors)
+}
+
+fn write_floors(path: &Path, floors: &BTreeMap<String, f64>) -> Result<(), NodeError> {
+    let bytes = serde_json::to_vec(&FloorsFile {
+        floors: floors.clone(),
+    })
+    .map_err(|error| NodeError::new(error.to_string()))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| NodeError::new(error.to_string()))?;
+    }
+    crate::private_file::replace(path, &bytes).map_err(|error| NodeError::new(error.to_string()))
 }
 
 fn read_cache(path: &Path) -> Option<Snapshot> {

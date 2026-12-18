@@ -73,10 +73,15 @@ pub enum Role {
 }
 
 /// What a signature that held says of its signer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
     /// Whether the signer is a Station whose certificate marks it Headquarters-eligible.
     pub headquarters_eligible: bool,
+    /// Whom the signer's certificate names (`gateway`, `station:<id>`).
+    pub subject: String,
+    /// The serial of the signer's certificate: a node refuses a lower one than it has seen for
+    /// the same subject.
+    pub serial: u64,
 }
 
 /// Checks the signature of a document against the roots the checking Station pins.

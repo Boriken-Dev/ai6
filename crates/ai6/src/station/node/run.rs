@@ -47,6 +47,9 @@ pub struct RunConfig {
     pub sealing_dir: Option<PathBuf>,
     /// The directories the default grant confines file operations to.
     pub default_roots: Vec<String>,
+    /// The Stations this host's bootstrap file names as Headquarters-eligible: none is Headquarters
+    /// here unless it is listed, whatever the Registry says.
+    pub headquarters_stations: Vec<String>,
     /// The bootstrap file the node runs with; the repairs asked of its host are given it.
     pub config_path: Option<PathBuf>,
 }
@@ -62,6 +65,7 @@ impl RunConfig {
             registry: None,
             sealing_dir: None,
             default_roots: Vec::new(),
+            headquarters_stations: Vec::new(),
             config_path: None,
         }
     }
@@ -100,6 +104,13 @@ impl RunConfig {
         self.default_roots = roots;
         self
     }
+
+    /// The node accepts `stations` as Headquarters, and no other.
+    #[must_use]
+    pub fn headquarters_stations(mut self, stations: Vec<String>) -> Self {
+        self.headquarters_stations = stations;
+        self
+    }
 }
 
 /// The Registry as a source that opens it when it can and starts over after a failure.
@@ -107,6 +118,7 @@ struct LazySource {
     open: OpenRegistry,
     described: Option<Described>,
     sealing_dir: Option<PathBuf>,
+    skew: f64,
     held: Mutex<Option<RegistrySource>>,
 }
 
@@ -150,6 +162,7 @@ impl LazySource {
                 .as_ref()
                 .map(|described| described.station.clone())
                 .unwrap_or_default();
+            let wanted = self.sealing_dir.is_some();
             let trust = match &self.sealing_dir {
                 Some(dir) => match open_node_vault(dir, &registry, &station) {
                     Ok(vault) => Some(NodeTrust::of_vault(vault)),
@@ -160,7 +173,15 @@ impl LazySource {
                 },
                 None => None,
             };
-            *held = Some(RegistrySource::new(registry, self.described.clone(), trust));
+            let trusting = trust.is_some() || !wanted;
+            let source =
+                RegistrySource::new(registry, self.described.clone(), trust).clock_skew(self.skew);
+            if !trusting {
+                // No trust roots could be opened: this answer is given without them, and the next
+                // read opens them again instead of believing nothing until the Registry fails.
+                return work(&source);
+            }
+            *held = Some(source);
         }
         let result = work(held.as_ref().expect("opened above"));
         if result.is_err() {
@@ -277,6 +298,7 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             }),
             sealing_dir: config.sealing_dir.clone(),
+            skew: config.limits.clock_skew.0.as_secs_f64(),
             held: Mutex::new(None),
         }),
         _ => Arc::new(NoRegistry),
@@ -285,6 +307,7 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
         TrustConfig::new(&config.state_dir, &config.station, source)
             .default_roots(config.default_roots.clone())
             .headquarters_grant(config.limits.headquarters_grant)
+            .headquarters_stations(config.headquarters_stations.clone())
             .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
             .strangers_kept(config.limits.strangers_kept as usize),
     );

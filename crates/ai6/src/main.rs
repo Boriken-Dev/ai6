@@ -1553,6 +1553,7 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
                     Some(&ai6::directorates::registry::node_seal::VaultChecker(vault)),
                     &std::collections::BTreeMap::new(),
                     ai6::station::node::local::unix_now(),
+                    ai6::station::node::trust::DEFAULT_CLOCK_SKEW,
                 )
                 .nodes
             });
@@ -2311,19 +2312,25 @@ fn node_run_config(
     state_dir: &Path,
     identity_dir: Option<PathBuf>,
     config_path: Option<PathBuf>,
+    headquarters_stations: Vec<String>,
     limits: ai6::station::limits::NodeLimits,
     open: ai6::station::node::run::OpenRegistry,
 ) -> ai6::station::node::run::RunConfig {
-    let mut roots = vec![state_dir.join("logs").display().to_string()];
-    if let Some(install) = &limits.install_dir {
-        roots.push(Path::new(install).join("incoming").display().to_string());
+    use ai6::station::node::roots::{Layout, default_roots};
+    let layout = Layout::new(state_dir)
+        .identity_dir(identity_dir.clone())
+        .config_path(config_path.clone())
+        .install_dir(limits.install_dir.as_deref().map(PathBuf::from));
+    let roots = default_roots(&layout, &limits.file_roots);
+    for why in &roots.refused {
+        eprintln!("ai6: warning: [node] file_roots entry left out: {why}");
     }
-    roots.extend(limits.file_roots.clone());
     let mut config = ai6::station::node::run::RunConfig::new(state_dir, limits)
         .station(station)
         .registry(open)
         .config_path(config_path)
-        .default_roots(roots);
+        .headquarters_stations(headquarters_stations)
+        .default_roots(roots.roots);
     if let Some(dir) = identity_dir {
         config = config.sealing_dir(dir);
     }
@@ -2605,6 +2612,7 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
         &state_dir,
         located.identity_dir().ok(),
         located.path.clone(),
+        located.value.station.node.headquarters.clone(),
         settings.limits,
         {
             let located = Arc::new(located);
@@ -2660,6 +2668,7 @@ fn host_node_in_process(
         &opened.state_dir,
         Some(opened.identity_dir.clone()),
         located.path.clone(),
+        located.value.station.node.headquarters.clone(),
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
     );
