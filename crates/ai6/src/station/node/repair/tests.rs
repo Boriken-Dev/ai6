@@ -152,6 +152,14 @@ struct Install {
     repair: Repair,
 }
 
+/// Installed releases are read-only, which a temporary directory cannot remove on its own: they
+/// would stay behind in the test's temporary directory.
+impl Drop for Install {
+    fn drop(&mut self) {
+        let _ = super::remove_release(&self.dir.path().join("station").join(RELEASES));
+    }
+}
+
 fn install_with(keep: u32) -> Install {
     install_waiting(keep, 1)
 }
@@ -330,6 +338,15 @@ fn install_checks_every_hash_before_switching() {
         panic!("a manifest other than the approved one was used");
     };
     assert!(message.contains("not the one approved"), "{message}");
+}
+
+#[test]
+fn an_install_leaves_nothing_behind_once_its_test_ends() {
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    let dir = install.dir.path().to_path_buf();
+    drop(install);
+    assert!(!dir.exists(), "{} is left behind", dir.display());
 }
 
 #[test]
