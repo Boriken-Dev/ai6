@@ -277,6 +277,13 @@ The charge's other settings (`wake_every`, `max_turns_per_hour`, `lease`, …) a
 charge has ([Charges](charges.md#configuration)); like them, `stall_after` is a record edited live,
 never a restart-only setting. A Station's charge sends and receives Cables only once its table names an `operation` for them.
 
+Every Station has a Chief of Station: its own `station:<id>` record, else the `station:*` template
+under its own scope ([Charges](charges.md#scopes-and-where-a-charge-runs)). A Station with neither,
+or whose charge's Agent has no handler it can start, reports `charge-missing` or
+`charge-unstartable` in its `degraded` list, takes no new Missions until it is covered (the
+Headquarters places none on it, and its own queued ones wait with the reason) and goes on with the
+Runs it has; adding the record lifts the hold at the next provider poll.
+
 - **One Run, a logbook.** A single endless Run would hit context limits and spend tokens idling, so
   the Station wakes the charge only for events (and every `wake_every`); the Run is resumed across
   turns and restarts, and a fresh one is given the charge's logbook. The Station's own logbook of

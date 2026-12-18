@@ -26,6 +26,7 @@ This page describes the Run they all run in.
 | `m` | M's | the Station that holds the Headquarters lease |
 | `operation:<codename>` | the Operation's | an execution Station the Operation allows (its `stations` and `station_labels`) |
 | `station:<id>` | the Station's | that Station |
+| `station:*` | the template: the charge of every Station with no record of its own | the Station it keeps, under that Station's own scope |
 
 A Station runs a charge only when the charge's Agent has a handler it can start. On each check-in
 it claims the charge, or renews its claim, in the Registry. The claim is a lease like a Run's:
@@ -56,7 +57,19 @@ agent = "chief"
 operation = "infra"     # the Operation its Cables go in, for M's or a Station's charge
 ```
 
-A scope with no table has no charge. The Agent must be on the roster, and an Operation's charge
+**M and every Station always have a charge; an Operation's charge is optional.** A Station without
+a `station:<id>` table is kept by the `station:*` table when there is one: the Station runs it
+under its own scope, so its claim, lease and logbook are the Station's own. Each Station ID is
+also the name of its scope, so an ID holds no whitespace, control character or `:`, is at most 128
+bytes, and is never `*`. A Station with neither record, or whose charge's Agent has no handler it
+can start, stays up and reports itself degraded (`charge-missing`, `charge-unstartable`, naming the
+Agent and the handlers it lacks): it takes no new Missions until it is covered, the Runs in flight
+go on, and it takes the record at its next provider poll with no restart. The Headquarters Station
+without M's charge keeps its Headquarters duties and reports `charge-missing` for `m`. The
+coverage rides in the Station's check-in (`charge_coverage`), which placement reads. What is
+optional is the waking: `wake_every` and `wake_every_idle` may be `none`, as may every `*_after`
+threshold; a charge with no timer is still claimed and still wakes on its area's events and a
+person's Run now. The Agent must be on the roster, and an Operation's charge
 names an Operation the roster has. **An Operation's charge is kept by an Agent that holds `00`
 clearance**: the roster is refused otherwise, naming the charge and the Agent. The Operation must
 allow `00` as well, or the Agent cannot serve it.

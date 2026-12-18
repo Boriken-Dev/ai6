@@ -2078,6 +2078,8 @@ pub struct StationFacts {
     pub resources: Option<Resources>,   // None from a Station that did not report them
     pub running: usize,                 // its published `running`; 0 when absent
     pub limits: ResourceLimits,         // its published `resource_limits`; default when absent
+    pub declined: Vec<String>,          // briefs it gave back and may not take yet
+    pub charge_gap: Option<String>,     // why its own charge is missing or cannot start (check-in `charge_coverage`); placement skips it while Some
 }
 impl StationFacts { pub fn occupied(&self) -> usize; }  // max(load, running): what capacity is judged on
 /// A host's or Theater's CPU and memory; an unreported value is None, never guessed.
@@ -4494,9 +4496,14 @@ and handler, logbook, last wake, the turns of the last hour, what it was told, a
 root.
 
 ```rust
-pub const M_SCOPE: &str = "m"; pub const OPERATION_PREFIX: &str = "operation:"; pub const STATION_PREFIX: &str = "station:";
-#[non_exhaustive] pub enum ChargeScope { M, Operation(String), Station(String) }  // FromStr, Display
+pub const M_SCOPE: &str = "m"; pub const OPERATION_PREFIX: &str = "operation:"; pub const STATION_PREFIX: &str = "station:"; pub const EVERY_STATION_SCOPE: &str = "station:*";
+// `EveryStation` is the template `station:*` (a whole-word match; `station:a*` is a Station). It never runs itself.
+#[non_exhaustive] pub enum ChargeScope { M, Operation(String), Station(String), EveryStation }  // FromStr, Display
 impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self) -> Option<&str>; }
+// Roster::station_charge(&self, station: &str) -> Option<Charge>: the Station's own record, else the `station:*` template re-scoped to `station:<id>`; None = uncovered.
+// A Station ID must be a charge scope name (no whitespace, control character or `:`, at most 128 bytes, not `*`); the Registry refuses others.
+// Check-in key `charge_coverage: Vec<ChargeCoverage { scope, state: CoverageState, why, agent, lacks }>` (CoverageState: held, held-elsewhere, missing, unstartable);
+// a Station with its own scope missing or unstartable reports degraded `charge-missing` / `charge-unstartable` and takes no new Missions.
 /// `[charge.<scope>]`; ToValue, FromValue, Schema, Form; deny_unknown_fields.
 #[non_exhaustive] pub struct ChargeDefinition {
     pub agent: String, pub operation: Option<String>,   // operation: M's/a Station's Cables; an Operation's may only repeat its own
