@@ -120,6 +120,12 @@ impl LiveConfig {
         self.lock().policy_dropped.clone()
     }
 
+    /// Judges by `policy` from now on, as a Station seeded with it would.
+    #[cfg(test)]
+    pub(crate) fn set_effective_policy(&self, policy: Arc<EffectivePolicy>) {
+        self.lock().effective_policy = Some(policy);
+    }
+
     /// Returns the Station's effective policy, falling back to the shipped `default` policy
     /// when this `LiveConfig` was not seeded from a snapshot.
     pub(crate) fn effective_policy(&self) -> Arc<EffectivePolicy> {

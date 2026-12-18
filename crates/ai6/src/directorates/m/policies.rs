@@ -2200,6 +2200,32 @@ impl EffectivePolicy {
         Ok(reports)
     }
 
+    /// What the profile in force asks for a repair of a Station's host that does `verb`
+    /// (`facts.repair.unattended`, `facts.repair.permitted`): taken, held for a person's
+    /// decision, or refused.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the facts do not write as a value.
+    pub fn judge_station_repair(&self, verb: &str) -> Result<RepairWay, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.repair = facts::RepairFacts::of(verb);
+        let findings = self.judge_facts(&facts)?;
+        let mut decide = None;
+        for finding in findings.found {
+            match finding.key.as_str() {
+                "repair.permitted" if finding.response == OnUnmet::Refuse => {
+                    return Ok(RepairWay::Refuse(finding.refusal_line()));
+                }
+                "repair.unattended" => decide = Some(finding),
+                _ => {}
+            }
+        }
+        Ok(decide.map_or(RepairWay::Take, |finding| {
+            RepairWay::Decide(Box::new(finding))
+        }))
+    }
+
     fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
         let key = found.key().to_string();
         #[cfg(test)]
@@ -2229,6 +2255,18 @@ impl EffectivePolicy {
             key,
         }
     }
+}
+
+/// What the profile in force asks of a repair of a Station's host.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum RepairWay {
+    /// The profile lists the verb as one that runs without a person.
+    Take,
+    /// The verb waits for a person's decision; the finding is the rule that asked for it.
+    Decide(Box<SettingFinding>),
+    /// The profile does not allow the verb; the line names the policy, layer and rule.
+    Refuse(String),
 }
 
 fn reason_name(reason: Option<&Reason>) -> String {

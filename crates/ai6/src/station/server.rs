@@ -35,6 +35,8 @@ mod green_ink;
 mod harness;
 mod head_of_station;
 mod health;
+#[cfg(all(feature = "publisher", feature = "host-node"))]
+mod host_relay;
 #[cfg(feature = "cables-mcp")]
 mod issues;
 #[cfg(test)]
@@ -1397,6 +1399,8 @@ where
     source_reads::spawn(&state)?;
     #[cfg(feature = "publisher")]
     pairing::spawn(&state, peers.clone())?;
+    #[cfg(all(feature = "publisher", feature = "host-node"))]
+    host_relay::spawn(&state)?;
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     let peering = peers.map(|peers| {
         let stopped = state.stopping.clone();

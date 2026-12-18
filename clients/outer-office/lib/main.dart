@@ -76,6 +76,7 @@ import 'routes/oo_route.dart';
 import 'routes/oo_record_home.dart';
 import 'settings/system_settings_page.dart';
 import 'routes/oo_router.dart';
+import 'stations/station_host.dart';
 import 'stations/station_hub.dart';
 import 'settings/oo_config.dart';
 import 'settings/oo_config_file.dart';
@@ -4556,6 +4557,120 @@ class MissionBoard extends ChangeNotifier
       );
     }
     return StationPairingDevice.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  bool canHostStation(String stationId) =>
+      userSession?.stations.any(
+        (station) =>
+            station.stationId == stationId &&
+            station.actions.contains('station.host'),
+      ) ??
+      false;
+
+  bool canDecideRepairOn(String stationId) =>
+      userSession?.stations.any(
+        (station) =>
+            station.stationId == stationId &&
+            station.actions.contains('approval.decide'),
+      ) ??
+      false;
+
+  Uri _hostUri(String stationId, String tail) => apiOrigin.resolve(
+    '/v1/user/stations/${Uri.encodeComponent(stationId)}/host$tail',
+  );
+
+  /// Asks Headquarters to ask [stationId]'s host: [what] is `status`, `logs` or `repair`. The
+  /// answer is what the host did, the request a person decides when the repair profile holds the
+  /// verb, or the profile's refusal.
+  Future<StationHostOutcome> askStationHost(
+    String stationId,
+    String what, {
+    Map<String, Object?>? body,
+  }) async {
+    if (demo) return StationHostOutcome.demo(stationId, what);
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before asking a Station host.');
+    }
+    final response = await _client.post(
+      _hostUri(stationId, '/$what'),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: body == null ? null : jsonEncode(body),
+    );
+    Object? decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {}
+    if (decoded is Map<String, dynamic> && decoded['outcome'] is String) {
+      return StationHostOutcome.fromJson(decoded);
+    }
+    throw GatewayRefused(
+      response.statusCode,
+      _pairingErrorMessage(response, 'The gateway refused that.'),
+    );
+  }
+
+  Future<List<StationRepairRequest>> loadStationRepairRequests(
+    String stationId,
+  ) async {
+    if (demo) return StationRepairRequest.demo(stationId);
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before viewing repair requests.');
+    }
+    final response = await _client.get(
+      _hostUri(stationId, '/requests'),
+      headers: {'authorization': 'Bearer $token'},
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'The gateway refused the requests.'),
+      );
+    }
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final item in (json['requests'] as List<dynamic>? ?? const []))
+        StationRepairRequest.fromJson(item as Map<String, dynamic>),
+    ];
+  }
+
+  Future<StationRepairRequest> decideStationRepair(
+    String stationId,
+    String requestId, {
+    required bool approve,
+    String? note,
+  }) async {
+    if (demo) {
+      return StationRepairRequest.demo(stationId).first.decided(approve);
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before deciding a repair.');
+    }
+    final response = await _client.post(
+      _hostUri(stationId, '/requests/${Uri.encodeComponent(requestId)}/decide'),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: jsonEncode({
+        'approve': approve,
+        if (note != null && note.isNotEmpty) 'note': note,
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'The gateway refused the decision.'),
+      );
+    }
+    return StationRepairRequest.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
   }

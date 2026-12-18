@@ -2329,6 +2329,11 @@ pub struct NodeLimits {
     #[schema(title = "Grant refresh", format = "seconds")]
     #[map(default = NodeLimits::default().refresh)]
     pub refresh: Seconds,
+    /// Seconds a request for a person's decision on a repair of a Station's host waits; one nobody
+    /// decided by then is not taken.
+    #[schema(title = "Repair request life", format = "seconds")]
+    #[map(default = NodeLimits::default().repair_request_life)]
+    pub repair_request_life: Seconds,
     /// Bytes of audit records the node keeps on disk while the Registry is dark; past it the
     /// oldest go and the count is recorded. `none` keeps them all.
     #[schema(title = "Audit spool", format = "bytes")]
@@ -2347,6 +2352,7 @@ impl Default for NodeLimits {
             releases_keep: 3,
             health_wait: Seconds::new(120),
             refresh: Seconds::new(30),
+            repair_request_life: Seconds::new(86_400),
             spool_max: Limit::at(10 * MIB),
         }
     }
@@ -2387,6 +2393,9 @@ impl NodeLimits {
         }
         if self.health_wait.0.is_zero() {
             return Err("station.node.health_wait: seconds past 0".to_owned());
+        }
+        if self.repair_request_life.0.is_zero() {
+            return Err("station.node.repair_request_life: seconds past 0".to_owned());
         }
         for (key, text) in [
             ("station_unit", &self.station_unit),

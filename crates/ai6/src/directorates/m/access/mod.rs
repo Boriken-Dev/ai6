@@ -146,6 +146,7 @@ pub const ACTIONS: &[&str] = &[
 
 /// The actions that mean something on a Station, at `station:<id>`.
 pub const STATION_ACTIONS: &[&str] = &[
+    "approval.decide",
     "audit.read",
     "charge.converse",
     "station.configure",

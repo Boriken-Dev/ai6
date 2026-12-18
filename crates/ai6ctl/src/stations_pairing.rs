@@ -25,6 +25,15 @@ pub(crate) enum StationsCommand {
         /// The dark Station to forget.
         station: String,
     },
+    /// Read and repair a Station's host through Universal Exports: its status, its log, restart,
+    /// config-check, rollback and install, and the requests a person decides (needs station.host
+    /// on the Station).
+    Host {
+        /// The Station whose host it is.
+        station: String,
+        #[command(subcommand)]
+        command: crate::stations_host::HostCommand,
+    },
     /// Pair peer Stations through Universal Exports (needs station.enroll on the target Station).
     Pair {
         /// Target Station ID (Headquarters when omitted).

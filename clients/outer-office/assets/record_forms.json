@@ -9158,6 +9158,34 @@
               "description": "Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses.",
               "default": 600.0
             },
+            "host_act_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A repair of a Station's host may take",
+              "description": "Seconds a person's request that a Station's host run a repair waits for the Headquarters Station's answer; an install and its health wait are part of it.",
+              "default": 180.0
+            },
+            "host_acts_waiting": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Repairs of Station hosts waiting at once",
+              "description": "Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait.",
+              "default": 16
+            },
             "attach_tries": {
               "type": "integer",
               "minimum": 0,
@@ -9219,6 +9247,8 @@
             "host_recheck": 10.0,
             "host_answer_life": 60.0,
             "bohio_key_proof_wait": 600.0,
+            "host_act_wait": 180.0,
+            "host_acts_waiting": 16,
             "attach_tries": 60
           }
         },
@@ -14887,6 +14917,14 @@
               "description": "Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark.",
               "default": 30.0
             },
+            "repair_request_life": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Repair request life",
+              "description": "Seconds a request for a person's decision on a repair of a Station's host waits; one nobody decided by then is not taken.",
+              "default": 86400.0
+            },
             "spool_max": {
               "anyOf": [
                 {
@@ -14920,6 +14958,7 @@
             "releases_keep": 3,
             "health_wait": 120.0,
             "refresh": 30.0,
+            "repair_request_life": 86400.0,
             "spool_max": 10485760
           }
         },

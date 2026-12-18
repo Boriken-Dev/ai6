@@ -255,6 +255,17 @@ pub struct UnexGatewayLimits {
     #[schema(title = "A Bohío client key must prove itself within")]
     #[map(default = UnexGatewayLimits::default().bohio_key_proof_wait)]
     pub bohio_key_proof_wait: Seconds,
+    /// Seconds a person's request that a Station's host run a repair waits for the Headquarters
+    /// Station's answer; an install and its health wait are part of it.
+    #[schema(title = "A repair of a Station's host may take")]
+    #[map(default = UnexGatewayLimits::default().host_act_wait)]
+    pub host_act_wait: Seconds,
+    /// Requests for a Station's host that wait for an answer at once through one gateway; a
+    /// request past it is refused with a wait.
+    #[schema(title = "Repairs of Station hosts waiting at once")]
+    #[map(default = UnexGatewayLimits::default().host_acts_waiting)]
+    #[builder(rank = "descending")]
+    pub host_acts_waiting: Limit,
     /// Attach tokens, connection tickets and socket opens one client address may try in a
     /// `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try
     /// past it is refused with a wait, whatever it names.
@@ -308,6 +319,8 @@ impl Default for UnexGatewayLimits {
             host_recheck: Seconds::new(10),
             host_answer_life: Seconds::new(60),
             bohio_key_proof_wait: Seconds::new(600),
+            host_act_wait: Seconds::new(180),
+            host_acts_waiting: Limit::at(16),
             attach_tries: 60,
             mcp_requests_per_minute: None,
         }
@@ -1050,6 +1063,7 @@ impl UnexLimits {
             ("host_recheck", gateway.host_recheck),
             ("host_answer_life", gateway.host_answer_life),
             ("bohio_key_proof_wait", gateway.bohio_key_proof_wait),
+            ("host_act_wait", gateway.host_act_wait),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));

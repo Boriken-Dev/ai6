@@ -27,6 +27,7 @@ pub mod act;
 pub mod audit;
 pub mod dial;
 pub mod grant;
+pub mod host;
 pub mod key;
 pub mod local;
 pub mod lock;

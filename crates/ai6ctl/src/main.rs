@@ -22,6 +22,7 @@ mod resources;
 mod reviews;
 mod secret_prompts;
 mod secrets;
+mod stations_host;
 mod stations_pairing;
 mod tls;
 
@@ -1974,6 +1975,9 @@ async fn run() -> Result<(), String> {
                 }
                 Some(stations_pairing::StationsCommand::Pair { station, command }) => {
                     stations_pairing::run_pair(&client, &server, &token, station, command).await?;
+                }
+                Some(stations_pairing::StationsCommand::Host { station, command }) => {
+                    stations_host::run_host(&client, &server, &token, &station, command).await?;
                 }
                 Some(stations_pairing::StationsCommand::Unlink { station }) => {
                     stations_pairing::run_unlink(&client, &server, &token, &station).await?;

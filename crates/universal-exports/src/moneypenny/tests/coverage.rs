@@ -1183,6 +1183,41 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "POST",
+        "/v1/user/stations/{station_id}/host/status",
+        Cover::Exempt(
+            "it asks a Station's host through its node; Moneypenny reaches no host, a person asks with `station.host` through the gateway",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/{station_id}/host/logs",
+        Cover::Exempt(
+            "a host's log is text written on that host; it is read by a person through the gateway, not offered to chat",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/{station_id}/host/repair",
+        Cover::Exempt(
+            "a repair of a Station's host is judged by the repair profile and decided by a person; Moneypenny runs none and nothing runs in the background",
+        ),
+    ),
+    (
+        "GET",
+        "/v1/user/stations/{station_id}/host/requests",
+        Cover::Exempt(
+            "the requests for a decision on a Station's host are a person's to read through the gateway",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/{station_id}/host/requests/{request}/decide",
+        Cover::Exempt(
+            "deciding a repair of a Station's host is a person's act (`approval.decide`), never an assistant's",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/me/bohio-keys",
         Cover::Exempt(

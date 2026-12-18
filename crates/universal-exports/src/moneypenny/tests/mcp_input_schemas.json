@@ -769,6 +769,7 @@
               "overrides",
               "placement",
               "pairing",
+              "host",
               "audit",
               "roles",
               "standing",

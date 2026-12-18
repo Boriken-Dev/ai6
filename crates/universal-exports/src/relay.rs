@@ -419,6 +419,17 @@ pub enum MailBody {
         /// What the note said.
         note: String,
     },
+    /// A person's repair of a Station's host, for the Headquarters Station: mailed to
+    /// `host:<headquarters>`. It names the target Station; the gateway never reaches it.
+    Host {
+        /// What the person asked.
+        request: ai6::station::node::host::HostRequest,
+    },
+    /// The Headquarters Station's answer to a host request, for the gateway that asked.
+    HostAnswer {
+        /// What came of it.
+        answer: ai6::station::node::host::HostAnswer,
+    },
     /// A person's attach request for a Station's Run: mailed to `hub:<id>`.
     HubCommand {
         /// The command for the Station's hub.
@@ -441,6 +452,8 @@ impl MailBody {
         "mcp_tools_answer",
         "pairing",
         "pairing_answer",
+        "host",
+        "host_answer",
         "run_wanted",
         "run_have",
         "hub_command",
@@ -461,6 +474,8 @@ impl MailBody {
         "mcp_tools_answer",
         "pairing",
         "pairing_answer",
+        "host",
+        "host_answer",
         "run_wanted",
         "run_have",
         "hub_command",
@@ -477,6 +492,8 @@ impl MailBody {
             Self::McpToolsAnswer { .. } => "mcp_tools_answer",
             Self::Pairing { .. } => "pairing",
             Self::PairingAnswer { .. } => "pairing_answer",
+            Self::Host { .. } => "host",
+            Self::HostAnswer { .. } => "host_answer",
             Self::RunWanted { .. } => "run_wanted",
             Self::RunHave { .. } => "run_have",
             Self::HubCommand { .. } => "hub_command",

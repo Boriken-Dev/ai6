@@ -57,6 +57,11 @@ pub(super) fn acting(key: String, handle: impl Fn(&Tools, &Value) + Send + Sync 
     );
 }
 
+/// Forgets what the charge `key` answered before, so a case reads only its own answers.
+pub(super) fn forget_answers(key: &str) {
+    ANSWERED.lock().unwrap().retain(|(who, _, _)| who != key);
+}
+
 /// Calls `tool` as the charge `key` and keeps what it answered.
 pub(super) fn call(tools: &Tools, key: &str, tool: &str, arguments: Value) -> String {
     let answer = tools.call(tool, arguments);

@@ -2358,7 +2358,7 @@ impl CableTools {
         if let Some(desk) = area_desk.get() {
             tool_router += Self::area_router();
             if desk.is_m() {
-                tool_router += Self::m_area_router();
+                tool_router += Self::m_area_router() + Self::m_host_router();
             }
             if desk.is_station() {
                 tool_router += Self::station_detail_router();

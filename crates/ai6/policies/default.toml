@@ -78,6 +78,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "gateway.browser_streams" = { expect = "at_least", value = "8", note = "Streams per browser link: a value above 8, or no bound, lets more through than the default does" }
 "gateway.station_links" = { expect = "at_least", value = "64", note = "Proven Station links at once: a value above 64, or no bound, lets more through than the default does" }
 "gateway.station_unproven_links" = { expect = "at_least", value = "8", note = "Unproven Station links at once: a value above 8, or no bound, lets more through than the default does" }
+"gateway.host_acts_waiting" = { expect = "at_least", value = "16", note = "Repairs of Station hosts waiting at once: a value above 16, or no bound, lets more through than the default does" }
 "gateway.station_proof_wait" = { expect = "at_least", value = "10s", note = "A Station link must prove itself within: a value above 10s, or no bound, lets more through than the default does" }
 "gateway.station_recheck" = { expect = "at_least", value = "1s", note = "Check a Station link every: a value above 1s, or no bound, lets more through than the default does" }
 "gateway.station_link_staleness" = { expect = "at_least", value = "3s", note = "A Station link needs a Registry read within: a value above 3s, or no bound, lets more through than the default does" }
@@ -575,6 +576,8 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "runner.other_build" = { expect = "items_equal", values = [], note = "a runner on a Theater is built from other source than this Station's own, though it speaks the same wire" }
 "route.ambient_login" = { expect = "items_equal", values = [], note = "a route that names no account and holds no credential of its own runs on the login its harness keeps for the Station's user, shared with whatever else that user runs" }
 "grant.reaches" = { expect = "items_equal", values = [], note = "the grant lets its subject run programs, open sessions or ways to other hosts, or power the host off" }
+"repair.unattended" = { expect = "subset_of", values = ["status", "logs", "config-check", "restart", "exec"], note = "this repair of a Station's host is taken only after a person decides it" }
+"repair.permitted" = { expect = "subset_of", values = ["status", "logs", "config-check", "restart", "exec", "install", "rollback", "power", "account"], on_unmet = "refuse", note = "this repair of a Station's host is not one the profile allows" }
 "operations.web_limited" = { expect = "items_equal", values = [], note = "the Missions' web tools reach the hosts the Operation lists from the Station, outside the Theater" }
 "operations.web_open" = { expect = "items_equal", values = [], note = "the Missions' web tools reach any host the Station reaches, less web_denied" }
 "operations.web_denied_missing" = { expect = "items_equal", values = [], note = "web_denied no longer names an entry of the default, so the Missions' web tools may reach it" }

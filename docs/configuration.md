@@ -1314,6 +1314,8 @@ pending_per_station = 8
 | `host_recheck` | 10 | **Check who may reach a Station's host every.** Seconds between the gateway's checks, for each person who enrolled a Bohío client key and holds a grant to a Station's node, that the person still holds `station.host` on that Station. A person's key is accepted by a node only while the latest check says yes. |
 | `host_answer_life` | 60 | **A check of who may reach a Station's host stands for.** Seconds a check that a person holds `station.host` stands once the gateway made it; a node refuses the person's keys when the newest answer is older. At least `host_recheck`. |
 | `bohio_key_proof_wait` | 600 | **A Bohío client key must prove itself within.** Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses. |
+| `host_act_wait` | 180 | **A repair of a Station's host may take.** Seconds a person's request that a Station's host run a repair waits for the Headquarters Station's answer; an install and its health wait are part of it. |
+| `host_acts_waiting` | 16 | **Repairs of Station hosts waiting at once.** Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait. |
 | `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
 | `mcp_requests_per_minute` | see meaning | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120). |
 <!-- schema:record.unex.gateway:end -->
@@ -1993,6 +1995,7 @@ dark; a change applies at its restart.
 | `releases_keep` | 3 | **Releases kept.** How many releases stay installed, besides the ones `current` and `node` name. |
 | `health_wait` | 120 | **Release health wait.** Seconds a new release has to show its Station up and checking in before it is rolled back. |
 | `refresh` | 30 | **Grant refresh.** Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark. |
+| `repair_request_life` | 86,400 (a day) | **Repair request life.** Seconds a request for a person's decision on a repair of a Station's host waits; one nobody decided by then is not taken. |
 | `spool_max` | 10 MiB | **Audit spool.** Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all. |
 <!-- schema:record.station.node:end -->
 

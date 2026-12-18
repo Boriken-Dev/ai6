@@ -386,6 +386,9 @@ pub struct Plugins {
     /// How a Theater that is another Station's host finds that Station's node.
     #[cfg(feature = "host-node")]
     station_nodes: std::sync::OnceLock<Arc<dyn crate::station::node::theater::StationNodes>>,
+    /// How another Station's host is asked to run a command; its Theater when none is set.
+    #[cfg(feature = "host-node")]
+    host_run: std::sync::OnceLock<Arc<dyn crate::station::node::host::HostRun>>,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -530,6 +533,8 @@ impl Plugins {
             policy: policy.policy.clone(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
+            #[cfg(feature = "host-node")]
+            host_run: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -547,6 +552,8 @@ impl Plugins {
             policy: PolicyHandle::default(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
+            #[cfg(feature = "host-node")]
+            host_run: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -597,6 +604,8 @@ impl Plugins {
             policy: PolicyHandle::default(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
+            #[cfg(feature = "host-node")]
+            host_run: std::sync::OnceLock::new(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -1054,6 +1063,22 @@ impl Plugins {
     ) -> Self {
         let _ = self.station_nodes.set(nodes);
         self
+    }
+
+    /// Runs commands on another Station's host through `run`, in place of that host's Theater.
+    #[cfg(feature = "host-node")]
+    pub fn set_host_run(&self, run: Arc<dyn crate::station::node::host::HostRun>) {
+        let _ = self.host_run.set(run);
+    }
+
+    /// How a command is run on another Station's host: the one set, else through its Theater.
+    #[cfg(feature = "host-node")]
+    #[must_use]
+    pub fn host_run(self: &Arc<Self>) -> Arc<dyn crate::station::node::host::HostRun> {
+        self.host_run
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(crate::station::node::host::NodeRun::new(Arc::clone(self))))
     }
 
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.

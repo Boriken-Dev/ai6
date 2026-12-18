@@ -50,6 +50,7 @@ mod mcp_tools;
 mod mcp_tools_tests;
 mod models;
 mod node_grants;
+mod node_repair;
 pub use browser_link::BrowserWebTransport;
 pub use node_grants::{
     BohioKeyRequest, BohioKeysView, HostGrantMade, HostGrantRequest, HostGrantsView,
@@ -997,6 +998,8 @@ pub struct Gateway {
     source_reads: Arc<source_reads::SourceReads>,
     /// Requests for an MCP server's tools waiting for a Station.
     mcp_tools: Arc<mcp_tools::McpTools>,
+    /// People's requests for a Station's host that wait for Headquarters's answer.
+    host_acts: Arc<node_repair::HostActs>,
     /// Peer-pairing requests queued for a Station, and callers waiting for answers.
     pairing: Arc<stations_pairing::StationPairing>,
     /// The people attached to Runs, and what waits for their Stations.
@@ -1279,6 +1282,7 @@ impl Gateway {
             stand_ins: Arc::default(),
             source_reads: Arc::default(),
             mcp_tools: Arc::default(),
+            host_acts: Arc::default(),
             pairing: Arc::default(),
             attach: Arc::default(),
             images: None,
@@ -3185,6 +3189,26 @@ impl Gateway {
                 axum::routing::delete(node_grants::revoke),
             )
             .route(
+                "/v1/user/stations/{station_id}/host/status",
+                post(node_repair::status),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/logs",
+                post(node_repair::logs),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/repair",
+                post(node_repair::repair),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/requests",
+                get(node_repair::requests),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/requests/{request}/decide",
+                post(node_repair::decide),
+            )
+            .route(
                 "/v1/user/me/bohio-keys",
                 get(node_grants::keys).post(node_grants::enrol),
             )
@@ -3350,6 +3374,8 @@ impl Gateway {
             )
             .route("/v1/station/credential", get(station_auth::credential))
             .route("/v1/station/pairing/next", get(stations_pairing::next))
+            .route("/v1/station/host/next", get(node_repair::next))
+            .route("/v1/station/host/{id}/result", post(node_repair::result))
             .route(
                 "/v1/station/pairing/{id}/result",
                 post(stations_pairing::result),

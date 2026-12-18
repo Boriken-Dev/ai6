@@ -26,6 +26,8 @@ use crate::directorates::registry::runs::{RunError, RunRecord, RunResult, RunSta
 use crate::directorates::registry::store::{AuditRecord, LeaseRecovery};
 use crate::directorates::registry::timeline::TimelineEvent;
 
+mod host;
+
 /// The tools a charge fixes its area with.
 #[derive(Clone)]
 pub(in crate::station::server) struct AreaDesk {

@@ -86,6 +86,7 @@ const STATION_TABS: &[&str] = &[
     "overrides",
     "placement",
     "pairing",
+    "host",
     "audit",
 ];
 const OPERATION_TABS: &[&str] = &[

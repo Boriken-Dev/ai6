@@ -116,6 +116,8 @@ facts gateway.agent_link_sees_proxy_address
 facts gateway.public_pages_on_api_origin
 facts gateway.shared_station_token_accepted
 facts grant.reaches
+facts repair.permitted
+facts repair.unattended
 facts operations.rewritten_base_allowed
 facts operations.sources_ca_file
 facts operations.sources_decisions
@@ -476,6 +478,7 @@ unex gateway.station_proof_wait
 unex gateway.station_recheck
 unex gateway.station_token_min_bytes
 unex gateway.station_unproven_links
+unex gateway.host_acts_waiting
 unex key_ttl
 unex login.enrol_fresh_seconds
 unex login.max_pins

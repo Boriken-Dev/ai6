@@ -10,6 +10,8 @@ mod decides;
 #[cfg(feature = "cables-mcp")]
 mod events;
 #[cfg(feature = "cables-mcp")]
+mod host;
+#[cfg(feature = "cables-mcp")]
 mod keep;
 #[cfg(feature = "cables-mcp")]
 mod replies;

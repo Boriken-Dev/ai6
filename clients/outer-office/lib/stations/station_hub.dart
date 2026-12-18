@@ -16,6 +16,7 @@ import '../shell/station_watch.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
+import 'station_host.dart';
 import 'station_pairing.dart';
 
 /// The route of Station [stationId]'s hub, on [tab] when given.
@@ -203,6 +204,7 @@ List<String> stationHubTabs(MissionBoard board, StationSummary station) => [
   if (_scopedKinds(board).isNotEmpty) 'overrides',
   'placement',
   if (board.demo || board.canEnrollStation(station.stationId)) 'pairing',
+  if (board.demo || board.canHostStation(station.stationId)) 'host',
   if (board.demo || board.canReadAudit) 'audit',
 ];
 
@@ -422,6 +424,15 @@ class StationHub extends StatelessWidget {
                     tab,
                     'Pairing',
                     StationPairingPanel(
+                      key: ValueKey(station.stationId),
+                      board: board,
+                      station: station,
+                    ),
+                  ),
+                  'host' => OoHubTab(
+                    tab,
+                    'Host',
+                    StationHostPanel(
                       key: ValueKey(station.stationId),
                       board: board,
                       station: station,

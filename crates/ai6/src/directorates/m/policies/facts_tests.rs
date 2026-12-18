@@ -544,3 +544,86 @@ pub(super) fn a_grant_that_reaches_beyond_reading_is_judged_by_the_profile_in_fo
         "{refused}"
     );
 }
+
+/// `repair.unattended` and `repair.permitted`: the profile in force says, per verb, whether a
+/// repair of a Station's host runs, waits for a person, or is refused.
+#[test]
+pub(super) fn a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profile_says() {
+    let (default, open) = judges();
+    for verb in ["status", "logs", "config-check", "restart", "exec"] {
+        assert_eq!(
+            default.judge_station_repair(verb).unwrap(),
+            RepairWay::Take,
+            "{verb}"
+        );
+    }
+    for verb in ["install", "rollback", "power", "account"] {
+        match default.judge_station_repair(verb).unwrap() {
+            RepairWay::Decide(finding) => {
+                assert_eq!(finding.key, "repair.unattended", "{verb}");
+                assert_eq!(finding.response, OnUnmet::Report);
+                assert!(finding.value.contains(verb), "{finding:?}");
+            }
+            other => panic!("{verb}: {other:?}"),
+        }
+    }
+    match default.judge_station_repair("format-disk").unwrap() {
+        RepairWay::Refuse(line) => assert!(line.contains("repair.permitted"), "{line}"),
+        other => panic!("an unknown verb: {other:?}"),
+    }
+    assert_eq!(
+        open.judge_station_repair("install").unwrap(),
+        RepairWay::Take
+    );
+
+    // A profile a person chose: restart waits for a decision and power is refused.
+    let mut record = PoliciesRecord {
+        using: "careful".to_owned(),
+        ..PoliciesRecord::default()
+    };
+    let mut custom = PolicyRecord {
+        base: Some("default".to_owned()),
+        ..PolicyRecord::default()
+    };
+    let named = |names: &[&str], on_unmet| PolicyRule {
+        values: Some(names.iter().map(|name| (*name).to_owned()).collect()),
+        on_unmet,
+        ..PolicyRule::new(RuleKind::SubsetOf)
+    };
+    custom.rules.insert(
+        "facts".to_owned(),
+        BTreeMap::from([
+            (
+                "repair.unattended".to_owned(),
+                named(&["status", "logs"], None),
+            ),
+            (
+                "repair.permitted".to_owned(),
+                named(
+                    &["status", "logs", "restart", "install"],
+                    Some(OnUnmet::Refuse),
+                ),
+            ),
+        ]),
+    );
+    record.policy.insert("careful".to_owned(), custom);
+    let chosen = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
+        .unwrap()
+        .effective()
+        .unwrap();
+    assert_eq!(
+        chosen.judge_station_repair("logs").unwrap(),
+        RepairWay::Take
+    );
+    assert!(matches!(
+        chosen.judge_station_repair("restart").unwrap(),
+        RepairWay::Decide(_)
+    ));
+    match chosen.judge_station_repair("power").unwrap() {
+        RepairWay::Refuse(line) => assert!(
+            line.contains("careful") && line.contains("repair.permitted"),
+            "{line}"
+        ),
+        other => panic!("{other:?}"),
+    }
+}

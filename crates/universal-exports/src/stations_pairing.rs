@@ -417,7 +417,7 @@ pub(crate) struct StationBody {
     station_id: Option<String>,
 }
 
-async fn resolve_target(
+pub(crate) async fn resolve_target(
     gateway: &Gateway,
     query_station: Option<&str>,
     body_station: Option<&str>,
@@ -943,7 +943,7 @@ pub(crate) async fn result(
     }
 }
 
-fn authorize_relay(
+pub(crate) fn authorize_relay(
     gateway: &Gateway,
     caller: &StationCaller,
     station: &str,
