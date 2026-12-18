@@ -12,16 +12,28 @@ The crate has no library target.
 ## Commands
 
 All commands accept `--server <ORIGIN>` (env `UNEX_URL`), `--config <PATH>`, `--ca-file <PATH>`
-(env `UNEX_CA_FILE`) and `--timeout <SECONDS>`
+(env `UNEX_CA_FILE`), `--client-cert <SELECTOR>` (env `UNEX_CLIENT_CERT`) and `--timeout <SECONDS>`
 (default 5, fractions allowed, `0` for no limit: the time one HTTP request may take). The origin
 is `--server`, else `UNEX_URL`, else `[unex] url` of the `ai6.cfg` the `ai6` command would read
 (`--config`, `AI6_CONFIG`, the user's then the system's configuration directory; nothing else
-of it but `ca_file` is read), else `http://127.0.0.1:7082`. The origin must have no credentials or path; HTTP is accepted
+of it but `ca_file` and `client_cert` is read), else `http://127.0.0.1:7082`. The origin must have no credentials or path; HTTP is accepted
 only for loopback, HTTPS is required elsewhere. Redirects are not followed. The public roots are
 trusted, and besides them the PEM authorities of `--ca-file`, else `UNEX_CA_FILE`, else `[unex]
 ca_file` of that `ai6.cfg`; a file that cannot be read or holds no usable certificate is refused
 before any request, naming the path. An `ai6.cfg` that cannot be read when `--server` gave the
 origin leaves the public roots alone.
+
+For HTTPS requests and WebSocket attachments to Universal Exports, the client certificate
+selection is `--client-cert`, else `UNEX_CLIENT_CERT`, else `[unex] client_cert` of that file,
+else `auto`. Auto answers a server's certificate request only with a sole usable certificate
+whose issuer is in the server's CA list. Several matching certificates fail the command and
+name their subjects, thumbprints and keystore labels. Choose a SHA-1 or SHA-256 hex thumbprint
+(spaces and colons are accepted) or a case-insensitive substring of the subject to select a
+certificate explicitly. A query must identify exactly one valid client certificate. Use `none`
+to send no client certificate. Windows CNG, macOS Keychain and PKCS#11 keys stay in their
+keystores; the keystore handles any PIN entry. HTTPS connects directly with `auto` or an
+explicit certificate, so a forward proxy cannot request the operator's certificate. With
+`none`, HTTP requests use the normal proxy configuration. API requests continue to use the person's bearer.
 
 - `ai6ctl health` checks `GET /health` and prints `Universal Exports is healthy`.
 - `ai6ctl stations` lists visible Station health, HQS status, running/capacity, roles,
@@ -482,7 +494,8 @@ signed by the token's person and audited with the step, never the Agent's reason
 | --- | --- | --- |
 | `UNEX_URL` | Universal Exports origin; overridden by `--server`. | `[unex] url` of `ai6.cfg`, else `http://127.0.0.1:7082` |
 | `UNEX_CA_FILE` | PEM certificate authorities trusted besides the public roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the public roots alone |
-| `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url` and `ca_file` from; must exist when set. | The search of the `ai6` command |
+| `UNEX_CLIENT_CERT` | Keystore client certificate selection; overridden by `--client-cert`. | `[unex] client_cert` of `ai6.cfg`, else `auto` |
+| `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url`, `ca_file` and `client_cert` from; must exist when set. | The search of the `ai6` command |
 | `UNEX_ACCESS_TOKEN` | User bearer; required by every command except `health`. | None |
 
 ## Exit status

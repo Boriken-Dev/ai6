@@ -96,8 +96,9 @@ sqlite_busy_timeout = 30              # seconds a SQLite connection waits for a 
 
 [unex]                                # where Universal Exports is, and how it runs
 # Its clients: a Station, ai6ctl and Outer Office.
-url = "https://ai6.example"           # its origin; ai6ctl reads this and ca_file, nothing else here
+url = "https://ai6.example"           # its origin; ai6ctl reads this, ca_file and client_cert
 ca_file = "enterprise-ca.pem"         # certificate authorities to trust for it; default: the public roots alone
+client_cert = "auto"                  # ai6ctl: auto, none, a certificate thumbprint or subject query
 # Both sides of the Station channel.
 station_token = { provider = "file", key = "station-token" }   # a Station publishes with it, and the gateway requires it
 # The gateway.
@@ -737,6 +738,13 @@ else `[unex] url` of the `ai6.cfg` found as above (`--config` included), else
 `UNEX_CA_FILE`, else `[unex] ca_file` of that `ai6.cfg`; one that cannot be read or holds no
 certificate is refused before any request, naming the path. Its user token comes only from
 `UNEX_ACCESS_TOKEN`; it never reads `[unex] station_token`.
+
+`--client-cert`, else `UNEX_CLIENT_CERT`, else `[unex] client_cert` selects the operator CLI's
+keystore certificate for HTTPS and WebSocket attachments. The default `auto` sends a sole
+usable match to the server's requested CA list and fails naming every match when several
+qualify. `none` sends no certificate. A certificate's hex SHA-1 or SHA-256 thumbprint, or
+a case-insensitive substring of its subject, selects one explicitly. The configured trust
+anchors apply in every mode.
 
 ### Outer Office: `[unex]` and `[oo]`
 

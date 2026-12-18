@@ -643,7 +643,20 @@ page_authenticator_config = { trust = "ca", ca_file = "people-ca.pem", account =
 
 Neither provider has a default `account` pick: with none, a certificate is answered by its claims (`by = "claims"`) for a matcher to tie to a directory account, so name the pick as above to keep a certificate naming its account directly.
 
-```
+### Operator CLI client certificates
+
+`ai6ctl --client-cert <SELECTOR>` presents a client certificate whose private key stays in the
+OS keystore (Windows CNG, macOS Keychain or a PKCS#11 token). The flag overrides
+`UNEX_CLIENT_CERT`, then `[unex] client_cert` in `ai6.cfg`. With the default `auto`, the CLI
+answers the TLS server's certificate request only when its CA list has exactly one usable
+match. Several matches fail naming each subject, thumbprint and keystore label.
+
+Select a certificate by its SHA-1 or SHA-256 hex thumbprint, or a case-insensitive substring
+of its subject, when the TLS endpoint sends an empty CA list (as the gateway's own listener
+does) or when several certificates match. Use `none` to send no certificate. The configured
+public and additional CA roots still verify the gateway. The API continues to require its
+user bearer token. HTTPS connects directly with `auto` or an explicit certificate to keep
+the private-key proof scoped to the gateway; `none` retains normal HTTP proxy configuration.
 
 ### Certificate pins
 
