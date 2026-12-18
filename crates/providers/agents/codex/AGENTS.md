@@ -8,8 +8,8 @@ the package and is self-contained. Development documentation lives with the sour
 No features. MSRV: Rust 1.89. The crate depends on `ai6` (feature `gate`), `coqui-acp-codex`
 (the app server's session: its process, requests, approvals, interrupt, steer and exit), `serde_json`,
 `tempfile`, `agentic-host-process` (which kills the sandbox probe's process
-tree), and `libc` (Unix) or `windows-sys` (Windows). It re-exports `CodexHandler` and
-`CodexConfig` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES`. Its
+tree), and `libc` (Unix) or `windows-sys` (Windows). It re-exports `CodexHandler`,
+`CodexConfig` and `EscalationUnderSandbox` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES`. Its
 only `unsafe` code, on Windows, puts the probe in its Job Object before it runs.
 
 ## `CodexConfig`
@@ -39,6 +39,13 @@ milliseconds and `_secs` seconds.
 | `escalation_under_sandbox` | `refuse` | `refuse` or `allow`: what a command or file change approval request of a Run whose loadout sets a sandbox gets (below) |
 
 A Station sets them in `[providers.codex]` of its `station` record.
+
+```rust
+// ai6_agent_codex::EscalationUnderSandbox: the type of CodexConfig::escalation_under_sandbox
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]   // + guatiao ToValue, FromValue, Schema; snake_case
+pub enum EscalationUnderSandbox { #[default] Refuse, Allow }
+```
 
 ## `CodexHandler`
 
