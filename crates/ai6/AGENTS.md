@@ -1316,11 +1316,13 @@ pub struct LiaisonSettings { listen: Option<SocketAddr>, identity: Option<PathBu
     max_links: Option<u64>, plain_beyond_loopback: Option<bool>, peer: BTreeMap<String, LiaisonPeerSettings> }  // [unex.liaison]; defaults off, 1 s, 64, false; plain_beyond_loopback is a weakening
 pub struct LiaisonPeerSettings { id: Option<String>, principal: Option<String>, addressees: Vec<String>,
     a2a: Option<bool>, url: Option<String> }   // [unex.liaison.peer.<name>]; universal_exports::liaison::LiaisonConfig::from_settings checks them
-pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, station_token: Option<SecretRef>,
-    listen: Option<SocketAddr>, public_origin: Option<String>, proxy_secret: Option<SecretRef>,
-    proxy_secret_min_bytes: Option<u64>, state_dir: Option<PathBuf>, plugins: PluginSettings,
-    browser_link_identity: Option<PathBuf>, webtransport: bool, webtransport_listen: Option<SocketAddr>,
-    access: AccessSettings, pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token; paths resolved beside the file
+pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_cert: Option<String>,
+    station_token: Option<SecretRef>, listen: Option<SocketAddr>, public_origin: Option<String>,
+    proxy_secret: Option<SecretRef>, proxy_secret_min_bytes: Option<u64>, factor_key: Option<SecretRef>,
+    factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<PathBuf>,
+    relay_key: Option<PathBuf>, browser_link_identity: Option<PathBuf>, webtransport: bool,
+    webtransport_listen: Option<SocketAddr>, plugins: PluginSettings, access: AccessSettings,
+    pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token; client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
 pub struct Bootstrap { provider: ProviderSettings, registry: RegistrySettings, unex: UnexSettings,
     station: StationSettings, oo: serde_json::Map<String, serde_json::Value> }  // oo: unread here
 pub const DEFAULT_PAGES_LISTEN: SocketAddr;                              // 127.0.0.1:7083
