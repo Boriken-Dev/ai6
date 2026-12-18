@@ -2792,6 +2792,7 @@ scheduler does not yet use election for distributed placement.
 ```rust
 pub fn check_in(&self, station: &str, check_in: ai6::wire::CheckIn) -> io::Result<()>
 pub fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>>
+pub fn forget_station(&self, station: &str) -> io::Result<bool>   // StationStore: removes the check-in record (true when there was one); settings and charge records stay; a Station that checks in again is known again
 pub fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool>
 pub fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>
 pub fn station(&self) -> &str
@@ -4501,6 +4502,7 @@ pub const M_SCOPE: &str = "m"; pub const OPERATION_PREFIX: &str = "operation:"; 
 #[non_exhaustive] pub enum ChargeScope { M, Operation(String), Station(String), EveryStation }  // FromStr, Display
 impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self) -> Option<&str>; }
 // Roster::station_charge(&self, station: &str) -> Option<Charge>: the Station's own record, else the `station:*` template re-scoped to `station:<id>`; None = uncovered.
+// pub fn coverage_gaps(charges: impl IntoIterator<Item = impl AsRef<str>>, known_stations: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String>: `m` when absent, and each known Station with neither its own `station:<id>` nor `station:*`; the gateway refuses a write that adds one.
 // A Station ID must be a charge scope name (no whitespace, control character or `:`, at most 128 bytes, not `*`); the Registry refuses others.
 // Check-in key `charge_coverage: Vec<ChargeCoverage { scope, state: CoverageState, why, agent, lacks }>` (CoverageState: held, held-elsewhere, missing, unstartable);
 // a Station with its own scope missing or unstartable reports degraded `charge-missing` / `charge-unstartable` and takes no new Missions.
@@ -6509,7 +6511,7 @@ Mission has that ID), resumed with the record's Run, or started fresh with the
 logbook when the resume is refused or fails before it answers. A Station's charge gets the
 Station tools (below) on its Cable endpoint, an Operation's `request_resources`, M's `raise_flag`,
 and every charge the area tools (`charges::keep::AreaDesk`: `board`, `settle_mission`,
-`retry_mission`, `resume_mission`, `cancel_mission`, `wake_charge`, `notify_person`; a Station's also
+`retry_mission`, `resume_mission`, `cancel_mission`, `wake_charge`, `notify_person`; M's also `restart_charge` (audited `charge.restart`, actor `charge:m`) and `propose_charge` (a `charge-proposal` Report in M's scope carrying the record; it writes no configuration); a Station's also
 `mission_detail`, M's the decision tools for any Operation). Each is audited before it acts with
 `charge:<scope>` as the actor and checks the charge's lease. A Run lost with its Station reports
 `queued` (then `failed` once `on_lost` files it), and `RunStore::settle_results` ends the results of

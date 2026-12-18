@@ -230,7 +230,11 @@ when and why it is judged stuck. A Mission is stuck when it stands where nothing
 | `verifying` | waiting for its outcome to be verified | when the Station first saw it so | `stuck_verifying_after` |
 | `queued` | waiting in the queue, and no Station has taken it | its acceptance | `stuck_queued_after` |
 | `blocked`, `held` | `blocked` or `held` | when it ended (held), or when the Station first saw it (blocked) | `stuck_blocked_after` |
-| `charge-lapsed`, `charge-failing` | (M only) a charge whose lease lapsed, or whose last turn did not run | the lapse, or that turn | `stuck_charge_after` |
+| `charge-lapsed` | (M only) a charge whose lease lapsed; it names the Station that held it and says when that Station went dark | the lapse | `stuck_charge_after` |
+| `charge-failing` | (M only) a charge whose last turn did not run, or whose last turns failed or took no action (a wake that needed a tool and used none: `unacted`) as often as that charge's own `failing_after` | the oldest of those turns | `stuck_charge_after` |
+| `charge-missing` | (M only) a Station heard from in the last day with no charge: no `station:<id>` record and no `station:*` template; dark Stations are named as dark | when M first saw it | `stuck_charge_after` |
+| `charge-unstartable` | (M only) a Station whose charge's Agent has a handler it lacks (or is off the roster); it names the Agent and the handlers | when M first saw it | `stuck_charge_after` |
+| `charge-unclaimed` | (M only) a charge on the roster (an Operation's, or a live Station's, template included) that no Station ever claimed | when M first saw it | `stuck_charge_after` |
 
 M's charge is told of every Station's and Operation's; a Station's charge of the Missions whose Run
 is its Station's; an Operation's charge of its Operation's. Each threshold is a setting of the
@@ -601,7 +605,7 @@ starts afresh. A disabled order is not flagged, and `none` flags none.
 
 M owns the whole deployment and acts in all of it: it has the [area tools](#keeping-the-area-working)
 on any Operation's or Station's Missions, its decision tools on any Operation's verifying Mission, and
-`wake_charge` on any charge. Each act is audited with `charge:m` as the actor before it is taken.
+`wake_charge` on any charge. M is the charge of charges: it is told when a Station has no charge, a charge cannot be started, no Station claims one, a lease lapsed or turns keep failing (the [stuck conditions](#stuck-work)), and it alone has `restart_charge { charge, reason }`, which restarts any charge as a person does, and `propose_charge { charge, agent, reason }`, which files a `charge-proposal` Report in M's scope carrying the record it would be written as, for a person with `config.manage` on `config:charge` to apply: M never writes configuration. Each act is audited with `charge:m` as the actor before it is taken.
 `raise_flag { title, text, severity?, kind? }` files a [Report](reports.md) of M's own scope
 (`ai6ctl reports`, and the Reports page of Outer Office), which is the board's flag: it starts
 no work and changes nothing, and each is audited (`flag.raised`). It sends Cables like any charge

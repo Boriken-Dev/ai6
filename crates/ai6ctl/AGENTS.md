@@ -43,6 +43,9 @@ WebSocket attachments connect directly. API requests continue to use the person'
   resources: header `STATION\tHEALTH\tHQS\tRUNNING/CAPACITY\tROLES\tOPERATIONS\tSEEN_UNIX\t
   CPU_PERCENT\tCPUS\tLOAD_1M\tMEM_FREE_MB\tMEM_TOTAL_MB\tSAMPLED_UNIX` (one line, no
   spaces); a figure the Station did not report prints `unknown`.
+- `ai6ctl stations forget ID` forgets a Station that has gone dark (`DELETE /v1/user/stations/ID`;
+  needs `station.configure` on it; `409` while it checks in, `404` when unknown): its charge record
+  may be removed afterwards, since every known Station must have a charge.
 - `ai6ctl stations pair [--station ID]` manages a Station's peer-pairing desk through Universal
   Exports. The default target is Headquarters. Requires `station.enroll`.
   `invite` prints a one-use link by default. `pin [--clear]` shows or withdraws a PIN.

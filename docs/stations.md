@@ -810,6 +810,12 @@ may not replace what a certificate enrolled (`403`). `ai6ctl stations unlink ID`
 /v1/user/stations/ID/link`, needing `config.manage` on the Station, audited as `station.link.remove`)
 removes the enrolment; the Station enrols again by its next request.
 
+A Station that has gone dark is forgotten with `ai6ctl stations forget ID` (`DELETE /v1/user/stations/ID`,
+needing `station.configure` on the Station, audited as `station.forget`): `409` while it is still
+checking in within `[registry.limits.stations] gone_dark_after`, `404` when none is known. It
+removes the check-in record only; a Station that checks in again is known again. Every known Station
+must have a charge, so a Station's last charge record is refused its removal until the Station is forgotten.
+
 **What keeps a link served.** Each gateway keeps one in-process copy of the enrolments and refreshes it
 once every `[unex.gateway] station_recheck` (on SQL by the rows newer than the last read); a link reads
 the copy and never the Registry. The link holds while the copy names its key, its enrolment revision and
