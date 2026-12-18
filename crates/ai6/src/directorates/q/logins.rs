@@ -619,7 +619,35 @@ pub struct RunLogin {
     /// The revision its harness last started on.
     #[serde(default)]
     pub started: u64,
+    /// Which account the Registry's login belongs to, as an [`AccountReader`] said when the home
+    /// was written or a copy was first checked; a copy that reads as another is not kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<String>,
     digest: String,
+}
+
+/// Reads which account a login belongs to, with the login's own token, for a kind whose files
+/// name none (Claude Code's hold only opaque tokens), so a copy a Run wrote back can be held to
+/// the pool account's.
+pub trait AccountReader: Send + Sync {
+    /// The account `login` signs in as, in the provider's own words for it (an ID, never a token);
+    /// `Ok(None)` when this kind of login cannot be asked, which leaves its copies unchecked.
+    ///
+    /// # Errors
+    ///
+    /// Why the provider could not say: the login is refused, expired or the provider is out of
+    /// reach. A copy that cannot be read is not kept. The words name no token.
+    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String>;
+}
+
+/// The reader of a Station that has none for a kind: no copy of it is checked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoAccountReader;
+
+impl AccountReader for NoAccountReader {
+    fn account_of(&self, _login: &LoginFiles) -> Result<Option<String>, String> {
+        Ok(None)
+    }
 }
 
 /// What one look at a home did.
@@ -647,6 +675,22 @@ impl RunLogin {
         files: &[String],
         home: &Path,
     ) -> Result<Self, LoginError> {
+        Self::materialize_read(vault, account, files, home, &NoAccountReader)
+    }
+
+    /// [`RunLogin::materialize`], noting which account the login is, as `reader` says, so the copies
+    /// the Run writes back are held to it.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be opened, or written.
+    pub fn materialize_read(
+        vault: &Vault,
+        account: &AccountRef,
+        files: &[String],
+        home: &Path,
+        reader: &dyn AccountReader,
+    ) -> Result<Self, LoginError> {
         let opened = vault.open(&sealed_name(account))?;
         let login = LoginFiles::from_value(&opened.value).ok_or(VaultError::Unreadable)?;
         if let Some(file) = files.iter().find(|file| login.get(file).is_none()) {
@@ -659,6 +703,7 @@ impl RunLogin {
             home: home.to_path_buf(),
             revision: opened.revision,
             started: opened.revision,
+            identity: reader.account_of(&login).ok().flatten(),
             digest: login.digest(),
         };
         written.save()?;
@@ -706,6 +751,26 @@ impl RunLogin {
         }
     }
 
+    /// Why `copy` is not the pool account's login, by `reader`; `None` when it is, or when the
+    /// kind cannot be asked. The pool account is who the Registry's login `held` signed in as when
+    /// the home was written, else as it reads now.
+    fn account_fault(
+        &mut self,
+        reader: &dyn AccountReader,
+        copy: &LoginFiles,
+        held: &LoginFiles,
+    ) -> Option<&'static str> {
+        if self.identity.is_none() {
+            self.identity = reader.account_of(held).ok().flatten();
+        }
+        let wanted = self.identity.as_deref()?;
+        match reader.account_of(copy) {
+            Ok(Some(found)) if found == wanted => None,
+            Ok(Some(_)) => Some("its login is another account's"),
+            Ok(None) | Err(_) => Some("its account could not be read"),
+        }
+    }
+
     /// Writes the current login over the home's copy, keeping nothing the harness left.
     fn rewrite(&mut self, opened: &super::sealing::Opened) -> Result<LoginFiles, LoginError> {
         let login = LoginFiles::from_value(&opened.value).ok_or(VaultError::Unreadable)?;
@@ -728,6 +793,23 @@ impl RunLogin {
         vault: &Vault,
         registry_revision: Option<u64>,
         now: f64,
+    ) -> Result<Synced, LoginError> {
+        self.sync_read(vault, registry_revision, now, &NoAccountReader)
+    }
+
+    /// [`RunLogin::sync`], keeping a renewed copy only when `reader` says it is the pool account's
+    /// ([`AccountReader`]). A copy of another account, or one whose account cannot be read, leaves
+    /// the Registry's login and the home restored to it.
+    ///
+    /// # Errors
+    ///
+    /// When the home or the Registry fails; the next look tries again.
+    pub fn sync_read(
+        &mut self,
+        vault: &Vault,
+        registry_revision: Option<u64>,
+        now: f64,
+        reader: &dyn AccountReader,
     ) -> Result<Synced, LoginError> {
         let on_disk = LoginFiles::read(&self.home, &self.files, largest_file(vault))?;
         if on_disk.digest() == self.digest {
@@ -764,6 +846,10 @@ impl RunLogin {
                 held.revision,
                 "another Station's renewal reached the Registry first",
             ));
+        }
+        if let Some(fault) = self.account_fault(reader, &on_disk, &current) {
+            self.rewrite(&held)?;
+            return Ok(Synced::Restored(held.revision, fault));
         }
         match vault.replace(&name, &on_disk.to_value(), held.revision, now) {
             Ok(revision) => {

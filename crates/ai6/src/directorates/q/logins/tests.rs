@@ -297,6 +297,7 @@ backend_tests!(
     a_harness_that_was_refused_does_not_replace_the_login_and_its_home_is_put_back,
     a_blanked_login_does_not_replace_the_one_in_the_registry,
     a_login_written_back_names_the_account_it_had,
+    a_claude_login_of_another_account_is_not_kept,
     a_file_past_the_limit_or_a_link_is_no_login,
     the_round_renews_one_near_its_end_with_runs_running_and_neither_is_signed_out,
     one_lease_holder_however_many_stations_ask,
@@ -626,6 +627,82 @@ fn a_login_written_back_names_the_account_it_had(store: &dyn Store) {
     std::fs::write(home.join(FILE), identified_login("user-a", "acct-a", "r2")).unwrap();
     assert_eq!(
         run.sync(&a, Some(1), NOW + 3.0).unwrap(),
+        Synced::Renewed(2)
+    );
+}
+
+/// A stand-in for a provider's account endpoint: an access token `NAME@N` is the account `NAME`.
+struct StandIn {
+    refuses: std::sync::atomic::AtomicBool,
+}
+
+impl AccountReader for StandIn {
+    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err("the provider refused the token".to_owned());
+        }
+        let bytes = login.get(FILE).ok_or("no login file")?;
+        let document: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let token = document["access_token"].as_str().ok_or("no token")?;
+        Ok(token.split('@').next().map(str::to_owned))
+    }
+}
+
+fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
+    let registry = store.handle();
+    let a = station(&registry, "a");
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("logged-in");
+    std::fs::create_dir_all(dir.join(".fake")).unwrap();
+    // Opaque tokens: nothing in the file names the account, as in Claude Code's.
+    std::fs::write(dir.join(FILE), login_text("acct-a@0", PLANTED, NOW + 100.0)).unwrap();
+    add_login(
+        &a,
+        &reference(),
+        &dir,
+        &files(),
+        &[Recipient::named("a")],
+        NOW,
+    )
+    .unwrap();
+    let reader = StandIn {
+        refuses: std::sync::atomic::AtomicBool::new(false),
+    };
+    let home = root.path().join("home");
+    let mut run = RunLogin::materialize_read(&a, &reference(), &files(), &home, &reader).unwrap();
+    let write = |access: &str, refresh: &str, ends: f64| {
+        std::fs::write(home.join(FILE), login_text(access, refresh, ends)).unwrap();
+    };
+
+    // Another account's login, planted by the Run's own commands.
+    write("acct-b@1", "r-b", NOW + 200.0);
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        Synced::Restored(1, "its login is another account's")
+    );
+    assert_eq!(revision(registry.as_ref()), Some(1));
+    assert!(
+        std::fs::read_to_string(home.join(FILE))
+            .unwrap()
+            .contains("acct-a@0"),
+        "the home holds the Registry's login again"
+    );
+
+    // A copy whose account cannot be read.
+    reader.refuses.store(true, Ordering::SeqCst);
+    write("acct-a@1", "r-a1", NOW + 200.0);
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 2.0, &reader).unwrap(),
+        Synced::Restored(1, "its account could not be read")
+    );
+    assert_eq!(revision(registry.as_ref()), Some(1));
+
+    // The pool account renewing its tokens is kept.
+    reader.refuses.store(false, Ordering::SeqCst);
+    write("acct-a@2", "r-a2", NOW + 200.0);
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 3.0, &reader).unwrap(),
         Synced::Renewed(2)
     );
 }

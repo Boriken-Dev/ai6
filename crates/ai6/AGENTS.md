@@ -5507,6 +5507,11 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // sealing::withdraw(registry, id, now) -> Result<bool, VaultError>: takes a request back out of the Registry: the caller takes its claim as a Station does (a Station that has it, or answered it, wins: false; what it did is undone with a request of its own), removes the request, then the claim; a Station that read it earlier and claims it later finds it gone and lets it be
 // directorates::q::logins (feature `daemon`): harness logins kept sealed. Only files decide: a copy that
 // lost its tokens or ends sooner is never kept, and exit status proves nothing (Grok exits 0 when refused).
+// A login whose files name an account (Codex's) is held to it by `names_another_account`; one whose files hold only opaque
+// tokens (Claude Code's) is held to the pool account by an `AccountReader` asked with each copy's own token, which the
+// Station supplies per kind (`LoginDesk::account_reader`): a copy of another account, or one whose account cannot be read, is
+// not kept and the home is put back (`Synced::Restored`, the log names the pool account, never a token); a kind with no reader
+// is not checked. No Claude reader exists yet: coqui-acp-claude reads plan limits only, not whose login it is.
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"
 pub fn add_login(vault, account, dir: &Path, files: &[String], stations: &[Recipient], now) -> Result<u64, LoginError>;   // reads dir, removes nothing
 pub fn seal_login(vault, account, login: &LoginFiles, stations: &[Recipient], expect: SealedExpect, now) -> Result<u64, LoginError>;   // seals a login already read or made; `Absent` fails with VaultError::Conflict when one is there
@@ -5519,7 +5524,11 @@ pub const ADDRESS_CHANGED: &str; pub fn address_changed(account: &AccountRef) ->
 // Terminal::new(input: BufRead, out: Write, hide: fn() -> Hidden) .into_prompter(): says and opens-a-page to `out`, reads a form's answers a line per field from `input`, a sensitive field with echo off (`hide_echo()` on Unix) and answered in `secrets`, never `values`; a closed input is `login cancelled`.
 pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .get(file) .expires_at(); Debug shows paths; wiped on drop
 pub struct RunLogin { pub account, pub files, pub home, pub revision, pub started, .. }   // kept beside the home as <home>.login.json
+pub trait AccountReader: Send + Sync { fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String>; }   // Ok(None): this kind cannot be asked, copies unchecked; Err: not kept
+pub struct NoAccountReader;   // answers Ok(None)
 impl RunLogin { pub fn materialize(vault, account, files, home) -> Result<Self, LoginError>;
+    pub fn materialize_read(vault, account, files, home, reader: &dyn AccountReader) -> Result<Self, LoginError>;   // notes who the login is
+    pub fn sync_read(&mut self, vault, registry_revision: Option<u64>, now, reader: &dyn AccountReader) -> Result<Synced, LoginError>;
     pub fn recall(home) -> Option<Self>; pub fn remove(&self) -> io::Result<()>; pub fn harness_starts(&mut self);
     pub fn sync(&mut self, vault, registry_revision: Option<u64>, now) -> Result<Synced, LoginError>; }
 pub enum Synced { Unchanged, Renewed(u64), Rewritten(u64), Restored(u64, &'static str) }

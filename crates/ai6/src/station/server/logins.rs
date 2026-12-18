@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use crate::directorates::q::login_admin::{Commands, apply_requests};
 use crate::directorates::q::logins::{
-    LoginNotice, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts, run_leases,
-    sealed_name,
+    LoginNotice, NoAccountReader, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts,
+    run_leases, sealed_name,
 };
 use crate::directorates::q::sealing::{
     CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, PROMPT_KEY_FILE, PromptKey,
@@ -43,6 +43,9 @@ pub(crate) struct LoginDesk {
     /// When this Station last ran the Headquarters round.
     last_round: Arc<Mutex<Option<Instant>>>,
     renewing: Arc<AtomicBool>,
+    /// Reads which account a login belongs to, for the kinds whose files name none; none for a
+    /// kind it cannot ask, whose copies are then not checked.
+    reader: Option<Arc<dyn crate::directorates::q::logins::AccountReader>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -52,6 +55,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl LoginDesk {
     pub(crate) fn vault(&self) -> Option<&Arc<Vault>> {
         self.vault.as_ref()
+    }
+
+    /// What tells which account a login copy belongs to.
+    fn reader(&self) -> &dyn crate::directorates::q::logins::AccountReader {
+        self.reader.as_deref().unwrap_or(&NoAccountReader)
     }
 }
 /// Builds a [`LoginDesk`]: set what differs from the defaults, then [`build`](Self::build).
@@ -81,6 +89,17 @@ impl LoginDeskBuilder {
 
     pub(crate) fn vault(mut self, vault: Arc<Vault>) -> Self {
         self.0.vault = Some(vault);
+        self
+    }
+
+    /// Holds the copies a Run writes back to the pool account's, as `reader` reads accounts. No
+    /// provider offers a reader yet, so nothing calls this outside tests.
+    #[allow(dead_code)]
+    pub(crate) fn account_reader(
+        mut self,
+        reader: Arc<dyn crate::directorates::q::logins::AccountReader>,
+    ) -> Self {
+        self.0.reader = Some(reader);
         self
     }
 }
@@ -293,7 +312,7 @@ pub(super) fn hand_over(
                 .ok()
                 .flatten()
                 .map(|record| record.revision);
-            match login.sync(vault, held, now) {
+            match login.sync_read(vault, held, now, desk.logins.reader()) {
                 Ok(synced) => report_sync(state, &login, &synced),
                 Err(error) => {
                     homes.insert(home, login);
@@ -302,8 +321,14 @@ pub(super) fn hand_over(
             }
             login
         }
-        None => RunLogin::materialize(vault, &reference, account.login_files(), &home)
-            .map_err(|error| format!("account {name}'s login could not be written: {error}"))?,
+        None => RunLogin::materialize_read(
+            vault,
+            &reference,
+            account.login_files(),
+            &home,
+            desk.logins.reader(),
+        )
+        .map_err(|error| format!("account {name}'s login could not be written: {error}"))?,
     };
     let mut login = login;
     login.harness_starts();
@@ -371,7 +396,7 @@ pub(super) fn tend(state: &DaemonState) {
     let mut failed = lock(&desk.failed);
     for (home, login) in homes.iter_mut() {
         let held = revisions.get(&sealed_name(&login.account)).copied();
-        match login.sync(vault, held, now) {
+        match login.sync_read(vault, held, now, desk.reader()) {
             Ok(synced) => {
                 failed.remove(home);
                 report_sync(state, login, &synced);
