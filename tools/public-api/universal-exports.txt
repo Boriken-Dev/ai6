@@ -1,5 +1,6 @@
 pub mod universal_exports
 pub use universal_exports::BoardClaim
+pub use universal_exports::BoardDisposition
 pub use universal_exports::BoardLoginRequest
 pub use universal_exports::BoardMission
 pub use universal_exports::BoardOperation

@@ -1,8 +1,12 @@
 pub mod ai6_agent_codex
+#[non_exhaustive] pub enum ai6_agent_codex::EscalationUnderSandbox
+pub ai6_agent_codex::EscalationUnderSandbox::Allow
+pub ai6_agent_codex::EscalationUnderSandbox::Refuse
 pub struct ai6_agent_codex::CodexConfig
 pub ai6_agent_codex::CodexConfig::close_wait_ms: u64
 pub ai6_agent_codex::CodexConfig::context_file_bytes: u64
 pub ai6_agent_codex::CodexConfig::csi_bytes: u64
+pub ai6_agent_codex::CodexConfig::escalation_under_sandbox: ai6_agent_codex::EscalationUnderSandbox
 pub ai6_agent_codex::CodexConfig::executable: alloc::string::String
 pub ai6_agent_codex::CodexConfig::exit_wait_ms: u64
 pub ai6_agent_codex::CodexConfig::json_line_bytes: u64

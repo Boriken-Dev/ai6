@@ -10864,6 +10864,11 @@ pub ai6::directorates::registry::runs::RunEndKind::Stopped
 pub ai6::directorates::registry::runs::RunEndKind::StreamClosed
 pub ai6::directorates::registry::runs::RunEndKind::Unknown
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::RunError
+pub ai6::directorates::registry::runs::RunError::BriefMoved
+pub ai6::directorates::registry::runs::RunError::BriefMoved::generation: u32
+pub ai6::directorates::registry::runs::RunError::BriefMoved::key: alloc::string::String
+pub ai6::directorates::registry::runs::RunError::BriefMoved::launched: u32
+pub ai6::directorates::registry::runs::RunError::BriefMoved::station: alloc::string::String
 pub ai6::directorates::registry::runs::RunError::Ended
 pub ai6::directorates::registry::runs::RunError::Exists
 pub ai6::directorates::registry::runs::RunError::HeldBy(alloc::string::String)
@@ -10892,6 +10897,12 @@ pub ai6::directorates::registry::runs::RunStatus::Lost
 pub ai6::directorates::registry::runs::RunStatus::Parked
 impl ai6::directorates::registry::runs::RunStatus
 pub fn ai6::directorates::registry::runs::RunStatus::is_closed(self) -> bool
+#[non_exhaustive] pub struct ai6::directorates::registry::runs::BriefGeneration
+pub ai6::directorates::registry::runs::BriefGeneration::generation: u32
+pub ai6::directorates::registry::runs::BriefGeneration::key: alloc::string::String
+impl ai6::directorates::registry::runs::BriefGeneration
+pub fn ai6::directorates::registry::runs::BriefGeneration::new(impl core::convert::Into<alloc::string::String>, u32) -> Self
+pub fn ai6::directorates::registry::runs::BriefGeneration::of(&ai6::directorates::registry::store::Lease) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::Evidence
 pub ai6::directorates::registry::runs::Evidence::at: f64
 pub ai6::directorates::registry::runs::Evidence::deliverable: ai6::directorates::m::deliverables::Deliverable
@@ -10926,6 +10937,7 @@ pub fn ai6::directorates::registry::runs::NewRun::number(&self) -> u32
 pub struct ai6::directorates::registry::runs::NewRunBuilder(_)
 impl ai6::directorates::registry::runs::NewRunBuilder
 pub fn ai6::directorates::registry::runs::NewRunBuilder::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::brief(self, ai6::directorates::registry::runs::BriefGeneration) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::build(self) -> ai6::directorates::registry::runs::NewRun
 pub fn ai6::directorates::registry::runs::NewRunBuilder::comments_through(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core::option::Option<u64>) -> Self
@@ -10987,6 +10999,7 @@ pub fn ai6::directorates::registry::runs::RunLaunch::pool(self, core::option::Op
 pub fn ai6::directorates::registry::runs::RunLaunch::runner(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunRecord
 pub ai6::directorates::registry::runs::RunRecord::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
+pub ai6::directorates::registry::runs::RunRecord::brief: core::option::Option<ai6::directorates::registry::runs::BriefGeneration>
 pub ai6::directorates::registry::runs::RunRecord::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
 pub ai6::directorates::registry::runs::RunRecord::checkpointed_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::closed_at: core::option::Option<f64>
@@ -11053,6 +11066,7 @@ pub fn ai6::directorates::registry::runs::RunStart::workspace(self, ai6::directo
 pub struct ai6::directorates::registry::runs::RunUpdate
 impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::brief(self, ai6::directorates::registry::runs::BriefGeneration) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorates::registry::runs::RunEnd, core::option::Option<f64>) -> Self
@@ -16503,9 +16517,15 @@ pub ai6::wire::AgentRetirement::agent: alloc::string::String
 pub ai6::wire::AgentRetirement::on_retire: ai6::directorates::m::roster::OnRetire
 pub ai6::wire::AgentRetirement::retire_on: alloc::string::String
 pub ai6::wire::AgentRetirement::status: ai6::directorates::m::roster::Retirement
+pub struct ai6::wire::BoardDisposition
+pub ai6::wire::BoardDisposition::outcome: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardDisposition::owner: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardDisposition::state: alloc::string::String
+pub ai6::wire::BoardDisposition::verdict: core::option::Option<ai6::directorates::registry::runs::OutcomeVerdict>
 pub struct ai6::wire::BoardMission
 pub ai6::wire::BoardMission::brief: core::option::Option<ai6::wire::LaunchManifest>
 pub ai6::wire::BoardMission::conversation_tokens: core::option::Option<u64>
+pub ai6::wire::BoardMission::disposition: core::option::Option<ai6::wire::BoardDisposition>
 pub ai6::wire::BoardMission::handle: alloc::string::String
 pub ai6::wire::BoardMission::history: alloc::vec::Vec<ai6::wire::MissionRun>
 pub ai6::wire::BoardMission::mission_id: alloc::string::String
@@ -17379,6 +17399,11 @@ pub ai6::RunEndKind::Stopped
 pub ai6::RunEndKind::StreamClosed
 pub ai6::RunEndKind::Unknown
 #[non_exhaustive] pub enum ai6::RunError
+pub ai6::RunError::BriefMoved
+pub ai6::RunError::BriefMoved::generation: u32
+pub ai6::RunError::BriefMoved::key: alloc::string::String
+pub ai6::RunError::BriefMoved::launched: u32
+pub ai6::RunError::BriefMoved::station: alloc::string::String
 pub ai6::RunError::Ended
 pub ai6::RunError::Exists
 pub ai6::RunError::HeldBy(alloc::string::String)
@@ -20376,6 +20401,7 @@ pub fn ai6::directorates::registry::runs::NewRun::number(&self) -> u32
 pub struct ai6::NewRunBuilder(_)
 impl ai6::directorates::registry::runs::NewRunBuilder
 pub fn ai6::directorates::registry::runs::NewRunBuilder::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::brief(self, ai6::directorates::registry::runs::BriefGeneration) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::build(self) -> ai6::directorates::registry::runs::NewRun
 pub fn ai6::directorates::registry::runs::NewRunBuilder::comments_through(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core::option::Option<u64>) -> Self
@@ -21393,6 +21419,7 @@ pub fn ai6::directorates::section_00::agent::RunOverlays::routed_context(&self, 
 pub fn ai6::directorates::section_00::agent::RunOverlays::routing(&self, bool) -> core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::RunRecord
 pub ai6::RunRecord::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
+pub ai6::RunRecord::brief: core::option::Option<ai6::directorates::registry::runs::BriefGeneration>
 pub ai6::RunRecord::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
 pub ai6::RunRecord::checkpointed_at: core::option::Option<f64>
 pub ai6::RunRecord::closed_at: core::option::Option<f64>
@@ -21479,6 +21506,7 @@ pub fn ai6::directorates::registry::runs::RunStart::workspace(self, ai6::directo
 pub struct ai6::RunUpdate
 impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::brief(self, ai6::directorates::registry::runs::BriefGeneration) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorates::registry::runs::RunEnd, core::option::Option<f64>) -> Self
