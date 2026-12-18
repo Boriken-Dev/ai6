@@ -918,7 +918,8 @@ the subject (`headquarters`, which is the Station that holds the Headquarters le
 follows M wherever it runs; `station:<id>`; `person:<id>`), Bohío's permission names (`info`,
 `fs.read`, `fs.write`, `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`,
 ...), the directories file operations are confined to, the programs `exec` and `shell` may start,
-an expiry and who made it. A name Bohío does not know is refused where the grant is written. A peer
+the rules `forward.connect` may reach and `forward.listen` may bind (`HOST:PORT`, a CIDR network or `unix:PATH`
+as Bohío writes them; a permission with no rule allows nothing), an expiry and who made it. A name Bohío does not know is refused where the grant is written. A peer
 holds the union of the live grants that name its subjects on this node. Headquarters' key is the
 node key in the signed record of the lease holder, so a Station that took the lease over is let
 in and the one that lost it is not.
@@ -934,7 +935,7 @@ Each node gives Headquarters, once, the default grant `default:<station>`: `info
 configuration directories (and `install_dir`). It is ordinary data: a person can narrow or delete
 it, and a deleted one leaves a tombstone, so the node does not make it again.
 
-On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--expires 2h]`
+On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--forward-connect RULE].. [--forward-listen RULE].. [--expires 2h]`
 adds a grant that needs no Registry (the way in for bootstrap and for a Station whose Registry is
 out of reach), `ai6 theater grants` lists them with the Registry's, and
 `ai6 theater serve revoke PEER` takes the host's grants to a peer away. They are in
@@ -959,7 +960,8 @@ DELETE /v1/user/me/bohio-keys/{key}
 # a person with station.host.grant on the Station
 GET    /v1/user/stations/{id}/host/grants
 POST   /v1/user/stations/{id}/host/grants        {"subject": "person:ana", "allow": ["info", "fs.read"],
-                                                  "fs_roots": ["/var/lib/ai6"], "expires_in": 7200}
+                                                  "fs_roots": ["/var/lib/ai6"], "forward_listen": ["127.0.0.1:0"],
+                                                  "expires_in": 7200}
 DELETE /v1/user/stations/{id}/host/grants/{grant}
 ```
 
@@ -997,6 +999,95 @@ While the Registry cannot be written the records wait in `<state>/node/audit-spo
 (private) and go out first, in order, once it can. Past `[node] spool_max` bytes the oldest are
 dropped and one `station.host.audit_dropped` record counts them. The dialing and the forwards a
 node keeps up are logged, not audited.
+
+### Theaters on another Station's host
+
+```toml
+[theater.build-host]
+access = { station = "worker" }
+```
+
+A Theater whose `access` names a Station is that Station's host, reached through the node it serves
+and no other way in. This Station reads `station_nodes/worker` in the Registry (a record whose
+signature does not hold is ignored), dials its first endpoint pinned to the node id the record
+names, and proves itself with its own node key, so the other node's grants to `station:<this Station>`
+are what it holds there. The Theater's programs, files and terminals are the node's: it needs `info`,
+`fs.read`, `fs.write`, `exec` and `shell` (file operations stay inside the grant's `fs_roots`), and a reverse
+`forward` (what an `egress` of `"station"` needs) is offered only when the grant also holds `forward.listen`, which the
+probe asks the node for; the grant's `forward_listen` rules say what it may bind, and a bind none allows is refused. The host's own Theater `local` never goes through a node.
+
+A Station that is to place work on another's host publishes its node record (it does when its node
+runs, in its own process or as `ai6 theater serve`), because the other node accepts a Station by that
+record. When the other node does not grant it, the Theater is unreachable with the node's words and
+the grant to make:
+
+```console
+$ ai6 theater grant sha256:… --allow info,fs.read,fs.write,exec,shell    # on the other Station's host
+```
+
+or a grant to `station:<this Station>` through the gateway. A Station whose node publishes no
+endpoint dials out (`[node] dial`) and is reached over the link its node holds: that works for a
+Station that runs its node in the same process as the Station, and a Theater of it says why it is
+unreachable when this Station's node does not hold that link. Each command and each terminal started
+on the host is audited first as `station.host.act` (actor `station:<this Station>`, the command in
+the target) and is not started when its record cannot be written; the node's own events on the
+other side are that Station's audit. File operations are audited per stream by the node, not one
+record per file.
+
+`ai6 config check` notes an ssh Theater whose `host` is a host a verified `station_nodes` endpoint
+names, since `access = { station = "<id>" }` reaches the same host through the node, with the grants
+and the audit AI6 keeps.
+
+### Repair from the host
+
+`ai6 theater repair` is the way in that works on a Station that is dead. Each verb prints one JSON
+object (`"verb"`, then its report) and exits non-zero when it did not do what it was asked; a failure
+prints `{"ok": false, "error": {"kind": …}}` with `kind` `unsupported` (naming the setting),
+`refused` or `failed`.
+
+| Verb | What it does |
+| --- | --- |
+| `status` | Whether the Station's unit runs, its newest check-in within `[node] health_wait`, the release `current` and `node` name, the installed releases |
+| `logs [--lines N]` | The last lines of the Station's log (`journalctl -u <unit>`, or `station.log` on Windows) |
+| `config-check` | The current release's `ai6 config check` |
+| `restart` | Restarts `[node] station_unit` |
+| `install RELEASE --manifest FILE [--manifest-sha256 HEX]` | Installs a release delivered to `releases/RELEASE.partial` |
+| `rollback [RELEASE]` | Returns to the named release, else the one before the current |
+
+`install` and `rollback` need `[node] install_dir`; without it they answer `unsupported`, naming
+`[node] install_dir`. The directory holds one install:
+
+```text
+<install_dir>/releases/<id>/{bin,lib}   a release
+<install_dir>/current                   the release the Station runs (a link; a junction on Windows)
+<install_dir>/node                      the last release that passed the health wait; the node runs it
+<install_dir>/history.json              the order `current` moved in
+```
+
+A release's files are put in `releases/<id>.partial/` first (over the node, with Bohío's file
+operations) and described by a manifest, a version 1 JSON file:
+
+```json
+{"version": 1, "release": "r2", "files": [{"path": "bin/ai6", "sha256": "…", "executable": true},
+                                          {"path": "lib/station/plugin.so", "sha256": "…"}]}
+```
+
+`install` refuses, with nothing changed, a manifest for another release, a path outside `bin/` and
+`lib/` or with a `..`, a file the manifest does not list, a listed file that is missing, a link, and
+any file whose SHA-256 differs. `--manifest-sha256` is the digest a decision approved: a manifest that
+hashes to anything else is refused. Only then is the directory renamed, `current` switched (a link
+made beside it and renamed over it, so a reader sees one release or the other), the Station's unit
+restarted and the Station waited for: its unit running and a check-in newer than the restart,
+within `[node] health_wait`. A release that does not get there is taken back (`current` returns, the
+unit restarts, `rolled_back` is true and `ok` false) and `node` never moved. A release that does
+moves `node`, then the oldest releases past `[node] releases_keep` are removed (never the ones
+`current` and `node` name), and the node restarts its own unit once its answer is out, to run the
+new release. A first install has no earlier release to go back to, and the report says so.
+
+The Station restarts through the host's service manager: `systemctl restart <unit>` (the account
+that runs the node needs the right to restart exactly the Station's and the node's units, a polkit
+rule on Linux) or, on Windows, `schtasks /End` then `/Run`. A Station whose check-ins cannot be read
+(the Registry is down) is never called healthy.
 
 ## Provider libraries: pins and publishers
 

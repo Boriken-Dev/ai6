@@ -1709,7 +1709,7 @@ adds labels, facts or a runner.
 ```rust
 pub const LOCAL_THEATER: &str; // "local"
 #[non_exhaustive]
-pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess) }
+pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess), Station(String /* another Station's host, through its node */) }
 impl TheaterAccess {
     /// The transport provider ID and its settings, which the provider's own configuration type
     /// reads; an error for an ephemeral template, which has none of its own.
@@ -1807,7 +1807,7 @@ impl Theater {
     pub fn summary(&self) -> TheaterSummary;     // no capabilities: the Station adds them
 }
 #[non_exhaustive]
-pub enum TheaterKind { Local, Ssh, Transport, Ephemeral }   // as_str() -> "local" | "ssh" | "transport" | "ephemeral"
+pub enum TheaterKind { Local, Ssh, Transport, Ephemeral, Station }   // as_str() -> "local" | "ssh" | "transport" | "ephemeral" | "station"
 #[non_exhaustive]
 pub struct TheaterSummary {                  // what a Station publishes; no user, port, key path or proxy URL
     pub id: String, pub access: TheaterKind, pub host: Option<String>, pub provider: Option<String>,
@@ -2437,12 +2437,12 @@ pub mod lock {                              // <state>/node.lock, File::try_lock
 pub mod grant {                             // Bohío's permissions as AI6 stores them
     pub fn permission(name: &str) -> Result<bohio::policy::Permission, String>;    // an unknown name is refused
     pub fn permission_names() -> Vec<&'static str>;
-    pub fn build(allow: &[String], fs_roots: &[String], programs: &[String]) -> Result<bohio::policy::Grant, String>;
+    pub fn build(allow: &[String], fs_roots: &[String], programs: &[String], forward_connect: &[String], forward_listen: &[String]) -> Result<bohio::policy::Grant, String>;   // no forward rule: forward.connect and forward.listen reach and bind nothing
     pub fn union<'a>(grants: impl IntoIterator<Item = &'a Grant>) -> Grant;        // programs: any if any grant lists none
     pub fn parse_span(text: &str) -> Result<Duration, String>;                    // "90", "30s", "10m", "2h", "7d"
 }
 pub mod local {                             // grants made on the host: <state>/node/local-grants.json (private)
-    pub struct LocalGrant { pub peer, allow, fs_roots, programs, expires_at: Option<f64>, issued_at: f64, audited: bool }
+    pub struct LocalGrant { pub peer, allow, fs_roots, programs, forward_connect, forward_listen: Vec<String>, expires_at: Option<f64>, issued_at: f64, audited: bool }
     impl LocalGrant { pub fn new(peer, allow: Vec<String>, now: f64) -> Self; pub fn live(&self, now: f64) -> bool; pub fn grant(&self) -> Result<Grant, String>; }
     pub struct LocalGrants;                 // read at every question; an unreadable file is an error, so the question fails closed
     impl LocalGrants { pub fn new(state_dir) -> Self; pub fn all(&self) -> io::Result<Vec<LocalGrant>>; pub fn grant_of(&self, peer: &str, now: f64) -> io::Result<Option<Grant>>;
@@ -2489,6 +2489,40 @@ pub mod act {                               // every act AI6 starts over a node 
     pub enum ActError<E> { NotAudited(io::Error), Failed(E) }
     pub fn audited<T, E>(sink: &dyn AuditSink, act: &Act, call: impl FnOnce() -> Result<T, E>) -> Result<T, ActError<E>>;   // record first; the call does not run when it cannot be written
 }
+pub mod theater {                          // another Station's host as a Theater: `access = { station = "<id>" }`
+    pub const NEEDS: [&str; 5];             // info, fs.read, fs.write, exec, shell: what a Theater needs of the node
+    pub struct NodeAddress { pub endpoint: Option<String> /* none: the node only dials */, pub node_id: String }
+    pub trait StationNodes: Send + Sync {   // how a Theater finds another Station's node; Plugins::station_nodes(Arc<dyn StationNodes>)
+        fn own(&self) -> &str; fn key_file(&self) -> PathBuf /* this Station's node key */; fn timeout(&self) -> Duration; fn life(&self) -> Duration;
+        fn address(&self, station: &str) -> Result<NodeAddress, String>;   // the verified, signed record; Err says why not
+        fn sink(&self) -> Arc<dyn AuditSink>;                                 // where acts are audited
+        fn held(&self, node: &PeerId) -> Option<Arc<dyn bohio_client::Open>>;  // a link this process's node holds to a node that dials in (default none)
+    }
+    pub struct RegistryNodes;               // StationNodes over a Registry: ::new(registry, own, state_dir).with_timeout(d).with_life(d).through(NodeLinks)
+    pub struct NodeLinks;                   // Default, Clone: the node this process serves, ::set(Arc<bohio::node::Node>); StationConfig::node_links(..)
+    pub struct StationHost;                 // Environment over the node: ::new(station, nodes, life); describe() is `Waiting` with the grant to make when the node grants nothing;
+                                            // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
+}
+pub mod repair {                            // `ai6 theater repair`: releases, the health wait, rollback; one JSON object per verb
+    pub const RELEASES: &str; CURRENT: &str /* "current" */; NODE: &str /* "node" */; HISTORY: &str; PARTIAL: &str /* ".partial" */;
+    pub const ANSWER_GRACE: Duration;       // 2 s: the node restarts its own unit after its answer is out
+    pub const HEALTH_POLL: Duration;        // 1 s
+    pub enum RepairError { Unsupported { setting, message }, Refused { message }, Failed { message } }   // Serialize/Deserialize, tag `kind`; Unsupported names `[node] install_dir`
+    pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, lines) -> Result<String, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
+    pub trait CheckIns { fn last_seen(&self, within: Duration) -> Result<Option<f64>, String>; }   // the Station's newest check-in
+    pub trait Clock { fn now(&self) -> f64; fn pause(&self, Duration); }
+    pub struct SystemService; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
+    pub struct Manifest { pub version: u32 /* 1 */, release: String, files: Vec<ManifestFile> }   pub struct ManifestFile { pub path: String /* bin/.. or lib/.. */, sha256: String, executable: bool }
+    pub fn sha256_hex(bytes: &[u8]) -> String;   pub fn failure_json(&RepairError) -> String;
+    pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
+    impl Repair {
+        pub fn status(&self) -> Result<Report, RepairError>;  pub fn logs(&self, lines: usize) -> Result<Report, RepairError>;  pub fn config_check(&self) -> Result<Report, RepairError>;  pub fn restart(&self) -> Result<Report, RepairError>;
+        pub fn install(&self, release: &str, manifest: &Path, manifest_sha256: Option<&str>) -> Result<Report, RepairError>;   // every hash checked before anything switches; unhealthy within `health_wait` => taken back
+        pub fn rollback(&self, release: Option<&str>) -> Result<Report, RepairError>;    // named, else the one before the current
+    }
+    pub enum Report { Status(StatusReport), Logs(LogsReport), ConfigCheck(CheckRun), Restart(RestartReport), Rollback(MoveReport), Install(MoveReport) }   // tag `verb`; ok(), restart_node()
+    pub struct MoveReport { pub ok: bool, release: String, previous: Option<String>, rolled_back: bool, current: Option<String>, node_moved: bool, pruned: Vec<String>, reason: Option<String>, restart_node: bool }
+}
 pub mod dial { pub const HEADQUARTERS: &str; pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target>; pub struct Dialer; }
 pub mod refresh { pub fn keep_fresh(running: &mut Running, trust: Arc<Trust>, every: Duration, dial: Vec<String>, station: String); }
 pub mod run {                               // what `ai6 theater serve` and `ai6 serve` run
@@ -2504,7 +2538,7 @@ pub mod run {                               // what `ai6 theater serve` and `ai6
 pub struct StationNode { pub station, node_id: String, endpoints: Vec<String>, account, version: String, signed_at: f64, certificate: String, scheme: u16, signature: String }
 pub enum NodeScope { Every, Station(String) }                   // "*", "station:<id>"
 pub enum NodeSubject { Headquarters, Station(String), Person(String) }   // "headquarters", "station:<id>", "person:<id>"
-pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs: Vec<String>, expires_at: Option<f64>, issued_by: String, issued_at: f64 }
+pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs, forward_connect, forward_listen: Vec<String> /* Bohío's forward rules */, expires_at: Option<f64>, issued_by: String, issued_at: f64 }
 pub trait NodeGrantStore: FactorStore {                         // every Registry backend
     fn station_node(&self, station: &str) -> io::Result<Option<StationNode>>;  fn station_nodes(&self) -> io::Result<Vec<StationNode>>;
     fn publish_station_node(&self, &StationNode) -> io::Result<()>;

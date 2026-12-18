@@ -29,7 +29,7 @@ workdir = "/srv/work"
 
 | Key | Meaning |
 | --- | --- |
-| `access` | The transport: `"local"`, `{ ssh = { … } }`, or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
+| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](stations.md#theaters-on-another-stations-host)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
 | `labels` | Labels an Operation's `station_labels` may match, overlaid on the Station's own. |
 | `agents` | Where the harness may run: `"auto"` (default), `"local"` or `"remote-hands"`. See [Two ways to work on a Theater](#two-ways-to-work-on-a-theater). |
 | `egress` | How the Theater reaches the provider's API: `"direct"` (default), `{ proxy = "http://…" }`, `"station"` (a proxy the Station provides over the transport's `forward`) or `"none"` (no internet). |
@@ -186,6 +186,14 @@ The `adb`, `container`, `qemu` and `wsl` transports are configured with
 `{ container = "build", engine = "podman" }`, `{ address = "127.0.0.1:4555" }`, `{ distribution = "…" }`); each
 provider's API header (in the agentic-host repository) lists its settings, and the Station's own host
 takes `[providers.native]` of the `station` record. Paths on a Theater are absolute.
+
+`access = { station = "<id>" }` is the host of another Station that serves a [Bohío node](stations.md#the-stations-bohio-node):
+this Station finds where it listens and the key it answers with in the node record that Station signed
+in the Registry, never in the Theater's settings, and shows it its own node key. What this Station may
+do there is what that node's grants to it allow (`info`, `fs.read`, `fs.write`, `exec` and `shell` for
+a Theater; `forward.listen` for a reverse `forward`). A node that grants it nothing leaves the Theater
+unreachable, and the reason names the grant to make. Every command and terminal this Station starts
+there is audited first.
 
 A Theater that has not answered yet is probed in the background, so a dead host never delays
 a check-in; until it answers the Theater is listed as unreachable with the reason, and

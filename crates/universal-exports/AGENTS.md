@@ -267,7 +267,8 @@ dial anyway for a Cable that has waited unclaimed longer than twice `presence_tt
 // NodeGrant, NodeScope, NodeSubject, BohioKey and HostAnswer are `ai6::directorates::registry::node_grants`'s; these are the crate root's.
 pub struct HostGrantRequest { id: Option<String>, node: Option<NodeScope> /* "*" | "station:<id>"; the route's Station by default */,
     subject: NodeSubject /* "headquarters" | "station:<id>" | "person:<id>" */, allow: Vec<String> /* Bohío names */,
-    fs_roots: Vec<String>, programs: Vec<String>, expires_in: Option<f64> /* seconds from now */ }   // deny_unknown_fields
+    fs_roots: Vec<String>, programs: Vec<String>, forward_connect: Vec<String>, forward_listen: Vec<String> /* Bohío's forward rules: none allows nothing */,
+    expires_in: Option<f64> /* seconds from now */ }   // deny_unknown_fields
 pub struct HostGrantsView { station: String, grants: Vec<NodeGrant>, permissions: Vec<String> }  // permissions: every name a grant may use
 pub struct HostGrantMade { grant: NodeGrant, findings: Vec<ai6::wire::SettingFinding> }
 pub struct BohioKeyRequest { id: String /* sha256:64 hex */, label: Option<String> }
