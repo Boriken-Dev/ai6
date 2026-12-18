@@ -427,9 +427,12 @@ omitted, and required for a Mission with no registered Run), `--idempotency-key
 control) `--wait <SECONDS>` (default `10`; `0` returns once queued) and `--poll-interval <SECONDS>` (default `0.5`).
 
 Output: a header `CONTROL\tACTION\tMISSION\tSTATION\tSTATUS\tSTATE\tREASON` and one row;
-`STATUS` is `queued`, `delivered`, `applied`, `rejected` or `expired`, `STATE` the
-Mission state the Station reported and `REASON` why it rejected; `-` for empty values.
-Exit `1` when the control was rejected or expired, or the request was refused.
+`STATUS` is `queued`, `delivered`, `applied`, `rejected`, `expired_undelivered` (no Station took it) or
+`expired_unanswered` (a Station took it and never answered), `STATE` the Mission state the Station reported and
+`REASON` why it rejected or expired (an expired control names the Station and, when none took it, its last check-in);
+`-` for empty values. A control a Station has taken is followed by `delivered: N s after it was asked, applied: ...`
+(`never` until it applies), and an open one by its `waiting:` line.
+Exit `1` when the control was rejected or expired (the message says whether a Station took it), or the request was refused.
 
 ### Green ink and class authorisations
 

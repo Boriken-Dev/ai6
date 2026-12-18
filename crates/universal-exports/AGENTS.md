@@ -113,8 +113,10 @@ control polls), and a certified one is its certificate's and may name no other (
 link is up the gateway holding it keeps `station-link-up/<station>` (`{gateway, link, since}`; the link id keeps the end of an old link from taking away the note of a new one) in the Registry.
 Controls are copied from the Registry by one read of the newer ones, made when one is newer, so a
 control asked at one gateway is offered by another: each change of a control is a compare-and-swap on
-its record (`queued` to `delivered` to `applied` / `rejected` / `expired`, back to `queued` only when
-a restarted Station asks again).
+its record (`queued` to `delivered` to `applied` / `rejected` / `expired_undelivered` / `expired_unanswered`, back to
+`queued` only when a restarted Station asks again). The record keeps `delivered_at` (when a Station took it; cleared
+when it goes back to `queued`) and `applied_at`; an expiry decides undelivered or unanswered from the record held when
+it writes, so a control another gateway handed over is never called undelivered.
 
 `Gateway::relay()` is this gateway's end of the relay between the gateways that share its Registry
 (`relay::Relay`; none without a Registry), started by `with_registry`; `Gateway::relay_key(RelayKey)` sets
@@ -604,12 +606,14 @@ pub struct ControlStatus {
     pub action: String,              // "cancel" | "retry" | "resume" | "interrupt"
     pub agent: Option<String>,       // a retry's Agent
     pub station_id: String,          // the Station asked to act
-    pub status: String,              // "queued" | "delivered" | "applied" | "rejected" | "expired"
+    pub status: String,              // "queued" | "delivered" | "applied" | "rejected" | "expired_undelivered" | "expired_unanswered"
     pub state: Option<String>,       // Mission state the Station reported
     pub reason: Option<String>,      // why it was rejected, AI6's wording
     pub requested_by: String,        // person ID
     pub requested_at: f64,
     pub finished_at: Option<f64>,
+    pub delivered_at: Option<f64>,   // when a Station took it; None while queued
+    pub applied_at: Option<f64>,     // when the Station reported it applied
     pub expires_at: f64,             // requested_at + [controls] ttl
     pub station_seen: Option<f64>,   // the Station's last check-in; None once settled
     pub queued_ahead: usize,         // controls queued before this one for its Station

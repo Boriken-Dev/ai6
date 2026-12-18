@@ -383,8 +383,13 @@ Mission no book holds, whose brief has ended, is `applied` with the brief's stat
 ask, Universal Exports answers that itself. Follow
 the control with `GET .../actions/{control_id}`: it reports `expires_at` (when it expires unacted,
 `[controls] ttl` after it was asked), `queued_ahead` (controls queued before it for the same Station) and
-`station_seen` (that Station's last check-in), so a queued control is told from a lost one. One no Station acts on
-within `ttl` is `expired`. The queue is kept in the Registry, so a gateway that restarts takes it up where it stood. Repeating a request with the same `idempotency_key` returns the first one.
+`station_seen` (that Station's last check-in), so a queued control is told from a lost one, and `delivered_at` (when the
+Station took it) and `applied_at` (when it reported the control applied), so whether a control was taken is told from
+whether it took effect, whatever the Station's heartbeat says. One no Station acts on within `ttl` is
+`expired_undelivered` when none took it (its reason names the Station and when it last checked in) and
+`expired_unanswered` when a Station took it and never answered; the Registry's record decides which when the expiry is written, so
+a control another gateway handed over is never called undelivered. A Station that cannot be reached for control delivery is
+reported on the control this way, not in worker health. The queue is kept in the Registry, so a gateway that restarts takes it up where it stood. Repeating a request with the same `idempotency_key` returns the first one.
 
 `ai6ctl mission cancel|retry|resume`, `ai6ctl exec` and `ai6ctl run interrupt` do the same and wait for
 the outcome; Outer Office offers them in each Mission card's menu, with the reason any action
