@@ -2518,8 +2518,7 @@ pub mod host {                              // another Station's host, asked by 
     pub fn decision_record(station: &str, by: &str, id: &str, approve: bool) -> AuditRecord;
 }
 pub mod repair {                            // `ai6 theater repair`: releases, the health wait, rollback; one JSON object per verb
-    pub const RELEASES: &str; CURRENT: &str /* "current" */; NODE: &str /* "node" */; HISTORY: &str; PARTIAL: &str /* ".partial" */;
-    pub const ANSWER_GRACE: Duration;       // 2 s: the node restarts its own unit after its answer is out
+    pub const RELEASES: &str; CURRENT: &str /* "current" */; NODE: &str /* "node" */; HISTORY: &str; PARTIAL: &str; INCOMING: &str /* "incoming" */; MANIFESTS: &str;
     pub const HEALTH_POLL: Duration;        // 1 s
     pub enum RepairError { Unsupported { setting, message }, Refused { message }, Failed { message } }   // Serialize/Deserialize, tag `kind`; Unsupported names `[node] install_dir`
     pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, lines) -> Result<String, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
@@ -2531,7 +2530,8 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
     impl Repair {
         pub fn status(&self) -> Result<Report, RepairError>;  pub fn logs(&self, lines: usize) -> Result<Report, RepairError>;  pub fn config_check(&self) -> Result<Report, RepairError>;  pub fn restart(&self) -> Result<Report, RepairError>;
-        pub fn install(&self, release: &str, manifest: &Path, manifest_sha256: Option<&str>) -> Result<Report, RepairError>;   // every hash checked before anything switches; unhealthy within `health_wait` => taken back
+        pub fn summarise(&self, manifest: &Path) -> Result<Report, RepairError>;   // Report::Manifest: the release, the manifest's SHA-256 and every file; shown to the approver
+        pub fn install(&self, release: &str, manifest: &Path, manifest_sha256: Option<&str>) -> Result<Report, RepairError>;   // incoming/<id> (not a link) is staged, each file opened without following links and copied while hashed, the release made read-only; unhealthy within `health_wait` (health_stable check-ins from a new process) => taken back
         pub fn rollback(&self, release: Option<&str>) -> Result<Report, RepairError>;    // named, else the one before the current
     }
     pub enum Report { Status(StatusReport), Logs(LogsReport), ConfigCheck(CheckRun), Restart(RestartReport), Rollback(MoveReport), Install(MoveReport) }   // tag `verb`; ok(), restart_node()
@@ -2549,7 +2549,11 @@ pub mod run {                               // what `ai6 theater serve` and `ai6
 }
 
 // registry::node_grants (FactorStore families `station_nodes` and `node_grants`; every Registry)
-pub struct StationNode { pub station, node_id: String, endpoints: Vec<String>, account, version: String, signed_at: f64, certificate: String, scheme: u16, signature: String }
+pub struct StationNode { pub station, node_id, repair_id /* the key repairs dial with */: String, endpoints: Vec<String>, account, version, program /* the node's own ai6, absolute */, config: String, signed_at: f64, seal: Option<Seal> }   // ::unsigned(..).repairing(id).running(program, config)
+// Every document the nodes answer by is signed: `Seal { signer /* certificate JSON */, signature, at }`; `trait Sealer { fn sign(&self, statement, at) }` (SignerSealer: the gateway's key
+// certified for Purpose::HostGrants; VaultSealer / StationSealer: a Station's own key), `trait Checker`, `Role::{Gateway, Station(name)}`, `seal(doc, &sealer, at)`, `check(&doc, key, &role, &checker, now)`;
+// registry::node_seal has TrustChecker / VaultChecker over a Station's pinned roots and `fixtures::Authority` for tests. NodeGrant, GrantEnd (a tombstone), HostAnswer, BohioKey (and its KeyProof) and StationNode carry a `seal`.
+// NodeGrantStore::host_documents() -> HostDocuments reads every family, one undecodable document named in `unreadable` and never failing the rest.
 pub enum NodeScope { Every, Station(String) }                   // "*", "station:<id>"
 pub enum NodeSubject { Headquarters, Station(String), Person(String) }   // "headquarters", "station:<id>", "person:<id>"
 pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs, forward_connect, forward_listen: Vec<String> /* Bohío's forward rules */, expires_at: Option<f64>, issued_by: String, issued_at: f64 }
@@ -2558,31 +2562,34 @@ pub trait NodeGrantStore: FactorStore {                         // every Registr
     fn publish_station_node(&self, &StationNode) -> io::Result<()>;
     fn node_grants(&self) -> io::Result<Vec<NodeGrant>>;  fn node_grant(&self, id: &str) -> io::Result<Option<NodeGrant>>;
     fn put_node_grant_once(&self, &NodeGrant) -> io::Result<bool>;   // false when the ID was ever used, by a grant or by one taken away
-    fn revoke_node_grant(&self, id: &str, by: &str, at: f64) -> io::Result<bool>;   // leaves a tombstone
+    fn revoke_node_grant(&self, id: &str, by: &str, at: f64, sealer: Option<&dyn Sealer>) -> io::Result<bool>;   // leaves a tombstone, signed by `sealer` (none: unsigned, which a node ignores)
 }
 // People's keys: the families `bohio_keys` (a person's client keys) and `node_people` (the gateway's answers)
-pub enum BohioKeyState { Pending { expires_at: f64 }, Proven { at: f64 } }
-pub struct BohioKey { pub id: String /* sha256:64 hex */, person: String, label: Option<String>, enrolled_at: f64, state: BohioKeyState }   // ::pending(id, person, label, at, expires_at); proven(); stands(now)
+pub enum BohioKeyState { Pending { expires_at: f64 }, Removed { at: f64 } }
+pub struct BohioKey { pub id: String /* sha256:64 hex */, person: String, label: Option<String>, enrolled_at: f64, state: BohioKeyState, seal: Option<Seal>, proof: Option<KeyProof> }   // ::pending(id, person, label, at, expires_at); proven() (a Station's proof is attached); stands(now)
 pub enum Enrolled { Made, Kept, HeldByAnother }   pub enum KeyRemoved { Removed, Unknown, HeldByAnother }
 pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: f64, expires_at: f64 }   // ::new(..); permits(now): yes and not lapsed
 // NodeGrantStore also: bohio_keys(), bohio_key(id), enrol_bohio_key(&BohioKey, now) -> Enrolled (one key, one person; a lapsed pending one is not held),
-//   prove_bohio_key(id, seen_at) -> Option<person> (pending, enrolled before and not lapsed at seen_at), remove_bohio_key(id, person) -> KeyRemoved,
+//   prove_bohio_key(id, seen_at, station, sealer) -> Option<person> (pending, enrolled before and not lapsed at seen_at; attaches this Station's signed proof), remove_bohio_key(id, person, at, sealer) -> KeyRemoved (a signed tombstone),
 //   host_answers(), put_host_answer(&HostAnswer), drop_lapsed_host_answers(now) -> usize
-// station::identity: sign_station_node(&Identity, StationNode) -> Result<StationNode, String>; check_station_node(&StationNode, Option<&str> fingerprint) -> Result<(), ()>
+// q::sealing: Purpose::HostGrants ("host-grants": the gateway's key; never M's); Trust::verify_host_statement / verify_station_statement; Signer::sign_host_statement; Vault::sign_as_station
 ```
 
 `NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (`["tcp://0.0.0.0:17630"]`), `dial` (none), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
-`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB; `validate()`. A change applies at the node's restart
+`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `strangers_kept` 64,
+`stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself.
 
 Gotchas: a question the node cannot answer is refused (an unreadable local grants file, no snapshot and no cache); a grant
-removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node record is verified by its
-own signature only: the Registry's write access decides which Station may name a node (no pin is wired). The default grant
-`default:<station>` is made once; deleting it leaves a tombstone. `headquarters` is the lease holder when the snapshot was read;
-a dark Registry keeps the last holder. A person's key reaches this node only when it is proven (a handshake seen after it was enrolled and within
+removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node believes a Registry document only when the roots its Station pins (`trust.json` in the sealing directory) vouch for its signature
+(`trust::assemble`), kept under its own key and not older than one already seen (`Snapshot::floors`): whoever writes the Registry writes
+documents, not signatures. The default grant is the node's own (`Trust::default_grant`, to the repair key of the lease holder, never in the
+Registry; roots: `<state>/logs`, `<install_dir>/incoming`, `[node] file_roots`). `Headquarters` is the repair key (`StationNode::repair_id`) of the lease holder
+when its certificate is Headquarters-eligible; the node key is `station:<id>` only, and Theaters dial with it (`StationHost`), while `HostService` dials
+with the repair key (`StationHost::repairing`, `Plugins::repair_transport`). The snapshot answers for `cache_life`, the lease is judged at each question. A person's key reaches this node only when it is proven (a handshake seen after it was enrolled and within
 `[unex.gateway] bohio_key_proof_wait`), a grant names the person, and the gateway's answer in `node_people` for this Station says they hold
 `station.host` and has not lapsed (`host_answer_life`): with none, the key is refused. The node proves a stranger at its next refresh, not in the
 link's thread. `EffectivePolicy::judge_node_grant(allow) -> Result<Vec<SettingFinding>, String>` judges `facts.grant.reaches` (the permissions of
@@ -2590,10 +2597,10 @@ a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `
 `EffectivePolicy::judge_station_repair(verb) -> Result<RepairWay, String>` judges the facts `repair.unattended` and `repair.permitted`
 (each the verb as a one-item list; `RepairFacts::VERBS` names the nine a profile may hold): `RepairWay::Take` (in both lists), `Decide(SettingFinding)`
 (outside `unattended`; a person decides) or `Refuse(line)` (outside `permitted`, naming policy, layer and rule). The default profile takes `status`, `logs`,
-`config-check`, `restart` and `exec`, holds `install`, `rollback`, `power` and `account`. Requests for a decision are the factor family `repair_requests`
+`config-check` and `restart`, and holds `exec` (it runs any command, an install included), `install`, `rollback`, `power` and `account`. Requests for a decision are the factor family `repair_requests`
 (`registry::repair_requests`: `RepairRequest`, `RepairState`, trait `RepairRequestStore`: `put_repair_request`, `repair_request(id)`, `repair_requests()`,
-`decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, verb, args, now) -> Taken` (once; only for the
-arguments decided on)); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
+`decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, station, verb, args, now) -> Taken` (once; only for the
+Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
 `station_repair` are in M's charge only (`AreaDesk::host`), audited as `charge:m`; the Headquarters Station's worker answers people's relayed `HostRequest`s
 (`GET /v1/station/host/next`, `POST /v1/station/host/{id}/result`) with `HostService`.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a

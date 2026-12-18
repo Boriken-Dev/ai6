@@ -901,19 +901,45 @@ development Station, a host without the service). It says `serving the Bohío no
 stops with the Station`, and its check-in carries `node.hosting = "in-process"`: a node that does
 not outlive its Station.
 
-The node has its own key, `node.key` in the state directory, a Noise identity made at first start
-with no access but its owner's (mode 0600, or on Windows an access list of its own). It is not the
-Station's certificate. The Station binds the two in the Registry: `station_nodes/<station>` holds
-the node's id, endpoints, account and version, signed by the Station's identity the way its sealing
-key is published. A record whose signature does not hold is ignored. A Station that only dials
-(`listen = []`) publishes no endpoint, and Headquarters reaches it through the link it dials.
+The node has two keys of its own in the state directory, Noise identities made at first start with
+no access but its owner's (mode 0600, or on Windows an access list of its own). `node.key` is the
+node's: what other Stations pin, and what a Theater on another Station's host dials with, so
+that work is `station:<this Station>` and nothing more. `repair.key` is the key this Station's
+repairs of other Stations' hosts dial with (M's tools and a person's repair route, which go through
+`HostService`): it is `headquarters` on the other node, and only while this Station holds the lease.
+Neither is the Station's certificate. The Station binds them in the Registry:
+`station_nodes/<station>` holds the node's id, the repair key's id, the endpoints, account, version,
+the `ai6` the node runs (`<install_dir>/node/bin/ai6`) and the bootstrap file it runs with.
+
+**What the Registry is believed for.** The Registry is a place to keep documents, not a root of trust:
+whoever can write it (a Station's own login, a build script that read it) can write any document, so
+a node believes a document only when its signature holds against the roots *that node's Station
+pins* (`trust.json` in its sealing directory, the roots `ai6 secret-trust` makes, with the
+revocations the Station already reads), the same roots a gateway checks a Station's proof against.
+`station_nodes/<station>` is signed by that Station, with the key its Station certificate names
+(`ai6 secret-trust certify-station`); the grants (`node_grants`, and their tombstones), the people's
+answers (`node_people`) and the enrolled keys (`bohio_keys`) are signed by the gateway, with a key a
+root certified for `host-grants` (`AI6_EXPORTS_SECRET_REQUESTER`, certified with `ai6 secret-trust
+certify --purpose host-grants`); the proof that a key completed a handshake is signed by the Station
+whose node saw it. A document that is unsigned, signed by the wrong kind of signer, kept under a
+key other than the one it names, or older than one the node already saw is ignored and named in
+the node's log, and one that cannot be read leaves the others standing. A Station is Headquarters
+only when its certificate also marks it Headquarters-eligible. A Station with no root pinned
+believes no document of the Registry: only the grants made on the host answer. A gateway with
+no such key writes no grant, answer or key.
+
+What is not signed: the Headquarters lease. A writer of the Registry can name another Station that
+holds it, but only a Station whose certificate marks it eligible, and only that Station's own
+repair key, is then Headquarters; the cost of a forged lease is that M's repairs go to a different
+real Station, which is audited. A Station that only dials (`listen = []`) publishes no endpoint, and
+Headquarters reaches it through the link it dials.
 
 ### Who may connect
 
 Every connection and every stream is decided from AI6's grants, and refused when they cannot be
 read and no copy was kept.
 
-A grant is a Registry record (`node_grants`): the node (`station:<id>`, or `*` for every Station),
+A grant is a signed Registry document (`node_grants`): the node (`station:<id>`, or `*` for every Station),
 the subject (`headquarters`, which is the Station that holds the Headquarters lease now and so
 follows M wherever it runs; `station:<id>`; `person:<id>`), Bohío's permission names (`info`,
 `fs.read`, `fs.write`, `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`,
@@ -921,27 +947,40 @@ follows M wherever it runs; `station:<id>`; `person:<id>`), Bohío's permission 
 the rules `forward.connect` may reach and `forward.listen` may bind (`HOST:PORT`, a CIDR network or `unix:PATH`
 as Bohío writes them; a permission with no rule allows nothing), an expiry and who made it. A name Bohío does not know is refused where the grant is written. A peer
 holds the union of the live grants that name its subjects on this node. Headquarters' key is the
-node key in the signed record of the lease holder, so a Station that took the lease over is let
-in and the one that lost it is not.
+repair key in the signed record of the lease holder, so a Station that took the lease over is let
+in and the one that lost it is not. A Station's node key is only `station:<id>`: a Theater that
+`access = { station = "a" }` places on the lease holder is not Headquarters there.
 
 The node reads the Registry again every `[node] refresh` seconds and Bohío asks it at every proof,
 every stream's open and every `[link] recheck`, so a grant taken away ends a running stream within
 a refresh and a re-check. The last good copy is kept in `<state>/node/grants.json` (private): a
-dark Registry answers from it, and a node that starts dark starts from it. With neither, nothing
-the Registry grants is allowed.
+dark Registry answers from it, and a node that starts dark starts from it, for `[node] cache_life`
+seconds (a day by default) after it was read; past that only the grants made on the host answer,
+so a grant taken away while the node was dark ends then at the latest. With neither, nothing the
+Registry grants is allowed. The lease's end is judged at each question, not when it was read.
 
-Each node gives Headquarters, once, the default grant `default:<station>`: `info`, `fs.read`,
-`fs.write`, `exec`, `shell` and `session`, with file operations confined to the Station's state and
-configuration directories (and `install_dir`). It is ordinary data: a person can narrow or delete
-it, and a deleted one leaves a tombstone, so the node does not make it again.
+Each node gives Headquarters, as its own, the default grant: `info`, `fs.read`, `fs.write`, `exec`,
+`shell` and `session`, with file operations confined to the Station's log directory
+(`<state>/logs`), the staging directory for incoming releases (`<install_dir>/incoming`) and what
+`[node] file_roots` adds. It is never in the Registry, so nothing written there adds to it, and
+`[node] headquarters_grant = false` takes it away. **Never grant file operations on the Station's
+state directory, its identity or configuration directory or the installed releases**: `node.key`,
+`repair.key`, `identity.pem` and the Registry login are there, and whoever reads them is the Station
+on every node, whoever writes `node/local-grants.json` holds any permission with no record. The
+`facts.grant.reaches` finding reports `exec` and `shell` as running as the node's account.
 
 On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--forward-connect RULE].. [--forward-listen RULE].. [--expires 2h]`
 adds a grant that needs no Registry (the way in for bootstrap and for a Station whose Registry is
 out of reach), `ai6 theater grants` lists them with the Registry's, and
 `ai6 theater serve revoke PEER` takes the host's grants to a peer away. They are in
-`<state>/node/local-grants.json`, read at every question, and merged with the Registry's. The node
-tells the Registry of each one the next time it reads it (the audit action
-`station.host.grant.local`).
+`<state>/node/local-grants.json`, read at every question, and merged with the Registry's (a file that
+cannot be read is reported and leaves the Registry's grants in force). The node tells the Registry
+of every grant the host's files ever held, by what it says (`station.host.grant.local`: the peer,
+what it allowed, the directories, programs and forwards, when it ends, and the operating-system user
+who ran `ai6 theater grant`), including one that ended or was taken away before the node next read
+the Registry; it remembers what it told by content in `local-grants.told`, and a flag in the file
+that says it is audited changes nothing. `ai6 theater grant` is the one way these files change, on
+the host.
 
 ### People, and what the gateway adds
 
@@ -960,15 +999,16 @@ DELETE /v1/user/me/bohio-keys/{key}
 # a person with station.host.grant on the Station
 GET    /v1/user/stations/{id}/host/grants
 POST   /v1/user/stations/{id}/host/grants        {"subject": "person:ana", "allow": ["info", "fs.read"],
-                                                  "fs_roots": ["/var/lib/ai6"], "forward_listen": ["127.0.0.1:0"],
+                                                  "fs_roots": ["/srv/shared"], "forward_listen": ["127.0.0.1:0"],
                                                   "expires_in": 7200}
 DELETE /v1/user/stations/{id}/host/grants/{grant}
 ```
 
 A key stays pending until a node sees it complete a handshake (`[unex.gateway] bohio_key_proof_wait`,
 600 seconds): that proves its holder has the private key. One key belongs to one person; another
-person enrolling it is refused. A node proves a key at its next refresh, and audits it
-(`station.host.key.proved`).
+person enrolling it is refused, so is a key that is a Station's node or repair key, and a person may
+hold `[unex.gateway] host_keys_per_person` keys. A node proves a key at its next refresh with its
+Station's signature, and audits it (`station.host.key.proved`).
 
 The gateway asks, every `[unex.gateway] host_recheck` seconds, whether each person who enrolled a
 key and holds a grant to a node holds `station.host` on that Station, and keeps each answer in the
@@ -993,12 +1033,22 @@ Every event the node reports is an audit record `station.host.<event>` (`link_up
 Bohío's events carry no command or path, so what a person runs with their own client is audited
 per stream; what AI6 itself starts over a node (M's tools, the gateway's repair routes, a Theater's
 commands) is audited with its command, `station.host.act`, before it runs, and does not run when its
-record cannot be written.
+record cannot be written. The record holds the command whole, as a JSON array (so `["a b"]` and
+`["a","b"]` differ), up to `[node] command_audit_bytes`; a longer command is cut there and the record
+carries the SHA-256 of all of it (`argv_sha256`, `truncated=true`), with the working directory, the
+names of the variables it sets (never their values) and whether its input is a pipe. Every record's
+ID names its Station and has a random part, so two nodes' records never collide. Files and forwards
+a Theater opens on another host are audited by that node's own per-stream `opened` and `forwarded`
+records, not one record per file or forward by this Station.
 
-While the Registry cannot be written the records wait in `<state>/node/audit-spool.jsonl`
-(private) and go out first, in order, once it can. Past `[node] spool_max` bytes the oldest are
-dropped and one `station.host.audit_dropped` record counts them. The dialing and the forwards a
-node keeps up are logged, not audited.
+Keys that prove themselves and are refused are counted, not recorded one by one: the first from a
+source in a `[node] stranger_window` is a record, and the window's end files one record with the
+count and a few of the keys; the queue holds `[node] audit_queue` records and counts what it had no
+room for (`station.host.audit_queue_dropped`). While the Registry cannot be written the records wait
+in `<state>/node/audit-spool.jsonl` (private) and go out first, in order, once it can. Past
+`[node] spool_max` bytes the oldest go and one `station.host.audit_dropped` record counts them: the
+records of refused keys first, then links, and an act, an opened stream or a grant last. The dialing
+and the forwards a node keeps up are logged, not audited.
 
 ### Theaters on another Station's host
 
@@ -1008,10 +1058,11 @@ access = { station = "worker" }
 ```
 
 A Theater whose `access` names a Station is that Station's host, reached through the node it serves
-and no other way in. This Station reads `station_nodes/worker` in the Registry (a record whose
-signature does not hold is ignored), dials its first endpoint pinned to the node id the record
-names, and proves itself with its own node key, so the other node's grants to `station:<this Station>`
-are what it holds there. The Theater's programs, files and terminals are the node's: it needs `info`,
+and no other way in. This Station reads `station_nodes/worker` in the Registry (a record that the
+roots this Station pins do not vouch for is ignored), dials its first endpoint pinned to the node id
+the record names, and proves itself with its own node key, so the other node's grants to
+`station:<this Station>` are what it holds there, and never what Headquarters holds, even on the
+Station that holds the lease. The Theater's programs, files and terminals are the node's: it needs `info`,
 `fs.read`, `fs.write`, `exec` and `shell` (file operations stay inside the grant's `fs_roots`), and a reverse
 `forward` (what an `egress` of `"station"` needs) is offered only when the grant also holds `forward.listen`, which the
 probe asks the node for; the grant's `forward_listen` rules say what it may bind, and a bind none allows is refused. The host's own Theater `local` never goes through a node.
@@ -1028,7 +1079,13 @@ $ ai6 theater grant sha256:… --allow info,fs.read,fs.write,exec,shell    # on 
 or a grant to `station:<this Station>` through the gateway. A Station whose node publishes no
 endpoint dials out (`[node] dial`) and is reached over the link its node holds: that works for a
 Station that runs its node in the same process as the Station, and a Theater of it says why it is
-unreachable when this Station's node does not hold that link. Each command and each terminal started
+unreachable when this Station's node does not hold that link. Headquarters's repairs reach a Station
+that only dials the same way, so they work only while Headquarters's node runs inside its Station
+(`ai6 serve`, not a separate `ai6 theater serve` process); reaching one from a separate node process
+needs a stream over the held link that Bohío's node does not offer to a client yet. The node on
+Headquarters needs a grant to `station:<the dialing Station>` of `info` (its own `link` is the way
+in) and Headquarters's own node, a grant to `headquarters` of `forward.connect` for that peer, none
+of which the default grant makes: make them with `ai6 theater grant` or through the gateway. Each command and each terminal started
 on the host is audited first as `station.host.act` (actor `station:<this Station>`, the command in
 the target) and is not started when its record cannot be written; the node's own events on the
 other side are that Station's audit. File operations are audited per stream by the node, not one
@@ -1051,21 +1108,24 @@ prints `{"ok": false, "error": {"kind": …}}` with `kind` `unsupported` (naming
 | `logs [--lines N]` | The last lines of the Station's log (`journalctl -u <unit>`, or `station.log` on Windows) |
 | `config-check` | The current release's `ai6 config check` |
 | `restart` | Restarts `[node] station_unit` |
-| `install RELEASE --manifest FILE [--manifest-sha256 HEX]` | Installs a release delivered to `releases/RELEASE.partial` |
+| `manifest --manifest FILE` | Reads a manifest and prints the release, its SHA-256 and every file with its own: what an approver is shown; changes nothing |
+| `install RELEASE --manifest FILE [--manifest-sha256 HEX]` | Installs a release delivered to `incoming/RELEASE` |
 | `rollback [RELEASE]` | Returns to the named release, else the one before the current |
 
 `install` and `rollback` need `[node] install_dir`; without it they answer `unsupported`, naming
 `[node] install_dir`. The directory holds one install:
 
 ```text
-<install_dir>/releases/<id>/{bin,lib}   a release
+<install_dir>/releases/<id>/{bin,lib}   a release, read-only once installed
+<install_dir>/incoming/<id>/{bin,lib}   files arriving for a release: the one directory a grant writes here
+<install_dir>/manifests/<id>.json       the manifest each release was installed under
 <install_dir>/current                   the release the Station runs (a link; a junction on Windows)
 <install_dir>/node                      the last release that passed the health wait; the node runs it
-<install_dir>/history.json              the order `current` moved in
+<install_dir>/history.json              the order `current` moved in, and each release's manifest hash
 ```
 
-A release's files are put in `releases/<id>.partial/` first (over the node, with Bohío's file
-operations) and described by a manifest, a version 1 JSON file:
+A release's files are put in `incoming/<id>/` first (over the node, with Bohío's file operations,
+under the default grant's staging root) and described by a manifest, a version 1 JSON file:
 
 ```json
 {"version": 1, "release": "r2", "files": [{"path": "bin/ai6", "sha256": "…", "executable": true},
@@ -1073,13 +1133,19 @@ operations) and described by a manifest, a version 1 JSON file:
 ```
 
 `install` refuses, with nothing changed, a manifest for another release, a path outside `bin/` and
-`lib/` or with a `..`, a file the manifest does not list, a listed file that is missing, a link, and
-any file whose SHA-256 differs. `--manifest-sha256` is the digest a decision approved: a manifest that
-hashes to anything else is refused. Only then is the directory renamed, `current` switched (a link
+`lib/` or with a `..`, a delivered directory that is itself a link, a file the manifest does not list,
+a listed file that is missing, a link, and any file whose SHA-256 differs. `--manifest-sha256` is the
+digest a decision approved: a manifest that hashes to anything else is refused. It does not trust a
+directory a grant could still be writing: the delivered directory is moved to a staging directory no
+grant reaches, each file is opened without following a link and read once while it is hashed and
+copied into the release, and the copy is what runs, read-only. Only then is `current` switched (a link
 made beside it and renamed over it, so a reader sees one release or the other), the Station's unit
-restarted and the Station waited for: its unit running and a check-in newer than the restart,
-within `[node] health_wait`. A release that does not get there is taken back (`current` returns, the
-unit restarts, `rolled_back` is true and `ok` false) and `node` never moved. A release that does
+restarted and the Station waited for: its unit running as a process that is not the one that was
+running, and `[node] health_stable` check-ins in a row after the restart, within `[node] health_wait`.
+A release that does not get there is taken back (`current` returns, the unit restarts,
+`rolled_back` is true and `ok` false) and `node` never moved. `rollback` goes only to a release an
+install made: it hashes the release again against the manifest recorded then and refuses one that
+was never installed or has changed. A release that does
 moves `node`, then the oldest releases past `[node] releases_keep` are removed (never the ones
 `current` and `node` name), and the node restarts its own unit once its answer is out, to run the
 new release. A first install has no earlier release to go back to, and the report says so.
@@ -1096,7 +1162,9 @@ through its node to read its status and log, run a command, and run the verbs of
 repair`. Every act runs on the target's host over its node (a [Theater on another Station's
 host](#theaters-on-another-stations-host)), started by the Headquarters Station: the gateway holds no
 node key and never reaches the target. The target's node grants Headquarters what the act needs
-(`exec`, with `info` and the file permissions, and the `ai6` program on its `PATH`), like any other Station.
+(`exec`, with `info` and the file permissions), through the repair key: the Station's node key is
+only the Station. The repairs run the target node's own `ai6` (`<install_dir>/node/bin/ai6`, which its
+record names, with `--config` and the bootstrap file it runs with), not whichever the host's `PATH` finds.
 
 | Who | How |
 | --- | --- |
@@ -1111,23 +1179,35 @@ written. M's acts are audited as `charge:m`, a person's as `person:<id>`.
 **The repair profile decides each verb.** The profile in force judges the verb as two facts (`facts`
 section): `repair.unattended` lists the verbs that run without a person, and `repair.permitted` lists
 the verbs the profile allows at all. The `default` profile ships with `status`, `logs`,
-`config-check`, `restart` and `exec` unattended, and `install`, `rollback`, `power` and `account`
-held for a person (`power` and `account` are verbs a profile may name; nothing in AI6 runs them yet); a verb outside `repair.permitted` is refused, naming the profile, its layer and
-the rule. Each rule is data a person edits like any other: a profile may hold `restart` for a decision,
-refuse `exec`, or take everything (`open` does).
+`config-check` and `restart` unattended, and `exec`, `install`, `rollback`, `power` and `account`
+held for a person (`power` and `account` are verbs a profile may name; nothing in AI6 runs them yet).
+`exec` waits because it runs any command as the node's account, which includes `ai6 theater repair
+install` and the change of a release link: a profile that takes `exec` unattended takes install and
+rollback with it, whatever it says of those verbs. A verb outside `repair.permitted` is refused,
+naming the profile, its layer and the rule. Each rule is data a person edits like any other: a profile
+may hold `restart` for a decision, refuse `exec`, or take everything (`open` does).
 
 **A verb that waits** files a request (record family `repair_requests`: the Station, the verb, the
 SHA-256 of the arguments, who asked, why, and later who decided). The answer to the asker says the
-request waits (`202` through the gateway). A person with `approval.decide` on `station:<id>` decides it
+request waits (`202` through the gateway). An install's request carries what the install changes, read
+from the host when the request is filed: the manifest's release, its SHA-256 and every file with its
+own (`summary`), and nothing is filed when the manifest on the host is not the one named. A person
+with `approval.decide` **and** `station.host` on `station:<id>` decides it, and not their own request
 (`POST /v1/user/stations/{id}/host/requests/{request}/decide`, `ai6ctl stations host ID decide
-REQUEST`, or the Host tab), and the decision is audited first. M is woken `repair_decided:<request>`;
+REQUEST --approve|--deny`, or the Host tab), and the decision is audited first. M is woken `repair_decided:<request>`;
 asking again with the request's ID and the same arguments runs the act once. A decision covers
-exactly the verb and arguments it was made for (an install names its manifest's SHA-256, which
+exactly the Station, the verb and arguments it was made for, each length-prefixed in the digest (an install names its manifest's SHA-256, which
 `ai6 theater repair install --manifest-sha256` checks again on the host), is used once, and a request
 nobody decided or took lapses after `[node] repair_request_life` (24 hours by default).
 
 Through the gateway, `[unex.gateway] host_act_wait` bounds how long a person's request waits for
 Headquarters's answer and `host_acts_waiting` how many wait at once.
+
+Where the gateway still accepts the shared Station token (`AI6_EXPORTS_SHARED_STATION_TOKEN=on`, the
+posture before Stations were certified), any Station that holds it can take Headquarters's queue of
+people's requests and answer them, which uses up a person's approval. Certify the Stations
+(`ai6 secret-trust certify-station`) and leave the token off, so each such request is proven by
+a Station's own certificate.
 
 ## Provider libraries: pins and publishers
 

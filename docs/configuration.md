@@ -1314,6 +1314,7 @@ pending_per_station = 8
 | `host_recheck` | 10 | **Check who may reach a Station's host every.** Seconds between the gateway's checks, for each person who enrolled a Bohío client key and holds a grant to a Station's node, that the person still holds `station.host` on that Station. A person's key is accepted by a node only while the latest check says yes. |
 | `host_answer_life` | 60 | **A check of who may reach a Station's host stands for.** Seconds a check that a person holds `station.host` stands once the gateway made it; a node refuses the person's keys when the newest answer is older. At least `host_recheck`. |
 | `bohio_key_proof_wait` | 600 | **A Bohío client key must prove itself within.** Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses. |
+| `host_keys_per_person` | 8 | **Bohío client keys one person may hold.** Bohío client keys one person may hold at once, pending and proved; one past it is refused. |
 | `host_act_wait` | 180 | **A repair of a Station's host may take.** Seconds a person's request that a Station's host run a repair waits for the Headquarters Station's answer; an install and its health wait are part of it. |
 | `host_acts_waiting` | 16 | **Repairs of Station hosts waiting at once.** Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait. |
 | `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
@@ -1997,6 +1998,17 @@ dark; a change applies at its restart.
 | `refresh` | 30 | **Grant refresh.** Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark. |
 | `repair_request_life` | 86,400 (a day) | **Repair request life.** Seconds a request for a person's decision on a repair of a Station's host waits; one nobody decided by then is not taken. |
 | `spool_max` | 10 MiB | **Audit spool.** Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all. |
+| `headquarters_grant` | `true` | **Headquarters default grant.** Whether Headquarters holds the default grant on this node (`info`, files under the roots below, `exec`, `shell`, `session`). Off, Headquarters holds only what a person's grant says. |
+| `file_roots` | none | **Default file roots.** Directories, besides the Station's log directory and the release staging directory (`<install_dir>/incoming`), that the default grant's file operations reach. The Station's state, identity and configuration directories and the installed releases are never default roots: nothing a peer can write there is believed. |
+| `cache_life` | 86,400 (a day) | **Grant cache life.** Seconds the node's last good copy of the Registry's grants answers while the Registry cannot be read; past it only the grants made on the host answer. |
+| `strangers_kept` | 64 | **Strangers kept.** Keys that proved themselves and were refused that the node remembers. |
+| `stranger_window` | 60 | **Stranger audit window.** Seconds over which refused keys from one source are counted into a single audit record. |
+| `audit_queue` | 1,024 | **Audit queue.** Audit records the node queues before it refuses what asks to be audited. |
+| `command_audit_bytes` | 2 KiB | **Audited command bytes.** Bytes of a command the audit record keeps whole; a longer one is kept to this length beside the SHA-256 of all of it. |
+| `health_stable` | 3 | **Release health check-ins.** Consecutive check-ins a new release's Station must make, with its process restarted, before the release counts as healthy. |
+| `host_wait` | 120 | **Host command time.** Seconds a command asked of a host runs when the asker names no limit. |
+| `host_output` | 256 KiB | **Host command output.** Bytes of each output stream a command asked of a host keeps. |
+| `answer_grace` | 2 | **Repair answer grace.** Seconds the node waits after answering a repair before it restarts a service, so the answer leaves first. |
 <!-- schema:record.station.node:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
