@@ -1,9 +1,10 @@
 // The public ai6.cfg beside this page is asked for here, before anything else, and the app reads
 // the same answer from window.ooConfig instead of asking again: one request per load. It resolves
-// to the HTTP status (0 when unreachable) and the text, and never rejects.
+// to the HTTP status (0 when unreachable), text and content type, and never rejects.
 window.ooConfig = fetch('ai6.cfg', {cache: 'no-cache'}).then(
-  async (response) => ({status: response.status, text: response.ok ? await response.text() : ''}),
-  () => ({status: 0, text: ''}),
+  async (response) => ({status: response.status, text: response.ok ? await response.text() : '',
+    contentType: response.headers.get('content-type')}),
+  () => ({status: 0, text: '', contentType: null}),
 );
 
 window.ooLoadBrowserNoise = () => import('./coqui_peer_noise.js');
@@ -29,6 +30,8 @@ async function ooCdn() {
   const answer = await window.ooConfig;
   if (answer.status !== 200) return 'none';
   const text = answer.text;
+  const mediaType = answer.contentType?.split(';')[0].trim().toLowerCase();
+  if (mediaType === 'text/html' || mediaType === 'application/xhtml+xml' || text.trimStart().startsWith('<')) return 'none';
   const lines = text.split(/\r?\n/);
   const first = lines[0].trim();
   let value = null;

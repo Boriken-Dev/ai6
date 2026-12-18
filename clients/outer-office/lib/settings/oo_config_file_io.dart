@@ -89,4 +89,5 @@ void trustCaFile(
 }
 
 /// Only a web page has a bootstrap script that fetches its `ai6.cfg`.
-Future<({int status, String text})?> pageConfig() async => null;
+Future<({int status, String text, String? contentType})?> pageConfig() async =>
+    null;

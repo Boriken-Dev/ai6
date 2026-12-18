@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -378,6 +379,39 @@ void main() {
     expect((await loadWebConfig(page, client: missing)).theme, isNull);
     final broken = MockClient((_) async => http.Response('#!ini\n', 200));
     expect((await loadWebConfig(page, client: broken)).theme, isNull);
+  });
+
+  test('an_html_answer_is_reported_as_the_app_shell', () async {
+    final messages = <String>[];
+    final previous = debugPrint;
+    debugPrint = (message, {wrapWidth}) => messages.add(message ?? '');
+    addTearDown(() => debugPrint = previous);
+    final page = Uri.parse('https://oo.example/app/index.html');
+    for (final response in [
+      http.Response('  \n<!DOCTYPE html><html></html>', 200),
+      http.Response(
+        _documents['toml']!,
+        200,
+        headers: {'content-type': 'Text/HTML; charset=utf-8'},
+      ),
+      http.Response(
+        _documents['toml']!,
+        200,
+        headers: {'content-type': 'application/xhtml+xml'},
+      ),
+    ]) {
+      messages.clear();
+      final client = MockClient((_) async => response);
+      final config = await loadWebConfig(page, client: client);
+      expect(config, same(OoConfig.none));
+      expect(
+        messages.single,
+        contains(
+          "the server returned the app page, not the public config: "
+          "check the web server's fallback",
+        ),
+      );
+    }
   });
 
   test('the desktop file is found as the Rust programs find it', () {

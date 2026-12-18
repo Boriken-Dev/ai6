@@ -57,7 +57,9 @@ void trustDesktopCa(OoConfig config) {
 Future<OoConfig> loadWebConfig(Uri page, {http.Client? client}) async {
   try {
     final fetched = await platform.pageConfig();
-    if (fetched != null) return _webConfig(fetched.status, fetched.text);
+    if (fetched != null) {
+      return _webConfig(fetched.status, fetched.text, fetched.contentType);
+    }
   } on Object catch (error) {
     debugPrint('Outer Office: $configFileName: $error; using the defaults');
     return OoConfig.none;
@@ -66,7 +68,11 @@ Future<OoConfig> loadWebConfig(Uri page, {http.Client? client}) async {
   final reader = client ?? http.Client();
   try {
     final response = await reader.get(page.resolve(configFileName));
-    return _webConfig(response.statusCode, response.body);
+    return _webConfig(
+      response.statusCode,
+      response.body,
+      response.headers['content-type'],
+    );
   } on Object catch (error) {
     debugPrint('Outer Office: $configFileName: $error; using the defaults');
     return OoConfig.none;
@@ -75,10 +81,19 @@ Future<OoConfig> loadWebConfig(Uri page, {http.Client? client}) async {
   }
 }
 
-OoConfig _webConfig(int status, String body) {
+OoConfig _webConfig(int status, String body, String? contentType) {
   if (status == 404) return OoConfig.none;
   if (status != 200) {
     throw FormatException(status == 0 ? 'not reachable' : 'HTTP $status');
+  }
+  final mediaType = contentType?.split(';').first.trim().toLowerCase();
+  if (mediaType == 'text/html' ||
+      mediaType == 'application/xhtml+xml' ||
+      body.trimLeft().startsWith('<')) {
+    throw const FormatException(
+      "the server returned the app page, not the public config: "
+      "check the web server's fallback",
+    );
   }
   return OoConfig.parse(body);
 }
