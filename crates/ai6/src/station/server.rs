@@ -4951,7 +4951,8 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
         // The Mission ended here and its claim is still held: a verdict that came after the end
         // (or a restart in between) left it, and nothing else would file it.
         "claimed" => {
-            if !answers_window(&run, mission_id, &filed.brief) {
+            // A Mission that never had a Run has no window's outcome to mistake.
+            if run.is_some() && !answers_window(&run, mission_id, &filed.brief) {
                 return Ok(false);
             }
             let Some(lease) = state

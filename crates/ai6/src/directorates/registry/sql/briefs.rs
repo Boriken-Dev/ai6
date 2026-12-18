@@ -442,8 +442,10 @@ impl SqlRegistry {
             Ok(true)
         })
     }
+}
 
-    #[cfg(test)]
+#[cfg(test)]
+impl SqlRegistry {
     pub(crate) fn drop_brief(&self, key: &str, record: &str) {
         self.write(|tx, revision| {
             tx.execute(
