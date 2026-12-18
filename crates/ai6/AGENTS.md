@@ -3866,6 +3866,7 @@ impl AccountProfile { pub fn of(pool: &AccountPool, account: &str, operations: V
 #[non_exhaustive] pub struct AccountState { pub account: AccountRef,
     pub profiles: BTreeMap<String /* Station */, AccountProfile>,
     pub active: Vec<AccountClaim>, pub windows: Vec<QuotaWindow>, pub limited_until: Option<f64>,
+    pub sign_in_needed: Option<String> /* why the provider refused the login; never lapses */,
     pub last_used: Option<f64>, pub daily_tokens: BTreeMap<String /* YYYY-MM-DD UTC */, u64>,
     pub login: Option<LoginState>, pub usage_request: Option<UsageRequest> }
 #[non_exhaustive] pub struct UsageRequest { pub by: String, pub at: f64, pub done_at: Option<f64>,
@@ -3893,6 +3894,8 @@ pub trait AccountStore {
     fn report_quota(&self, account: &AccountRef, windows: &[QuotaWindow]) -> io::Result<()>;   // replaces windows by name; 8 kept
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()>;               // a later limit is kept
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // whether it had one
+    fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;          // its Runs go to another account until cleared
+    fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;                  // a login sealed or renewed clears it too
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()>;  // 8 days kept
     fn accounts(&self) -> io::Result<Vec<AccountState>>;                                        // by pool, account
     fn change_usage_request(&self, account: &AccountRef,
@@ -6445,7 +6448,12 @@ A handler reports a provider usage or rate limit as an event of kind `LIMIT_EVEN
 `limit` set, in place of the `completed` or `failed` event the same output would
 otherwise produce; `limit` is `None` on every other event. `resets_at` is `None` when the
 provider names no reset time. The daemon parks the Mission (or posts a backup Agent) and
-closes the Run.
+closes the Run. A limit whose `kind` is `LimitKind::Other(SIGN_IN_NEEDED_KIND)` (`sign_in_needed`;
+`ai6::needs_sign_in(&hit)` reads it and `ai6::sign_in_needed_hit(observed_at, text)` makes one) says the
+provider refused the account's login, not that an allowance ran out: the Mission moves as it does for a
+limit, but the account is marked `AccountState::sign_in_needed` instead of limited, is passed over by every
+claim until a person signs it in again (a login sealed or renewed clears it), and the pool board shows why
+(`BoardAccount::sign_in_needed`).
 
 A handler reports calls its harness refused by its permission rules in a turn as an event of kind
 `DENIED_EVENT`, before that turn's `completed` or `failed`: `text` names the tools, separated by

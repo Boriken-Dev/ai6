@@ -521,6 +521,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 [rules."provider:agent/codex"]
 "tool_check" = { expect = "equal", value = "strict", note = "Codex starts and resumes a thread even when a tool outside the Run's configured MCP servers is found (AI6_CODEX_TOOL_CHECK is not strict)" }
 "escalation_under_sandbox" = { expect = "equal", value = "refuse", note = "an approved Codex request leaves a loadout's sandbox (escalation_under_sandbox is allow)" }
+"limit_kinds" = { expect = "items_equal", values = ["usage_quota", "rate_limit", "credit", "context_window"], note = "the Codex errors that limit an account are not the default's (usage quota, rate limit, credit and context window)" }
 
 # A compartment's limits.
 [rules.compartment]

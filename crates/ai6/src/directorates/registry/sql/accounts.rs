@@ -161,6 +161,20 @@ impl AccountStore for SqlRegistry {
         Ok(cleared)
     }
 
+    fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()> {
+        self.update_account(account, |state| {
+            state.sign_in_needed = Some(why.to_owned());
+        })
+    }
+
+    fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool> {
+        let mut cleared = false;
+        self.update_account(account, |state| {
+            cleared = state.sign_in_needed.take().is_some();
+        })?;
+        Ok(cleared)
+    }
+
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()> {
         self.update_account(account, |state| {
             state.limited_until = Some(state.limited_until.map_or(until, |own| own.max(until)));

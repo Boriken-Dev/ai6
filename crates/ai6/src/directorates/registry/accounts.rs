@@ -352,6 +352,11 @@ pub struct AccountState {
     pub windows: Vec<QuotaWindow>,
     /// Until when its provider refuses work, as Unix seconds.
     pub limited_until: Option<f64>,
+    /// Why its provider refuses the login and a person must sign it in again; `None` while it
+    /// does not. Unlike a limit it never lapses by itself: its Runs go to the next account or
+    /// route until a sign-in or a renewed login clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_needed: Option<String>,
     /// When a Run last claimed it, as Unix seconds.
     pub last_used: Option<f64>,
     /// Tokens its Runs used per UTC day (`YYYY-MM-DD`), the last few days.
@@ -374,6 +379,7 @@ impl AccountState {
             active: Vec::new(),
             windows: Vec::new(),
             limited_until: None,
+            sign_in_needed: None,
             last_used: None,
             daily_tokens: BTreeMap::new(),
             login: None,
@@ -589,6 +595,8 @@ pub fn choose_account<'a>(
                 last_used: state.and_then(|state| state.last_used),
                 unavailable: if state.is_some_and(|state| state.is_limited(now)) {
                     Some("limited")
+                } else if state.is_some_and(|state| state.sign_in_needed.is_some()) {
+                    Some("its login needs a sign-in")
                 } else if candidate.sealed_login
                     && !state
                         .and_then(|state| state.login.as_ref())
@@ -844,6 +852,21 @@ pub trait AccountStore {
     /// Returns an error for an invalid name or when the Registry cannot be written.
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;
 
+    /// Marks an account as needing a person to sign it in again, because its provider refused
+    /// the login. `why` names no credential. It stays until [`AccountStore::clear_sign_in_needed`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid name or when the Registry cannot be written.
+    fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;
+
+    /// Clears an account's need of a sign-in; whether it had one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid name or when the Registry cannot be written.
+    fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;
+
     /// Adds `tokens` to an account's count for the UTC day of `now` (Unix seconds).
     ///
     /// # Errors
@@ -1030,6 +1053,20 @@ impl AccountStore for FileRegistry {
         Ok(cleared)
     }
 
+    fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()> {
+        self.update_account(account, |state| {
+            state.sign_in_needed = Some(why.to_owned());
+        })
+    }
+
+    fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool> {
+        let mut cleared = false;
+        self.update_account(account, |state| {
+            cleared = state.sign_in_needed.take().is_some();
+        })?;
+        Ok(cleared)
+    }
+
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()> {
         self.update_account(account, |state| {
             add_tokens(state, tokens, now, &self.current_limits().accounts)
@@ -1142,6 +1179,7 @@ mod tests {
     backend_tests!(
         concurrent_stations_claiming_a_pool_of_one_get_one_winner,
         a_limited_account_is_skipped_until_its_reset,
+        an_account_that_needs_a_sign_in_is_skipped_until_it_is_cleared,
         headroom_prefers_the_least_used_then_the_least_busy_account,
         round_robin_and_priority_pick_as_they_say,
         a_run_keeps_its_preferred_account_while_it_has_room,
@@ -1317,6 +1355,38 @@ mod tests {
                     .unwrap()
             );
         }
+    }
+
+    fn an_account_that_needs_a_sign_in_is_skipped_until_it_is_cleared(store: &dyn Store) {
+        let registry = store.handle();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, None), ("b", 0, None)]);
+        let account = AccountRef::new("team", "a");
+        registry
+            .mark_sign_in_needed(&account, "401 Unauthorized")
+            .unwrap();
+        assert_eq!(
+            state(registry.as_ref(), "a").sign_in_needed.as_deref(),
+            Some("401 Unauthorized")
+        );
+        // No wait lifts it.
+        for (index, at) in [NOW, NOW + 86_400.0].into_iter().enumerate() {
+            assert_eq!(
+                claim(registry.as_ref(), &pool, "s", &format!("m{index}"), at).as_deref(),
+                Some("b")
+            );
+        }
+        assert!(registry.clear_sign_in_needed(&account).unwrap());
+        assert!(!registry.clear_sign_in_needed(&account).unwrap());
+        let request = AccountClaimRequest::new(&pool, "s", "m9", TTL).excluding("b");
+        assert_eq!(
+            registry
+                .claim_account(&request, NOW)
+                .unwrap()
+                .map(|state| state.account.account)
+                .as_deref(),
+            Some("a"),
+            "used again once signed in"
+        );
     }
 
     fn a_limited_account_is_skipped_until_its_reset(store: &dyn Store) {

@@ -184,6 +184,9 @@ pub struct BoardAccount {
     pub windows: Vec<BoardWindow>,
     /// Until when its provider refuses work, as Unix seconds, while it does.
     pub limited_until: Option<f64>,
+    /// Why a person must sign it in again, when its provider refused the login; it does not lapse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_needed: Option<String>,
     /// When a Run last took it, as Unix seconds.
     pub last_used: Option<f64>,
     /// Tokens its Runs used today (UTC).
@@ -222,7 +225,7 @@ fn assistant_account(state: AccountState, now: f64) -> Option<BoardAccount> {
         return None;
     }
     let limited = state.limited_until.is_some_and(|until| until > now);
-    if !limited && state.windows.is_empty() {
+    if !limited && state.sign_in_needed.is_none() && state.windows.is_empty() {
         return None;
     }
     Some(entry(state, profile, None, now))
@@ -283,6 +286,7 @@ fn entry(
             })
             .collect(),
         limited_until: state.limited_until.filter(|until| *until > now),
+        sign_in_needed: state.sign_in_needed.clone(),
         last_used: state.last_used,
         pool: state.account.pool,
         account: state.account.account,

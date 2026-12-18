@@ -214,6 +214,7 @@ provider:agent/antigravity allowed_tools
 provider:agent/claude allowed_tools
 provider:agent/claude hook_plugin
 provider:agent/codex escalation_under_sandbox
+provider:agent/codex limit_kinds
 provider:agent/codex tool_check
 registry limits.accounts.claims
 registry limits.accounts.kept_days

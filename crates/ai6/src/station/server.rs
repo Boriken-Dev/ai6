@@ -10458,8 +10458,19 @@ fn handle_limit(
         .limit
         .as_ref()
         .and_then(|limit| lifts_at(state.clock.now(), limit));
+    // A login the provider refused is no allowance to wait out: the account needs a person.
+    let sign_in = event
+        .limit
+        .as_ref()
+        .filter(|limit| crate::needs_sign_in(limit))
+        .map(|limit| {
+            limit
+                .text
+                .as_deref()
+                .unwrap_or("the provider refused the login")
+        });
     // The limited account is marked and freed whatever the policy.
-    let (rotation, waits_on) = accounts::on_limit(state, &mission, lifts, policy.1);
+    let (rotation, waits_on) = accounts::on_limit(state, &mission, lifts, policy.1, sign_in);
 
     if policy.0 == OnLimit::Rotate {
         match rotation {

@@ -1643,7 +1643,8 @@ impl EffectivePolicy {
             BTreeMap::<String, Value>::from_value(value).map_err(|error| error.to_string())
         };
         let subject = if handler == "codex" {
-            // The tool check is the Run's environment; `escalation_under_sandbox` is a setting.
+            // The tool check is the Run's environment; `escalation_under_sandbox` and `limit_kinds`
+            // are settings.
             let mut table = match defaults {
                 Some(defaults) => read(defaults.value())?,
                 None => BTreeMap::new(),
@@ -1653,6 +1654,7 @@ impl EffectivePolicy {
             }
             if !env.contains_key(views::CODEX_TOOL_CHECK_ENV)
                 && !table.contains_key("escalation_under_sandbox")
+                && !table.contains_key("limit_kinds")
             {
                 return Ok(Findings::default());
             }

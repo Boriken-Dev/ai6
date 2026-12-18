@@ -1301,22 +1301,53 @@ pub(super) fn mark_limited(
     Some((held.account, held.carries_run, until))
 }
 
-/// Marks the account `mission_id`'s Run holds limited ([`mark_limited`]) and says whether
+/// Marks the account `holder`'s Run holds as needing a person to sign it in again, `why` being
+/// the provider's words, and frees it. Unlike a limit it does not lapse. The account and whether
+/// its Run's session can move to another account of its kind; `None` when it holds none.
+pub(super) fn mark_sign_in_needed(
+    state: &DaemonState,
+    holder: Holder<'_>,
+    why: &str,
+) -> Option<(AccountRef, bool)> {
+    let mission_id = holder.id;
+    let desk = &state.station.credentials.accounts;
+    let held = lock(&desk.held).remove(mission_id)?;
+    if let Err(error) = state.intake.mark_sign_in_needed(&held.account, why) {
+        tracing::warn!(
+            "account {} not marked as needing a sign-in: {error}",
+            held.account
+        );
+    }
+    if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
+        tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
+    }
+    Some((held.account, held.carries_run))
+}
+
+/// Marks the account `mission_id`'s Run holds limited ([`mark_limited`]), or, when `sign_in`
+/// holds the provider's words, as needing a sign-in ([`mark_sign_in_needed`]); and says whether
 /// another account of the Mission's pools, or another of its Agent's routes, has room.
 pub(super) fn on_limit(
     state: &DaemonState,
     mission: &Mission,
     resets_at: Option<i64>,
     fallback_secs: u64,
+    sign_in: Option<&str>,
 ) -> (Rotation, Option<ParkedOn>) {
     let mission_id = mission.mission_id.as_str();
-    let Some((account, carried, until)) =
-        mark_limited(state, mission.into(), resets_at, fallback_secs)
-    else {
+    let marked = match sign_in {
+        Some(why) => mark_sign_in_needed(state, mission.into(), why)
+            .map(|(account, carried)| (account, carried, state.clock.now())),
+        None => mark_limited(state, mission.into(), resets_at, fallback_secs),
+    };
+    let Some((account, carried, until)) = marked else {
         return (Rotation::Unpooled, None);
     };
-    // What the provider says of the account's buckets decides where the Run goes next.
-    super::usage_reads::after_limit(state, &account);
+    // What the provider says of the account's buckets decides where the Run goes next; an
+    // account it refused the login of has none to read.
+    if sign_in.is_none() {
+        super::usage_reads::after_limit(state, &account);
+    }
     let now = state.clock.now();
     let operation = mission.operation_id.as_deref();
     let agent = state
@@ -1377,11 +1408,17 @@ pub(super) fn on_limit(
         let next = match rotation {
             Rotation::Resume => "resume on another account",
             Rotation::Retry => "new run on another account",
+            _ if sign_in.is_some() => "wait for a sign-in",
             _ => "wait for the reset",
+        };
+        let kind = if sign_in.is_some() {
+            "sign_in_needed"
+        } else {
+            "limited"
         };
         record(
             state,
-            TimelineEvent::new(TIMELINE_KIND, "limited", operation, now as f64)
+            TimelineEvent::new(TIMELINE_KIND, kind, operation, now as f64)
                 .mission(mission_id)
                 .detail(TimelineDetailKey::Account, account.to_string())
                 .detail(TimelineDetailKey::Until, until.to_string())
@@ -1598,6 +1635,7 @@ pub(super) mod testing {
     pub(in crate::station::server) static POOLED_CALLS: Mutex<Vec<PooledCall>> =
         Mutex::new(Vec::new());
     static LIMITED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     /// Each start is a new Run.
     static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -1621,6 +1659,20 @@ pub(super) mod testing {
 
     fn outcome(environment: &BTreeMap<String, String>) -> AgentEvent {
         let credential = credential(environment);
+        // A credential containing `-signin-` is refused the first time it is used.
+        if credential.contains("-signin-") && REFUSED.lock().unwrap().insert(credential.clone()) {
+            return AgentEvent {
+                kind: LIMIT_EVENT.to_owned(),
+                text: Some("401 Unauthorized".to_owned()),
+                data: None,
+                limit: Some(crate::sign_in_needed_hit(
+                    0,
+                    Some("401 Unauthorized".to_owned()),
+                )),
+                tools: Vec::new(),
+                report: None,
+            };
+        }
         let limited =
             credential.contains("-limited-") && LIMITED.lock().unwrap().insert(credential.clone());
         let mut bucket = Bucket::new("five_hour");
@@ -3402,6 +3454,49 @@ secret = "rotate-b"
         start_mission_by_id(&state, "pooled-rotate-4").await;
         wait_for_done(&state, "pooled-rotate-4").await;
         assert_eq!(token("pooled-rotate-4"), "fake-rotate-limited-a-0451");
+    }
+
+    #[tokio::test]
+    async fn an_unauthorized_codex_error_marks_the_account_sign_in_needed() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = r#"
+[pool.refused]
+handler = "mock-pooled"
+[pool.refused.account.a]
+kind = "claude-oauth-token"
+secret = "refused-signin-a"
+[pool.refused.account.b]
+kind = "claude-oauth-token"
+secret = "refused-b"
+"#;
+        let (state, now, _) = pooled_state(root.path(), "", "", loadouts);
+        create_mission(&state, "pooled-signin");
+        start_mission_by_id(&state, "pooled-signin").await;
+        wait_for_state(&state, "pooled-signin", MissionState::Parked).await;
+        let refused = account(&state, "refused", "a");
+        assert_eq!(refused.sign_in_needed.as_deref(), Some("401 Unauthorized"));
+        assert_eq!(refused.limited_until, None, "no wait lifts it");
+        assert!(refused.active.is_empty(), "the account is freed");
+        assert_eq!(
+            events(&state, "sign_in_needed")[0].detail[TimelineDetailKey::Next],
+            "resume on another account",
+            "the Mission moves as it does for a limit"
+        );
+        schedule_parked_once(&state).await;
+        wait_for_done(&state, "pooled-signin").await;
+        assert_eq!(
+            calls("pooled-signin").last().unwrap().2["CLAUDE_CODE_OAUTH_TOKEN"],
+            "fake-refused-b-0451"
+        );
+        until_released(&state).await;
+
+        // Long after any fallback wait the account is still passed over.
+        now.store(POOLED_RESET + 86_400, Ordering::SeqCst);
+        create_mission(&state, "pooled-signin-2");
+        start_mission_by_id(&state, "pooled-signin-2").await;
+        wait_for_done(&state, "pooled-signin-2").await;
+        assert_eq!(token("pooled-signin-2"), "fake-refused-b-0451");
+        assert!(account(&state, "refused", "a").sign_in_needed.is_some());
     }
 
     #[tokio::test]

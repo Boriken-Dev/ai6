@@ -1204,6 +1204,30 @@ pub(super) fn remaining_cases(policy: &Judges) {
         [("provider:agent/codex", "escalation_under_sandbox")]
     );
     assert_eq!(allow_found.refused().count(), 0);
+    // `limit_kinds` other than the default four is outside the profile.
+    let narrowed = parse_as(Format::Toml, "limit_kinds = [\"rate_limit\"]\n").unwrap();
+    let narrowed_found = policy
+        .default
+        .judge_handler_settings("codex", &narrowed)
+        .unwrap();
+    assert_eq!(
+        narrowed_found.places(),
+        [("provider:agent/codex", "limit_kinds")]
+    );
+    let the_default = parse_as(
+        Format::Toml,
+        "limit_kinds = [\"usage_quota\", \"rate_limit\", \"credit\", \"context_window\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        policy
+            .default
+            .judge_handler_settings("codex", &the_default)
+            .unwrap()
+            .places()
+            .len(),
+        0
+    );
 
     // The keys of a bootstrap file a database password and a listener each set.
     {

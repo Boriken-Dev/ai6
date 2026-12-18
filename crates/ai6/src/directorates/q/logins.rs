@@ -553,6 +553,11 @@ pub fn seal_login(
             });
         })
         .map_err(VaultError::from)?;
+    // A login a person just added answers the provider's refusal of the one before it.
+    vault
+        .registry()
+        .clear_sign_in_needed(account)
+        .map_err(VaultError::from)?;
     Ok(revision)
 }
 
@@ -589,6 +594,12 @@ fn note_revision(
             }
         })
         .map_err(VaultError::from)?;
+    if renewed.is_some() {
+        vault
+            .registry()
+            .clear_sign_in_needed(account)
+            .map_err(VaultError::from)?;
+    }
     Ok(())
 }
 

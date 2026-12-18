@@ -1093,6 +1093,13 @@ fn refuse_escalation() -> String {
     "refuse".to_owned()
 }
 
+/// The kinds of allowance the Codex handler reads as an account's limits unless told otherwise.
+fn default_limit_kinds() -> Vec<String> {
+    ["usage_quota", "rate_limit", "credit", "context_window"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 /// The judged keys of `provider:agent/codex`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -1108,6 +1115,11 @@ pub struct CodexSettingsKeys {
     /// declines it; `allow` asks green ink, and what it approves runs outside the sandbox.
     #[map(default = refuse_escalation())]
     pub escalation_under_sandbox: String,
+    /// The kinds of allowance whose exhaustion limits the account, from `limit_kinds` in the
+    /// route's `handler_settings` or the Station's `[providers.codex]`: `usage_quota`, `rate_limit`,
+    /// `credit` and `context_window` by default (also when it is unset).
+    #[map(default = default_limit_kinds())]
+    pub limit_kinds: Vec<String>,
 }
 
 impl Default for CodexSettingsKeys {
@@ -1115,6 +1127,7 @@ impl Default for CodexSettingsKeys {
         Self {
             tool_check: strict_tool_check(),
             escalation_under_sandbox: refuse_escalation(),
+            limit_kinds: default_limit_kinds(),
         }
     }
 }
@@ -1128,6 +1141,7 @@ impl CodexSettingsKeys {
                 .get(CODEX_TOOL_CHECK_ENV)
                 .map_or_else(strict_tool_check, |value| value.trim().to_ascii_lowercase()),
             escalation_under_sandbox: refuse_escalation(),
+            limit_kinds: default_limit_kinds(),
         }
     }
 
@@ -1144,6 +1158,10 @@ impl CodexSettingsKeys {
         if let Some(value) = table.get("escalation_under_sandbox") {
             keys.escalation_under_sandbox =
                 String::from_value(value).map_err(|error| error.to_string())?;
+        }
+        if let Some(value) = table.get("limit_kinds") {
+            keys.limit_kinds =
+                <Vec<String>>::from_value(value).map_err(|error| error.to_string())?;
         }
         Ok(keys)
     }

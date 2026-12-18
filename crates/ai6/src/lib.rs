@@ -42,6 +42,26 @@ pub use coqui_acp_api::{
     infer_limit, limit_kind_of,
 };
 pub use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession, DENIED_EVENT, LIMIT_EVENT};
+
+/// The [`LimitKind::Other`] name of a [`LIMIT_EVENT`] whose cause is not an allowance used up but a
+/// login the provider refused: the account needs a person to sign it in again, and no wait lifts it.
+pub const SIGN_IN_NEEDED_KIND: &str = "sign_in_needed";
+
+/// Whether `hit` says the account's login was refused ([`SIGN_IN_NEEDED_KIND`]).
+#[must_use]
+pub fn needs_sign_in(hit: &LimitHit) -> bool {
+    matches!(&hit.kind, Some(LimitKind::Other(name)) if name == SIGN_IN_NEEDED_KIND)
+}
+
+/// A [`LimitHit`] saying the account's login was refused, in the provider's `words`.
+#[must_use]
+pub fn sign_in_needed_hit(observed_at: i64, words: Option<String>) -> LimitHit {
+    let mut hit = LimitHit::new(observed_at);
+    hit.kind = Some(LimitKind::Other(SIGN_IN_NEEDED_KIND.to_owned()));
+    hit.continuable = Some(true);
+    hit.text = words;
+    hit
+}
 pub use directorates::m::access::{
     ACTIONS, AccessPolicy, AccessPolicyError, AccessSet, AccountInfo, AccountPut, Accounts,
     AncestorLimit, Attempt, Authenticator, AuthorizationDecision, AuthorizationRequest, Authorizer,

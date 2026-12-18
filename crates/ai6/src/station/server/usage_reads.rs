@@ -1174,7 +1174,7 @@ mod tests {
         let reads = counting(&state, room_for_model_a());
         super::super::accounts::testing::hold(&state, "waits", account.clone());
         let mission = state.missions.lock().unwrap().get("waits").unwrap().clone();
-        let _ = super::super::accounts::on_limit(&state, &mission, None, 60);
+        let _ = super::super::accounts::on_limit(&state, &mission, None, 60, None);
         assert_eq!(
             reads_of(&reads),
             1,

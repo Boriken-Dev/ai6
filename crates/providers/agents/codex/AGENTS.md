@@ -9,7 +9,7 @@ No features. MSRV: Rust 1.89. The crate depends on `ai6` (feature `gate`), `coqu
 (the app server's session: its process, requests, approvals, interrupt, steer and exit), `serde_json`,
 `tempfile`, `agentic-host-process` (which kills the sandbox probe's process
 tree), and `libc` (Unix) or `windows-sys` (Windows). It re-exports `CodexHandler`,
-`CodexConfig` and `EscalationUnderSandbox` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES`. Its
+`CodexConfig`, `CodexLimitKind` and `EscalationUnderSandbox` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES`. Its
 only `unsafe` code, on Windows, puts the probe in its Job Object before it runs.
 
 ## `CodexConfig`
@@ -37,10 +37,16 @@ milliseconds and `_secs` seconds.
 | `tool_check_lifetime_secs` | 900 | How long the tool check's feature list stands |
 | `tool_command_timeout_ms` | 120000 | How long one of the tool check's commands may run |
 | `escalation_under_sandbox` | `refuse` | `refuse` or `allow`: what a command or file change approval request of a Run whose loadout sets a sandbox gets (below) |
+| `limit_kinds` | `usage_quota`, `rate_limit`, `credit`, `context_window` | The kinds of allowance whose exhaustion limits the account (below); a list other than the default is judged by the Station's default policy (`provider:agent/codex` `limit_kinds`) |
 
 A Station sets them in `[providers.codex]` of its `station` record.
 
 ```rust
+// ai6_agent_codex::CodexLimitKind: the item type of CodexConfig::limit_kinds
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]   // + guatiao ToValue, FromValue, Schema; snake_case
+pub enum CodexLimitKind { UsageQuota, RateLimit, Credit, ContextWindow }
+
 // ai6_agent_codex::EscalationUnderSandbox: the type of CodexConfig::escalation_under_sandbox
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]   // + guatiao ToValue, FromValue, Schema; snake_case
@@ -62,7 +68,12 @@ A limit is emitted as an event of kind `limit` (`ai6::LIMIT_EVENT`) with
 failed `turn/completed` whose error carries a `codexErrorInfo`, a string or an object whose one key
 is the variant. The variant's name is compared with its case and underscores removed
 (`usage_limit_exceeded` is `usageLimitExceeded`), and decides the limit's `kind` and its
-`continuable`:
+`continuable`. Only the kinds `limit_kinds` lists become a limit; an error of an unlisted kind is no limit and
+the turn goes on as the harness reports it. The two variants that are no allowance are not governed by the setting:
+`unauthorized` is a limit whose kind is `sign_in_needed` (`ai6::needs_sign_in`), which marks the pool account as
+needing a sign-in instead of limited (it does not return after the fallback wait; the Mission moves as for a limit),
+and `serverOverloaded`, `flexUnavailable` and `policyCapacityUnavailable` fail the turn with the server's words, so
+the Mission's retry policy applies and no account is marked:
 
 | `codexErrorInfo` | `kind` | `continuable` |
 | --- | --- | --- |
@@ -71,7 +82,8 @@ is the variant. The variant's name is compared with its case and underscores rem
 | `apiKeySpendLimitExceeded`, `projectSpendLimitExceeded`, `organizationSpendLimitExceeded` | `credit` | `true` |
 | `sessionBudgetExceeded` | `credit` | `false` |
 | `contextWindowExceeded` | `context_window` | `false` |
-| `serverOverloaded`, `flexUnavailable`, `policyCapacityUnavailable`, `unauthorized` | `other` | `true` |
+| `unauthorized` | `sign_in_needed` (no allowance) | `true` |
+| `serverOverloaded`, `flexUnavailable`, `policyCapacityUnavailable` | none: a `failed` event with the error's `message` | |
 | any other variant that carries `httpStatusCode` 429 | `rate_limit` | `true` |
 | any other name containing `spendlimit` or `budget` | `credit` | `true` |
 | any other name containing `usagelimit` | `usage_quota` | `true` |

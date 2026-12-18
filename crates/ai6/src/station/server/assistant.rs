@@ -2663,6 +2663,25 @@ impl Pump {
             id: &self.run_name,
             operation: None,
         };
+        if let Some(hit) = event.limit.as_ref().filter(|hit| crate::needs_sign_in(hit)) {
+            let (account, _) = accounts::mark_sign_in_needed(
+                &self.state,
+                holder,
+                hit.text
+                    .as_deref()
+                    .unwrap_or("the provider refused the login"),
+            )?;
+            tracing::info!(
+                "assistant conversation {}: account {account} needs a sign-in: {}",
+                conversation_digest(&self.conversation_id),
+                event.text.as_deref().unwrap_or_default()
+            );
+            let route = self.route.as_ref()?;
+            return Some(format!(
+                "Moneypenny's route {route} needs its account signed in again: your next \
+                 message takes another route if one has room."
+            ));
+        }
         let fallback = self.outbox.desk().limit_fallback.0.as_secs();
         let resets_at = event.limit.as_ref().and_then(|limit| {
             crate::directorates::m::limits::lifts_at(self.state.clock.now(), limit)

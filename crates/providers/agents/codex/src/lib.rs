@@ -7,6 +7,7 @@ ai6::guatiao::providers!(CodexHandler);
 
 mod appserver;
 mod home;
+mod limits;
 mod loadout;
 mod policy;
 mod sandbox;
@@ -16,6 +17,7 @@ mod tools;
 #[cfg(test)]
 mod fixed_tests;
 
+pub use limits::LimitKind as CodexLimitKind;
 pub use tools::{KEPT_FEATURES, TOOL_CHECK_ENV};
 
 use std::collections::{HashMap, VecDeque};
@@ -271,6 +273,14 @@ pub struct CodexConfig {
     /// green ink, and what it approves runs outside that sandbox.
     #[map(default)]
     pub escalation_under_sandbox: EscalationUnderSandbox,
+    /// The kinds of allowance whose exhaustion limits the account: `usage_quota`, `rate_limit`,
+    /// `credit` and `context_window`, all four by default. An error of a kind not listed is no
+    /// limit and the turn goes on as the harness reports it. A refused login (`unauthorized`) is
+    /// never one of these: it marks the account as needing a sign-in. A server overloaded or short
+    /// of capacity fails the turn. The Station's default policy judges a list other than the
+    /// default (`provider:agent/codex` `limit_kinds`).
+    #[map(default = limits::default_kinds())]
+    pub limit_kinds: Vec<CodexLimitKind>,
 }
 
 impl Default for CodexConfig {
@@ -293,6 +303,7 @@ impl Default for CodexConfig {
             tool_check_lifetime_secs: 900,
             tool_command_timeout_ms: 120_000,
             escalation_under_sandbox: EscalationUnderSandbox::default(),
+            limit_kinds: limits::default_kinds(),
         }
     }
 }
@@ -1021,16 +1032,24 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     let mut settings = session_settings(config);
     {
         let shared = Arc::clone(&shared);
+        let kinds = config.limit_kinds.clone();
         settings.on_line = Some(Arc::new(move |raw| {
             let message = JsonObject::<Message>::deserialize(raw)
                 .map(|object| object.0)
                 .unwrap_or_default();
-            shared.line(&message, |hint| DriverEvent {
-                limit: coqui_acp_codex::limit_of_message(raw, hint),
-                cap_refusal: (message.method() == Some("error"))
-                    .then(|| CapError::deserialize(raw).ok()?.params.into_text())
-                    .flatten(),
-                data: serde_json::to_vec(raw).ok(),
+            shared.line(&message, |hint| {
+                let reading = limits::read(raw, hint, &kinds);
+                DriverEvent {
+                    limit: reading.limit,
+                    cap_refusal: (message.method() == Some("error"))
+                        .then(|| {
+                            reading
+                                .failure
+                                .or_else(|| CapError::deserialize(raw).ok()?.params.into_text())
+                        })
+                        .flatten(),
+                    data: serde_json::to_vec(raw).ok(),
+                }
             })
         }));
     }
@@ -1964,11 +1983,19 @@ fn decoded(raw: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> {
 
 #[cfg(test)]
 fn driver_event(raw: &Value, hint: Option<&LimitHit>) -> DriverEvent {
+    driver_event_for(raw, hint, &limits::default_kinds())
+}
+
+#[cfg(test)]
+fn driver_event_for(raw: &Value, hint: Option<&LimitHit>, kinds: &[CodexLimitKind]) -> DriverEvent {
+    let reading = limits::read(raw, hint, kinds);
     DriverEvent {
-        limit: coqui_acp_codex::limit_of_message(raw, hint),
-        cap_refusal: CapError::deserialize(raw)
-            .ok()
-            .and_then(|error| error.params.into_text()),
+        limit: reading.limit,
+        cap_refusal: reading.failure.or_else(|| {
+            CapError::deserialize(raw)
+                .ok()
+                .and_then(|error| error.params.into_text())
+        }),
         data: serde_json::to_vec(raw).ok(),
     }
 }
@@ -5413,6 +5440,69 @@ mod tests {
         let event = decoded(&other, None).unwrap();
         assert_eq!(event.kind, "error");
         assert_eq!(event.limit, None);
+    }
+
+    fn error_with(info: &str) -> Value {
+        json!({
+            "method": "error",
+            "params": { "error": { "message": "words of the server", "codexErrorInfo": info } }
+        })
+    }
+
+    #[test]
+    fn an_unauthorized_codex_error_marks_the_account_sign_in_needed() {
+        let message = json!({
+            "method": "error",
+            "params": { "error": {
+                "message": "401 Unauthorized",
+                "codexErrorInfo": "unauthorized"
+            } }
+        });
+        let event = decoded(&message, None).unwrap();
+        assert_eq!(event.kind, LIMIT_EVENT);
+        let limit = event.limit.unwrap();
+        assert!(ai6::needs_sign_in(&limit), "{limit:?}");
+        assert_eq!(limit.text.as_deref(), Some("401 Unauthorized"));
+        // The login is refused whatever kinds the account's limits are read as.
+        let none = driver_event_for(&message, None, &[]);
+        assert!(none.limit.as_ref().is_some_and(ai6::needs_sign_in));
+    }
+
+    #[test]
+    fn a_server_overload_fails_the_turn_and_limits_no_account() {
+        for info in [
+            "serverOverloaded",
+            "flexUnavailable",
+            "policyCapacityUnavailable",
+        ] {
+            let event = decoded(&error_with(info), None).unwrap();
+            assert_eq!(event.kind, "failed", "{info}");
+            assert_eq!(event.text.as_deref(), Some("words of the server"), "{info}");
+            assert_eq!(event.limit, None, "{info}");
+        }
+        let turn = json!({
+            "method": "turn/failed",
+            "params": { "error": { "message": "busy", "codexErrorInfo": "serverOverloaded" } }
+        });
+        let event = decoded(&turn, None).unwrap();
+        assert_eq!(event.kind, "failed");
+        assert_eq!(event.limit, None);
+    }
+
+    #[test]
+    fn only_the_kinds_the_setting_lists_limit_the_account() {
+        let usage = error_with("usageLimitExceeded");
+        let rate = error_with("rateLimitExceeded");
+        let only_usage = [CodexLimitKind::UsageQuota];
+        assert!(driver_event_for(&usage, None, &only_usage).limit.is_some());
+        let unlisted = driver_event_for(&rate, None, &only_usage);
+        assert_eq!(unlisted.limit, None, "a rate limit is no limit here");
+        assert_eq!(unlisted.cap_refusal, None, "and fails nothing either");
+        assert!(
+            driver_event_for(&rate, None, &limits::default_kinds())
+                .limit
+                .is_some()
+        );
     }
 
     #[test]
