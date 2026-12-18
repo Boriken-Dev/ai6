@@ -226,6 +226,9 @@ pub universal_exports::SharedStationToken::Auto
 pub universal_exports::SharedStationToken::Refused
 impl universal_exports::SharedStationToken
 pub fn universal_exports::SharedStationToken::parse(&str) -> core::option::Option<Self>
+#[non_exhaustive] pub enum universal_exports::TimelineGapStatus
+pub universal_exports::TimelineGapStatus::Cut
+pub universal_exports::TimelineGapStatus::Unavailable
 pub struct universal_exports::AccessProviders
 impl universal_exports::AccessProviders
 pub fn universal_exports::AccessProviders::authenticator(self, alloc::sync::Arc<dyn coqui_access::kind::Authenticator>) -> Self
@@ -651,6 +654,9 @@ pub universal_exports::SweepReport::orphans: alloc::vec::Vec<alloc::string::Stri
 pub universal_exports::SweepReport::removed: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::SweepReport::retired: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::SweepReport::waiting: alloc::vec::Vec<alloc::string::String>
+#[non_exhaustive] pub struct universal_exports::TimelineGap
+pub universal_exports::TimelineGap::source: alloc::string::String
+pub universal_exports::TimelineGap::status: universal_exports::TimelineGapStatus
 #[non_exhaustive] pub struct universal_exports::TimelineItem
 pub universal_exports::TimelineItem::action: alloc::string::String
 pub universal_exports::TimelineItem::actor: core::option::Option<alloc::string::String>
@@ -665,6 +671,7 @@ pub universal_exports::TimelineItem::run_id: core::option::Option<alloc::string:
 pub universal_exports::TimelineItem::station_id: core::option::Option<alloc::string::String>
 pub universal_exports::TimelineItem::target: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::TimelinePage
+pub universal_exports::TimelinePage::gaps: alloc::vec::Vec<universal_exports::TimelineGap>
 pub universal_exports::TimelinePage::items: alloc::vec::Vec<universal_exports::TimelineItem>
 pub universal_exports::TimelinePage::next_cursor: core::option::Option<alloc::string::String>
 pub universal_exports::TimelinePage::operation_id: alloc::string::String

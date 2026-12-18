@@ -1076,6 +1076,7 @@ impl ai6::directorates::m::charges::Charge
 pub fn ai6::directorates::m::charges::Charge::new(ai6::directorates::m::charges::ChargeScope, ai6::directorates::m::charges::ChargeDefinition) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::charges::ChargeDefinition
 pub ai6::directorates::m::charges::ChargeDefinition::agent: alloc::string::String
+pub ai6::directorates::m::charges::ChargeDefinition::approval_unconsumed_wakes: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::failing_after: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::lease: ai6::bounds::Seconds
 pub ai6::directorates::m::charges::ChargeDefinition::max_events_per_turn: ai6::bounds::Limit
@@ -2545,6 +2546,10 @@ pub ai6::directorates::m::policies::facts::PoolFacts::plain_http_beyond_loopback
 impl ai6::directorates::m::policies::facts::PoolFacts
 pub fn ai6::directorates::m::policies::facts::PoolFacts::of(&ai6::directorates::q::LoadoutCatalog) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFacts::of_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::policies::facts::RouteFacts
+pub ai6::directorates::m::policies::facts::RouteFacts::ambient_login: alloc::vec::Vec<alloc::string::String>
+#[non_exhaustive] pub struct ai6::directorates::m::policies::facts::RunnerFacts
+pub ai6::directorates::m::policies::facts::RunnerFacts::other_build: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::policies::facts::SealingFacts
 pub ai6::directorates::m::policies::facts::SealingFacts::device_lifetime_max: ai6::bounds::Seconds
 pub ai6::directorates::m::policies::facts::SealingFacts::ignore_revocations: bool
@@ -2577,6 +2582,8 @@ pub ai6::directorates::m::policies::facts::StationFacts::operations: ai6::direct
 pub ai6::directorates::m::policies::facts::StationFacts::peer: ai6::directorates::m::policies::facts::PeerFacts
 pub ai6::directorates::m::policies::facts::StationFacts::plugins: ai6::directorates::m::policies::facts::PluginFacts
 pub ai6::directorates::m::policies::facts::StationFacts::pools: ai6::directorates::m::policies::facts::PoolFacts
+pub ai6::directorates::m::policies::facts::StationFacts::route: ai6::directorates::m::policies::facts::RouteFacts
+pub ai6::directorates::m::policies::facts::StationFacts::runner: ai6::directorates::m::policies::facts::RunnerFacts
 pub ai6::directorates::m::policies::facts::StationFacts::sealing: ai6::directorates::m::policies::facts::SealingFacts
 pub ai6::directorates::m::policies::facts::StationFacts::secrets: ai6::directorates::m::policies::facts::SecretFacts
 pub ai6::directorates::m::policies::facts::StationFacts::unex: ai6::directorates::m::policies::facts::UnexFacts
@@ -2627,6 +2634,10 @@ pub trait ai6::directorates::m::policies::facts::PoolFactsSetters: coqui_builder
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::inline_credentials(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::login_on_disk(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::plain_http_beyond_loopback(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub trait ai6::directorates::m::policies::facts::RouteFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::RouteFacts> + core::marker::Sized
+pub fn ai6::directorates::m::policies::facts::RouteFactsSetters::ambient_login(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub trait ai6::directorates::m::policies::facts::RunnerFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::RunnerFacts> + core::marker::Sized
+pub fn ai6::directorates::m::policies::facts::RunnerFactsSetters::other_build(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub trait ai6::directorates::m::policies::facts::SealingFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::SealingFacts> + core::marker::Sized
 pub fn ai6::directorates::m::policies::facts::SealingFactsSetters::device_lifetime_max(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::policies::facts::SealingFactsSetters::ignore_revocations(self, bool) -> Self
@@ -2652,6 +2663,8 @@ pub fn ai6::directorates::m::policies::facts::StationFactsSetters::operations(se
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::peer(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PeerFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::plugins(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PluginFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::pools(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PoolFacts>) -> Self
+pub fn ai6::directorates::m::policies::facts::StationFactsSetters::route(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RouteFacts>) -> Self
+pub fn ai6::directorates::m::policies::facts::StationFactsSetters::runner(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RunnerFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::sealing(self, impl core::convert::Into<ai6::directorates::m::policies::facts::SealingFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::secrets(self, impl core::convert::Into<ai6::directorates::m::policies::facts::SecretFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::unex(self, impl core::convert::Into<ai6::directorates::m::policies::facts::UnexFacts>) -> Self
@@ -2741,6 +2754,8 @@ pub fn ai6::directorates::m::policies::EffectivePolicy::judge_plugin_scan(&self,
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_pool(&self, &ai6::AccountPool, core::option::Option<&str>) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_record(&self, ai6::directorates::m::config::ConfigRecord, &str, core::option::Option<&str>, &guatiao::value::value::Value) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_route(&self, &str, &ai6::provider_settings::ChosenSettings, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<&ai6::provider_settings::ChosenSettings>) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
+pub fn ai6::directorates::m::policies::EffectivePolicy::judge_route_ambient_login(&self, &str) -> core::result::Result<core::option::Option<ai6::directorates::m::policies::SettingFinding>, alloc::string::String>
+pub fn ai6::directorates::m::policies::EffectivePolicy::judge_runner_build(&self, &str) -> core::result::Result<core::option::Option<ai6::directorates::m::policies::SettingFinding>, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_secret_records(&self, &[(alloc::string::String, ai6::StoredRecord)], &[(alloc::string::String, ai6::StoredRecord)]) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_section<T>(&self, &str, &T) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String> where T: coqui_builder::describe::Describe + coqui_builder::inspect::Inspect
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_snapshot(&self, &ai6::directorates::m::config::ConfigSnapshot, core::option::Option<&str>, core::option::Option<&ai6::directorates::m::theaters::Theaters>) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
@@ -2890,6 +2905,8 @@ pub ai6::directorates::m::policies::StationFacts::operations: ai6::directorates:
 pub ai6::directorates::m::policies::StationFacts::peer: ai6::directorates::m::policies::facts::PeerFacts
 pub ai6::directorates::m::policies::StationFacts::plugins: ai6::directorates::m::policies::facts::PluginFacts
 pub ai6::directorates::m::policies::StationFacts::pools: ai6::directorates::m::policies::facts::PoolFacts
+pub ai6::directorates::m::policies::StationFacts::route: ai6::directorates::m::policies::facts::RouteFacts
+pub ai6::directorates::m::policies::StationFacts::runner: ai6::directorates::m::policies::facts::RunnerFacts
 pub ai6::directorates::m::policies::StationFacts::sealing: ai6::directorates::m::policies::facts::SealingFacts
 pub ai6::directorates::m::policies::StationFacts::secrets: ai6::directorates::m::policies::facts::SecretFacts
 pub ai6::directorates::m::policies::StationFacts::unex: ai6::directorates::m::policies::facts::UnexFacts
@@ -3887,6 +3904,11 @@ pub ai6::directorates::m::theaters::EgressKind::Proxy
 pub ai6::directorates::m::theaters::EgressKind::Station
 impl ai6::directorates::m::theaters::EgressKind
 pub fn ai6::directorates::m::theaters::EgressKind::as_str(self) -> &'static str
+#[non_exhaustive] pub enum ai6::directorates::m::theaters::RunnerBuildMatch
+pub ai6::directorates::m::theaters::RunnerBuildMatch::Any
+pub ai6::directorates::m::theaters::RunnerBuildMatch::Same
+impl ai6::directorates::m::theaters::RunnerBuildMatch
+pub fn ai6::directorates::m::theaters::RunnerBuildMatch::as_str(self) -> &'static str
 #[non_exhaustive] pub enum ai6::directorates::m::theaters::TheaterAccess
 pub ai6::directorates::m::theaters::TheaterAccess::Ephemeral(ai6::directorates::m::theaters::EphemeralAccess)
 pub ai6::directorates::m::theaters::TheaterAccess::Local
@@ -3955,6 +3977,7 @@ pub ai6::directorates::m::theaters::Theater::labels: alloc::collections::btree::
 pub ai6::directorates::m::theaters::Theater::provision: core::option::Option<ai6::directorates::q::provision::ProvisionSpec>
 pub ai6::directorates::m::theaters::Theater::requires: core::option::Option<ai6::directorates::q::provision::Requirements>
 pub ai6::directorates::m::theaters::Theater::runner: core::option::Option<ai6::directorates::m::theaters::RunnerSettings>
+pub ai6::directorates::m::theaters::Theater::runner_build: ai6::directorates::m::theaters::RunnerBuildMatch
 pub ai6::directorates::m::theaters::Theater::workdir: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::Theater
 pub fn ai6::directorates::m::theaters::Theater::agents(self, ai6::directorates::m::theaters::AgentMode) -> Self
@@ -3966,6 +3989,7 @@ pub fn ai6::directorates::m::theaters::Theater::new(impl core::convert::Into<all
 pub fn ai6::directorates::m::theaters::Theater::provision(self, ai6::directorates::q::provision::ProvisionSpec) -> Self
 pub fn ai6::directorates::m::theaters::Theater::requirements(self, ai6::directorates::q::provision::Requirements) -> Self
 pub fn ai6::directorates::m::theaters::Theater::runner(self, ai6::directorates::m::theaters::RunnerSettings) -> Self
+pub fn ai6::directorates::m::theaters::Theater::runner_build(self, ai6::directorates::m::theaters::RunnerBuildMatch) -> Self
 pub fn ai6::directorates::m::theaters::Theater::summary(&self) -> ai6::directorates::m::theaters::TheaterSummary
 pub fn ai6::directorates::m::theaters::Theater::workdir(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::m::theaters::TheaterError(_)
@@ -6281,6 +6305,7 @@ impl ai6::directorates::q::McpServer
 pub fn ai6::directorates::q::McpServer::command(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::deny(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::name(&self) -> &str
+pub fn ai6::directorates::q::McpServer::optional(&self) -> bool
 pub struct ai6::directorates::q::NamedSecretError
 pub ai6::directorates::q::NamedSecretError::error: ai6::SecretError
 pub ai6::directorates::q::NamedSecretError::secret: core::option::Option<alloc::string::String>
@@ -7077,6 +7102,7 @@ pub fn ai6::directorates::registry::approvals::ApprovalStore::revoke_class_autho
 pub fn ai6::directorates::registry::approvals::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::approvals::ApprovalStore::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -7105,6 +7131,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -7133,6 +7160,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorizat
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::approvals::unreadable_notice(&[alloc::string::String]) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::registry::approvals::validate_form_answers(&ai6::directorates::registry::approvals::ApprovalForm, &ai6::directorates::registry::approvals::ApprovalAnswers) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::approvals::validate_form_schema(&ai6::directorates::registry::approvals::ApprovalForm, &ai6::directorates::registry::limits::ApprovalLimits) -> core::io::error::Result<()>
@@ -7509,6 +7537,7 @@ pub fn ai6::directorates::registry::backend::ApprovalStore::revoke_class_authori
 pub fn ai6::directorates::registry::backend::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::backend::ApprovalStore::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::ApprovalStore::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -7537,6 +7566,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -7565,6 +7595,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorizat
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 pub trait ai6::directorates::registry::backend::AssistantLogStore
 pub fn ai6::directorates::registry::backend::AssistantLogStore::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::backend::AssistantLogStore::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -8527,6 +8558,11 @@ pub ai6::directorates::registry::brief_data::OriginEvent::item: alloc::string::S
 pub ai6::directorates::registry::brief_data::OriginEvent::source: alloc::string::String
 pub struct ai6::directorates::registry::brief_data::OriginManual
 pub ai6::directorates::registry::brief_data::OriginManual::by: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::OriginSweep
+pub ai6::directorates::registry::brief_data::OriginSweep::left_out: usize
+pub ai6::directorates::registry::brief_data::OriginSweep::listed: usize
+pub ai6::directorates::registry::brief_data::OriginSweep::source: alloc::string::String
+pub ai6::directorates::registry::brief_data::OriginSweep::through: core::option::Option<ai6::directorates::registry::brief_data::SweepMark>
 pub struct ai6::directorates::registry::brief_data::SleeperOrigin
 pub ai6::directorates::registry::brief_data::SleeperOrigin::definition: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::brief_data::SleeperOrigin::event: core::option::Option<ai6::directorates::registry::brief_data::OriginEvent>
@@ -8535,12 +8571,16 @@ pub ai6::directorates::registry::brief_data::SleeperOrigin::name: alloc::string:
 pub ai6::directorates::registry::brief_data::SleeperOrigin::operation: alloc::string::String
 pub ai6::directorates::registry::brief_data::SleeperOrigin::resume: bool
 pub ai6::directorates::registry::brief_data::SleeperOrigin::standing: bool
+pub ai6::directorates::registry::brief_data::SleeperOrigin::sweep: core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>
 pub ai6::directorates::registry::brief_data::SleeperOrigin::window: alloc::string::String
 pub struct ai6::directorates::registry::brief_data::SourceOrigin
 pub ai6::directorates::registry::brief_data::SourceOrigin::fingerprint: alloc::string::String
 pub ai6::directorates::registry::brief_data::SourceOrigin::item: alloc::string::String
 pub ai6::directorates::registry::brief_data::SourceOrigin::operation: alloc::string::String
 pub ai6::directorates::registry::brief_data::SourceOrigin::provider: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::SweepMark
+pub ai6::directorates::registry::brief_data::SweepMark::item: alloc::string::String
+pub ai6::directorates::registry::brief_data::SweepMark::updated: alloc::string::String
 pub mod ai6::directorates::registry::cables
 #[non_exhaustive] pub enum ai6::directorates::registry::cables::CableAction
 pub ai6::directorates::registry::cables::CableAction::Discover
@@ -9570,6 +9610,7 @@ pub ai6::directorates::registry::limits::SleeperLimits::catch_up: core::option::
 pub ai6::directorates::registry::limits::SleeperLimits::lookback_days: u32
 pub ai6::directorates::registry::limits::SleeperLimits::prompt_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::SleeperLimits::skipped_events: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::SleeperLimits::sweep_items: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::SleeperLimits
 pub fn ai6::directorates::registry::limits::SleeperLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::SourceLimits
@@ -9802,6 +9843,7 @@ pub fn ai6::directorates::registry::limits::SleeperLimitsSetters::catch_up(self,
 pub fn ai6::directorates::registry::limits::SleeperLimitsSetters::lookback_days(self, u32) -> Self
 pub fn ai6::directorates::registry::limits::SleeperLimitsSetters::prompt_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::SleeperLimitsSetters::skipped_events(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
+pub fn ai6::directorates::registry::limits::SleeperLimitsSetters::sweep_items(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub trait ai6::directorates::registry::limits::SourceLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::registry::limits::SourceLimits> + core::marker::Sized
 pub fn ai6::directorates::registry::limits::SourceLimitsSetters::item_text_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::SourceLimitsSetters::name_bytes(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
@@ -11197,6 +11239,7 @@ pub ai6::directorates::registry::sleepers::Sleeper::role: core::option::Option<a
 pub ai6::directorates::registry::sleepers::Sleeper::schedule: alloc::string::String
 pub ai6::directorates::registry::sleepers::Sleeper::standing: bool
 pub ai6::directorates::registry::sleepers::Sleeper::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::sleepers::Sleeper::sweep: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sleepers::Sleeper::title: alloc::string::String
 impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
@@ -11446,6 +11489,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -11908,6 +11952,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorizat
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -12482,6 +12527,22 @@ pub ai6::directorates::registry::subtree::SubtreeGuard::waiting: alloc::collecti
 impl ai6::directorates::registry::subtree::SubtreeGuard
 pub fn ai6::directorates::registry::subtree::SubtreeGuard::is_empty(&self) -> bool
 pub fn ai6::directorates::registry::subtree::SubtreeGuard::refusal(&self, &[ai6::directorates::registry::store::Lease]) -> core::option::Option<ai6::directorates::registry::subtree::CapRefusal>
+pub mod ai6::directorates::registry::sweeps
+pub struct ai6::directorates::registry::sweeps::SweepDelta
+pub ai6::directorates::registry::sweeps::SweepDelta::items: alloc::vec::Vec<ai6::directorates::registry::sweeps::SweepEntry>
+pub ai6::directorates::registry::sweeps::SweepDelta::left_out: usize
+pub ai6::directorates::registry::sweeps::SweepDelta::source: alloc::string::String
+impl ai6::directorates::registry::sweeps::SweepDelta
+pub fn ai6::directorates::registry::sweeps::SweepDelta::origin(&self) -> ai6::directorates::registry::brief_data::OriginSweep
+pub fn ai6::directorates::registry::sweeps::SweepDelta::text(&self) -> alloc::string::String
+pub fn ai6::directorates::registry::sweeps::SweepDelta::through(&self) -> core::option::Option<ai6::directorates::registry::brief_data::SweepMark>
+pub struct ai6::directorates::registry::sweeps::SweepEntry
+pub ai6::directorates::registry::sweeps::SweepEntry::id: alloc::string::String
+pub ai6::directorates::registry::sweeps::SweepEntry::kind: alloc::string::String
+pub ai6::directorates::registry::sweeps::SweepEntry::link: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::sweeps::SweepEntry::title: alloc::string::String
+pub ai6::directorates::registry::sweeps::SweepEntry::updated: alloc::string::String
+pub fn ai6::directorates::registry::sweeps::sweep_cursor<R: ai6::directorates::registry::backend::RegistryBackend + ?core::marker::Sized>(&R, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::brief_data::SweepMark>>
 pub mod ai6::directorates::registry::timeline
 pub enum ai6::directorates::registry::timeline::TimelineDetailKey
 pub ai6::directorates::registry::timeline::TimelineDetailKey::Account
@@ -13202,6 +13263,7 @@ pub fn ai6::directorates::section_00::assistant::AssistantCommit::validate(&self
 pub struct ai6::directorates::section_00::assistant::AssistantEvent
 pub ai6::directorates::section_00::assistant::AssistantEvent::cable: core::option::Option<ai6::directorates::section_00::assistant::AssistantCable>
 pub ai6::directorates::section_00::assistant::AssistantEvent::commands: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantCommand>
+pub ai6::directorates::section_00::assistant::AssistantEvent::continues: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::assistant::AssistantEvent::kind: alloc::string::String
 pub ai6::directorates::section_00::assistant::AssistantEvent::shared: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantSharedBase>
 pub ai6::directorates::section_00::assistant::AssistantEvent::text: core::option::Option<alloc::string::String>
@@ -13222,6 +13284,7 @@ pub ai6::directorates::section_00::assistant::AssistantJob::cables: alloc::vec::
 pub ai6::directorates::section_00::assistant::AssistantJob::close: bool
 pub ai6::directorates::section_00::assistant::AssistantJob::commit: core::option::Option<ai6::directorates::section_00::assistant::AssistantCommit>
 pub ai6::directorates::section_00::assistant::AssistantJob::context: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::assistant::AssistantJob::continues: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::assistant::AssistantJob::conversation_id: alloc::string::String
 pub ai6::directorates::section_00::assistant::AssistantJob::groups: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::directorates::section_00::assistant::AssistantJob::images: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantImage>
@@ -13298,6 +13361,7 @@ pub const ai6::directorates::section_00::assistant::EVENT_CABLE_SENT: &str
 pub const ai6::directorates::section_00::assistant::EVENT_CLOSED: &str
 pub const ai6::directorates::section_00::assistant::EVENT_COMMANDS: &str
 pub const ai6::directorates::section_00::assistant::EVENT_COMPLETED: &str
+pub const ai6::directorates::section_00::assistant::EVENT_CONTINUED: &str
 pub const ai6::directorates::section_00::assistant::EVENT_FAILED: &str
 pub const ai6::directorates::section_00::assistant::EVENT_INTERRUPTED: &str
 pub const ai6::directorates::section_00::assistant::EVENT_LIMIT: &str
@@ -13587,6 +13651,7 @@ pub struct ai6::directorates::section_00::loadout::LoadoutMcp
 pub ai6::directorates::section_00::loadout::LoadoutMcp::command: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::loadout::LoadoutMcp::deny: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::loadout::LoadoutMcp::name: alloc::string::String
+pub ai6::directorates::section_00::loadout::LoadoutMcp::optional: bool
 impl ai6::directorates::section_00::loadout::LoadoutMcp
 pub fn ai6::directorates::section_00::loadout::LoadoutMcp::command_in(&self, &str) -> alloc::vec::Vec<alloc::string::String>
 pub struct ai6::directorates::section_00::loadout::LoadoutSandbox
@@ -13617,11 +13682,18 @@ impl ai6::directorates::section_00::loadout::RunLoadout
 pub fn ai6::directorates::section_00::loadout::RunLoadout::accepts(&self, &str) -> bool
 pub fn ai6::directorates::section_00::loadout::RunLoadout::check(&self, &ai6::directorates::section_00::loadout::LoadoutSupport, bool) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ai6::directorates::section_00::loadout::RunLoadout::is_empty(&self) -> bool
+pub fn ai6::directorates::section_00::loadout::RunLoadout::verify_attached(&self, &[ai6::directorates::section_00::loadout::ServerReport]) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+pub struct ai6::directorates::section_00::loadout::ServerReport
+pub ai6::directorates::section_00::loadout::ServerReport::attached: bool
+pub ai6::directorates::section_00::loadout::ServerReport::name: alloc::string::String
+pub ai6::directorates::section_00::loadout::ServerReport::said: alloc::string::String
 pub const ai6::directorates::section_00::loadout::ACCEPTABLE: [&str; 3]
 pub const ai6::directorates::section_00::loadout::ACCEPT_MCP_DENY: &str
 pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_NETWORK: &str
 pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_WRITE: &str
 pub const ai6::directorates::section_00::loadout::RESERVED_SERVERS: [&str; 2]
+pub const ai6::directorates::section_00::loadout::SERVER_MISSING: &str
+pub const ai6::directorates::section_00::loadout::SERVER_OPTIONAL_MISSING: &str
 pub mod ai6::directorates::section_00::overlay_hook
 pub const ai6::directorates::section_00::overlay_hook::WITHHELD: [&str; 2]
 pub fn ai6::directorates::section_00::overlay_hook::claude_code(&[ai6::directorates::section_00::agent::RunHook], &str) -> (alloc::string::String, alloc::vec::Vec<alloc::string::String>)
@@ -14971,6 +15043,14 @@ pub fn ai6::station::runner::RunnerHandoff::new(ai6::station::limits::RunnerLimi
 pub fn ai6::station::runner::RunnerHandoff::parse(&[u8]) -> core::io::error::Result<Self>
 pub fn ai6::station::runner::RunnerHandoff::read(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::station::runner::RunnerHandoff::to_json_bytes(&self) -> core::io::error::Result<alloc::vec::Vec<u8>>
+#[non_exhaustive] pub struct ai6::station::runner::RunnerIdentity
+pub ai6::station::runner::RunnerIdentity::build: alloc::string::String
+pub ai6::station::runner::RunnerIdentity::version: alloc::string::String
+pub ai6::station::runner::RunnerIdentity::wire: u32
+impl ai6::station::runner::RunnerIdentity
+pub fn ai6::station::runner::RunnerIdentity::describe(&self) -> alloc::string::String
+pub fn ai6::station::runner::RunnerIdentity::new(u32, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::station::runner::RunnerIdentity::this() -> Self
 #[non_exhaustive] pub struct ai6::station::runner::RunnerInfo
 pub ai6::station::runner::RunnerInfo::address: alloc::string::String
 pub ai6::station::runner::RunnerInfo::pid: u32
@@ -14978,6 +15058,7 @@ pub ai6::station::runner::RunnerInfo::version: alloc::string::String
 impl ai6::station::runner::RunnerInfo
 pub fn ai6::station::runner::RunnerInfo::read(&std::path::Path) -> core::io::error::Result<Self>
 pub const ai6::station::runner::CONNECT_NOT_RUNNING: u8
+pub const ai6::station::runner::RUNNER_WIRE: u32
 pub const ai6::station::runner::SETTINGS_FILE: &str
 pub fn ai6::station::runner::connect_stdio(&std::path::Path, &ai6::station::limits::RunnerLimits) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::runner::default_state_dir() -> core::io::error::Result<std::path::PathBuf>
@@ -17330,6 +17411,11 @@ pub ai6::RunStatus::Lost
 pub ai6::RunStatus::Parked
 impl ai6::directorates::registry::runs::RunStatus
 pub fn ai6::directorates::registry::runs::RunStatus::is_closed(self) -> bool
+#[non_exhaustive] pub enum ai6::RunnerBuildMatch
+pub ai6::RunnerBuildMatch::Any
+pub ai6::RunnerBuildMatch::Same
+impl ai6::directorates::m::theaters::RunnerBuildMatch
+pub fn ai6::directorates::m::theaters::RunnerBuildMatch::as_str(self) -> &'static str
 #[non_exhaustive] pub enum ai6::SandboxError
 pub ai6::SandboxError::DuplicateMount
 pub ai6::SandboxError::InvalidCommand
@@ -18162,6 +18248,7 @@ pub fn ai6::AssistantDeskLimits::default() -> Self
 pub struct ai6::AssistantEvent
 pub ai6::AssistantEvent::cable: core::option::Option<ai6::directorates::section_00::assistant::AssistantCable>
 pub ai6::AssistantEvent::commands: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantCommand>
+pub ai6::AssistantEvent::continues: core::option::Option<alloc::string::String>
 pub ai6::AssistantEvent::kind: alloc::string::String
 pub ai6::AssistantEvent::shared: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantSharedBase>
 pub ai6::AssistantEvent::text: core::option::Option<alloc::string::String>
@@ -18238,6 +18325,7 @@ pub ai6::AssistantJob::cables: alloc::vec::Vec<ai6::directorates::section_00::as
 pub ai6::AssistantJob::close: bool
 pub ai6::AssistantJob::commit: core::option::Option<ai6::directorates::section_00::assistant::AssistantCommit>
 pub ai6::AssistantJob::context: alloc::vec::Vec<alloc::string::String>
+pub ai6::AssistantJob::continues: core::option::Option<alloc::string::String>
 pub ai6::AssistantJob::conversation_id: alloc::string::String
 pub ai6::AssistantJob::groups: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::AssistantJob::images: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantImage>
@@ -18919,6 +19007,7 @@ impl ai6::directorates::m::charges::Charge
 pub fn ai6::directorates::m::charges::Charge::new(ai6::directorates::m::charges::ChargeScope, ai6::directorates::m::charges::ChargeDefinition) -> Self
 #[non_exhaustive] pub struct ai6::ChargeDefinition
 pub ai6::ChargeDefinition::agent: alloc::string::String
+pub ai6::ChargeDefinition::approval_unconsumed_wakes: ai6::bounds::Limit
 pub ai6::ChargeDefinition::failing_after: ai6::bounds::Limit
 pub ai6::ChargeDefinition::lease: ai6::bounds::Seconds
 pub ai6::ChargeDefinition::max_events_per_turn: ai6::bounds::Limit
@@ -19447,6 +19536,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorizat
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -20044,6 +20134,7 @@ pub struct ai6::LoadoutMcp
 pub ai6::LoadoutMcp::command: alloc::vec::Vec<alloc::string::String>
 pub ai6::LoadoutMcp::deny: alloc::vec::Vec<alloc::string::String>
 pub ai6::LoadoutMcp::name: alloc::string::String
+pub ai6::LoadoutMcp::optional: bool
 impl ai6::directorates::section_00::loadout::LoadoutMcp
 pub fn ai6::directorates::section_00::loadout::LoadoutMcp::command_in(&self, &str) -> alloc::vec::Vec<alloc::string::String>
 pub struct ai6::LoadoutSandbox
@@ -20131,6 +20222,7 @@ impl ai6::directorates::q::McpServer
 pub fn ai6::directorates::q::McpServer::command(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::deny(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::name(&self) -> &str
+pub fn ai6::directorates::q::McpServer::optional(&self) -> bool
 pub struct ai6::McpServerInfo
 pub ai6::McpServerInfo::name: alloc::string::String
 pub ai6::McpServerInfo::version: core::option::Option<alloc::string::String>
@@ -20391,6 +20483,11 @@ pub ai6::OriginEvent::item: alloc::string::String
 pub ai6::OriginEvent::source: alloc::string::String
 pub struct ai6::OriginManual
 pub ai6::OriginManual::by: alloc::string::String
+pub struct ai6::OriginSweep
+pub ai6::OriginSweep::left_out: usize
+pub ai6::OriginSweep::listed: usize
+pub ai6::OriginSweep::source: alloc::string::String
+pub ai6::OriginSweep::through: core::option::Option<ai6::directorates::registry::brief_data::SweepMark>
 pub struct ai6::Orphan
 pub ai6::Orphan::item: alloc::string::String
 pub ai6::Orphan::reason: alloc::string::String
@@ -21274,6 +21371,7 @@ impl ai6::directorates::section_00::loadout::RunLoadout
 pub fn ai6::directorates::section_00::loadout::RunLoadout::accepts(&self, &str) -> bool
 pub fn ai6::directorates::section_00::loadout::RunLoadout::check(&self, &ai6::directorates::section_00::loadout::LoadoutSupport, bool) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ai6::directorates::section_00::loadout::RunLoadout::is_empty(&self) -> bool
+pub fn ai6::directorates::section_00::loadout::RunLoadout::verify_attached(&self, &[ai6::directorates::section_00::loadout::ServerReport]) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub struct ai6::RunNetwork
 pub ai6::RunNetwork::allowed_hosts: alloc::vec::Vec<alloc::string::String>
 pub ai6::RunNetwork::denied: alloc::vec::Vec<alloc::string::String>
@@ -21571,6 +21669,10 @@ pub fn ai6::station::server::ServeConfig::station_config(self, ai6::station::ser
 pub fn ai6::station::server::ServeConfig::station_id(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::server::ServeConfig::system_policies(self, ai6::directorates::m::policies::SystemFile) -> Self
 pub fn ai6::station::server::ServeConfig::watchdog(self, ai6::directorates::medical::watchdog::WatchdogConfig) -> Self
+pub struct ai6::ServerReport
+pub ai6::ServerReport::attached: bool
+pub ai6::ServerReport::name: alloc::string::String
+pub ai6::ServerReport::said: alloc::string::String
 pub struct ai6::SessionChange
 pub ai6::SessionChange::session_id: core::option::Option<alloc::string::String>
 pub ai6::SessionChange::tokens_after: core::option::Option<u64>
@@ -21647,6 +21749,7 @@ pub ai6::Sleeper::role: core::option::Option<alloc::string::String>
 pub ai6::Sleeper::schedule: alloc::string::String
 pub ai6::Sleeper::standing: bool
 pub ai6::Sleeper::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::Sleeper::sweep: core::option::Option<alloc::string::String>
 pub ai6::Sleeper::title: alloc::string::String
 impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
@@ -21676,6 +21779,7 @@ pub ai6::SleeperLimits::catch_up: core::option::Option<ai6::bounds::TimeLimit>
 pub ai6::SleeperLimits::lookback_days: u32
 pub ai6::SleeperLimits::prompt_bytes: ai6::bounds::Limit
 pub ai6::SleeperLimits::skipped_events: ai6::bounds::Limit
+pub ai6::SleeperLimits::sweep_items: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::SleeperLimits
 pub fn ai6::directorates::registry::limits::SleeperLimits::default() -> Self
 pub struct ai6::SleeperMark
@@ -21693,6 +21797,7 @@ pub ai6::SleeperOrigin::name: alloc::string::String
 pub ai6::SleeperOrigin::operation: alloc::string::String
 pub ai6::SleeperOrigin::resume: bool
 pub ai6::SleeperOrigin::standing: bool
+pub ai6::SleeperOrigin::sweep: core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>
 pub ai6::SleeperOrigin::window: alloc::string::String
 #[non_exhaustive] pub struct ai6::SourceLimits
 pub ai6::SourceLimits::item_text_bytes: ai6::bounds::Limit
@@ -21829,6 +21934,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -22371,6 +22477,23 @@ pub struct ai6::Subagent
 pub ai6::Subagent::agent_id: core::option::Option<alloc::string::String>
 pub ai6::Subagent::agent_type: core::option::Option<alloc::string::String>
 pub ai6::Subagent::text: core::option::Option<alloc::string::String>
+pub struct ai6::SweepDelta
+pub ai6::SweepDelta::items: alloc::vec::Vec<ai6::directorates::registry::sweeps::SweepEntry>
+pub ai6::SweepDelta::left_out: usize
+pub ai6::SweepDelta::source: alloc::string::String
+impl ai6::directorates::registry::sweeps::SweepDelta
+pub fn ai6::directorates::registry::sweeps::SweepDelta::origin(&self) -> ai6::directorates::registry::brief_data::OriginSweep
+pub fn ai6::directorates::registry::sweeps::SweepDelta::text(&self) -> alloc::string::String
+pub fn ai6::directorates::registry::sweeps::SweepDelta::through(&self) -> core::option::Option<ai6::directorates::registry::brief_data::SweepMark>
+pub struct ai6::SweepEntry
+pub ai6::SweepEntry::id: alloc::string::String
+pub ai6::SweepEntry::kind: alloc::string::String
+pub ai6::SweepEntry::link: core::option::Option<alloc::string::String>
+pub ai6::SweepEntry::title: alloc::string::String
+pub ai6::SweepEntry::updated: alloc::string::String
+pub struct ai6::SweepMark
+pub ai6::SweepMark::item: alloc::string::String
+pub ai6::SweepMark::updated: alloc::string::String
 pub struct ai6::TerminalBridge
 impl ai6::directorates::q::terminal::TerminalBridge
 pub fn ai6::directorates::q::terminal::TerminalBridge::agent_terminal(alloc::boxed::Box<dyn ai6::directorates::q::terminal::Terminal>) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>
@@ -22409,6 +22532,7 @@ pub ai6::Theater::labels: alloc::collections::btree::map::BTreeMap<alloc::string
 pub ai6::Theater::provision: core::option::Option<ai6::directorates::q::provision::ProvisionSpec>
 pub ai6::Theater::requires: core::option::Option<ai6::directorates::q::provision::Requirements>
 pub ai6::Theater::runner: core::option::Option<ai6::directorates::m::theaters::RunnerSettings>
+pub ai6::Theater::runner_build: ai6::directorates::m::theaters::RunnerBuildMatch
 pub ai6::Theater::workdir: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::Theater
 pub fn ai6::directorates::m::theaters::Theater::agents(self, ai6::directorates::m::theaters::AgentMode) -> Self
@@ -22420,6 +22544,7 @@ pub fn ai6::directorates::m::theaters::Theater::new(impl core::convert::Into<all
 pub fn ai6::directorates::m::theaters::Theater::provision(self, ai6::directorates::q::provision::ProvisionSpec) -> Self
 pub fn ai6::directorates::m::theaters::Theater::requirements(self, ai6::directorates::q::provision::Requirements) -> Self
 pub fn ai6::directorates::m::theaters::Theater::runner(self, ai6::directorates::m::theaters::RunnerSettings) -> Self
+pub fn ai6::directorates::m::theaters::Theater::runner_build(self, ai6::directorates::m::theaters::RunnerBuildMatch) -> Self
 pub fn ai6::directorates::m::theaters::Theater::summary(&self) -> ai6::directorates::m::theaters::TheaterSummary
 pub fn ai6::directorates::m::theaters::Theater::workdir(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::TheaterError(_)
@@ -22992,6 +23117,7 @@ pub const ai6::EVENT_CABLE_SENT: &str
 pub const ai6::EVENT_CLOSED: &str
 pub const ai6::EVENT_COMMANDS: &str
 pub const ai6::EVENT_COMPLETED: &str
+pub const ai6::EVENT_CONTINUED: &str
 pub const ai6::EVENT_FAILED: &str
 pub const ai6::EVENT_INTERRUPTED: &str
 pub const ai6::EVENT_LIMIT: &str
@@ -23026,6 +23152,8 @@ pub const ai6::RUN_FAMILY: &str
 pub const ai6::SAFE_HOUSE_DELETE: &str
 pub const ai6::SCOPE_KINDS: [&str; 5]
 pub const ai6::SCRIPT_ENVIRONMENT: [&str; 14]
+pub const ai6::SERVER_MISSING: &str
+pub const ai6::SERVER_OPTIONAL_MISSING: &str
 pub const ai6::SESSION_COMMAND_PREFIX: &str
 pub const ai6::SIGN_IN_FILE: &str
 pub const ai6::SLEEPER_BRIEF_SOURCE: &str
@@ -23285,6 +23413,7 @@ pub fn ai6::ApprovalStore::revoke_class_authorization(&self, &str, &str, &str, f
 pub fn ai6::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::ApprovalStore::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::ApprovalStore::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -23313,6 +23442,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
@@ -23341,6 +23471,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorizat
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::supersede_approval(&self, &str, &str, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::unused_approvals(&self, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::Approval>>
 pub trait ai6::AssistantLogStore
 pub fn ai6::AssistantLogStore::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::AssistantLogStore::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
@@ -24194,6 +24325,7 @@ pub fn ai6::settings_from_table<T: guatiao::value::convert::FromValue>(toml::tab
 pub fn ai6::settled_cursor(&str, u64) -> core::option::Option<alloc::string::String>
 pub fn ai6::source_brief(&str, &str, &ai6_api::source::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
 pub fn ai6::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
+pub fn ai6::sweep_cursor<R: ai6::directorates::registry::backend::RegistryBackend + ?core::marker::Sized>(&R, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::brief_data::SweepMark>>
 pub fn ai6::tool_source(&str, ai6::bounds::Limit) -> alloc::string::String
 pub fn ai6::unreadable_notice(&[alloc::string::String]) -> core::option::Option<alloc::string::String>
 pub fn ai6::unsupported(&str) -> guatiao::library::kind::ProviderError
