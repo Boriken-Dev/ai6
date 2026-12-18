@@ -1,0 +1,84 @@
+# bohio/crates/bohio-client at 475f3e8e6c4e22a055509b465002cd5aead8f90c, with what it inherits written out.
+[package]
+name = "bohio-client"
+description = "A Rust client for Bohío over any coqui channel"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "client", "remote-host"]
+categories = ["network-programming"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+zstd = ["bohio-transfer/zstd"]
+screen = ["bohio-transfer/screen"]
+[dependencies]
+[dependencies.bohio-transfer]
+path = "crates/bohio-transfer"
+default-features = false
+[dependencies.tempfile]
+version = "3"
+[dependencies.bohio-proto]
+path = "crates/bohio-proto"
+[dependencies.coqui-transport]
+git = "https://github.com/Boriken-Dev/coqui-transport"
+rev = "0474d3d1942c94d53f4ebf80f074faf66cb61c12"
+default-features = false
+features = ["process"]
+[dependencies.cabuya]
+git = "https://github.com/Boriken-Dev/cabuya"
+rev = "040660e08d0f0971dda51492e5eedbe00639aa13"
+features = ["sealed", "forward"]
+[dependencies.coqui-peer]
+git = "https://github.com/Boriken-Dev/coqui-peer"
+rev = "77490317988a2e90b72f3a877e321f16a7f6271b"
+[dependencies.coqui-transport-pipe]
+git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
+rev = "2b91122b51c2088be5003942863ee685a4ad45c4"
+features = ["channel"]
+[dependencies.coqui-transport-web]
+git = "https://github.com/Boriken-Dev/coqui-transport-web"
+rev = "229434c420a9a55282c6b2e413cff905eb8721d8"
+features = ["websocket", "webtransport"]
+[dependencies.coqui-peer-tls]
+git = "https://github.com/Boriken-Dev/coqui-peer-tls"
+rev = "8244831bf9904413f0ddcd68e27bcd5528ceada1"
+features = ["generate", "platform-roots"]
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["std", "ring", "tls12"]
+[dependencies.x509-parser]
+version = "0.18"
+default-features = false
+[dependencies.coqui-transport-serial]
+git = "https://github.com/Boriken-Dev/coqui-transport-serial"
+rev = "f9ffb8872fc903205f7355336272347fbe481b0b"
+[dependencies.url]
+version = "2.5"
+[dependencies.socket2]
+version = "0.6"
+[dependencies.serde]
+version = "1"
+default-features = false
+features = ["derive", "std"]
+[dependencies.serde_json]
+version = "1"
+[dependencies.tracing]
+version = "0.1"
+default-features = false
+features = ["std"]
+[dependencies.thiserror]
+version = "2"
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

@@ -1,0 +1,75 @@
+# bohio/crates/bohio-transfer at 475f3e8e6c4e22a055509b465002cd5aead8f90c, with what it inherits written out.
+test = [{ name = "screen", required-features = ["screen"] }]
+[package]
+name = "bohio-transfer"
+description = "Bohío's byte-level work, with no I/O of its own: digests of several algorithms in one pass, and compression piece by piece"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "hash", "compression", "zstd", "lz4"]
+categories = ["cryptography", "algorithms"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+default = ["zstd"]
+zstd = ["dep:zstd"]
+zstdmt = ["zstd", "zstd/zstdmt"]
+screen = ["dep:image"]
+[dependencies]
+[dependencies.bohio-proto]
+path = "crates/bohio-proto"
+[dependencies.sha2]
+version = "0.11"
+default-features = false
+[dependencies.sha1]
+version = "0.11"
+default-features = false
+[dependencies.md-5]
+version = "0.11"
+default-features = false
+[dependencies.blake3]
+version = "1"
+default-features = false
+features = ["std"]
+[dependencies.xxhash-rust]
+version = "0.8"
+default-features = false
+features = ["xxh3", "xxh64"]
+[dependencies.crc32c]
+version = "0.6"
+[dependencies.thiserror]
+version = "2"
+[dependencies.zstd]
+version = "0.14"
+default-features = false
+optional = true
+[dependencies.lz4_flex]
+version = "0.14"
+default-features = false
+features = ["std", "safe-encode", "safe-decode"]
+[dependencies.flate2]
+version = "1"
+default-features = false
+features = ["rust_backend"]
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png", "jpeg"]
+optional = true
+[dev-dependencies]
+[dev-dependencies.lz4_flex]
+version = "0.14"
+default-features = false
+features = ["std", "safe-encode", "safe-decode", "frame"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
