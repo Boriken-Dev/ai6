@@ -1188,6 +1188,22 @@ pub(super) fn remaining_cases(policy: &Judges) {
         [("provider:agent/codex", "tool_check")]
     );
     assert_eq!(codex_found.refused().count(), 0);
+    // `escalation_under_sandbox` at `allow` lets an approved request leave a loadout's sandbox.
+    let allow = parse_as(
+        Format::Toml,
+        "escalation_under_sandbox = \"allow\"
+",
+    )
+    .unwrap();
+    let allow_found = policy
+        .default
+        .judge_handler_settings("codex", &allow)
+        .unwrap();
+    assert_eq!(
+        allow_found.places(),
+        [("provider:agent/codex", "escalation_under_sandbox")]
+    );
+    assert_eq!(allow_found.refused().count(), 0);
 
     // The keys of a bootstrap file a database password and a listener each set.
     {

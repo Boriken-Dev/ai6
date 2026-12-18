@@ -488,22 +488,6 @@ impl AgentHandler for CodexHandler {
         Ok(loadout::support())
     }
 
-    /// The settings the Station reports against the default profile: `escalation_under_sandbox`
-    /// at `allow`, where the default is `refuse`.
-    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(
-            (self.config.escalation_under_sandbox == EscalationUnderSandbox::Allow)
-                .then(|| {
-                    "escalation_under_sandbox is allow (the default profile accepts refuse): a \
-                     command or file change green ink approves for a Run whose loadout sets a \
-                     sandbox runs outside that sandbox"
-                        .to_owned()
-                })
-                .into_iter()
-                .collect(),
-        )
-    }
-
     fn start(
         &self,
         request: AgentStart,
@@ -3758,18 +3742,6 @@ mod tests {
             ..CodexConfig::default()
         };
         assert!(!config.refuses_escalation(&sandboxed_loadout()));
-        let handler = CodexHandler::try_from(config.clone()).unwrap();
-        let reported = handler.weakenings().unwrap();
-        assert_eq!(reported.len(), 1, "{reported:?}");
-        assert!(reported[0].contains("escalation_under_sandbox is allow"));
-        assert!(
-            CodexHandler::try_from(CodexConfig::default())
-                .unwrap()
-                .weakenings()
-                .unwrap()
-                .is_empty()
-        );
-
         let allowed = format!(
             "{}\r\n{}\r\n",
             started("cargo test"),

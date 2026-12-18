@@ -499,8 +499,9 @@ handler does with such a request while the Run's loadout sets a sandbox (`sandbo
   steered into the turn, and the Run's timeline gets an event of kind `codex.escalation_declined`
   naming the command (or the paths). The loadout's Codex profile and MCP overrides stay applied.
 - `allow`: the request goes to green ink as it does without a sandbox, and what it approves runs
-  outside the loadout's sandbox. `weakenings()` reports it (`escalation_under_sandbox is allow`;
-  the default profile accepts `refuse`).
+  outside the loadout's sandbox. The default policy's rule
+  `provider:agent/codex` `escalation_under_sandbox` (`equal` to `refuse`) reports `allow` as outside
+  the profile, for a route's `handler_settings` and the Station's `[providers.codex]`.
 
 A Run whose loadout sets no sandbox is not affected, and a restricted thread takes no loadout.
 Under `refuse`, an approval request of a loadout-sandboxed Run is never accepted, so such a Run

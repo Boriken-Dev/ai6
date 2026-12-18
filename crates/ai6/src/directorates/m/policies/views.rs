@@ -1080,6 +1080,10 @@ fn strict_tool_check() -> String {
     "strict".to_owned()
 }
 
+fn refuse_escalation() -> String {
+    "refuse".to_owned()
+}
+
 /// The judged keys of `provider:agent/codex`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -1089,12 +1093,19 @@ pub struct CodexSettingsKeys {
     /// unset) holds the thread back; `warn` starts it all the same.
     #[map(default = strict_tool_check())]
     pub tool_check: String,
+    /// What the handler answers a command or file change approval request of a Run whose
+    /// loadout sets a sandbox, from `escalation_under_sandbox` in the route's `handler_settings`
+    /// or the Station's `[providers.codex]`: `refuse` (the default, also when it is unset)
+    /// declines it; `allow` asks green ink, and what it approves runs outside the sandbox.
+    #[map(default = refuse_escalation())]
+    pub escalation_under_sandbox: String,
 }
 
 impl Default for CodexSettingsKeys {
     fn default() -> Self {
         Self {
             tool_check: strict_tool_check(),
+            escalation_under_sandbox: refuse_escalation(),
         }
     }
 }
@@ -1107,7 +1118,25 @@ impl CodexSettingsKeys {
             tool_check: env
                 .get(CODEX_TOOL_CHECK_ENV)
                 .map_or_else(strict_tool_check, |value| value.trim().to_ascii_lowercase()),
+            escalation_under_sandbox: refuse_escalation(),
         }
+    }
+
+    /// The same with `escalation_under_sandbox` read from the route's merged settings table.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the setting is not text.
+    pub fn of_settings(
+        env: &std::collections::BTreeMap<String, String>,
+        table: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<Self, String> {
+        let mut keys = Self::of_env(env);
+        if let Some(value) = table.get("escalation_under_sandbox") {
+            keys.escalation_under_sandbox =
+                String::from_value(value).map_err(|error| error.to_string())?;
+        }
+        Ok(keys)
     }
 }
 

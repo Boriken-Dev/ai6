@@ -1486,7 +1486,7 @@ network = []                                 # the hosts it may reach; none is n
   Run whose loadout sets a sandbox gets: `refuse` (the default) declines it before green ink is asked
   and records `codex.escalation_declined` on the Run's timeline, naming the command; `allow` asks
   green ink as it does without a sandbox, and what green ink approves runs outside the sandbox. The
-  settings report names `allow` against the default profile. Measured on Codex 0.164.0 (below).
+  default policy reports `allow` as outside the profile. Measured on Codex 0.164.0 (below).
 
 The following measurements used real CLIs on FedoraLinux-44 (WSL2, ARM64), a throwaway Station,
 scripted loopback model APIs and a stdio MCP server. Both tools were requested. The server recorded

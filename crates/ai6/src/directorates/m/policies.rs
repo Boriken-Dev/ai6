@@ -1627,7 +1627,7 @@ impl EffectivePolicy {
     /// One route of an Agent as its Runs would build the handler: the route's `handler_settings`
     /// laid over the Station's `[providers.<id>]` table (`defaults`), and the environment of the
     /// Run, judged against `provider:agent/<handler>`. A route with no settings of its own is
-    /// judged only for what its environment says (Codex's tool check).
+    /// judged only for what its environment says (Codex's tool check) and for Codex's own setting.
     ///
     /// # Errors
     ///
@@ -1639,21 +1639,30 @@ impl EffectivePolicy {
         env: &BTreeMap<String, String>,
         defaults: Option<&crate::provider_settings::ChosenSettings>,
     ) -> Result<Findings, String> {
+        let read = |value: &Value| {
+            BTreeMap::<String, Value>::from_value(value).map_err(|error| error.to_string())
+        };
         let subject = if handler == "codex" {
-            // The handler reads no setting a policy judges; its tool check is the Run's environment.
-            if !env.contains_key(views::CODEX_TOOL_CHECK_ENV) {
+            // The tool check is the Run's environment; `escalation_under_sandbox` is a setting.
+            let mut table = match defaults {
+                Some(defaults) => read(defaults.value())?,
+                None => BTreeMap::new(),
+            };
+            if !settings.is_empty() {
+                table.extend(read(settings.value())?);
+            }
+            if !env.contains_key(views::CODEX_TOOL_CHECK_ENV)
+                && !table.contains_key("escalation_under_sandbox")
+            {
                 return Ok(Findings::default());
             }
-            views::CodexSettingsKeys::of_env(env)
+            views::CodexSettingsKeys::of_settings(env, &table)?
                 .to_value()
                 .map_err(|error| error.to_string())?
         } else {
             if settings.is_empty() {
                 return Ok(Findings::default());
             }
-            let read = |value: &Value| {
-                BTreeMap::<String, Value>::from_value(value).map_err(|error| error.to_string())
-            };
             let mut table = match defaults {
                 Some(defaults) => read(defaults.value())?,
                 None => BTreeMap::new(),

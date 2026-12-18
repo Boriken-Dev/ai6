@@ -1195,6 +1195,62 @@ fn a_handler_is_judged_as_built_over_the_stations_provider_table() {
 }
 
 #[test]
+fn the_codex_escalation_setting_a_route_or_the_station_names_is_judged() {
+    let policy = EffectivePolicy::shipped_default();
+    let agents = |settings: &str| {
+        format!(
+            "[agent.007]
+handler = \"codex\"
+[agent.007.handler_settings]
+{settings}
+"
+        )
+    };
+    let allow = snapshot_of(&[(
+        "agents.toml",
+        &agents("escalation_under_sandbox = \"allow\""),
+    )]);
+    let found = policy.judge_snapshot(&allow, None, None).unwrap();
+    assert_eq!(
+        found.places(),
+        [("provider:agent/codex", "escalation_under_sandbox")],
+        "{found:?}"
+    );
+    // The Station's `[providers.codex]` reaches a route that sets any setting of its own.
+    let table = snapshot_of(&[
+        ("agents.toml", &agents("executable = \"codex\"")),
+        (
+            "station.toml",
+            "[providers.codex]
+escalation_under_sandbox = \"allow\"
+",
+        ),
+    ]);
+    let found = policy.judge_snapshot(&table, None, None).unwrap();
+    assert_eq!(
+        found.places(),
+        [("provider:agent/codex", "escalation_under_sandbox")],
+        "{found:?}"
+    );
+    for settings in [
+        "escalation_under_sandbox = \"refuse\"",
+        "executable = \"codex\"",
+    ] {
+        assert!(
+            policy
+                .judge_snapshot(
+                    &snapshot_of(&[("agents.toml", &agents(settings))]),
+                    None,
+                    None
+                )
+                .unwrap()
+                .is_empty(),
+            "{settings}"
+        );
+    }
+}
+
+#[test]
 fn the_codex_tool_check_an_agents_environment_names_is_judged() {
     let policy = EffectivePolicy::shipped_default();
     let codex = |env: &str| {
