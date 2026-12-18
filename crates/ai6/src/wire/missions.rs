@@ -118,6 +118,11 @@ pub struct VerdictRequest {
     /// Why, for the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The Run the verdict is on (its UID or handle); refused, naming the Run that holds
+    /// verification, when that is another. Without it the verdict goes to the Mission's latest
+    /// Run, or to the one that holds verification when the latest was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 /// A verdict as recorded, with the run it is on.
@@ -147,6 +152,9 @@ pub struct VerifyRequest {
     /// For a redispatch, what the next run is told beyond its brief and the reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amendment: Option<String>,
+    /// The Run decided (its UID or handle), as in [`VerdictRequest::run`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 /// A decision on a verifying Mission as recorded, with the run it is on.

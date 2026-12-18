@@ -1311,6 +1311,15 @@ pub enum RunError {
         /// The generation the Run was launched under.
         launched: u32,
     },
+    /// A verdict, recommendation or probe named a Run that is not the one to judge: it is not a
+    /// Run of the Mission in that Operation, or it is not waiting for the judgement. `verifying`
+    /// is the Run that holds verification now, when one does.
+    WrongRun {
+        /// The Run the request named (UID or handle).
+        named: String,
+        /// The Run of the Mission that holds verification, when one does.
+        verifying: Option<String>,
+    },
     /// The Registry could not be read or written.
     Io(io::Error),
 }
@@ -1336,6 +1345,17 @@ impl fmt::Display for RunError {
                 "brief {key:?} is claimed again (generation {generation} held by Station \
                  {station:?}); the Run was launched under generation {launched}"
             ),
+            Self::WrongRun { named, verifying } => match verifying {
+                Some(run) => write!(
+                    f,
+                    "Run {named:?} is not the Run to judge; Run {run:?} holds verification"
+                ),
+                None => write!(
+                    f,
+                    "Run {named:?} is not the Run to judge; no Run of the Mission holds \
+                     verification"
+                ),
+            },
             Self::Io(error) => write!(f, "Run record: {error}"),
         }
     }
@@ -2014,6 +2034,96 @@ pub(super) fn merged_exposure(records: impl IntoIterator<Item = RunRecord>) -> V
     merged
 }
 
+/// What a person's word on a Mission's Run needs of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judging {
+    /// A verdict: the Run ended done or held, or is being verified.
+    Verdict,
+    /// A recommendation, a probe or a decision: the Run is being verified.
+    Verifying,
+}
+
+impl Judging {
+    fn takes(self, record: &RunRecord) -> Result<(), RunError> {
+        match self {
+            Self::Verdict => record.takes_verdict(),
+            Self::Verifying => {
+                if holds_verification(record) {
+                    Ok(())
+                } else {
+                    Err(RunError::Unsettled(state_of(record).to_owned()))
+                }
+            }
+        }
+    }
+}
+
+fn state_of(record: &RunRecord) -> &str {
+    record
+        .result
+        .as_ref()
+        .map_or("unrecorded", |result| result.state.as_str())
+}
+
+fn holds_verification(record: &RunRecord) -> bool {
+    state_of(record) == "verifying" && !record.status.is_closed()
+}
+
+/// The Run a person's verdict, recommendation or probe is on, among `records` (the Runs of one
+/// Mission), judged by what the Registry holds now: the caller reads them and `lease` in the one
+/// transaction (or under the one lock) that then writes the result.
+///
+/// With `named` (a Run's UID or handle) it is that Run, which must belong to `operation` and take
+/// `judging`. Without it, it is the Mission's latest Run, except that a latest one which is lost
+/// gives way to the Run that holds verification. Either way the Run's brief must still be claimed
+/// by the Station that holds the Run, at the generation it was launched under.
+///
+/// # Errors
+///
+/// `NotFound` when `operation` has no Run at the Mission (and none is named); `WrongRun` naming
+/// the Run that holds verification when `named` is not a Run to judge; `Unsettled` with the
+/// state of the latest Run when it cannot take `judging`; `BriefMoved`; `Io` from `lease`.
+pub fn judged_run(
+    records: impl IntoIterator<Item = RunRecord>,
+    operation: &str,
+    named: Option<&str>,
+    judging: Judging,
+    lease: impl FnOnce(&str) -> io::Result<Option<super::store::Lease>>,
+) -> Result<RunRecord, RunError> {
+    let records: Vec<RunRecord> = records
+        .into_iter()
+        .filter(|record| record.operation.as_deref() == Some(operation))
+        .collect();
+    let verifying = latest(records.iter().filter(|r| holds_verification(r)).cloned());
+    let target = match named {
+        Some(name) => {
+            let wrong = || RunError::WrongRun {
+                named: name.to_owned(),
+                verifying: verifying.as_ref().map(|record| record.id.clone()),
+            };
+            let record = records
+                .iter()
+                .find(|record| record.id == name || record.handle.as_deref() == Some(name))
+                .ok_or_else(wrong)?;
+            judging.takes(record).map_err(|_| wrong())?;
+            record.clone()
+        }
+        None => {
+            let newest = latest(records.iter().cloned()).ok_or(RunError::NotFound)?;
+            let target = match verifying {
+                Some(holder) if newest.status == RunStatus::Lost => holder,
+                _ => newest,
+            };
+            judging.takes(&target)?;
+            target
+        }
+    };
+    if let Some(brief) = &target.brief {
+        check_brief(Some(brief), lease(&brief.key)?.as_ref(), &target.station)?;
+    }
+    Ok(target)
+}
+
 /// The highest run among `records`.
 pub(super) fn latest(records: impl IntoIterator<Item = RunRecord>) -> Option<RunRecord> {
     records.into_iter().max_by(|left, right| {
@@ -2131,12 +2241,30 @@ pub trait RunStore {
     ///
     /// # Errors
     ///
-    /// `NotFound` when the Operation has no run at the Mission; `Unsettled` when the latest
-    /// has not ended done or held; `Io` for a verdict out of bounds or a Registry failure.
+    /// As [`RunStore::record_verdict_on`] with no Run named.
     fn record_verdict(
         &self,
         operation: &str,
         mission_id: &str,
+        verdict: &MissionVerdict,
+    ) -> Result<RunRecord, RunError> {
+        self.record_verdict_on(operation, mission_id, None, verdict)
+    }
+
+    /// Records a person's verdict on the Run `run` (a UID or handle) of a Mission of
+    /// `operation`, or on the one [`judged_run`] picks when none is named, replacing any it has.
+    /// The Run is chosen and written in one step, so a Run that stopped being the one to judge
+    /// is refused, never replaced by another. It needs no lease: a person's word, not a
+    /// holder's write.
+    ///
+    /// # Errors
+    ///
+    /// As [`judged_run`], and `Io` for a verdict out of bounds or a Registry failure.
+    fn record_verdict_on(
+        &self,
+        operation: &str,
+        mission_id: &str,
+        run: Option<&str>,
         verdict: &MissionVerdict,
     ) -> Result<RunRecord, RunError>;
 
@@ -2145,12 +2273,26 @@ pub trait RunStore {
     ///
     /// # Errors
     ///
-    /// `NotFound` when the Operation has no run at the Mission; `Unsettled` when the latest
-    /// is not being verified; `Io` for a recommendation out of bounds or a Registry failure.
+    /// As [`RunStore::record_recommendation_on`] with no Run named.
     fn record_recommendation(
         &self,
         operation: &str,
         mission_id: &str,
+        recommendation: &MissionVerdict,
+    ) -> Result<RunRecord, RunError> {
+        self.record_recommendation_on(operation, mission_id, None, recommendation)
+    }
+
+    /// As [`RunStore::record_verdict_on`] for what a charge advises of a Run being verified.
+    ///
+    /// # Errors
+    ///
+    /// As [`judged_run`], and `Io` for a recommendation out of bounds or a Registry failure.
+    fn record_recommendation_on(
+        &self,
+        operation: &str,
+        mission_id: &str,
+        run: Option<&str>,
         recommendation: &MissionVerdict,
     ) -> Result<RunRecord, RunError>;
 
@@ -2160,12 +2302,26 @@ pub trait RunStore {
     ///
     /// # Errors
     ///
-    /// `NotFound` when the Operation has no run at the Mission; `Unsettled` when the latest
-    /// is not being verified; `Io` for a Registry failure.
+    /// As [`RunStore::request_probe_on`] with no Run named.
     fn request_probe(
         &self,
         operation: &str,
         mission_id: &str,
+        at: f64,
+    ) -> Result<RunRecord, RunError> {
+        self.request_probe_on(operation, mission_id, None, at)
+    }
+
+    /// As [`RunStore::record_verdict_on`] for a request to probe a Run being verified.
+    ///
+    /// # Errors
+    ///
+    /// As [`judged_run`], and `Io` for a Registry failure.
+    fn request_probe_on(
+        &self,
+        operation: &str,
+        mission_id: &str,
+        run: Option<&str>,
         at: f64,
     ) -> Result<RunRecord, RunError>;
 
@@ -2278,51 +2434,45 @@ impl RunStore for FileRegistry {
         ))
     }
 
-    fn record_verdict(
+    fn record_verdict_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         verdict: &MissionVerdict,
     ) -> Result<RunRecord, RunError> {
         validate_verdict(verdict, &self.current_limits().runs)?;
         let _lock = self.lock()?;
-        let mut record = latest(self.runs_locked()?.into_iter().filter(|record| {
-            record.mission_id == mission_id && record.operation.as_deref() == Some(operation)
-        }))
-        .ok_or(RunError::NotFound)?;
+        let mut record = self.judged_locked(operation, mission_id, run, Judging::Verdict)?;
         apply_verdict(&mut record, verdict.clone())?;
         self.write_run(&self.run_path(&record.id), &record)?;
         Ok(record)
     }
 
-    fn record_recommendation(
+    fn record_recommendation_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         recommendation: &MissionVerdict,
     ) -> Result<RunRecord, RunError> {
         validate_verdict(recommendation, &self.current_limits().runs)?;
         let _lock = self.lock()?;
-        let mut record = latest(self.runs_locked()?.into_iter().filter(|record| {
-            record.mission_id == mission_id && record.operation.as_deref() == Some(operation)
-        }))
-        .ok_or(RunError::NotFound)?;
+        let mut record = self.judged_locked(operation, mission_id, run, Judging::Verifying)?;
         apply_recommendation(&mut record, recommendation.clone())?;
         self.write_run(&self.run_path(&record.id), &record)?;
         Ok(record)
     }
 
-    fn request_probe(
+    fn request_probe_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         at: f64,
     ) -> Result<RunRecord, RunError> {
         let _lock = self.lock()?;
-        let mut record = latest(self.runs_locked()?.into_iter().filter(|record| {
-            record.mission_id == mission_id && record.operation.as_deref() == Some(operation)
-        }))
-        .ok_or(RunError::NotFound)?;
+        let mut record = self.judged_locked(operation, mission_id, run, Judging::Verifying)?;
         apply_probe_request(&mut record, at)?;
         self.write_run(&self.run_path(&record.id), &record)?;
         Ok(record)
@@ -2349,6 +2499,23 @@ impl RunStore for FileRegistry {
 }
 
 impl FileRegistry {
+    /// The Run a person's word on a Mission is on, read under the lock the caller holds.
+    fn judged_locked(
+        &self,
+        operation: &str,
+        mission_id: &str,
+        run: Option<&str>,
+        judging: Judging,
+    ) -> Result<RunRecord, RunError> {
+        let records = self
+            .runs_locked()?
+            .into_iter()
+            .filter(|record| record.mission_id == mission_id);
+        judged_run(records, operation, run, judging, |key| {
+            BriefStore::lease(self, key)
+        })
+    }
+
     fn final_report_path(&self, id: &str) -> std::path::PathBuf {
         self.root.join("final-reports").join(format!("{id}.json"))
     }
@@ -2444,7 +2611,8 @@ mod tests {
     use super::*;
     use crate::directorates::registry::brief_data::LeaseMeta;
     use crate::directorates::registry::store::DEFAULT_LEASE;
-    use crate::directorates::registry::suite::{Store, backend_tests, brief, lapse};
+    use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests, brief, lapse};
+    use std::sync::Arc;
 
     #[test]
     fn an_end_is_read_from_what_the_provider_reported() {
@@ -2489,6 +2657,9 @@ mod tests {
         unsafe_ids_are_rejected_before_touching_the_filesystem,
         a_verdict_lands_on_the_latest_run_that_ended,
         a_verdict_is_refused_on_an_run_with_no_outcome,
+        a_verdict_names_the_run_it_judges_behind_a_newer_lost_attempt,
+        a_probe_and_a_recommendation_name_the_run_they_judge,
+        a_word_on_a_run_whose_brief_moved_is_refused,
         a_final_report_is_kept_by_its_run_and_cut_when_long,
         every_start_is_recorded_with_its_prompt_and_kept_within_bounds,
     );
@@ -2818,6 +2989,158 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    /// Mission `m-1` of Operation `G`: run 1 is `verifying`, run 2 was lost after it.
+    fn verifying_behind_a_lost_attempt(store: &dyn Store) -> Arc<dyn TestRegistry> {
+        let registry = store.handle();
+        run_in(store, "m-1", 1, "verifying");
+        run_in(store, "m-1", 2, "working");
+        registry
+            .lose_run_at("m-1-2", "Station station-a went dark", NOW + 120.0)
+            .unwrap();
+        registry
+    }
+
+    fn a_verdict_names_the_run_it_judges_behind_a_newer_lost_attempt(store: &dyn Store) {
+        let registry = verifying_behind_a_lost_attempt(store);
+        let verdict = MissionVerdict::new(OutcomeVerdict::Disputed, "person-1", NOW, None);
+
+        // Naming the lost newer attempt is refused, naming the Run that holds verification.
+        match registry.record_verdict_on("G", "m-1", Some("m-1-2"), &verdict) {
+            Err(RunError::WrongRun { named, verifying }) => {
+                assert_eq!(
+                    (named.as_str(), verifying.as_deref()),
+                    ("m-1-2", Some("m-1-1"))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // So is a Run of another Mission, of another Operation or none at all.
+        run_in(store, "m-other", 1, "verifying");
+        for named in ["m-other-1", "m-1-9"] {
+            assert!(
+                matches!(
+                    registry.record_verdict_on("G", "m-1", Some(named), &verdict),
+                    Err(RunError::WrongRun { .. })
+                ),
+                "{named}"
+            );
+        }
+        assert!(matches!(
+            registry.record_verdict_on("other", "m-1", Some("m-1-1"), &verdict),
+            Err(RunError::WrongRun { .. } | RunError::NotFound)
+        ));
+        for id in ["m-1-1", "m-1-2", "m-other-1"] {
+            assert_eq!(registry.run(id).unwrap().unwrap().verdict, None, "{id}");
+        }
+
+        // Unnamed, the lost latest gives way to the Run that holds verification.
+        let judged = registry.record_verdict("G", "m-1", &verdict).unwrap();
+        assert_eq!(judged.id, "m-1-1");
+        assert_eq!(registry.run("m-1-2").unwrap().unwrap().verdict, None);
+
+        // Named, by UID or by handle, it is that Run alone.
+        let confirmed = MissionVerdict::new(OutcomeVerdict::Confirmed, "person-2", NOW + 1.0, None);
+        let handle = registry.run("m-1-1").unwrap().unwrap().handle;
+        let named = handle.as_deref().unwrap_or("m-1-1");
+        let judged = registry
+            .record_verdict_on("G", "m-1", Some(named), &confirmed)
+            .unwrap();
+        assert_eq!(
+            (judged.id.as_str(), judged.verdict),
+            ("m-1-1", Some(confirmed))
+        );
+    }
+
+    fn a_probe_and_a_recommendation_name_the_run_they_judge(store: &dyn Store) {
+        let registry = verifying_behind_a_lost_attempt(store);
+        let advice = MissionVerdict::new(OutcomeVerdict::Confirmed, "charge:x", NOW, None);
+        assert!(matches!(
+            registry.request_probe_on("G", "m-1", Some("m-1-2"), NOW),
+            Err(RunError::WrongRun { verifying: Some(run), .. }) if run == "m-1-1"
+        ));
+        assert!(matches!(
+            registry.record_recommendation_on("G", "m-1", Some("m-1-2"), &advice),
+            Err(RunError::WrongRun { .. })
+        ));
+        assert_eq!(
+            registry.run("m-1-1").unwrap().unwrap().probe_requested,
+            None
+        );
+
+        let probed = registry.request_probe("G", "m-1", NOW).unwrap();
+        assert_eq!(
+            (probed.id.as_str(), probed.probe_requested),
+            ("m-1-1", Some(NOW))
+        );
+        let advised = registry
+            .record_recommendation_on("G", "m-1", Some("m-1-1"), &advice)
+            .unwrap();
+        assert_eq!(advised.recommendation, Some(advice));
+        assert_eq!(
+            registry.run("m-1-2").unwrap().unwrap().probe_requested,
+            None
+        );
+    }
+
+    fn a_word_on_a_run_whose_brief_moved_is_refused(store: &dyn Store) {
+        let registry = store.handle();
+        registry.submit_brief(&brief("fence")).unwrap();
+        let first = registry
+            .claim_with_lease(None, "station-a", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        let opened = registry
+            .open_run_at(
+                NewRun::builder("v-1", "m-1", "station-a")
+                    .operation("G")
+                    .brief(BriefGeneration::of(&first))
+                    .build(),
+                TTL,
+                NOW,
+            )
+            .unwrap();
+        registry
+            .write_fenced(
+                "v-1",
+                "station-a",
+                opened.fence,
+                NOW,
+                None,
+                RunUpdate::default().result(RunResult::new("verifying")),
+            )
+            .unwrap();
+        // While the claim stands the holder's Run takes the word.
+        registry
+            .request_probe_on("G", "m-1", Some("v-1"), NOW)
+            .unwrap();
+
+        let lapsed = lapse(registry.as_ref(), first.key(), "station-a");
+        registry.recover(&lapsed, 3, "station-b").unwrap();
+        registry
+            .claim_with_lease(None, "station-b", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        let verdict = MissionVerdict::new(OutcomeVerdict::Disputed, "person-1", NOW, None);
+        for result in [
+            registry.request_probe_on("G", "m-1", Some("v-1"), NOW + 1.0),
+            registry.record_verdict_on("G", "m-1", Some("v-1"), &verdict),
+            registry.record_verdict("G", "m-1", &verdict),
+        ] {
+            assert!(
+                matches!(
+                    result,
+                    Err(RunError::BriefMoved {
+                        generation: 2,
+                        launched: 1,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        assert_eq!(registry.run("v-1").unwrap().unwrap().verdict, None);
     }
 
     fn every_start_is_recorded_with_its_prompt_and_kept_within_bounds(store: &dyn Store) {

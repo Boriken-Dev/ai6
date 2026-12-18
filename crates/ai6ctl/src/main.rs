@@ -1229,6 +1229,10 @@ enum MissionsCommand {
         /// Seconds to wait for the findings; 0 asks and returns.
         #[arg(long, default_value_t = 60)]
         wait: u64,
+        /// The Run to judge (its UID or handle), when the Mission's latest is not the one
+        /// holding verification; refused, naming that Run, when it is another.
+        #[arg(long)]
+        run: Option<String>,
         /// The Operation, when the Mission is not on the visible board.
         #[arg(long)]
         operation: Option<String>,
@@ -1248,6 +1252,10 @@ enum MissionsCommand {
         /// For a redispatch, what the next run is told beyond its brief and the reason.
         #[arg(long)]
         amend: Option<String>,
+        /// The Run to judge (its UID or handle), when the Mission's latest is not the one
+        /// holding verification; refused, naming that Run, when it is another.
+        #[arg(long)]
+        run: Option<String>,
         /// The Operation, when the Mission is not on the visible board.
         #[arg(long)]
         operation: Option<String>,
@@ -1304,6 +1312,10 @@ enum MissionsCommand {
         /// Why, for the record.
         #[arg(long)]
         note: Option<String>,
+        /// The Run to judge (its UID or handle), when the Mission's latest is not the one
+        /// holding verification; refused, naming that Run, when it is another.
+        #[arg(long)]
+        run: Option<String>,
         /// The Operation, when the Mission is not on the visible board.
         #[arg(long)]
         operation: Option<String>,
@@ -2424,6 +2436,7 @@ async fn run() -> Result<(), String> {
                     decision,
                     reason,
                     amend,
+                    run,
                     operation,
                 }),
             ..
@@ -2437,6 +2450,7 @@ async fn run() -> Result<(), String> {
                 decision,
                 reason,
                 amendment: amend,
+                run,
             };
             let given: GivenDecision = access::exchange_typed(
                 &client,
@@ -2460,6 +2474,7 @@ async fn run() -> Result<(), String> {
                 Some(MissionsCommand::Probe {
                     mission_id,
                     wait,
+                    run,
                     operation,
                 }),
             ..
@@ -2473,7 +2488,7 @@ async fn run() -> Result<(), String> {
                 &client,
                 &token,
                 Method::POST,
-                mission_action_url(&server, &operation, &mission_id, "probe")?,
+                probe_url(&server, &operation, &mission_id, run.as_deref())?,
                 None,
                 None::<&()>,
             )
@@ -2483,7 +2498,10 @@ async fn run() -> Result<(), String> {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
             loop {
                 let detail = mission_detail(&client, &server, &token, &operation, &uid).await?;
-                let latest = detail.history.into_iter().last();
+                let latest = detail
+                    .history
+                    .into_iter()
+                    .rfind(|attempt| attempt.run_id == asked.run_id);
                 let answered = latest
                     .as_ref()
                     .is_some_and(|attempt| attempt.probe_requested.is_none());
@@ -2573,6 +2591,7 @@ async fn run() -> Result<(), String> {
                     mission_id,
                     verdict,
                     note,
+                    run,
                     operation,
                 }),
             ..
@@ -2587,7 +2606,7 @@ async fn run() -> Result<(), String> {
                 .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
                 .extend(["v1", "user", "operations", &operation, "missions"])
                 .extend([mission_id.as_str(), "verdict"]);
-            let body = VerdictRequest { verdict, note };
+            let body = VerdictRequest { verdict, note, run };
             let given: GivenVerdict =
                 access::exchange_typed(&client, &token, Method::POST, url, None, Some(&body))
                     .await?;
@@ -3483,6 +3502,20 @@ fn mission_action_url(
             mission,
             action,
         ]);
+    Ok(url)
+}
+
+/// The probe route of a Mission, naming the Run to probe when one was given.
+fn probe_url(
+    server: &Url,
+    operation: &str,
+    mission: &str,
+    run: Option<&str>,
+) -> Result<Url, String> {
+    let mut url = mission_action_url(server, operation, mission, "probe")?;
+    if let Some(run) = run {
+        url.query_pairs_mut().append_pair("run", run);
+    }
     Ok(url)
 }
 

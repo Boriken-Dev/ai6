@@ -6,7 +6,7 @@
 //! is audited and timelined the same way and settles nothing.
 
 use super::backend::RegistryBackend;
-use super::runs::{MissionVerdict, OutcomeVerdict, RunError, RunRecord};
+use super::runs::{Judging, MissionVerdict, OutcomeVerdict, RunError, RunRecord, judged_run};
 use super::store::AuditRecord;
 use super::timeline::TimelineEvent;
 
@@ -18,6 +18,9 @@ pub struct VerifyingDecision<'a> {
     pub operation: &'a str,
     /// The Mission's UID.
     pub mission: &'a str,
+    /// The Run it is on (a UID or handle), when the one deciding named it; none takes the Run
+    /// that [`judged_run`] picks.
+    pub run: Option<&'a str>,
     /// `Confirmed` (done), `FailedVerification` (failed) or `Redispatch`.
     pub verdict: OutcomeVerdict,
     /// Why; the next run of a redispatch is told it.
@@ -43,12 +46,21 @@ impl<'a> VerifyingDecision<'a> {
         Self {
             operation,
             mission,
+            run: None,
             verdict,
             reason,
             amendment: None,
             by,
             at,
         }
+    }
+
+    /// This decision on the Run `run` (a UID or handle), refused when another Run holds
+    /// verification.
+    #[must_use]
+    pub fn run(mut self, run: Option<&'a str>) -> Self {
+        self.run = run;
+        self
     }
 
     /// This decision with what a redispatch tells the next run.
@@ -106,6 +118,28 @@ pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<()
     }
 }
 
+/// The Run `run` (or the one [`judged_run`] picks) of a Mission of `operation`, if it can take
+/// `judging` now. The write that follows checks again in its own transaction.
+///
+/// # Errors
+///
+/// As [`judged_run`].
+pub fn check_judged(
+    store: &dyn RegistryBackend,
+    operation: &str,
+    mission: &str,
+    run: Option<&str>,
+    judging: Judging,
+) -> Result<RunRecord, RunError> {
+    judged_run(
+        store.mission_runs(mission)?,
+        operation,
+        run,
+        judging,
+        |key| store.lease(key),
+    )
+}
+
 fn audit(decision: &VerifyingDecision<'_>, action: &str) -> AuditRecord {
     AuditRecord {
         id: uuid::Uuid::new_v4().to_string(),
@@ -139,18 +173,25 @@ fn timeline(
 ///
 /// # Errors
 ///
-/// `NotFound`, or `Unsettled` when the latest run is not verifying; `Io` for a decision out of
+/// As [`judged_run`] for a Run being verified; `Io` for a decision out of
 /// bounds, an audit that cannot be written, or a Registry failure.
 pub fn decide(
     store: &dyn RegistryBackend,
     decision: &VerifyingDecision<'_>,
 ) -> Result<RunRecord, RunError> {
-    check_verifying(&store.latest_run(decision.mission)?, decision.operation)?;
-    // Audited first: a decision that cannot be audited is not given.
-    store.record_audit(&audit(decision, "mission.verify"))?;
-    let record = store.record_verdict(
+    check_judged(
+        store,
         decision.operation,
         decision.mission,
+        decision.run,
+        Judging::Verifying,
+    )?;
+    // Audited first: a decision that cannot be audited is not given.
+    store.record_audit(&audit(decision, "mission.verify"))?;
+    let record = store.record_verdict_on(
+        decision.operation,
+        decision.mission,
+        decision.run,
         &decision.verdict_record(),
     )?;
     timeline(store, decision, "verify", &record);
@@ -167,11 +208,18 @@ pub fn recommend(
     store: &dyn RegistryBackend,
     decision: &VerifyingDecision<'_>,
 ) -> Result<RunRecord, RunError> {
-    check_verifying(&store.latest_run(decision.mission)?, decision.operation)?;
-    store.record_audit(&audit(decision, "mission.recommend"))?;
-    let record = store.record_recommendation(
+    check_judged(
+        store,
         decision.operation,
         decision.mission,
+        decision.run,
+        Judging::Verifying,
+    )?;
+    store.record_audit(&audit(decision, "mission.recommend"))?;
+    let record = store.record_recommendation_on(
+        decision.operation,
+        decision.mission,
+        decision.run,
         &decision.verdict_record(),
     )?;
     timeline(store, decision, "recommend", &record);

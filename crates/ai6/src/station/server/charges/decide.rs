@@ -232,7 +232,7 @@ impl DecisionDesk {
         if !here {
             self.state
                 .intake
-                .request_probe(&operation, &record.mission_id, now)
+                .request_probe_on(&operation, &record.mission_id, Some(&record.id), now)
                 .map_err(|error| error.to_string())?;
             return reply(&Asked {
                 asked: true,
@@ -314,7 +314,12 @@ impl DecisionDesk {
         if !here {
             self.state
                 .intake
-                .request_probe(operation, &record.mission_id, unix_seconds())
+                .request_probe_on(
+                    operation,
+                    &record.mission_id,
+                    Some(&record.id),
+                    unix_seconds(),
+                )
                 .map_err(|error| error.to_string())?;
         }
         tracing::info!(
@@ -370,7 +375,8 @@ impl DecisionDesk {
         let at = unix_seconds();
         let decision =
             VerifyingDecision::new(&operation, &record.mission_id, verdict, reason, &by, at)
-                .amendment(amendment);
+                .amendment(amendment)
+                .run(Some(&record.id));
         let store = self.state.intake.as_ref();
         if clearance == "desk" {
             decisions::recommend(store, &decision).map_err(|error| error.to_string())?;

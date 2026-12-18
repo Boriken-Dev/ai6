@@ -10,12 +10,14 @@
 
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::decisions::{self, VerifyingDecision};
-use ai6::wire::controls::ProbeRequested;
+use ai6::wire::controls::{ProbeRequest, ProbeRequested};
 use ai6::wire::missions::{GivenDecision, GivenVerdict, VerdictRequest, VerifyRequest};
-use ai6::{AuditRecord, MissionVerdict, OutcomeVerdict, RunError, RunRecord, TimelineEvent};
+use ai6::{
+    AuditRecord, Judging, MissionVerdict, OutcomeVerdict, RunError, RunRecord, TimelineEvent,
+};
 use ai6_diptel::OperationId;
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use uuid::Uuid;
 
@@ -43,7 +45,9 @@ fn refused_unavailable(error: RunError) -> Refused {
 fn refused_by(error: RunError) -> Refused {
     match error {
         RunError::NotFound => ApiError::not_found().into(),
-        RunError::Unsettled(_) => refused::refused(StatusCode::CONFLICT, error.to_string()),
+        RunError::Unsettled(_) | RunError::WrongRun { .. } | RunError::BriefMoved { .. } => {
+            refused::refused(StatusCode::CONFLICT, error.to_string())
+        }
         RunError::Io(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
             refused::refused(StatusCode::BAD_REQUEST, error.to_string())
         }
@@ -91,8 +95,9 @@ fn settle_dark_claim(
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/verdict` with
-/// `{"verdict", "note"?}`: `mission.verify`. A later verdict replaces it. A refusal is
-/// `{"error": TEXT}`: 409 when the latest run has not ended done or held.
+/// `{"verdict", "note"?, "run"?}`: `mission.verify`. A later verdict replaces it. A refusal is
+/// `{"error": TEXT}`: 409 when the Run has not ended done or held, or `run` names a Run that is
+/// not the one to judge (the error names the Run that holds verification).
 pub(crate) async fn give(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -124,13 +129,20 @@ pub(crate) async fn give(
         target: format!("{uid} {}", word.as_str()),
         at,
     };
-    let (key, recorded) = (operation.to_string(), verdict.clone());
+    let (key, recorded, named) = (operation.to_string(), verdict.clone(), request.run);
     let store = registry.clone();
     let record = tokio::task::spawn_blocking(move || {
-        // Audited first: a verdict that cannot be audited is not given.
-        check_settled(&store.latest_run(&uid)?, &key)?;
+        // Audited first: a verdict that cannot be audited is not given. The write judges the
+        // Run again in its own transaction.
+        decisions::check_judged(
+            store.as_ref(),
+            &key,
+            &uid,
+            named.as_deref(),
+            Judging::Verdict,
+        )?;
         store.record_audit(&audit)?;
-        let record = store.record_verdict(&key, &uid, &recorded)?;
+        let record = store.record_verdict_on(&key, &uid, named.as_deref(), &recorded)?;
         if record.status.is_closed()
             && let Err(error) = settle_dark_claim(store.as_ref(), &key, &uid, &recorded, &record)
         {
@@ -157,9 +169,10 @@ pub(crate) async fn give(
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/verify` with
-/// `{"decision", "reason", "amendment"?}`: `mission.verify`. It decides a Mission whose latest
-/// run is verifying; its Station then settles it done or failed, or queues the next run.
-/// 409 when the latest run is not verifying.
+/// `{"decision", "reason", "amendment"?, "run"?}`: `mission.verify`. It decides a Mission's Run
+/// that is verifying; its Station then settles it done or failed, or queues the next run.
+/// 409 when that Run is not verifying, or `run` names another than the one that holds
+/// verification (the error names it).
 pub(crate) async fn verify(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -190,12 +203,14 @@ pub(crate) async fn verify(
     let verdict = MissionVerdict::new(word, person.id.clone(), at, Some(request.reason.clone()))
         .amendment(request.amendment.clone());
     let key = operation.to_string();
-    let (reason, amendment, by) = (request.reason, request.amendment, person.id);
+    let (reason, amendment, by, named) =
+        (request.reason, request.amendment, person.id, request.run);
     let record = tokio::task::spawn_blocking(move || {
         decisions::decide(
             registry.as_ref(),
             &VerifyingDecision::new(&key, &uid, word, &reason, &by, at)
-                .amendment(amendment.as_deref()),
+                .amendment(amendment.as_deref())
+                .run(named.as_deref()),
         )
     })
     .await
@@ -214,11 +229,14 @@ pub(crate) async fn verify(
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe`: `mission.verify`. Asks
 /// the Station holding a verifying Mission to read back what it was to deliver; the findings
 /// appear as the latest run's `evidence` in the Mission's detail, and `probe_requested`
-/// clears when they have. 409 when the latest run is not verifying.
+/// clears when they have. The query `run` names the Run (UID or handle). 409 when the Run is
+/// not verifying, or `run` names another than the one that holds verification (the error names
+/// it).
 pub(crate) async fn probe(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
+    Query(request): Query<ProbeRequest>,
 ) -> Result<Json<ProbeRequested>, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
@@ -236,11 +254,17 @@ pub(crate) async fn probe(
         target: uid.clone(),
         at,
     };
-    let key = operation.to_string();
+    let (key, named) = (operation.to_string(), request.run);
     let record = tokio::task::spawn_blocking(move || {
-        decisions::check_verifying(&registry.latest_run(&uid)?, &key)?;
+        decisions::check_judged(
+            registry.as_ref(),
+            &key,
+            &uid,
+            named.as_deref(),
+            Judging::Verifying,
+        )?;
         registry.record_audit(&audit)?;
-        registry.request_probe(&key, &uid, at)
+        registry.request_probe_on(&key, &uid, named.as_deref(), at)
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -254,21 +278,13 @@ pub(crate) async fn probe(
     }))
 }
 
-/// Why `latest`, the latest run at a Mission, cannot take a verdict in `operation`.
-fn check_settled(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError> {
-    match latest {
-        Some(record) if record.operation.as_deref() == Some(operation) => record.takes_verdict(),
-        _ => Err(RunError::NotFound),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use ai6::directorates::m::scorecard::{self, Judgment, ScorecardPolicy};
     use ai6::directorates::registry::backend::*;
-    use ai6::{NewRun, RunLaunch, RunResult, RunUpdate};
+    use ai6::{NewRun, OutcomeVerdict, RunLaunch, RunResult, RunUpdate};
 
     use crate::controls::tests::{Served, served_with};
 
@@ -740,6 +756,181 @@ mod tests {
         assert!(
             body["error"].as_str().unwrap().contains("Registry"),
             "{body}"
+        );
+    }
+
+    /// A newer attempt at `mission` that was lost after `ended` left run 1 in `state`.
+    fn lost_after(served: &Served, mission: &str) {
+        served
+            .registry
+            .open_run(
+                NewRun::builder(format!("{mission}-2"), mission, "worker")
+                    .operation("G")
+                    .number(2, Some(format!("{mission}-1")))
+                    .build(),
+                Duration::from_millis(1),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        served
+            .registry
+            .lose_run(&format!("{mission}-2"), "its Station went dark")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_verdict_names_the_verifying_run_behind_a_newer_lost_attempt() {
+        let served = served_with(ROLES).await;
+        ended(&served, "m-behind", "verifying");
+        lost_after(&served, "m-behind");
+
+        // The lost newer attempt is not the Run to judge, and nothing is written to it.
+        let masked = verdict(
+            &served,
+            &served.operator,
+            "m-behind",
+            serde_json::json!({ "verdict": "disputed", "run": "m-behind-2" }),
+        )
+        .await;
+        assert_eq!(masked.status(), 409);
+        let refused: serde_json::Value = masked.json().await.unwrap();
+        assert!(
+            refused["error"].as_str().unwrap().contains("m-behind-1"),
+            "the refusal names the Run that holds verification: {refused}"
+        );
+        for run in ["m-behind-1", "m-behind-2"] {
+            assert_eq!(served.registry.run(run).unwrap().unwrap().verdict, None);
+        }
+
+        // Unnamed, the verdict goes to the Run that holds verification, not the lost latest.
+        let unnamed = verdict(
+            &served,
+            &served.operator,
+            "m-behind",
+            serde_json::json!({ "verdict": "disputed" }),
+        )
+        .await;
+        assert_eq!(unnamed.status(), 200);
+        let given: serde_json::Value = unnamed.json().await.unwrap();
+        assert_eq!(
+            (given["run_id"].as_str(), given["number"].as_u64()),
+            (Some("m-behind-1"), Some(1))
+        );
+
+        // Named, it is that Run, and it replaces the earlier verdict.
+        let named = verdict(
+            &served,
+            &served.operator,
+            "m-behind",
+            serde_json::json!({ "verdict": "confirmed", "run": "m-behind-1" }),
+        )
+        .await;
+        assert_eq!(named.status(), 200);
+        let judged = served.registry.run("m-behind-1").unwrap().unwrap();
+        assert_eq!(
+            judged.verdict.map(|verdict| verdict.verdict),
+            Some(OutcomeVerdict::Confirmed)
+        );
+        assert_eq!(
+            served.registry.run("m-behind-2").unwrap().unwrap().verdict,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_verdict_for_a_run_of_another_mission_is_refused() {
+        let served = served_with(ROLES).await;
+        ended(&served, "m-one", "done");
+        ended(&served, "m-two", "done");
+
+        for run in ["m-two-1", "no-such-run"] {
+            let refused = verdict(
+                &served,
+                &served.operator,
+                "m-one",
+                serde_json::json!({ "verdict": "disputed", "run": run }),
+            )
+            .await;
+            assert_eq!(refused.status(), 409, "{run}");
+        }
+        for run in ["m-one-1", "m-two-1"] {
+            assert_eq!(
+                served.registry.run(run).unwrap().unwrap().verdict,
+                None,
+                "{run}"
+            );
+        }
+        let named = verdict(
+            &served,
+            &served.operator,
+            "m-one",
+            serde_json::json!({ "verdict": "disputed", "run": "m-one-1" }),
+        )
+        .await;
+        assert_eq!(named.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn a_probe_and_a_decision_name_the_run_they_judge() {
+        let served = served_with(ROLES).await;
+        ended(&served, "m-behind", "verifying");
+        lost_after(&served, "m-behind");
+        let url = |action: &str, query: &str| {
+            format!(
+                "{}/v1/user/operations/G/missions/m-behind/{action}{query}",
+                served.base
+            )
+        };
+        let post = |url: String, body: Option<serde_json::Value>| {
+            let request = reqwest::Client::new()
+                .post(url)
+                .bearer_auth(&served.operator);
+            async move {
+                match body {
+                    Some(body) => request.json(&body).send().await.unwrap(),
+                    None => request.send().await.unwrap(),
+                }
+            }
+        };
+
+        let masked = post(url("probe", "?run=m-behind-2"), None).await;
+        assert_eq!(masked.status(), 409);
+        let refused: serde_json::Value = masked.json().await.unwrap();
+        assert!(
+            refused["error"].as_str().unwrap().contains("m-behind-1"),
+            "{refused}"
+        );
+        let decided = post(
+            url("verify", ""),
+            Some(serde_json::json!({ "decision": "failed", "reason": "no", "run": "m-behind-2" })),
+        )
+        .await;
+        assert_eq!(decided.status(), 409);
+        assert_eq!(
+            served
+                .registry
+                .run("m-behind-1")
+                .unwrap()
+                .unwrap()
+                .probe_requested,
+            None
+        );
+
+        let probed = post(url("probe", "?run=m-behind-1"), None).await;
+        assert_eq!(probed.status(), 200);
+        let probed: serde_json::Value = probed.json().await.unwrap();
+        assert_eq!(probed["run_id"], "m-behind-1");
+        let decided = post(
+            url("verify", ""),
+            Some(serde_json::json!({ "decision": "failed", "reason": "no" })),
+        )
+        .await;
+        assert_eq!(decided.status(), 200);
+        let decided: serde_json::Value = decided.json().await.unwrap();
+        assert_eq!(decided["run_id"], "m-behind-1");
+        assert_eq!(
+            served.registry.run("m-behind-2").unwrap().unwrap().verdict,
+            None
         );
     }
 

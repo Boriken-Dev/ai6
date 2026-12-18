@@ -74,6 +74,17 @@ pub struct ControlRequest {
     pub idempotency_key: String,
 }
 
+/// The query of `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeRequest {
+    /// The Run to probe (its UID or handle); refused, naming the Run that holds verification,
+    /// when that is another. Without it the Mission's latest Run, or the one that holds
+    /// verification when the latest was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
 /// What `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe` answers: the
 /// request for probes as recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

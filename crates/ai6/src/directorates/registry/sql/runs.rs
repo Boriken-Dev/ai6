@@ -10,10 +10,11 @@ use super::{SqlRegistry, from_json, to_json};
 use crate::directorates::medical::exposure::Exposure;
 use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::runs::{
-    FinalReport, MissionVerdict, NewRun, RunError, RunRecord, RunResult, RunStore, RunUpdate,
-    apply_fenced, apply_probe_request, apply_recommendation, apply_verdict, check_brief, latest,
-    lose, merged_exposure, opened, parse_run, run_json, same_run, settle_results, take,
-    validate_final_report, validate_new_run, validate_run_id, validate_verdict,
+    FinalReport, Judging, MissionVerdict, NewRun, RunError, RunRecord, RunResult, RunStore,
+    RunUpdate, apply_fenced, apply_probe_request, apply_recommendation, apply_verdict, check_brief,
+    judged_run, latest, lose, merged_exposure, opened, parse_run, run_json, same_run,
+    settle_results, take, validate_final_report, validate_new_run, validate_run_id,
+    validate_verdict,
 };
 use crate::directorates::registry::store::{invalid_data, validate_station_id};
 
@@ -97,6 +98,19 @@ impl SqlRegistry {
             put_run(tx, &record, revision, &self.current_limits().runs)?;
             Ok(record)
         })
+    }
+
+    /// The Run a person's word on a Mission is on, read in the transaction that writes it.
+    fn judged_in(
+        &self,
+        tx: &mut Tx<'_>,
+        operation: &str,
+        mission_id: &str,
+        run: Option<&str>,
+        judging: Judging,
+    ) -> Result<RunRecord, RunError> {
+        let records = records(tx, Some(mission_id), &self.current_limits().runs)?;
+        judged_run(records, operation, run, judging, |key| lease_in(tx, key))
     }
 
     fn open_run_when(
@@ -309,59 +323,47 @@ impl RunStore for SqlRegistry {
         })?))
     }
 
-    fn record_verdict(
+    fn record_verdict_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         verdict: &MissionVerdict,
     ) -> Result<RunRecord, RunError> {
         validate_verdict(verdict, &self.current_limits().runs)?;
         self.write(|tx, revision| {
-            let mut record = latest(
-                records(tx, Some(mission_id), &self.current_limits().runs)?
-                    .into_iter()
-                    .filter(|record| record.operation.as_deref() == Some(operation)),
-            )
-            .ok_or(RunError::NotFound)?;
+            let mut record = self.judged_in(tx, operation, mission_id, run, Judging::Verdict)?;
             apply_verdict(&mut record, verdict.clone())?;
             put_run(tx, &record, revision, &self.current_limits().runs)?;
             Ok(record)
         })
     }
 
-    fn record_recommendation(
+    fn record_recommendation_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         recommendation: &MissionVerdict,
     ) -> Result<RunRecord, RunError> {
         validate_verdict(recommendation, &self.current_limits().runs)?;
         self.write(|tx, revision| {
-            let mut record = latest(
-                records(tx, Some(mission_id), &self.current_limits().runs)?
-                    .into_iter()
-                    .filter(|record| record.operation.as_deref() == Some(operation)),
-            )
-            .ok_or(RunError::NotFound)?;
+            let mut record = self.judged_in(tx, operation, mission_id, run, Judging::Verifying)?;
             apply_recommendation(&mut record, recommendation.clone())?;
             put_run(tx, &record, revision, &self.current_limits().runs)?;
             Ok(record)
         })
     }
 
-    fn request_probe(
+    fn request_probe_on(
         &self,
         operation: &str,
         mission_id: &str,
+        run: Option<&str>,
         at: f64,
     ) -> Result<RunRecord, RunError> {
         self.write(|tx, revision| {
-            let mut record = latest(
-                records(tx, Some(mission_id), &self.current_limits().runs)?
-                    .into_iter()
-                    .filter(|record| record.operation.as_deref() == Some(operation)),
-            )
-            .ok_or(RunError::NotFound)?;
+            let mut record = self.judged_in(tx, operation, mission_id, run, Judging::Verifying)?;
             apply_probe_request(&mut record, at)?;
             put_run(tx, &record, revision, &self.current_limits().runs)?;
             Ok(record)

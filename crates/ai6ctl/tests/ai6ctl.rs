@@ -3402,3 +3402,85 @@ async fn green_ink_list_names_the_records_the_gateway_could_not_read() {
     assert!(!text.contains("hunter2"), "{text}");
     let _ = shutdown.send(());
 }
+
+#[tokio::test]
+async fn missions_verdict_passes_the_run() {
+    let (server, shutdown, access_token, registry_dir) = start_gateway().await;
+    let registry = FileRegistry::open(registry_dir.path());
+    registry
+        .check_in(
+            "worker-01",
+            serde_json::from_value(serde_json::json!({ "operations": ["station-01"] })).unwrap(),
+        )
+        .unwrap();
+    // Run 1 waits for verification; a newer attempt at the same Mission was lost.
+    let first = registry
+        .open_run(
+            ai6::NewRun::builder("behind-1", "behind", "worker-01")
+                .operation("station-01")
+                .build(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    registry
+        .update_run(
+            &first.id,
+            "worker-01",
+            first.fence,
+            ai6::RunUpdate::default().result(ai6::RunResult::new("verifying")),
+        )
+        .unwrap();
+    registry
+        .open_run(
+            ai6::NewRun::builder("behind-2", "behind", "worker-01")
+                .operation("station-01")
+                .number(2, Some("behind-1".to_owned()))
+                .build(),
+            Duration::from_millis(1),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    registry
+        .lose_run("behind-2", "its Station went dark")
+        .unwrap();
+    let verdict = |run: &'static str| {
+        let (server, token) = (server.clone(), access_token.clone());
+        async move {
+            let args = [
+                "missions",
+                "verdict",
+                "behind",
+                "disputed",
+                "--run",
+                run,
+                "--operation",
+                "station-01",
+            ];
+            ai6ctl(server, Some(token), &args).await
+        }
+    };
+
+    // The lost newer attempt is refused, and the refusal names the Run that holds verification.
+    let masked = verdict("behind-2").await;
+    assert_eq!(masked.status.code(), Some(1));
+    let said = String::from_utf8(masked.stderr).unwrap();
+    assert!(said.contains("409") && said.contains("behind-1"), "{said}");
+    for id in ["behind-1", "behind-2"] {
+        assert_eq!(registry.run(id).unwrap().unwrap().verdict, None, "{id}");
+    }
+
+    let judged = verdict("behind-1").await;
+    assert!(
+        judged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&judged.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(judged.stdout).unwrap(),
+        "behind run 1: disputed by viewer-007\n"
+    );
+    let kept = registry.run("behind-1").unwrap().unwrap().verdict.unwrap();
+    assert_eq!(kept.verdict, ai6::OutcomeVerdict::Disputed);
+    assert_eq!(registry.run("behind-2").unwrap().unwrap().verdict, None);
+    let _ = shutdown.send(());
+}
