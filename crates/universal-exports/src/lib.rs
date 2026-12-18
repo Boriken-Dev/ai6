@@ -4928,6 +4928,89 @@ pub(crate) async fn mission_key(gateway: &Gateway, id: &str) -> Result<String, A
     Ok(named_mission(gateway, id).await?.mission_id)
 }
 
+/// What the `{mission_id}` of a route that acts on a Mission names.
+pub(crate) struct Acted {
+    /// The Mission's UID.
+    pub(crate) mission: String,
+    /// The Run's UID when the ID was a Run's UID or handle: the Run the action is bound to.
+    pub(crate) run: Option<String>,
+}
+
+/// The Mission, and the Run when the ID names one, that `id` names for an action. `id` is a
+/// Mission's UID, key or handle, or a Run's UID or handle (`<handle>.<n>`); an ID that names a
+/// Mission and a Run is a 409 naming both, and one that names neither, nor a Mission with Run
+/// records, nor one on the board, a 404, where [`named_mission`] takes it as it is. Without a
+/// Registry the ID is the Mission's.
+pub(crate) async fn acted_mission(gateway: &Gateway, id: &str) -> Result<Acted, ApiError> {
+    let Some(registry) = gateway.registry.clone() else {
+        return Ok(Acted {
+            mission: id.to_owned(),
+            run: None,
+        });
+    };
+    let wanted = id.to_owned();
+    let (mission, run, with_runs) = tokio::task::spawn_blocking(move || {
+        let mission = registry.resolve_mission(&wanted)?;
+        let run = match registry.run(&wanted) {
+            Ok(Some(run)) => Some(run),
+            // Not the shape of a Run's UID: it may still be its handle.
+            _ => match wanted.rsplit_once('.') {
+                Some((handle, attempt)) => {
+                    match (attempt.parse::<u32>(), registry.resolve_mission(handle)?) {
+                        (Ok(attempt), Some(owner)) => registry
+                            .mission_runs(&owner.mission_id)?
+                            .into_iter()
+                            .find(|run| run.number == attempt),
+                        _ => None,
+                    }
+                }
+                None => None,
+            },
+        };
+        let with_runs = mission.is_none()
+            && run.is_none()
+            && !registry
+                .mission_runs(&wanted)
+                .unwrap_or_default()
+                .is_empty();
+        Ok::<_, std::io::Error>((mission, run, with_runs))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    match (mission, run) {
+        (Some(mission), Some(run)) => Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            format!(
+                "{id:?} names the Mission {} and the Run {} of Mission {}; name one of them by its UID",
+                mission.mission_id, run.id, run.mission_id
+            ),
+        )),
+        (Some(mission), None) => Ok(Acted {
+            mission: mission.mission_id,
+            run: None,
+        }),
+        (None, Some(run)) => Ok(Acted {
+            mission: run.mission_id,
+            run: Some(run.id),
+        }),
+        (None, None) => {
+            let on_board = {
+                let (by_run, by_brief) = gateway.mission_claims(id).await;
+                !by_run.is_empty() || !by_brief.is_empty()
+            };
+            if with_runs || on_board {
+                Ok(Acted {
+                    mission: id.to_owned(),
+                    run: None,
+                })
+            } else {
+                Err(ApiError::not_found())
+            }
+        }
+    }
+}
+
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/rename`: gives the Mission
 /// the handle `{"handle": …}`, under `mission.control`. Its UID, and everything keyed by it,
 /// stays; the old handle still names it. A refusal is `{"error": TEXT}`.

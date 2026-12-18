@@ -8,8 +8,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
-use ai6::wire::controls::ControlRequest;
 pub use ai6::wire::controls::ControlStatus;
+use ai6::wire::controls::{ControlRequest, ENDED_RUN};
 use ai6::{AuditRecord, ControlChange, ControlRecord, StationSettings};
 use ai6_diptel::{
     ControlAction, ControlId, MissionControl, MissionId, OperationId, RunId, control_frames,
@@ -661,19 +661,53 @@ impl Gateway {
             tracing::error!("the open controls of {station} could not be read: {error}");
             store_unavailable()
         })?;
-        // Each goes to the head of the queue, so the oldest is put there last.
-        let handed: Vec<String> = open
+        // Each goes to the head of the queue, so the oldest is put there last. One bound to a Run
+        // its Mission has since left is answered as rejected and not handed out again: it would
+        // act on the Run that came after.
+        let handed: Vec<ControlRecord> = open
             .into_iter()
             .filter(|record| record.status == "delivered")
-            .map(|record| record.control_id)
             .collect();
-        for id in handed.into_iter().rev() {
+        let registry = self.registry.clone().ok_or_else(store_unavailable)?;
+        let superseded: Vec<String> = handed
+            .iter()
+            .filter(|record| {
+                record.run.as_deref().is_some_and(|bound| {
+                    registry
+                        .mission_runs(&record.mission)
+                        .ok()
+                        .and_then(|runs| {
+                            runs.into_iter().max_by(|left, right| {
+                                left.number
+                                    .cmp(&right.number)
+                                    .then(left.lease_expires.total_cmp(&right.lease_expires))
+                            })
+                        })
+                        .is_some_and(|current| {
+                            current.id != bound && current.provider_id.as_deref() != Some(bound)
+                        })
+                })
+            })
+            .map(|record| record.control_id.clone())
+            .collect();
+        let at = unix_timestamp()?;
+        for id in handed.into_iter().map(|record| record.control_id).rev() {
+            let gone = superseded.contains(&id);
             self.change_control(&id, &mut |held| {
                 Ok(match held {
                     Some(held) if held.status == "delivered" && held.station == station => {
-                        ControlChange::Put(Box::new(ControlRecord {
-                            status: "queued".to_owned(),
-                            ..held.clone()
+                        ControlChange::Put(Box::new(if gone {
+                            ControlRecord {
+                                status: "rejected".to_owned(),
+                                reason: Some(ENDED_RUN.to_owned()),
+                                finished_at: Some(at),
+                                ..held.clone()
+                            }
+                        } else {
+                            ControlRecord {
+                                status: "queued".to_owned(),
+                                ..held.clone()
+                            }
                         }))
                     }
                     _ => ControlChange::Keep,
@@ -745,7 +779,27 @@ fn asked_of(record: &ControlRecord) -> Option<Asked> {
 /// Where a control goes: the Station holding the Mission, and its current Run.
 struct Target {
     station: String,
+    /// The provider's ID for the Mission's current Run, when it has one.
     run: Option<String>,
+    /// The UID of the Mission's current Run record, when it has one.
+    current: Option<String>,
+}
+
+impl Target {
+    /// Whether `expected` is the Mission's current Run: a Run's UID (`by_uid`) is the current
+    /// record's, a provider's ID the current one's when it has one. True when nothing says which
+    /// it is.
+    fn is_current(&self, expected: &str, by_uid: bool) -> bool {
+        if self.current.as_deref() == Some(expected) {
+            return true;
+        }
+        match (&self.run, &self.current) {
+            (_, None) => true,
+            (Some(run), _) if !by_uid => run == expected,
+            (None, _) if !by_uid => true,
+            _ => false,
+        }
+    }
 }
 
 /// Where a control for a Mission goes.
@@ -890,12 +944,14 @@ fn control_target(
     let run = latest
         .as_ref()
         .and_then(|record| record.provider_id.clone());
+    let current = latest.as_ref().map(|record| record.id.clone());
     if let Some(record) = &latest
         && is_live(&record.station)
     {
         return Ok(Routing::To(Target {
             station: record.station.clone(),
             run,
+            current,
         }));
     }
     if let Some(lease) = &leased
@@ -904,6 +960,7 @@ fn control_target(
         return Ok(Routing::To(Target {
             station: lease.station().to_owned(),
             run,
+            current,
         }));
     }
     let now = std::time::SystemTime::now()
@@ -930,6 +987,7 @@ fn control_target(
             Routing::To(Target {
                 station: lease.station().to_owned(),
                 run,
+                current,
             })
         }))
 }
@@ -1000,10 +1058,11 @@ pub(crate) async fn request_control(
     Path((operation_id, mission_id)): Path<(String, String)>,
     Json(request): Json<ControlRequest>,
 ) -> Result<(StatusCode, Json<ControlStatus>), ApiError> {
-    let mission_id = crate::mission_key(&gateway, &mission_id).await?;
+    // A Run's UID or handle acts on its Mission, with that Run the one expected.
+    let acted = crate::acted_mission(&gateway, &mission_id).await?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
-    let mission = MissionId::new(mission_id).map_err(|_| ApiError::bad_request())?;
+    let mission = MissionId::new(acted.mission).map_err(|_| ApiError::bad_request())?;
     let action = ControlAction::parse(&request.action).ok_or_else(ApiError::bad_request)?;
     if !valid_key(
         &request.idempotency_key,
@@ -1019,8 +1078,16 @@ pub(crate) async fn request_control(
     {
         return Err(ApiError::bad_request());
     }
-    let expected_run = request
-        .run_id
+    if let (Some(named), Some(asked)) = (&acted.run, &request.run_id)
+        && named != asked
+    {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            format!("the route names Run {named} and the request names Run {asked}"),
+        ));
+    }
+    let bound_run = acted.run.clone().or_else(|| request.run_id.clone());
+    let expected_run = bound_run
         .clone()
         .map(RunId::new)
         .transpose()
@@ -1029,7 +1096,7 @@ pub(crate) async fn request_control(
         action,
         agent: request.agent.clone(),
         message: request.message.clone(),
-        run: request.run_id.clone(),
+        run: bound_run,
     };
     authorize_operation_action(&gateway, person.clone(), &operation, "mission.control").await?;
     let key = IdempotencyKey {
@@ -1109,7 +1176,11 @@ pub(crate) async fn request_control(
                 .iter()
                 .any(|record| record.station() == station);
             Ok(if known {
-                Routing::To(Target { station, run: None })
+                Routing::To(Target {
+                    station,
+                    run: None,
+                    current: None,
+                })
             } else {
                 Routing::Unknown
             })
@@ -1188,13 +1259,21 @@ pub(crate) async fn request_control(
         }
         Routing::NoStation | Routing::Ended(_) => return Err(no_station()),
     };
-    let run = match (expected_run, &target.run) {
-        (Some(expected), Some(current)) if expected.as_str() != current => {
-            return Err(ApiError::from(GatewayError::Conflict));
+    // The Run current now is the one the control is bound to when the caller named none, so a
+    // control that outlives it is never taken for its successor's.
+    let run = match expected_run {
+        Some(expected) if !target.is_current(expected.as_str(), acted.run.is_some()) => {
+            return Err(ApiError::refused(
+                StatusCode::CONFLICT,
+                format!("Run {expected} is not the Mission's current Run: {ENDED_RUN}"),
+            ));
         }
-        (Some(expected), _) => Some(expected),
-        (None, Some(current)) => RunId::new(current.clone()).ok(),
-        (None, None) => None,
+        Some(expected) => Some(expected),
+        None => target
+            .run
+            .clone()
+            .or_else(|| target.current.clone())
+            .and_then(|current| RunId::new(current).ok()),
     };
     let control_id = ControlId::new(control_id_of(&key)).map_err(|_| ApiError::internal())?;
     let mut control = MissionControl::builder(
@@ -2942,5 +3021,176 @@ pub(crate) mod tests {
             "the finished one was dropped"
         );
         assert!(book.entries.contains_key("c2") && book.entries.contains_key("c3"));
+    }
+
+    /// Opens Mission `mission-g`'s next Run record at `worker`, which the one before is no longer
+    /// the current of.
+    fn open_successor(served: &Served) {
+        served
+            .registry
+            .open_run(
+                NewRun::builder("record-g2", "mission-g", "worker")
+                    .operation("G")
+                    .provider_id("run-g2")
+                    .number(2, Some("record-g".to_owned()))
+                    .build(),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_run_uid_on_a_mission_route_binds_that_run() {
+        let served = served().await;
+        let asked = ask(
+            &served,
+            &served.operator,
+            "G",
+            "record-g",
+            serde_json::json!({"action": "interrupt", "idempotency_key": "by-run"}),
+        )
+        .await;
+        assert_eq!(asked.status(), StatusCode::ACCEPTED);
+        let queued: serde_json::Value = asked.json().await.unwrap();
+        assert_eq!(queued["mission_id"], "mission-g");
+        assert_eq!(queued["run_id"], "record-g");
+        let control = take(&served, "worker").await.unwrap();
+        assert_eq!(control.mission_id().as_str(), "mission-g");
+        assert_eq!(control.run_id().map(|run| run.as_str()), Some("record-g"));
+
+        // The Run the route names is not the one the request names.
+        let disagreeing = ask(
+            &served,
+            &served.operator,
+            "G",
+            "record-g",
+            serde_json::json!({"action": "interrupt", "run_id": "run-g", "idempotency_key": "two"}),
+        )
+        .await;
+        assert_eq!(disagreeing.status(), StatusCode::CONFLICT);
+
+        // Once its Mission has a newer Run, the Run named is not the current one: nothing is
+        // queued for the successor in its place.
+        open_successor(&served);
+        let stale = ask(
+            &served,
+            &served.operator,
+            "G",
+            "record-g",
+            serde_json::json!({"action": "interrupt", "idempotency_key": "late"}),
+        )
+        .await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let body = stale.text().await.unwrap();
+        assert!(body.contains(ENDED_RUN), "{body}");
+        assert!(take(&served, "worker").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_unknown_id_is_refused_not_taken_as_a_mission() {
+        let served = served().await;
+        for (action, extra) in [
+            ("drop", serde_json::json!({"station": "worker"})),
+            ("cancel", serde_json::json!({})),
+        ] {
+            let mut body = serde_json::json!({"action": action, "idempotency_key": "nobody"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let asked = ask(&served, &served.operator, "G", "run-nobody-knows", body).await;
+            assert_eq!(asked.status(), StatusCode::NOT_FOUND, "{action}");
+        }
+        assert!(served.registry.list_audit(10).unwrap().is_empty());
+        assert!(take(&served, "worker").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_id_naming_a_mission_and_a_run_is_refused_naming_both() {
+        let served = served().await;
+        let brief = ai6::Brief {
+            title: "Same name".to_owned(),
+            body: "A Mission keyed like a Run.".to_owned(),
+            id: "mission-same".to_owned(),
+            mission_id: None,
+            handle: None,
+            name: None,
+            source: "universal-exports".to_owned(),
+            operation: Some("G".to_owned()),
+            agent: None,
+            role: None,
+            tags: Vec::new(),
+            stations: Vec::new(),
+            web: None,
+            priority: 0,
+            url: None,
+            data: ai6::BriefData::default(),
+            created: String::new(),
+            version: 1,
+            provenance: None,
+        };
+        served.registry.submit_brief(&brief).unwrap();
+        // A Run whose UID is the Mission's key.
+        let key = brief.key();
+        served
+            .registry
+            .open_run(
+                NewRun::builder(key.as_str(), "mission-g", "worker")
+                    .operation("G")
+                    .provider_id("run-same")
+                    .number(2, Some("record-g".to_owned()))
+                    .build(),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        let asked = ask(
+            &served,
+            &served.operator,
+            "G",
+            &key,
+            serde_json::json!({"action": "interrupt", "idempotency_key": "both"}),
+        )
+        .await;
+        assert_eq!(asked.status(), StatusCode::CONFLICT);
+        let body = asked.text().await.unwrap();
+        assert!(
+            body.contains(&format!("Mission {key}")) && body.contains(&format!("Run {key}")),
+            "{body}"
+        );
+        assert!(take(&served, "worker").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_redelivered_control_for_an_ended_run_is_rejected_not_handed_out_again() {
+        let served = served().await;
+        let asked = ask(
+            &served,
+            &served.operator,
+            "G",
+            "mission-g",
+            serde_json::json!({"action": "cancel", "idempotency_key": "cancel-late"}),
+        )
+        .await;
+        let queued: serde_json::Value = asked.json().await.unwrap();
+        let control_id = queued["control_id"].as_str().unwrap().to_owned();
+        assert_eq!(queued["run_id"], "run-g");
+        take(&served, "worker").await.unwrap();
+
+        // The Mission goes on to another Run while the Station restarts.
+        open_successor(&served);
+        let restarted = restarted(&served).await;
+        let again = reqwest::Client::new()
+            .get(format!(
+                "{}/v1/station/controls/next?station=worker&wait_ms=50&fresh=true",
+                restarted.base
+            ))
+            .bearer_auth(STATION_TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::NO_CONTENT);
+        let settled = served.registry.control(&control_id).unwrap().unwrap();
+        assert_eq!(settled.status, "rejected");
+        assert_eq!(settled.reason.as_deref(), Some(ENDED_RUN));
+        assert!(settled.finished_at.is_some());
     }
 }

@@ -100,3 +100,7 @@ pub struct ProbeRequested {
     /// When it was asked for, as Unix seconds.
     pub requested_at: f64,
 }
+
+/// What a control is answered when the Run it was for is no longer its Mission's current one:
+/// the Station and the gateway both say it, so a client can match on it.
+pub const ENDED_RUN: &str = "the Run it was for has ended";

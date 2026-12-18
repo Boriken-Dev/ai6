@@ -132,9 +132,9 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
         return ControlOutcome::rejected(current, reason);
     }
     if let Some(expected) = control.run_id()
-        && mission.run_ids.last().map(|id| id.as_str()) != Some(expected.as_str())
+        && !is_current_run(state, mission_id, &mission, expected.as_str())
     {
-        return ControlOutcome::rejected(current, "the Mission has moved on to another Run");
+        return ControlOutcome::rejected(current, crate::wire::controls::ENDED_RUN);
     }
     let result = match control.action() {
         ControlAction::Cancel => cancel(state, &mission).await,
@@ -169,6 +169,41 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
                 .and_then(|missions| missions.get(mission_id).map(|mission| mission.state))
                 .map_or(current, |after| Some(after.as_str()));
             ControlOutcome::rejected(now, reason)
+        }
+    }
+}
+
+/// Whether `expected`, a Run's UID or its provider's Run ID, is the Mission's current Run: the
+/// newest Run record the Registry holds, which a Run that began after the control was asked for
+/// has already replaced, else the last Run the book kept. A provider ID the newest record has not
+/// yet recorded still stands for it unless an older record holds it.
+fn is_current_run(
+    state: &DaemonState,
+    mission_id: &str,
+    mission: &Mission,
+    expected: &str,
+) -> bool {
+    let in_book = mission.run_ids.last().map(|id| id.as_str()) == Some(expected);
+    let Ok(records) = state.intake.mission_runs(mission_id) else {
+        return in_book;
+    };
+    let Some(newest) = records.iter().max_by(|left, right| {
+        left.number
+            .cmp(&right.number)
+            .then(left.lease_expires.total_cmp(&right.lease_expires))
+    }) else {
+        return in_book;
+    };
+    if newest.id == expected {
+        return true;
+    }
+    match newest.provider_id.as_deref() {
+        Some(provider) => provider == expected,
+        None => {
+            in_book
+                && !records
+                    .iter()
+                    .any(|record| record.provider_id.as_deref() == Some(expected))
         }
     }
 }
@@ -1320,6 +1355,47 @@ mod tests {
             mission_state(&state, "mission-1").state,
             MissionState::Blocked
         );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_redelivered_cancel_for_an_ended_run_is_rejected_not_applied_to_its_successor() {
+        use crate::directorates::registry::runs::NewRun;
+
+        let root = tempfile::tempdir().unwrap();
+        let state = state_in(root.path(), TWO_AGENTS);
+        blocked_mission(&state).await;
+        let hold = run_hold(&state, "mission-1").unwrap();
+        // The Mission went on to another Run while the control waited to be handed out again.
+        state
+            .intake
+            .open_run(
+                NewRun::builder("successor-run", "mission-1", state.station_id.as_str())
+                    .operation("G")
+                    .provider_id("provider-successor")
+                    .number(2, Some(hold.id.clone()))
+                    .build(),
+                DEFAULT_LEASE,
+            )
+            .unwrap();
+
+        let outcome = apply(&state, &on_run(control("mission-1", ControlAction::Cancel))).await;
+        assert_eq!(outcome.outcome, "rejected", "{outcome:?}");
+        assert_eq!(
+            outcome.reason.as_deref(),
+            Some(crate::wire::controls::ENDED_RUN)
+        );
+        assert_eq!(
+            mission_state(&state, "mission-1").state,
+            MissionState::Blocked,
+            "the Mission was left as it was"
+        );
+        // The Run named by its UID is judged the same way.
+        let by_uid = control("mission-1", ControlAction::Cancel)
+            .into_builder()
+            .run(RunId::new(hold.id.clone()).unwrap())
+            .build();
+        assert_eq!(apply(&state, &by_uid).await.outcome, "rejected");
         stop(&state);
     }
 
