@@ -115,6 +115,7 @@ facts charge.keeper_clearance
 facts gateway.agent_link_sees_proxy_address
 facts gateway.public_pages_on_api_origin
 facts gateway.shared_station_token_accepted
+facts grant.reaches
 facts operations.rewritten_base_allowed
 facts operations.sources_ca_file
 facts operations.sources_decisions

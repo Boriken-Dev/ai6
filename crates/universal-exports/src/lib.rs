@@ -49,7 +49,11 @@ mod mcp_tools;
 #[cfg(test)]
 mod mcp_tools_tests;
 mod models;
+mod node_grants;
 pub use browser_link::BrowserWebTransport;
+pub use node_grants::{
+    BohioKeyRequest, BohioKeysView, HostGrantMade, HostGrantRequest, HostGrantsView,
+};
 pub use policy::{GatewayPolicy, GatewaySubject};
 mod moneypenny;
 mod oo_preferences;
@@ -1007,6 +1011,8 @@ pub struct Gateway {
     browser_links: Option<Arc<browser_link::BrowserLinks>>,
     /// The keys Stations enrolled for their links, and the links up.
     station_links: Arc<station_link::StationLinks>,
+    /// The loop that asks who holds `station.host` on which Station, for the nodes.
+    host_checks: Arc<node_grants::HostChecks>,
     /// The providers this gateway process has loaded, reported beside each Station's.
     own_providers: Arc<Vec<ai6::providers::ProviderEntry>>,
     /// What keeps this gateway from being whole while it serves: the stored records it left out
@@ -1280,6 +1286,7 @@ impl Gateway {
             agent_links: None,
             browser_links: None,
             station_links: Arc::default(),
+            host_checks: Arc::default(),
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
@@ -2611,6 +2618,7 @@ impl Gateway {
     pub fn router(self) -> Router {
         let max_frame_bytes = self.config.limits.max_frame_bytes;
         self.start_sweeper();
+        self.host_checks.start(&self);
         if let (Some(assistant), Some(registry)) = (&self.assistant, &self.registry) {
             assistant.start_log(registry.clone());
         }
@@ -3167,6 +3175,22 @@ impl Gateway {
             .route(
                 "/v1/user/stations/{station_id}/link",
                 axum::routing::delete(station_link::unlink),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/grants",
+                get(node_grants::list).post(node_grants::create),
+            )
+            .route(
+                "/v1/user/stations/{station_id}/host/grants/{grant}",
+                axum::routing::delete(node_grants::revoke),
+            )
+            .route(
+                "/v1/user/me/bohio-keys",
+                get(node_grants::keys).post(node_grants::enrol),
+            )
+            .route(
+                "/v1/user/me/bohio-keys/{key}",
+                axum::routing::delete(node_grants::forget),
             )
             .route("/v1/user/moneypenny/commands", get(moneypenny::commands::list))
             .route(

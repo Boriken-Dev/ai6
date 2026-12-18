@@ -166,6 +166,43 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
 }
 
 #[test]
+fn reaching_a_station_host_is_the_chiefs_until_a_role_is_given_it() {
+    for action in ["station.host", "station.host.grant"] {
+        assert!(
+            STATION_ACTIONS.contains(&action),
+            "{action} is a Station action"
+        );
+        assert!(
+            !OPERATION_ACTIONS.contains(&action),
+            "{action} means nothing on an Operation"
+        );
+        for (name, role) in &seeded_policy().roles {
+            assert!(
+                !role.actions.iter().any(|held| held == action),
+                "{name} must not hold {action}"
+            );
+        }
+    }
+    let access = compile(
+        &seeded_with(
+            &[("person:person-olga", "*", "controller")],
+            &["person:person-boss"],
+        ),
+        &[],
+    )
+    .unwrap();
+    for action in ["station.host", "station.host.grant"] {
+        assert!(allowed(&access, &person("boss", &[]), action, "station:hq"));
+        assert!(!allowed(
+            &access,
+            &person("olga", &[]),
+            action,
+            "station:hq"
+        ));
+    }
+}
+
+#[test]
 fn every_seeded_role_holds_assistant_external_as_it_holds_assistant_own_agent() {
     let seeded = seeded_policy();
     assert!(ACTIONS.contains(&"assistant.external"));

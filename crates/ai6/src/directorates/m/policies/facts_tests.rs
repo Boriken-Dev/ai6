@@ -461,3 +461,86 @@ pub(super) fn a_runner_of_another_build_and_an_ambient_login_are_reported_and_a_
         );
     }
 }
+
+/// `grant.reaches`: a grant that lets its subject run programs or reach other hosts is a fact the
+/// profile in force judges, reported by `default`, taken by `open`, and refused where a profile
+/// says so.
+#[test]
+pub(super) fn a_grant_that_reaches_beyond_reading_is_judged_by_the_profile_in_force() {
+    let (default, open) = judges();
+    let allow = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        GrantFacts::of(&allow(&["power", "info", "exec", "forward.listen"])).reaches,
+        ["exec", "forward.listen", "power"],
+        "in the order the fact lists them"
+    );
+    assert!(
+        default
+            .judge_node_grant(&allow(&["info", "fs.read"]))
+            .unwrap()
+            .is_empty()
+    );
+    let reported = default
+        .judge_node_grant(&allow(&["info", "exec", "shell"]))
+        .unwrap();
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert_eq!(reported[0].key, "grant.reaches");
+    assert!(
+        reported[0].value.contains("exec") && reported[0].value.contains("shell"),
+        "{reported:?}"
+    );
+    assert_eq!(reported[0].response, OnUnmet::Report);
+    assert!(
+        open.judge_node_grant(&allow(&["exec", "power"]))
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut record = PoliciesRecord {
+        using: "no-power".to_owned(),
+        ..PoliciesRecord::default()
+    };
+    let mut custom = PolicyRecord {
+        base: Some("default".to_owned()),
+        ..PolicyRecord::default()
+    };
+    custom.rules.insert(
+        "facts".to_owned(),
+        BTreeMap::from([(
+            "grant.reaches".to_owned(),
+            PolicyRule {
+                values: Some(vec![
+                    "exec".to_owned(),
+                    "shell".to_owned(),
+                    "session".to_owned(),
+                ]),
+                on_unmet: Some(OnUnmet::Refuse),
+                ..PolicyRule::new(RuleKind::SubsetOf)
+            },
+        )]),
+    );
+    record.policy.insert("no-power".to_owned(), custom);
+    let chosen = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
+        .unwrap()
+        .effective()
+        .unwrap();
+    assert!(
+        chosen
+            .judge_node_grant(&allow(&["exec", "shell"]))
+            .unwrap()
+            .is_empty()
+    );
+    let refused = chosen
+        .judge_node_grant(&allow(&["exec", "power"]))
+        .unwrap_err();
+    assert!(
+        refused.contains("no-power") && refused.contains("grant.reaches"),
+        "{refused}"
+    );
+}

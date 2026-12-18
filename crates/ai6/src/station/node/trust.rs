@@ -25,7 +25,8 @@ use super::local::{LocalGrants, unix_now};
 use super::{NodeError, grant, settings};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::node_grants::{
-    NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject, StationNode,
+    BohioKey, BohioKeyState, HostAnswer, NodeGrant, NodeGrantStore as _, NodeScope, NodeSubject,
+    StationNode,
 };
 use crate::directorates::registry::store::AuditRecord;
 
@@ -37,6 +38,9 @@ pub const STRANGERS_KEPT: usize = 64;
 
 /// The audit action of a grant made on the host, recorded when the Registry answers again.
 pub const LOCAL_GRANT_ACTION: &str = "station.host.grant.local";
+
+/// The audit action of a key a person enrolled that a node saw complete a handshake.
+pub const KEY_PROVED_ACTION: &str = "station.host.key.proved";
 
 /// What the node reads from the Registry, whole.
 #[non_exhaustive]
@@ -52,6 +56,12 @@ pub struct Snapshot {
     /// The Station that held the Headquarters lease when it was read; none when it had expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headquarters: Option<String>,
+    /// The Bohío client keys people enrolled, pending and proven.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<BohioKey>,
+    /// The gateway's answers to whether a person holds `station.host` on a Station.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<HostAnswer>,
 }
 
 impl Snapshot {
@@ -60,6 +70,8 @@ impl Snapshot {
         self.nodes == other.nodes
             && self.grants == other.grants
             && self.headquarters == other.headquarters
+            && self.keys == other.keys
+            && self.answers == other.answers
     }
 }
 
@@ -94,6 +106,18 @@ pub trait Source: Send + Sync {
     ///
     /// The audit record cannot be written.
     fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>;
+
+    /// Takes `peer` as proved by a handshake seen at `seen_at` if a person enrolled it and the
+    /// enrolment was still pending then; the person, when it was. A key nobody enrolled proves
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// The Registry cannot be written, or the audit record of the proof cannot be.
+    fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
+        let _ = (station, peer, seen_at);
+        Ok(None)
+    }
 }
 
 /// Signs a Station's node record with the Station's identity.
@@ -160,7 +184,42 @@ impl Source for RegistrySource {
             nodes,
             grants: self.registry.node_grants()?,
             headquarters,
+            keys: self.registry.bohio_keys()?,
+            answers: self.registry.host_answers()?,
         })
+    }
+
+    fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
+        let Some(key) = self.registry.bohio_key(peer)? else {
+            return Ok(None);
+        };
+        let BohioKeyState::Pending { expires_at } = key.state else {
+            return Ok(None);
+        };
+        if seen_at < key.enrolled_at || seen_at > expires_at {
+            return Ok(None);
+        }
+        // The record is written before the key is taken: a proof that cannot be told is not made.
+        let station = if station.is_empty() {
+            "unknown"
+        } else {
+            station
+        };
+        let digest: String = peer
+            .trim_start_matches("sha256:")
+            .chars()
+            .take(16)
+            .collect();
+        self.registry.record_audit(&AuditRecord {
+            id: format!("host-key-proved-{digest}-{}", (seen_at * 1000.0) as u64),
+            actor: format!("person:{}", key.person),
+            action: KEY_PROVED_ACTION.to_owned(),
+            operation: String::new(),
+            resource: Some(format!("station:{station}")),
+            target: format!("station:{station} key={peer}"),
+            at: unix_now(),
+        })?;
+        self.registry.prove_bohio_key(peer, seen_at)
     }
 
     fn publish(&self) -> io::Result<()> {
@@ -339,6 +398,24 @@ impl Trust {
             .collect()
     }
 
+    /// Remembers that `peer` proved its key and was refused, newest last, up to
+    /// [`STRANGERS_KEPT`].
+    pub fn note_stranger(&self, peer: &PeerId, source: Option<SocketAddr>) {
+        let mut seen = self
+            .strangers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        seen.retain(|held| held.peer != peer.to_string());
+        seen.push_back(Stranger {
+            peer: peer.to_string(),
+            source,
+            at: (self.clock)(),
+        });
+        while seen.len() > STRANGERS_KEPT {
+            seen.pop_front();
+        }
+    }
+
     /// Reads the Registry again. On success the node's record is current, the default grant is
     /// made once, grants made on the host are told to the Registry and the snapshot replaces the
     /// last one; on failure the last one stays and answers.
@@ -366,8 +443,40 @@ impl Trust {
         };
         self.dark.store(false, Ordering::SeqCst);
         self.keep(snapshot);
+        self.prove_strangers(now);
         self.tell_of_local_grants(now);
         Ok(())
+    }
+
+    /// Takes the keys a person enrolled that have since completed a handshake with this node as
+    /// proved: the node saw the key prove itself, so its holder has the private key. The proof is
+    /// the Registry's to keep; the snapshot is read again when one was made.
+    fn prove_strangers(&self, now: f64) {
+        let Some(snapshot) = self.current() else {
+            return;
+        };
+        let mut proved = false;
+        for stranger in self.strangers() {
+            let pending = snapshot.keys.iter().any(|key| {
+                key.id == stranger.peer
+                    && matches!(key.state, BohioKeyState::Pending { expires_at }
+                        if stranger.at >= key.enrolled_at && stranger.at <= expires_at)
+            });
+            if !pending {
+                continue;
+            }
+            match self
+                .source
+                .prove(&self.station, &stranger.peer, stranger.at)
+            {
+                Ok(Some(_)) => proved = true,
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "a key a person enrolled could not be proved"),
+            }
+        }
+        if proved && let Ok(fresh) = self.source.snapshot(now) {
+            self.keep(fresh);
+        }
     }
 
     /// Whether the last read of the Registry failed: answers come from the snapshot kept.
@@ -438,8 +547,22 @@ impl Trust {
 
     /// The subjects `peer` is, by the snapshot: a Station whose signed node record names its
     /// key, and Headquarters when that Station holds the lease.
-    fn subjects(&self, snapshot: &Snapshot, peer: &str) -> Vec<NodeSubject> {
+    fn subjects(&self, snapshot: &Snapshot, peer: &str, now: f64) -> Vec<NodeSubject> {
         let mut subjects = Vec::new();
+        // A person's key counts once a node saw it complete a handshake, and only while the
+        // gateway's latest answer says the person holds `station.host` on this Station: with no
+        // answer, or one that lapsed, the key is refused.
+        for key in snapshot
+            .keys
+            .iter()
+            .filter(|key| key.id == peer && key.proven())
+        {
+            if snapshot.answers.iter().any(|answer| {
+                answer.person == key.person && answer.station == self.station && answer.permits(now)
+            }) {
+                subjects.push(NodeSubject::Person(key.person.clone()));
+            }
+        }
         for node in snapshot.nodes.iter().filter(|node| node.node_id == peer) {
             subjects.push(NodeSubject::Station(node.station.clone()));
             if snapshot.headquarters.as_deref() == Some(node.station.as_str()) {
@@ -460,7 +583,7 @@ impl Trust {
         let text = peer.to_string();
         let mut grants = Vec::new();
         if let Some(snapshot) = self.current() {
-            let subjects = self.subjects(&snapshot, &text);
+            let subjects = self.subjects(&snapshot, &text, now);
             for held in &snapshot.grants {
                 if held.node.covers(&self.station)
                     && held.live(now)
@@ -488,19 +611,7 @@ impl Keys for Trust {
     }
 
     fn stranger(&self, peer: &PeerId, _key: &KeyMaterial, source: Option<SocketAddr>) {
-        let mut seen = self
-            .strangers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|held| held.peer != peer.to_string());
-        seen.push_back(Stranger {
-            peer: peer.to_string(),
-            source,
-            at: (self.clock)(),
-        });
-        while seen.len() > STRANGERS_KEPT {
-            seen.pop_front();
-        }
+        self.note_stranger(peer, source);
     }
 }
 

@@ -1,0 +1,445 @@
+//! Authorization, audit and the profile's judgement of the grants to a Station's Bohío node,
+//! and the keys people enrol.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ai6::AuditStore as _;
+use ai6::directorates::registry::node_grants::{BohioKeyState, NodeGrantStore as _};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::controls::tests::{Served, served_configured};
+
+const ROLES: &str = r#"
+    [role.granter]
+    actions = ["station.read", "station.host.grant"]
+
+    [role.host]
+    actions = ["station.host"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "station:worker"
+    role = "granter"
+
+    [[rule]]
+    subject = "person:viewer-007"
+    scope = "station:worker"
+    role = "host"
+"#;
+
+const KEY: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000aa";
+const OTHER: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000bb";
+
+async fn served() -> Served {
+    served_configured(ROLES, None, None, |gateway| gateway).await
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+fn audits(served: &Served, action: &str) -> Vec<ai6::AuditRecord> {
+    served
+        .registry
+        .list_audit(500)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == action)
+        .collect()
+}
+
+async fn send(
+    served: &Served,
+    token: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = reqwest::Client::new()
+        .request(method, format!("{}{path}", served.base))
+        .bearer_auth(token);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    let text = response.text().await.unwrap();
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+fn grants(station: &str) -> String {
+    format!("/v1/user/stations/{station}/host/grants")
+}
+
+#[tokio::test]
+async fn a_grant_needs_station_host_grant_on_that_station() {
+    let served = served().await;
+    let body = json!({"subject": "headquarters", "allow": ["info", "fs.read"]});
+
+    // A person without it, and a person with it on another Station only, make nothing.
+    for (token, station) in [(&served.viewer, "worker"), (&served.operator, "hq")] {
+        let (status, _) = send(
+            &served,
+            token,
+            reqwest::Method::POST,
+            &grants(station),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{station}");
+    }
+    assert!(served.registry.node_grants().unwrap().is_empty());
+    assert!(audits(&served, "station.host.grant").is_empty());
+
+    // Every Station's node needs it on every Station.
+    let every = json!({"node": "*", "subject": "headquarters", "allow": ["info"]});
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(every),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "held on one Station of two");
+
+    let (status, made) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["grant"]["node"], "station:worker");
+    assert_eq!(made["grant"]["issued_by"], "person:operator-007");
+    assert!(made["findings"].as_array().unwrap().is_empty(), "{made}");
+    let id = made["grant"]["id"].as_str().unwrap().to_owned();
+    let written = audits(&served, "station.host.grant");
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].actor, "operator-007");
+    assert_eq!(written[0].resource.as_deref(), Some("station:worker"));
+    assert!(written[0].target.starts_with(&id), "{}", written[0].target);
+
+    // Read and taken away by the same right, and by no other.
+    let (status, _) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::GET,
+        &grants("worker"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, listed) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::GET,
+        &grants("worker"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["grants"].as_array().unwrap().len(), 1);
+    assert!(
+        listed["permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("exec"))
+    );
+    let one = format!("{}/{id}", grants("worker"));
+    let (status, _) = send(&served, &served.viewer, reqwest::Method::DELETE, &one, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(served.registry.node_grants().unwrap().len(), 1);
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &one,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(served.registry.node_grants().unwrap().is_empty());
+    assert_eq!(audits(&served, "station.host.revoke").len(), 1);
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &one,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A grant's ID is not used again, even after it was taken away.
+    let reuse = json!({"id": id, "subject": "headquarters", "allow": ["info"]});
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(reuse),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // A permission Bohío does not have means nothing and is refused where it is written.
+    let unknown = json!({"subject": "headquarters", "allow": ["root"]});
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(unknown),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_person_without_station_host_is_refused_at_the_next_question() {
+    let served = served().await;
+    let registry = &served.registry;
+    // viewer-007 holds station.host on worker; ortiz-007 holds nothing; ghost-007 is no one.
+    let (_, made) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        "/v1/user/me/bohio-keys",
+        Some(json!({"id": KEY})),
+    )
+    .await;
+    assert_eq!(made["person"], "viewer-007");
+    for (person, id) in [
+        ("ortiz-007", OTHER),
+        ("ghost-007", &KEY.replace("aa", "cc")),
+    ] {
+        registry
+            .enrol_bohio_key(
+                &ai6::directorates::registry::node_grants::BohioKey::pending(
+                    id,
+                    person,
+                    None,
+                    now(),
+                    now() + 600.0,
+                ),
+                now(),
+            )
+            .unwrap();
+    }
+    for person in ["viewer-007", "ortiz-007", "ghost-007"] {
+        let body = json!({"subject": format!("person:{person}"), "allow": ["info"]});
+        let (status, made) = send(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &grants("worker"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+    }
+    let mut answers: Vec<_> = registry
+        .host_answers()
+        .unwrap()
+        .into_iter()
+        .map(|answer| {
+            (
+                answer.person.clone(),
+                answer.station.clone(),
+                answer.permits(now()),
+            )
+        })
+        .collect();
+    answers.sort();
+    assert_eq!(
+        answers,
+        [
+            ("ghost-007".to_owned(), "worker".to_owned(), false),
+            ("ortiz-007".to_owned(), "worker".to_owned(), false),
+            ("viewer-007".to_owned(), "worker".to_owned(), true),
+        ],
+        "the node is told yes of the one person who holds station.host there, and no of the rest"
+    );
+}
+
+#[tokio::test]
+async fn a_key_enrolment_waits_for_a_handshake() {
+    let served = served().await;
+    let keys = "/v1/user/me/bohio-keys";
+    let (status, made) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        keys,
+        Some(json!({"id": KEY, "label": "laptop"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["state"]["kind"], "pending");
+    assert_eq!(audits(&served, "station.host.key.enrol").len(), 1);
+
+    let (_, listed) = send(&served, &served.viewer, reqwest::Method::GET, keys, None).await;
+    assert_eq!(listed["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["keys"][0]["state"]["kind"], "pending");
+
+    // Nothing proves it before a node sees it, and nothing after the wait.
+    let held = served.registry.bohio_key(KEY).unwrap().unwrap();
+    assert!(matches!(held.state, BohioKeyState::Pending { .. }));
+    assert_eq!(
+        served
+            .registry
+            .prove_bohio_key(KEY, now() + Duration::from_secs(10_000).as_secs_f64())
+            .unwrap(),
+        None,
+        "a handshake after the wait proved a key"
+    );
+    assert_eq!(
+        served
+            .registry
+            .prove_bohio_key(KEY, now() + 5.0)
+            .unwrap()
+            .as_deref(),
+        Some("viewer-007")
+    );
+    let (_, listed) = send(&served, &served.viewer, reqwest::Method::GET, keys, None).await;
+    assert_eq!(listed["keys"][0]["state"]["kind"], "proven");
+
+    let (status, _) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        keys,
+        Some(json!({"id": KEY})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the same person enrolling again");
+    let (status, _) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::DELETE,
+        &format!("{keys}/{KEY}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(served.registry.bohio_keys().unwrap().is_empty());
+    assert_eq!(audits(&served, "station.host.key.remove").len(), 1);
+
+    let (status, _) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        keys,
+        Some(json!({"id": "sha256:short"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_key_enrolled_by_one_person_is_refused_for_another() {
+    let served = served().await;
+    let keys = "/v1/user/me/bohio-keys";
+    send(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        keys,
+        Some(json!({"id": KEY})),
+    )
+    .await;
+    let (status, refused) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        keys,
+        Some(json!({"id": KEY})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &format!("{keys}/{KEY}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another person's key is no key"
+    );
+    let held = served.registry.bohio_key(KEY).unwrap().unwrap();
+    assert_eq!(held.person, "viewer-007");
+    let (_, listed) = send(&served, &served.operator, reqwest::Method::GET, keys, None).await;
+    assert!(listed["keys"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_exec_grant_is_judged_by_the_chosen_profile() {
+    // The profile that ships reports it: the grant is made, and the answer says where it is
+    // outside the profile.
+    let served = served().await;
+    let body = json!({"subject": "headquarters", "allow": ["info", "exec", "shell"]});
+    let (status, made) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let findings = made["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{made}");
+    assert_eq!(findings[0]["key"], "grant.reaches");
+    assert_eq!(findings[0]["response"], "report");
+
+    // A profile a person chose that refuses it: nothing is made, nothing is audited as made,
+    // and a grant that stays inside the profile is.
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("policies.toml"),
+        "use = \"no-exec\"\n[policy.no-exec]\nfrom = \"default\"\n\
+         [policy.no-exec.rules.facts]\n\
+         \"grant.reaches\" = { expect = \"subset_of\", values = [\"session\"], on_unmet = \"refuse\" }\n",
+    )
+    .unwrap();
+    let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::FileProvider::new(directory.path()));
+    let strict = served_configured(ROLES, Some(roster), None, |gateway| gateway).await;
+    let (status, refused) = send(
+        &strict,
+        &strict.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert!(refused.to_string().contains("grant.reaches"), "{refused}");
+    assert!(strict.registry.node_grants().unwrap().is_empty());
+    assert!(audits(&strict, "station.host.grant").is_empty());
+    let inside = json!({"subject": "headquarters", "allow": ["info", "session"]});
+    let (status, made) = send(
+        &strict,
+        &strict.operator,
+        reqwest::Method::POST,
+        &grants("worker"),
+        Some(inside),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert!(made["findings"].as_array().unwrap().is_empty());
+}

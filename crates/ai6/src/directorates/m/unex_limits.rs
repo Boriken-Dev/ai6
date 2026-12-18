@@ -238,6 +238,23 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Heartbeats a Station link may miss")]
     #[map(default = UnexGatewayLimits::default().station_link_heartbeat_misses)]
     pub station_link_heartbeat_misses: u32,
+    /// Seconds between the gateway's checks, for each person who enrolled a Bohío client key and
+    /// holds a grant to a Station's node, that the person still holds `station.host` on that
+    /// Station. A person's key is accepted by a node only while the latest check says yes.
+    #[schema(title = "Check who may reach a Station's host every")]
+    #[map(default = UnexGatewayLimits::default().host_recheck)]
+    pub host_recheck: Seconds,
+    /// Seconds a check that a person holds `station.host` stands once the gateway made it; a
+    /// node refuses the person's keys when the newest answer is older. At least `host_recheck`.
+    #[schema(title = "A check of who may reach a Station's host stands for")]
+    #[map(default = UnexGatewayLimits::default().host_answer_life)]
+    pub host_answer_life: Seconds,
+    /// Seconds a Bohío client key a person enrolled waits for a node to see it complete a
+    /// handshake, which proves its holder has the private key; an enrolment not proved by then
+    /// lapses.
+    #[schema(title = "A Bohío client key must prove itself within")]
+    #[map(default = UnexGatewayLimits::default().bohio_key_proof_wait)]
+    pub bohio_key_proof_wait: Seconds,
     /// Attach tokens, connection tickets and socket opens one client address may try in a
     /// `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try
     /// past it is refused with a wait, whatever it names.
@@ -288,6 +305,9 @@ impl Default for UnexGatewayLimits {
             station_link_staleness: Seconds::new(3),
             station_link_heartbeat: Seconds::new(15),
             station_link_heartbeat_misses: 3,
+            host_recheck: Seconds::new(10),
+            host_answer_life: Seconds::new(60),
+            bohio_key_proof_wait: Seconds::new(600),
             attach_tries: 60,
             mcp_requests_per_minute: None,
         }
@@ -1027,6 +1047,9 @@ impl UnexLimits {
             ("station_recheck", gateway.station_recheck),
             ("station_link_staleness", gateway.station_link_staleness),
             ("station_link_heartbeat", gateway.station_link_heartbeat),
+            ("host_recheck", gateway.host_recheck),
+            ("host_answer_life", gateway.host_answer_life),
+            ("bohio_key_proof_wait", gateway.bohio_key_proof_wait),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));
@@ -1034,6 +1057,9 @@ impl UnexLimits {
             if std::time::Instant::now().checked_add(value.0).is_none() {
                 return Err(format!("gateway.{key}: too long to add to the time"));
             }
+        }
+        if gateway.host_answer_life.0 < gateway.host_recheck.0 {
+            return Err("gateway.host_answer_life: at least host_recheck".to_owned());
         }
         if gateway.station_link_staleness.0 < gateway.station_recheck.0 {
             return Err("gateway.station_link_staleness: at least station_recheck".to_owned());
@@ -1395,6 +1421,19 @@ mod tests {
             limits.validate(),
             Err("gateway.station_link_staleness: at least station_recheck".to_owned()),
             "a copy that is always older than its refresh serves nothing"
+        );
+        let mut host = UnexLimits::default();
+        host.gateway.host_recheck = Seconds::new(30);
+        host.gateway.host_answer_life = Seconds::new(10);
+        assert_eq!(
+            host.validate(),
+            Err("gateway.host_answer_life: at least host_recheck".to_owned()),
+            "an answer that lapses before it is asked again leaves the way shut between checks"
+        );
+        host.gateway.host_recheck = Seconds::new(0);
+        assert_eq!(
+            host.validate(),
+            Err("gateway.host_recheck: more than 0".to_owned())
         );
         let mut heartbeat = UnexLimits::default();
         heartbeat.gateway.station_link_heartbeat_misses = 0;

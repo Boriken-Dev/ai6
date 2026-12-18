@@ -1163,6 +1163,48 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/stations/{station_id}/host/grants",
+        Cover::Exempt(
+            "who may reach a Station's host is a person's to read through the gateway with `station.host.grant`; it is not offered to chat",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/{station_id}/host/grants",
+        Cover::Exempt(
+            "a grant to a Station's host is a person's act through the gateway, judged by the profile in force; it is not proposed through chat",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/stations/{station_id}/host/grants/{grant}",
+        Cover::Exempt(
+            "taking a grant to a Station's host away is a person's act through the gateway; it is not proposed through chat",
+        ),
+    ),
+    (
+        "GET",
+        "/v1/user/me/bohio-keys",
+        Cover::Exempt(
+            "a person's own Bohío client keys are read by that person through the gateway; they are not offered to chat",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/me/bohio-keys",
+        Cover::Exempt(
+            "enrolling a Bohío client key needs the person's own sign-in, never an assistant acting for them",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/me/bohio-keys/{key}",
+        Cover::Exempt(
+            "a person takes their own Bohío client key away through the gateway; it is not proposed through chat",
+        ),
+    ),
+    (
+        "GET",
         "/v1/user/stations/pairing",
         Cover::Tool("station_pairing"),
     ),

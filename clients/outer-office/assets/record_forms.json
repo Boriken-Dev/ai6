@@ -9126,6 +9126,30 @@
               "description": "Heartbeats a Station link may miss before it is taken as lost.",
               "default": 3
             },
+            "host_recheck": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Check who may reach a Station's host every",
+              "description": "Seconds between the gateway's checks, for each person who enrolled a Bohío client key and holds a grant to a Station's node, that the person still holds `station.host` on that Station. A person's key is accepted by a node only while the latest check says yes.",
+              "default": 10.0
+            },
+            "host_answer_life": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A check of who may reach a Station's host stands for",
+              "description": "Seconds a check that a person holds `station.host` stands once the gateway made it; a node refuses the person's keys when the newest answer is older. At least `host_recheck`.",
+              "default": 60.0
+            },
+            "bohio_key_proof_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A Bohío client key must prove itself within",
+              "description": "Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses.",
+              "default": 600.0
+            },
             "attach_tries": {
               "type": "integer",
               "minimum": 0,
@@ -9184,6 +9208,9 @@
             "station_link_staleness": 3.0,
             "station_link_heartbeat": 15.0,
             "station_link_heartbeat_misses": 3,
+            "host_recheck": 10.0,
+            "host_answer_life": 60.0,
+            "bohio_key_proof_wait": 600.0,
             "attach_tries": 60
           }
         },

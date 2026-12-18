@@ -139,6 +139,8 @@ pub const ACTIONS: &[&str] = &[
     "secret.reveal",
     "station.configure",
     "station.enroll",
+    "station.host",
+    "station.host.grant",
     "station.read",
 ];
 
@@ -148,6 +150,8 @@ pub const STATION_ACTIONS: &[&str] = &[
     "charge.converse",
     "station.configure",
     "station.enroll",
+    "station.host",
+    "station.host.grant",
     "station.read",
 ];
 

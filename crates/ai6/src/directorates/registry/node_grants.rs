@@ -262,6 +262,154 @@ impl NodeGrant {
     }
 }
 
+/// The family the Bohío client keys people enrolled are kept in; each key is the key's ID.
+const KEYS: &str = "bohio_keys";
+
+/// The family the gateway's answers to "may this person reach this Station's host" are kept in;
+/// each key is the Station and the person.
+const ANSWERS: &str = "node_people";
+
+/// Where a person's Bohío client key stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BohioKeyState {
+    /// Enrolled, and not yet seen completing a handshake with a node.
+    Pending {
+        /// When the enrolment lapses unproved, as Unix seconds.
+        expires_at: f64,
+    },
+    /// Seen completing a handshake after it was enrolled: its holder holds the private key.
+    Proven {
+        /// When, as Unix seconds.
+        at: f64,
+    },
+}
+
+/// A Bohío client key a person enrolled through the gateway.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BohioKey {
+    /// The key's ID, `sha256:` and 64 hex digits.
+    pub id: String,
+    /// The person it belongs to: one key, one person.
+    pub person: String,
+    /// What the person calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// When it was enrolled, as Unix seconds.
+    pub enrolled_at: f64,
+    /// Where it stands.
+    pub state: BohioKeyState,
+}
+
+impl BohioKey {
+    /// A key `id` of `person`, enrolled at `at` and lapsing at `expires_at` unless a node sees
+    /// it complete a handshake.
+    #[must_use]
+    pub fn pending(
+        id: impl Into<String>,
+        person: impl Into<String>,
+        label: Option<String>,
+        at: f64,
+        expires_at: f64,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            person: person.into(),
+            label,
+            enrolled_at: at,
+            state: BohioKeyState::Pending { expires_at },
+        }
+    }
+
+    /// Whether the key was seen completing a handshake.
+    #[must_use]
+    pub fn proven(&self) -> bool {
+        matches!(self.state, BohioKeyState::Proven { .. })
+    }
+
+    /// Whether the key stands at `now`: proven, or pending and not lapsed.
+    #[must_use]
+    pub fn stands(&self, now: f64) -> bool {
+        match self.state {
+            BohioKeyState::Proven { .. } => true,
+            BohioKeyState::Pending { expires_at } => now <= expires_at,
+        }
+    }
+}
+
+/// What enrolling a key did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enrolled {
+    /// The key is now held, pending.
+    Made,
+    /// The person already holds it; nothing changed.
+    Kept,
+    /// Another person holds it.
+    HeldByAnother,
+}
+
+/// What taking a key away did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRemoved {
+    /// It was removed.
+    Removed,
+    /// Nobody holds it.
+    Unknown,
+    /// Another person holds it.
+    HeldByAnother,
+}
+
+/// The gateway's answer, at one time, to whether a person holds `station.host` on a Station: the
+/// node reads it and accepts the person's keys only while it stands.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostAnswer {
+    /// The person.
+    pub person: String,
+    /// The Station.
+    pub station: String,
+    /// Whether the person holds `station.host` on the Station.
+    pub allowed: bool,
+    /// When the gateway asked, as Unix seconds.
+    pub at: f64,
+    /// When the answer lapses, as Unix seconds; a lapsed one answers nothing.
+    pub expires_at: f64,
+}
+
+impl HostAnswer {
+    /// The answer that `person` does or does not hold `station.host` on `station`, asked at `at`
+    /// and standing until `expires_at`.
+    #[must_use]
+    pub fn new(
+        person: impl Into<String>,
+        station: impl Into<String>,
+        allowed: bool,
+        at: f64,
+        expires_at: f64,
+    ) -> Self {
+        Self {
+            person: person.into(),
+            station: station.into(),
+            allowed,
+            at,
+            expires_at,
+        }
+    }
+
+    /// Whether the answer is yes and still stands at `now`.
+    #[must_use]
+    pub fn permits(&self, now: f64) -> bool {
+        self.allowed && now <= self.expires_at
+    }
+
+    fn key(&self) -> String {
+        format!("{}~{}", self.station, self.person)
+    }
+}
+
 /// What is kept under a grant's ID.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
@@ -397,9 +545,179 @@ pub trait NodeGrantStore: FactorStore {
         })?;
         Ok(was_live)
     }
+
+    /// Every Bohío client key people enrolled.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    fn bohio_keys(&self) -> io::Result<Vec<BohioKey>> {
+        self.factor_documents(KEYS)?
+            .into_iter()
+            .map(|(_, text)| decode_key(&text))
+            .collect()
+    }
+
+    /// The key `id`, when someone enrolled it and it has not been taken away.
+    ///
+    /// # Errors
+    ///
+    /// As [`bohio_keys`](Self::bohio_keys).
+    fn bohio_key(&self, id: &str) -> io::Result<Option<BohioKey>> {
+        self.factor_get(KEYS, id)?
+            .map(|text| decode_key(&text))
+            .transpose()
+    }
+
+    /// Enrols `key` as pending, unless someone holds the ID: one key belongs to one person. A
+    /// pending enrolment that lapsed is not held; the same person enrolling again is `Kept`.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an ID that is not `sha256:` and 64 hex digits, or an empty person; the
+    /// store's own errors.
+    fn enrol_bohio_key(&self, key: &BohioKey, now: f64) -> io::Result<Enrolled> {
+        check_key_id(&key.id)?;
+        if key.person.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a Bohío key belongs to a person",
+            ));
+        }
+        let text = serde_json::to_string(key).map_err(io::Error::other)?;
+        let mut outcome = Enrolled::Made;
+        self.factor_update(KEYS, &key.id, &mut |held| {
+            let Some(held) = held else {
+                outcome = Enrolled::Made;
+                return Ok(FactorChange::Put(text.clone()));
+            };
+            let held = decode_key(held)?;
+            if held.person == key.person && held.stands(now) {
+                outcome = Enrolled::Kept;
+                Ok(FactorChange::Keep)
+            } else if held.person != key.person && held.stands(now) {
+                outcome = Enrolled::HeldByAnother;
+                Ok(FactorChange::Keep)
+            } else {
+                outcome = Enrolled::Made;
+                Ok(FactorChange::Put(text.clone()))
+            }
+        })?;
+        Ok(outcome)
+    }
+
+    /// Takes `id` as proved if it is pending, was enrolled before `seen_at` and had not lapsed
+    /// by then: a handshake with a node proves its holder has the private key. The person it
+    /// belongs to when it was proved now; none when it was not pending, or not in time.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn prove_bohio_key(&self, id: &str, seen_at: f64) -> io::Result<Option<String>> {
+        let mut proved = None;
+        self.factor_update(KEYS, id, &mut |held| {
+            proved = None;
+            let Some(held) = held else {
+                return Ok(FactorChange::Keep);
+            };
+            let mut key = decode_key(held)?;
+            let BohioKeyState::Pending { expires_at } = key.state else {
+                return Ok(FactorChange::Keep);
+            };
+            if seen_at < key.enrolled_at || seen_at > expires_at {
+                return Ok(FactorChange::Keep);
+            }
+            key.state = BohioKeyState::Proven { at: seen_at };
+            proved = Some(key.person.clone());
+            serde_json::to_string(&key)
+                .map(FactorChange::Put)
+                .map_err(io::Error::other)
+        })?;
+        Ok(proved)
+    }
+
+    /// Takes the key `id` away if `person` holds it.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn remove_bohio_key(&self, id: &str, person: &str) -> io::Result<KeyRemoved> {
+        let mut outcome = KeyRemoved::Unknown;
+        self.factor_update(KEYS, id, &mut |held| {
+            let Some(held) = held else {
+                outcome = KeyRemoved::Unknown;
+                return Ok(FactorChange::Keep);
+            };
+            if decode_key(held)?.person == person {
+                outcome = KeyRemoved::Removed;
+                Ok(FactorChange::Remove)
+            } else {
+                outcome = KeyRemoved::HeldByAnother;
+                Ok(FactorChange::Keep)
+            }
+        })?;
+        Ok(outcome)
+    }
+
+    /// The gateway's answers about who may reach which Station's host.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` for a document this Registry did not write; the store's own errors.
+    fn host_answers(&self) -> io::Result<Vec<HostAnswer>> {
+        self.factor_documents(ANSWERS)?
+            .into_iter()
+            .map(|(_, text)| {
+                serde_json::from_str(&text).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "a host answer is unreadable")
+                })
+            })
+            .collect()
+    }
+
+    /// Keeps `answer` in place of the one held for its person and Station.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn put_host_answer(&self, answer: &HostAnswer) -> io::Result<()> {
+        let text = serde_json::to_string(answer).map_err(io::Error::other)?;
+        self.factor_update(ANSWERS, &answer.key(), &mut |_| {
+            Ok(FactorChange::Put(text.clone()))
+        })
+    }
+
+    /// Removes the answers that lapsed before `now`; how many went.
+    ///
+    /// # Errors
+    ///
+    /// The store's own errors.
+    fn drop_lapsed_host_answers(&self, now: f64) -> io::Result<usize> {
+        self.factor_retain(ANSWERS, &mut |_, text| {
+            serde_json::from_str::<HostAnswer>(text).is_ok_and(|answer| now <= answer.expires_at)
+        })
+    }
 }
 
 impl<T: FactorStore + ?Sized> NodeGrantStore for T {}
+
+fn decode_key(text: &str) -> io::Result<BohioKey> {
+    serde_json::from_str(text)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a Bohío key is unreadable"))
+}
+
+/// A Bohío key's ID: `sha256:` and 64 hex digits.
+fn check_key_id(id: &str) -> io::Result<()> {
+    let digits = id.strip_prefix("sha256:").unwrap_or_default();
+    if digits.len() == 64 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a Bohío key's ID is `sha256:` and 64 hex digits",
+        ))
+    }
+}
 
 fn decode_node(text: &str) -> io::Result<StationNode> {
     serde_json::from_str(text).map_err(|_| {
@@ -418,7 +736,10 @@ mod tests {
     backend_tests!(
         a_station_node_is_published_and_replaced,
         a_grant_taken_away_leaves_a_tombstone_that_keeps_its_id,
-        a_second_handle_reads_the_grants_the_first_made
+        a_second_handle_reads_the_grants_the_first_made,
+        a_key_belongs_to_one_person_and_a_handshake_proves_it,
+        a_pending_key_that_lapsed_is_not_held,
+        host_answers_are_replaced_and_the_lapsed_ones_go
     );
 
     fn node(station: &str, id: &str) -> StationNode {
@@ -502,6 +823,106 @@ mod tests {
             1.0,
         );
         assert!(registry.put_node_grant_once(&nothing).is_err());
+    }
+
+    const KEY: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000001";
+
+    fn key_of(person: &str, at: f64) -> BohioKey {
+        BohioKey::pending(KEY, person, Some("laptop".to_owned()), at, at + 600.0)
+    }
+
+    fn a_key_belongs_to_one_person_and_a_handshake_proves_it(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(
+            registry
+                .enrol_bohio_key(&key_of("ana", 10.0), 10.0)
+                .unwrap(),
+            Enrolled::Made
+        );
+        assert_eq!(
+            registry
+                .enrol_bohio_key(&key_of("ana", 11.0), 11.0)
+                .unwrap(),
+            Enrolled::Kept
+        );
+        assert_eq!(
+            registry.enrol_bohio_key(&key_of("bo", 12.0), 12.0).unwrap(),
+            Enrolled::HeldByAnother
+        );
+        assert_eq!(registry.bohio_key(KEY).unwrap().unwrap().person, "ana");
+        // A handshake before the enrolment, or after it lapsed, proves nothing.
+        assert_eq!(registry.prove_bohio_key(KEY, 9.0).unwrap(), None);
+        assert_eq!(registry.prove_bohio_key(KEY, 611.0).unwrap(), None);
+        assert!(!registry.bohio_key(KEY).unwrap().unwrap().proven());
+        assert_eq!(
+            registry.prove_bohio_key(KEY, 300.0).unwrap().as_deref(),
+            Some("ana")
+        );
+        assert!(registry.bohio_key(KEY).unwrap().unwrap().proven());
+        assert_eq!(registry.prove_bohio_key(KEY, 301.0).unwrap(), None);
+        // A proved key stays held by its person for good.
+        assert_eq!(
+            registry
+                .enrol_bohio_key(&key_of("bo", 9000.0), 9000.0)
+                .unwrap(),
+            Enrolled::HeldByAnother
+        );
+        assert_eq!(
+            registry.remove_bohio_key(KEY, "bo").unwrap(),
+            KeyRemoved::HeldByAnother
+        );
+        assert_eq!(
+            registry.remove_bohio_key(KEY, "ana").unwrap(),
+            KeyRemoved::Removed
+        );
+        assert_eq!(
+            registry.remove_bohio_key(KEY, "ana").unwrap(),
+            KeyRemoved::Unknown
+        );
+        assert!(registry.bohio_keys().unwrap().is_empty());
+        assert!(
+            registry
+                .enrol_bohio_key(
+                    &BohioKey::pending("sha256:short", "ana", None, 1.0, 2.0),
+                    1.0
+                )
+                .is_err()
+        );
+    }
+
+    fn a_pending_key_that_lapsed_is_not_held(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .enrol_bohio_key(&key_of("ana", 10.0), 10.0)
+            .unwrap();
+        assert_eq!(
+            registry
+                .enrol_bohio_key(&key_of("bo", 700.0), 700.0)
+                .unwrap(),
+            Enrolled::Made,
+            "ana's enrolment lapsed unproved"
+        );
+        assert_eq!(registry.bohio_key(KEY).unwrap().unwrap().person, "bo");
+    }
+
+    fn host_answers_are_replaced_and_the_lapsed_ones_go(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .put_host_answer(&HostAnswer::new("ana", "a", true, 10.0, 70.0))
+            .unwrap();
+        registry
+            .put_host_answer(&HostAnswer::new("ana", "b", true, 10.0, 20.0))
+            .unwrap();
+        registry
+            .put_host_answer(&HostAnswer::new("ana", "a", false, 30.0, 90.0))
+            .unwrap();
+        let mut held = registry.host_answers().unwrap();
+        held.sort_by(|one, other| one.station.cmp(&other.station));
+        assert_eq!(held.len(), 2);
+        assert!(!held[0].permits(40.0), "the newer answer is no");
+        assert!(held[1].permits(15.0) && !held[1].permits(21.0));
+        assert_eq!(registry.drop_lapsed_host_answers(50.0).unwrap(), 1);
+        assert_eq!(registry.host_answers().unwrap().len(), 1);
     }
 
     fn a_second_handle_reads_the_grants_the_first_made(store: &dyn Store) {

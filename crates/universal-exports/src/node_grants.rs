@@ -1,0 +1,625 @@
+//! Who reaches a Station's host, and how: the grants to its Bohío node and the client keys
+//! people enrol, through the gateway.
+//!
+//! * `GET|POST /v1/user/stations/{id}/host/grants` and `DELETE .../grants/{grant}` need
+//!   `station.host.grant` on `station:<id>` (a grant to every Station's node, on every Station in
+//!   the Registry). A grant of `exec`, `shell`, `session`, `forward.*` or `power` is judged by the
+//!   policy in force: reported with the answer, or refused by the rule.
+//! * `GET|POST /v1/user/me/bohio-keys` and `DELETE .../{key}`: a person enrols the Bohío client
+//!   key their own client holds. It stays pending until a node sees it complete a handshake.
+//!
+//! Every change is audited before it is made. A person's key reaches a node only while the
+//! gateway's latest answer says the person holds `station.host` on that Station: [`HostChecks`]
+//! asks again every `[unex.gateway] host_recheck`.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use ai6::AuditRecord;
+use ai6::RegistryBackend;
+use ai6::directorates::registry::node_grants::{
+    BohioKey, Enrolled, HostAnswer, KeyRemoved, NodeGrant, NodeGrantStore as _, NodeScope,
+    NodeSubject,
+};
+use ai6::station::node::grant::{permission, permission_names};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    ApiError, Gateway, actor_of, authorize_resource_action, bearer, resolve_signed_in,
+    resolve_user, unix_timestamp,
+};
+
+/// What a person's Bohío key audits against: the person's own account.
+const ACCOUNTS: &str = ai6::CONFIG_ACCOUNTS;
+
+/// The most bytes in the label of a key, in a directory or program entry, and in a grant's ID.
+const TEXT_BYTES: usize = 256;
+
+/// What a grant says, as a person writes it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostGrantRequest {
+    /// The grant's ID; made when left out.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The node it is for: `*` for every Station's, or `station:<id>` of the route's Station;
+    /// the route's Station when left out.
+    #[serde(default)]
+    pub node: Option<NodeScope>,
+    /// Who it is to: `headquarters`, `station:<id>` or `person:<id>`.
+    pub subject: NodeSubject,
+    /// Bohío's permission names.
+    pub allow: Vec<String>,
+    /// The directories file operations are confined to.
+    #[serde(default)]
+    pub fs_roots: Vec<String>,
+    /// The programs `exec` and `shell` may start; none lets them start any.
+    #[serde(default)]
+    pub programs: Vec<String>,
+    /// Seconds from now until the grant ends; it does not end when left out.
+    #[serde(default)]
+    pub expires_in: Option<f64>,
+}
+
+/// The grants a Station's node answers by.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostGrantsView {
+    /// The Station.
+    pub station: String,
+    /// Its grants, and those to every Station's node.
+    pub grants: Vec<NodeGrant>,
+    /// Every permission a grant may name, in Bohío's order.
+    pub permissions: Vec<String>,
+}
+
+/// A grant that was made, with what the policy in force reports of it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostGrantMade {
+    /// The grant.
+    pub grant: NodeGrant,
+    /// What the policy in force reports of it: where it is outside the policy, as data.
+    pub findings: Vec<ai6::wire::SettingFinding>,
+}
+
+/// A Bohío client key to enrol.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BohioKeyRequest {
+    /// The key's ID, `sha256:` and 64 hex digits, as the client prints it.
+    pub id: String,
+    /// What to call it.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// A person's Bohío client keys.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BohioKeysView {
+    /// The keys.
+    pub keys: Vec<BohioKey>,
+}
+
+fn registry_of(gateway: &Gateway) -> Result<Arc<dyn RegistryBackend>, ApiError> {
+    gateway.registry.clone().ok_or_else(ApiError::unavailable)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())
+}
+
+/// Whether `text` may stand in a record: not empty, short, with no control characters.
+fn plain(text: &str) -> bool {
+    !text.is_empty() && text.len() <= TEXT_BYTES && !text.chars().any(char::is_control)
+}
+
+async fn audit(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    resource: &str,
+    action: &str,
+    target: &str,
+) -> Result<(), ApiError> {
+    let registry = registry_of(gateway)?;
+    let record = AuditRecord {
+        id: format!("host-{}", Uuid::new_v4().simple()),
+        actor: actor_of(person),
+        action: action.to_owned(),
+        operation: String::new(),
+        resource: Some(resource.to_owned()),
+        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        at: unix_timestamp()?,
+    };
+    blocking(move || registry.record_audit(&record)).await
+}
+
+/// The Stations a grant to `scope` touches, each of which the person must hold `action` on.
+async fn stations_of(gateway: &Gateway, scope: &NodeScope) -> Result<Vec<String>, ApiError> {
+    match scope {
+        NodeScope::Station(id) => Ok(vec![id.clone()]),
+        NodeScope::Every => {
+            let registry = registry_of(gateway)?;
+            let mut ids: Vec<String> = blocking(move || {
+                registry.stations(Duration::MAX).map(|all| {
+                    all.iter()
+                        .map(|station| station.station().to_owned())
+                        .collect()
+                })
+            })
+            .await?;
+            ids.sort();
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(ApiError::refused(
+                    StatusCode::CONFLICT,
+                    "no Station is in the Registry to grant on".to_owned(),
+                ));
+            }
+            Ok(ids)
+        }
+    }
+}
+
+/// Holds `station.host.grant` on every Station `scope` touches, or `403`.
+async fn may_grant(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    scope: &NodeScope,
+) -> Result<(), ApiError> {
+    for station in stations_of(gateway, scope).await? {
+        authorize_resource_action(
+            gateway,
+            person.clone(),
+            format!("station:{station}"),
+            "station.host.grant",
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_known(gateway: &Gateway, station: &str) -> Result<(), ApiError> {
+    let registry = registry_of(gateway)?;
+    let wanted = station.to_owned();
+    let known = blocking(move || {
+        Ok(registry
+            .stations(Duration::MAX)?
+            .iter()
+            .any(|held| held.station() == wanted))
+    })
+    .await?;
+    if known {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+/// `GET /v1/user/stations/{station_id}/host/grants`: the grants that apply to the Station's
+/// node. Needs `station.host.grant` on the Station.
+pub(crate) async fn list(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(station): Path<String>,
+) -> Result<Json<HostGrantsView>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person,
+        format!("station:{station}"),
+        "station.host.grant",
+    )
+    .await?;
+    let registry = registry_of(&gateway)?;
+    let wanted = station.clone();
+    let mut grants = blocking(move || {
+        Ok(registry
+            .node_grants()?
+            .into_iter()
+            .filter(|grant| grant.node.covers(&wanted))
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    grants.sort_by(|one, other| one.id.cmp(&other.id));
+    Ok(Json(HostGrantsView {
+        station,
+        grants,
+        permissions: permission_names().into_iter().map(str::to_owned).collect(),
+    }))
+}
+
+/// What a grant request asks, checked: Bohío's permission names, plain text, a future end.
+fn check(request: &HostGrantRequest) -> Result<(), ApiError> {
+    if request.allow.is_empty() {
+        return Err(ApiError::invalid("a grant must allow something".to_owned()));
+    }
+    for name in &request.allow {
+        permission(name).map_err(ApiError::invalid)?;
+    }
+    if let Some(id) = &request.id
+        && !plain(id)
+    {
+        return Err(ApiError::invalid(
+            "the grant's ID is not plain text".to_owned(),
+        ));
+    }
+    if !request
+        .fs_roots
+        .iter()
+        .chain(&request.programs)
+        .all(|entry| plain(entry))
+    {
+        return Err(ApiError::invalid(
+            "a directory or program is not plain text".to_owned(),
+        ));
+    }
+    if request
+        .expires_in
+        .is_some_and(|seconds| !seconds.is_finite() || seconds <= 0.0)
+    {
+        return Err(ApiError::invalid(
+            "expires_in is a positive number of seconds".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// What the policy in force says of the grant: findings to report, or the refusal.
+async fn judged(
+    gateway: &Gateway,
+    allow: &[String],
+) -> Result<Vec<ai6::wire::SettingFinding>, ApiError> {
+    let (gateway, allow) = (gateway.clone(), allow.to_vec());
+    let judged = blocking(move || {
+        let policy = gateway.effective_policy().map_err(std::io::Error::other)?;
+        Ok(policy.judge_node_grant(&allow))
+    })
+    .await?;
+    match judged {
+        Ok(findings) => Ok(findings.iter().map(|finding| finding.to_wire()).collect()),
+        Err(refusal) => Err(ApiError::refused(StatusCode::FORBIDDEN, refusal)),
+    }
+}
+
+/// `POST /v1/user/stations/{station_id}/host/grants`: makes a grant. Needs `station.host.grant`
+/// on the Station, or on every Station for a grant to every node. The policy in force judges
+/// what the grant reaches; the record is audited first.
+pub(crate) async fn create(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(station): Path<String>,
+    Json(request): Json<HostGrantRequest>,
+) -> Result<(StatusCode, Json<HostGrantMade>), ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let scope = request
+        .node
+        .clone()
+        .unwrap_or_else(|| NodeScope::Station(station.clone()));
+    if scope != NodeScope::Every && scope != NodeScope::Station(station.clone()) {
+        return Err(ApiError::invalid(
+            "a grant is for this Station's node or for every Station's".to_owned(),
+        ));
+    }
+    may_grant(&gateway, &person, &scope).await?;
+    check(&request)?;
+    if let NodeScope::Station(id) = &scope {
+        ensure_known(&gateway, id).await?;
+    }
+    let findings = judged(&gateway, &request.allow).await?;
+    let now = unix_timestamp()?;
+    let id = request
+        .id
+        .clone()
+        .unwrap_or_else(|| format!("grant-{}", Uuid::new_v4().simple()));
+    let mut grant = NodeGrant::new(
+        &id,
+        scope.clone(),
+        request.subject.clone(),
+        request.allow.clone(),
+        format!("person:{}", person.id),
+        now,
+    );
+    grant.fs_roots = request.fs_roots.clone();
+    grant.programs = request.programs.clone();
+    grant.expires_at = request.expires_in.map(|seconds| now + seconds);
+    audit(
+        &gateway,
+        &person,
+        &format!("station:{station}"),
+        "station.host.grant",
+        &format!(
+            "{id}: {} to {} on {scope}{}",
+            request.allow.join(","),
+            grant.subject,
+            grant
+                .expires_at
+                .map(|end| format!(", until {end}"))
+                .unwrap_or_default()
+        ),
+    )
+    .await?;
+    let registry = registry_of(&gateway)?;
+    let held = grant.clone();
+    if !blocking(move || registry.put_node_grant_once(&held)).await? {
+        audit(
+            &gateway,
+            &person,
+            &format!("station:{station}"),
+            "station.host.grant.refused",
+            &format!("{id}: the ID was used"),
+        )
+        .await?;
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            format!("a grant {id:?} was made before; a grant's ID is not used again"),
+        ));
+    }
+    if let Err(error) = refresh_answers(&gateway).await {
+        tracing::warn!(status = %error.status, "the answers of who may reach a Station host were not refreshed");
+    }
+    Ok((StatusCode::CREATED, Json(HostGrantMade { grant, findings })))
+}
+
+/// `DELETE /v1/user/stations/{station_id}/host/grants/{grant}`: takes a grant away, which ends
+/// what it allows at the node's next re-check. Audited first.
+pub(crate) async fn revoke(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((station, id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        format!("station:{station}"),
+        "station.host.grant",
+    )
+    .await?;
+    let registry = registry_of(&gateway)?;
+    let (wanted, found) = (station.clone(), id.clone());
+    let held = blocking({
+        let registry = registry.clone();
+        move || registry.node_grant(&found)
+    })
+    .await?
+    .filter(|grant| grant.node.covers(&wanted))
+    .ok_or_else(ApiError::not_found)?;
+    may_grant(&gateway, &person, &held.node).await?;
+    audit(
+        &gateway,
+        &person,
+        &format!("station:{station}"),
+        "station.host.revoke",
+        &format!("{id}: {} to {}", held.allow.join(","), held.subject),
+    )
+    .await?;
+    let (by, at) = (format!("person:{}", person.id), unix_timestamp()?);
+    if blocking(move || registry.revoke_node_grant(&id, &by, at)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+/// `GET /v1/user/me/bohio-keys`: the Bohío client keys the signed-in person enrolled.
+pub(crate) async fn keys(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Json<BohioKeysView>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let registry = registry_of(&gateway)?;
+    let mut keys = blocking(move || {
+        Ok(registry
+            .bohio_keys()?
+            .into_iter()
+            .filter(|key| key.person == person.id)
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    keys.sort_by(|one, other| one.id.cmp(&other.id));
+    Ok(Json(BohioKeysView { keys }))
+}
+
+/// `POST /v1/user/me/bohio-keys`: enrols the key a person's own Bohío client holds. It is
+/// pending until a node sees it complete a handshake within `[unex.gateway] bohio_key_proof_wait`
+/// seconds; one key belongs to one person. A person's own sign-in is needed, not an API key.
+pub(crate) async fn enrol(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Json(request): Json<BohioKeyRequest>,
+) -> Result<(StatusCode, Json<BohioKey>), ApiError> {
+    let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
+    if request.label.as_deref().is_some_and(|label| !plain(label)) {
+        return Err(ApiError::invalid("the label is not plain text".to_owned()));
+    }
+    let now = unix_timestamp()?;
+    let wait = gateway.config.unex().gateway.bohio_key_proof_wait.0;
+    let key = BohioKey::pending(
+        &request.id,
+        &person.id,
+        request.label.clone(),
+        now,
+        now + wait.as_secs_f64(),
+    );
+    // A malformed ID is refused before anything is audited.
+    if !key_id_is_well_formed(&request.id) {
+        return Err(ApiError::invalid(
+            "a key's ID is `sha256:` and 64 hex digits".to_owned(),
+        ));
+    }
+    audit(
+        &gateway,
+        &person,
+        ACCOUNTS,
+        "station.host.key.enrol",
+        &request.id,
+    )
+    .await?;
+    let registry = registry_of(&gateway)?;
+    let held = key.clone();
+    match blocking(move || registry.enrol_bohio_key(&held, now)).await? {
+        Enrolled::Made => Ok((StatusCode::CREATED, Json(key))),
+        Enrolled::Kept => {
+            let registry = registry_of(&gateway)?;
+            let id = request.id;
+            let held = blocking(move || registry.bohio_key(&id)).await?;
+            Ok((StatusCode::OK, Json(held.ok_or_else(ApiError::not_found)?)))
+        }
+        Enrolled::HeldByAnother => Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "this key cannot be enrolled".to_owned(),
+        )),
+    }
+}
+
+fn key_id_is_well_formed(id: &str) -> bool {
+    id.strip_prefix("sha256:").is_some_and(|digits| {
+        digits.len() == 64 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+/// `DELETE /v1/user/me/bohio-keys/{key}`: takes one of the person's own keys away. A key held
+/// by another person is `404`, as one nobody holds.
+pub(crate) async fn forget(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let registry = registry_of(&gateway)?;
+    let held = blocking({
+        let (registry, id) = (registry.clone(), id.clone());
+        move || registry.bohio_key(&id)
+    })
+    .await?
+    .filter(|key| key.person == person.id)
+    .ok_or_else(ApiError::not_found)?;
+    audit(
+        &gateway,
+        &person,
+        ACCOUNTS,
+        "station.host.key.remove",
+        &held.id,
+    )
+    .await?;
+    let owner = person.id.clone();
+    match blocking(move || registry.remove_bohio_key(&id, &owner)).await? {
+        KeyRemoved::Removed => Ok(StatusCode::NO_CONTENT),
+        KeyRemoved::Unknown | KeyRemoved::HeldByAnother => Err(ApiError::not_found()),
+    }
+}
+
+/// Asks, for each person who enrolled a Bohío client key and holds a grant to a Station's node,
+/// whether the person holds `station.host` on that Station now, and keeps each answer in the
+/// Registry for `[unex.gateway] host_answer_life`. A person the directory no longer knows is
+/// answered no; a node accepts no key of a person with no standing answer.
+///
+/// # Errors
+///
+/// The Registry cannot be read or written, or the access providers are not configured.
+pub(crate) async fn refresh_answers(gateway: &Gateway) -> Result<(), ApiError> {
+    let registry = registry_of(gateway)?;
+    let limits = gateway.config.unex().gateway.clone();
+    let (keys, grants, stations) = blocking({
+        let registry = registry.clone();
+        move || {
+            Ok((
+                registry.bohio_keys()?,
+                registry.node_grants()?,
+                registry.stations(Duration::MAX)?,
+            ))
+        }
+    })
+    .await?;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for grant in &grants {
+        let NodeSubject::Person(person) = &grant.subject else {
+            continue;
+        };
+        if !keys.iter().any(|key| &key.person == person) {
+            continue;
+        }
+        for station in stations
+            .iter()
+            .filter(|held| grant.node.covers(held.station()))
+        {
+            let pair = (person.clone(), station.station().to_owned());
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+    }
+    let now = unix_timestamp()?;
+    for (person_id, station) in pairs {
+        let allowed = match crate::person_by_id(gateway, person_id.clone()).await {
+            Ok(person) => {
+                crate::resource_action_allowed(
+                    gateway,
+                    person,
+                    format!("station:{station}"),
+                    "station.host",
+                )
+                .await?
+            }
+            Err(_) => false,
+        };
+        let answer = HostAnswer::new(
+            person_id,
+            station,
+            allowed,
+            now,
+            now + limits.host_answer_life.0.as_secs_f64(),
+        );
+        let registry = registry.clone();
+        blocking(move || registry.put_host_answer(&answer)).await?;
+    }
+    let sweep = registry.clone();
+    blocking(move || sweep.drop_lapsed_host_answers(now)).await?;
+    Ok(())
+}
+
+/// Whether the gateway's loop of [`refresh_answers`] runs.
+#[derive(Debug, Default)]
+pub(crate) struct HostChecks {
+    started: AtomicBool,
+}
+
+impl HostChecks {
+    /// Starts the loop once, when there is a Registry and a runtime to run it on.
+    pub(crate) fn start(&self, gateway: &Gateway) {
+        if gateway.registry.is_none() || gateway.access.is_none() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let gateway = gateway.clone();
+        runtime.spawn(async move {
+            loop {
+                if let Err(error) = refresh_answers(&gateway).await {
+                    tracing::warn!(status = %error.status, "who may reach a Station host was not checked");
+                }
+                let wait = gateway.config.unex().gateway.host_recheck.0;
+                tokio::time::sleep(wait).await;
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -604,6 +604,41 @@ pub fn url_has_login(address: &str) -> bool {
     false
 }
 
+/// Moment fact for a grant to a Station's Bohío node: what the grant lets its subject do that
+/// reaches beyond reading.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct GrantFacts {
+    /// The permissions the grant holds that run programs, open sessions, open ways to other
+    /// hosts or power the host off (`exec`, `shell`, `session`, `forward.connect`,
+    /// `forward.listen`, `power`), in that order.
+    pub reaches: Vec<String>,
+}
+
+impl GrantFacts {
+    /// The permissions that reach beyond reading, in the order the fact lists them.
+    pub const REACHING: [&'static str; 6] = [
+        "exec",
+        "shell",
+        "session",
+        "forward.connect",
+        "forward.listen",
+        "power",
+    ];
+
+    /// The facts of a grant that allows `allow`.
+    #[must_use]
+    pub fn of(allow: &[String]) -> Self {
+        Self {
+            reaches: Self::REACHING
+                .iter()
+                .filter(|name| allow.iter().any(|held| held == *name))
+                .map(|name| (*name).to_owned())
+                .collect(),
+        }
+    }
+}
+
 /// Moment facts for a Station peer's identity or certificate.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, coqui_builder::Describe)]
@@ -656,6 +691,8 @@ pub struct StationFacts {
     pub runner: RunnerFacts,
     /// Moment fact about the account a Run's route draws on.
     pub route: RouteFacts,
+    /// Moment facts about a grant to a Station's Bohío node.
+    pub grant: GrantFacts,
 }
 
 impl StationFacts {
@@ -686,6 +723,7 @@ impl StationFacts {
             peer: PeerFacts::default(),
             runner: RunnerFacts::default(),
             route: RouteFacts::default(),
+            grant: GrantFacts::default(),
         }
     }
 

@@ -125,6 +125,10 @@ impl Source for LazySource {
     fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()> {
         self.with(|source| source.audit_local_grant(station, peer, at))
     }
+
+    fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
+        self.with(|source| source.prove(station, peer, seen_at))
+    }
 }
 
 /// A Registry that is not there: every read fails, so the node answers from what it kept.

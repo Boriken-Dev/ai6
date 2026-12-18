@@ -2177,6 +2177,29 @@ impl EffectivePolicy {
         Ok(reports)
     }
 
+    /// Moment check: what a grant to a Station's Bohío node lets its subject do that reaches
+    /// beyond reading (`facts.grant.reaches`). A grant is judged where it is written, by the
+    /// policy in force; what the policy reports comes back as findings, and what it refuses as
+    /// the refusal line.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_node_grant(&self, allow: &[String]) -> Result<Vec<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.grant = facts::GrantFacts::of(allow);
+        let mut reports = Vec::new();
+        for finding in self.judge_facts(&facts)?.found {
+            if finding.key == "grant.reaches" {
+                if finding.response == OnUnmet::Refuse {
+                    return Err(finding.refusal_line());
+                }
+                reports.push(finding);
+            }
+        }
+        Ok(reports)
+    }
+
     fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
         let key = found.key().to_string();
         #[cfg(test)]

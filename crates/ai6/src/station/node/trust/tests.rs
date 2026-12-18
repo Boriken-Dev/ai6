@@ -91,6 +91,11 @@ impl Source for Flaky {
         self.check()?;
         self.inner.audit_local_grant(station, peer, at)
     }
+
+    fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
+        self.check()?;
+        self.inner.prove(station, peer, seen_at)
+    }
 }
 
 fn trust_of(dir: &Path, source: Arc<dyn Source>) -> Arc<Trust> {
@@ -316,4 +321,117 @@ fn strangers_keep_the_newest_sixty_four() {
     let seen = trust.strangers();
     assert_eq!(seen.len(), STRANGERS_KEPT);
     assert_eq!(seen.last().unwrap().peer, last.unwrap().to_string());
+}
+
+fn person_grant(person: &str) -> NodeGrant {
+    grant_to(
+        &format!("person-{person}"),
+        NodeSubject::Person(person.to_owned()),
+    )
+}
+
+fn enrol(registry: &FileRegistry, key: &PeerId, person: &str) {
+    let now = unix_now();
+    registry
+        .enrol_bohio_key(
+            &BohioKey::pending(key.to_string(), person, None, now, now + 600.0),
+            now,
+        )
+        .unwrap();
+}
+
+fn answer(registry: &FileRegistry, person: &str, allowed: bool, lasts: f64) {
+    let now = unix_now();
+    registry
+        .put_host_answer(&HostAnswer::new(person, "me", allowed, now, now + lasts))
+        .unwrap();
+}
+
+#[test]
+fn a_key_a_person_enrolled_is_proved_by_its_first_handshake() {
+    let (registry, _dir) = registry();
+    let state = tempfile::tempdir().unwrap();
+    let key = Peer::new("laptop").key;
+    registry.put_node_grant_once(&person_grant("ana")).unwrap();
+    answer(&registry, "ana", true, 600.0);
+    enrol(&registry, &key, "ana");
+    let trust = trust_of(state.path(), Flaky::new(Arc::clone(&registry)));
+
+    trust.refresh().unwrap();
+    assert!(
+        !trust.is_accepted(&key),
+        "a key that never completed a handshake was accepted"
+    );
+
+    // The node sees the key prove itself and refuse it: the next read proves it.
+    trust.note_stranger(&key, None);
+    trust.refresh().unwrap();
+    assert!(
+        registry
+            .bohio_key(&key.to_string())
+            .unwrap()
+            .unwrap()
+            .proven()
+    );
+    assert!(trust.is_accepted(&key), "a proved key was refused");
+    let proved = registry
+        .list_audit_by_action(KEY_PROVED_ACTION, 10)
+        .unwrap()
+        .len();
+    assert_eq!(proved, 1, "the proof was not audited exactly once");
+}
+
+#[test]
+fn a_key_that_was_never_enrolled_is_not_proved() {
+    let (registry, _dir) = registry();
+    let state = tempfile::tempdir().unwrap();
+    let key = Peer::new("laptop").key;
+    registry.put_node_grant_once(&person_grant("ana")).unwrap();
+    answer(&registry, "ana", true, 600.0);
+    let trust = trust_of(state.path(), Flaky::new(Arc::clone(&registry)));
+    trust.note_stranger(&key, None);
+    trust.refresh().unwrap();
+    assert!(registry.bohio_keys().unwrap().is_empty());
+    assert!(!trust.is_accepted(&key));
+}
+
+#[test]
+fn a_person_without_station_host_is_refused_at_the_next_question() {
+    let (registry, _dir) = registry();
+    let state = tempfile::tempdir().unwrap();
+    let (ana, bo) = (Peer::new("a").key, Peer::new("b").key);
+    registry.put_node_grant_once(&person_grant("ana")).unwrap();
+    enrol(&registry, &ana, "ana");
+    enrol(&registry, &bo, "bo");
+    answer(&registry, "ana", true, 600.0);
+    answer(&registry, "bo", true, 600.0);
+    let trust = trust_of(state.path(), Flaky::new(Arc::clone(&registry)));
+    for key in [&ana, &bo] {
+        trust.note_stranger(key, None);
+    }
+    trust.refresh().unwrap();
+    assert!(trust.is_accepted(&ana));
+    assert!(
+        !trust.is_accepted(&bo),
+        "a key enrolled by one person took the grant of another"
+    );
+
+    // The gateway's next answer is no.
+    answer(&registry, "ana", false, 600.0);
+    trust.refresh().unwrap();
+    assert!(
+        !trust.is_accepted(&ana),
+        "a person who no longer holds station.host kept the way in"
+    );
+
+    // An answer that lapsed answers nothing, and so does none at all.
+    answer(&registry, "ana", true, 600.0);
+    trust.refresh().unwrap();
+    assert!(trust.is_accepted(&ana));
+    answer(&registry, "ana", true, -1.0);
+    trust.refresh().unwrap();
+    assert!(!trust.is_accepted(&ana), "a lapsed answer was taken");
+    registry.drop_lapsed_host_answers(unix_now()).unwrap();
+    trust.refresh().unwrap();
+    assert!(!trust.is_accepted(&ana), "no answer was taken for yes");
 }
