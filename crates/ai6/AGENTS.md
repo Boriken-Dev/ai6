@@ -3215,12 +3215,24 @@ pub trait RunStore {
         // gives each CLOSED Run of the Mission whose result is not an end (done, failed, abandoned, blown) a result:
         // `latest` to the highest run, `earlier` to the rest; answers how many changed; for a Mission being ended or queued again
     fn record_verdict(&self, operation, mission_id, &MissionVerdict) -> Result<RunRecord, RunError>
-        // on the latest run; NotFound, or Unsettled when it has not ended done or held or is not verifying
+        // `record_verdict_on` with no Run named
+    fn record_verdict_on(&self, operation, mission_id, run: Option<&str>, &MissionVerdict) -> Result<RunRecord, RunError>
+        // on the Run `run` (UID or handle), else the one `judged_run` picks; chosen and written in one
+        // transaction (file: under the lock); NotFound, Unsettled when it has not ended done or held or is not verifying,
+        // WrongRun when `run` is not a Run of the Mission in `operation` to judge (it names the verifying Run), BriefMoved
     fn record_recommendation(&self, operation, mission_id, &MissionVerdict) -> Result<RunRecord, RunError>
-        // on a verifying latest run; no lease; NotFound, or Unsettled when it is not verifying
+        // `record_recommendation_on` with no Run named
+    fn record_recommendation_on(&self, operation, mission_id, run: Option<&str>, &MissionVerdict) -> Result<RunRecord, RunError>
+        // on a verifying run, chosen as `record_verdict_on`; no lease
     fn request_probe(&self, operation, mission_id, at: f64) -> Result<RunRecord, RunError>
-        // asks the Station that holds a verifying latest run to probe its deliverables; no lease needed;
-        // NotFound, or Unsettled when the run is not verifying
+        // `request_probe_on` with no Run named
+    fn request_probe_on(&self, operation, mission_id, run: Option<&str>, at: f64) -> Result<RunRecord, RunError>
+        // asks the Station that holds a verifying run to probe its deliverables, chosen as `record_verdict_on`; no lease needed
+pub enum Judging { Verdict /* ended done or held, or verifying */, Verifying }
+pub fn judged_run(records, operation: &str, named: Option<&str>, Judging, lease: impl FnOnce(&str) -> io::Result<Option<Lease>>) -> Result<RunRecord, RunError>
+    // the Run a person's word is on: the named one (it must belong to `operation` and take `Judging`), else the highest
+    // run, except that a lost one gives way to the Run that holds verification; then the brief must still be claimed by the
+    // Run's Station at its generation (`BriefMoved`); `WrongRun { named, verifying }` for a Run that is not to be judged
     fn file_final_report(&self, &FinalReport) -> io::Result<()>   // replaces the Run's; SQL: ai6_final_reports
     fn final_report(&self, run_id) -> io::Result<Option<FinalReport>>
 }
@@ -6629,16 +6641,20 @@ route and for an Operation's charge alike:
 
 ```rust
 #[non_exhaustive] pub struct VerifyingDecision<'a> { pub operation: &'a str, pub mission: &'a str /* UID */,
+    pub run: Option<&'a str> /* UID or handle; none takes the Run `judged_run` picks */,
     pub verdict: OutcomeVerdict /* Confirmed | FailedVerification | Redispatch */, pub reason: &'a str,
     pub amendment: Option<&'a str>, pub by: &'a str /* person ID or `charge:operation:CODENAME` */, pub at: f64 }
 impl<'a> VerifyingDecision<'a> {
     pub fn new(operation, mission, verdict, reason, by, at) -> Self; pub fn amendment(self, Option<&'a str>) -> Self;
+    pub fn run(self, Option<&'a str>) -> Self;
     pub fn verdict_named(word: &str) -> Option<OutcomeVerdict>;   // "done" | "failed" | "redispatch"
     pub fn word(&self) -> &'static str;
 }
 pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError>;
+pub fn check_judged(store: &dyn RegistryBackend, operation, mission, run: Option<&str>, Judging) -> Result<RunRecord, RunError>;
+    // `judged_run` over the Mission's Runs and the brief's lease, as read now; the write that follows checks again
 pub fn decide(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunRecord, RunError>;
-    // audit `mission.verify` first, then `record_verdict`, then the timeline entry (kind `verify`)
+    // `check_judged`, audit `mission.verify`, then `record_verdict_on` (the decision's `run`), then the timeline entry (kind `verify`)
 pub fn recommend(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunRecord, RunError>;
     // audit `mission.recommend`, `record_recommendation`, timeline kind `recommend`; settles nothing
 ```

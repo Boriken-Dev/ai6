@@ -144,15 +144,15 @@ WebSocket attachments connect directly. API requests continue to use the person'
   or any handle it had, compared without case; the gateway looks it up (`GET
   /v1/missions?mission=`), so a handle from before a rename still finds it.
 - `ai6ctl missions verdict <MISSION> <confirmed|disputed|failed-verification> [--note <TEXT>]
-  [--operation <ID>]` (`mission.verify`) posts `.../verdict` and prints `MISSION run N: VERDICT by
+  [--run <RUN>] [--operation <ID>]` (`mission.verify`) posts `.../verdict` (`--run`, a Run's UID or handle, judges that Run; a Run that is not the one holding verification is refused, naming it) and prints `MISSION run N: VERDICT by
   PERSON`; a refusal prints the gateway's words. `ai6ctl mission <ID>` also prints a `VERDICT` line under
   a run and, from the Mission's detail, a `FINAL REPORT`, the latest run's `DELIVERABLES` and its
   `EVIDENCE` (`DELIVERABLE RESULT DETAIL`).
-- `ai6ctl missions probe <MISSION> [--wait <SECS>] [--operation <ID>]` (`mission.verify`, default wait
-  60 s) posts `.../probe`, waits for the Station to answer (`probe_requested` clears in the Mission's
+- `ai6ctl missions probe <MISSION> [--wait <SECS>] [--run <RUN>] [--operation <ID>]` (`mission.verify`, default wait
+  60 s) posts `.../probe` (with `?run=`, and waits on that Run), waits for the Station to answer (`probe_requested` clears in the Mission's
   detail) and prints the findings made since; at the end of the wait it says the Station has not
   answered. `ai6ctl missions verify <MISSION> <done|redispatch|failed> --reason <TEXT> [--amend <TEXT>]
-  [--operation <ID>]` posts `.../verify` and prints `MISSION run N: DECISION by PERSON`; `--reason` is
+  [--run <RUN>] [--operation <ID>]` posts `.../verify` and prints `MISSION run N: DECISION by PERSON`; `--reason` is
   required, `--amend` only with `redispatch`; a `RECOMMENDED` line shows what an Operation charge at `desk` clearance advises. `ai6ctl missions create` takes `--deliverable KIND[:TARGET]`,
   repeatable.
 - `ai6ctl reports show ID -o md` prints a Report's Markdown document; `reports export DIR (--scope|--words|...)` writes each

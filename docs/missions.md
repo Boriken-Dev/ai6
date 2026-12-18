@@ -486,7 +486,10 @@ Mission through a [compartment](compartments.md) does not include it.
 
 **A verdict.** A person with `mission.verify` on the Operation gives one on the latest run, once
 it has ended `done` or `held`, or is [verifying](#verifying); anything else is refused (`409`, saying how
-it stands):
+it stands). A latest run that was lost gives way to the run that holds verification, so a newer lost
+attempt does not mask it; `run` (a run's UID or handle; `--run` in `ai6ctl`) names the run to judge, and
+a run that is not the one to judge is refused (`409`) naming the run that holds verification, with
+nothing written. The same goes for a probe (`?run=`) and a decision (`run`):
 
 ```bash
 curl -f -X POST "$UNEX_URL/v1/user/operations/G/missions/$MISSION/verdict" \
@@ -588,7 +591,7 @@ ai6ctl missions verify "$MISSION" redispatch --reason "no branch on the remote" 
 `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe` and `.../verify` (body
 `{"decision": "done"|"redispatch"|"failed", "reason", "amendment"?}`) are the routes. A decision needs
 its reason, is audited first (`mission.verify`, target `MISSION DECISION`, never the reason), goes on the
-timeline (kind `verify`) and is refused with `409` unless the Mission's latest run is verifying.
+timeline (kind `verify`) and is refused with `409` unless the Mission's run is verifying.
 Its Station then settles the Mission within a scheduler pass:
 
 | Decision | The Mission | The run |
