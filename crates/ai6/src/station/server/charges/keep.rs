@@ -39,7 +39,9 @@ fn not_yours(scope: &ChargeScope) -> String {
     match scope {
         ChargeScope::M => "no such Mission".to_owned(),
         ChargeScope::Operation(_) => "that is not a Mission of your Operation".to_owned(),
-        ChargeScope::Station(_) => "that is not a Mission of your Station".to_owned(),
+        ChargeScope::Station(_) | ChargeScope::EveryStation => {
+            "that is not a Mission of your Station".to_owned()
+        }
     }
 }
 
@@ -133,6 +135,7 @@ impl AreaDesk {
             ChargeScope::M => true,
             ChargeScope::Operation(own) => view.operation.as_deref() == Some(own.as_str()),
             ChargeScope::Station(own) => view.station.as_deref() == Some(own.as_str()),
+            ChargeScope::EveryStation => false,
         };
         ours.then_some(()).ok_or_else(|| not_yours(&self.scope))
     }
@@ -954,6 +957,7 @@ impl AreaDesk {
             ChargeScope::M => ReportScope::M,
             ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
             ChargeScope::Station(station) => ReportScope::Station(station.clone()),
+            ChargeScope::EveryStation => ReportScope::Global,
         };
         let report = filing.into_report(
             report_scope,

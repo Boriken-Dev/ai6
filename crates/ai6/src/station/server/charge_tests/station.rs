@@ -1099,3 +1099,52 @@ async fn a_message_to_a_charge_that_never_took_a_turn_is_stored_pending_and_deli
     assert!(queued_for(&state, &agent).is_empty());
     charges::close_all(&state).await;
 }
+
+/// A charge with no timer at all (`wake_every` and `wake_every_idle` `none`) is still claimed and
+/// still wakes: on a person's ask and on an event of its area. Only the timer is optional.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_with_no_timer_is_claimed_and_woken_only_by_a_control_and_a_stuck_event() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("g1", "stn-g1");
+    let sources = "sources = { gh = { provider = \"github\", repo = \"o/r\", token_env = \"AI6_TEST_NONE\" } }\n";
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("wake_every_idle = \"none\"\n", false),
+        sources,
+    );
+    let st_key = station_key(station);
+    let scope = format!("station:{station}");
+    acting(st_key.clone(), |_tools, _event| {});
+    charges::tend(&state, false, true).await;
+    assert!(state.charges.is_live(&scope), "claimed with no timer");
+    tend_for(&state, 50).await;
+    assert!(
+        HEARD.lock().unwrap().iter().all(|(who, _)| *who != st_key),
+        "no timer wake"
+    );
+
+    state
+        .intake
+        .request_charge_wake(&scope, "person-1", "look at the Station")
+        .unwrap();
+    tend_until(&state, "the person's wake", || {
+        !heard(&st_key, "control").is_empty()
+    })
+    .await;
+
+    let refuse = |_: &str,
+                  _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn crate::Tracker>, String> {
+        Err("401 bad credentials".to_owned())
+    };
+    crate::station::server::health::run_canaries_with(&state, unix_now(), &refuse);
+    tend_until(&state, "the event wake", || {
+        !heard(&st_key, "health").is_empty()
+    })
+    .await;
+    assert!(heard(&st_key, "timer").is_empty(), "never a timer wake");
+    state.stopping.store(true, Ordering::Release);
+    charges::close_all(&state).await;
+}

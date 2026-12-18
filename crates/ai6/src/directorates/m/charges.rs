@@ -22,6 +22,8 @@ pub const M_SCOPE: &str = "m";
 pub const OPERATION_PREFIX: &str = "operation:";
 /// The prefix of a Station's charge scope.
 pub const STATION_PREFIX: &str = "station:";
+/// The scope of the template charge every Station without its own record is kept by.
+pub const EVERY_STATION_SCOPE: &str = "station:*";
 
 /// The area a charge keeps.
 #[non_exhaustive]
@@ -33,6 +35,9 @@ pub enum ChargeScope {
     Operation(String),
     /// One Station, by ID.
     Station(String),
+    /// The template (`station:*`): the charge of every Station with no record of its own. It
+    /// never runs itself; a Station runs it under its own scope.
+    EveryStation,
 }
 
 impl ChargeScope {
@@ -59,8 +64,19 @@ impl fmt::Display for ChargeScope {
             Self::M => formatter.write_str(M_SCOPE),
             Self::Operation(operation) => write!(formatter, "{OPERATION_PREFIX}{operation}"),
             Self::Station(station) => write!(formatter, "{STATION_PREFIX}{station}"),
+            Self::EveryStation => formatter.write_str(EVERY_STATION_SCOPE),
         }
     }
+}
+
+/// Whether `name` can follow a scope prefix: non-empty, at most 128 bytes, no whitespace, control
+/// character or `:`.
+pub(crate) fn is_scope_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == ':')
 }
 
 impl FromStr for ChargeScope {
@@ -69,12 +85,7 @@ impl FromStr for ChargeScope {
     /// `m`, `operation:<codename>` or `station:<id>`; a name holds no whitespace, control or `:`.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let name = |rest: &str, what: &str| {
-            let valid = !rest.is_empty()
-                && rest.len() <= 128
-                && !rest
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || c == ':');
-            valid
+            is_scope_name(rest)
                 .then(|| rest.to_owned())
                 .ok_or_else(|| format!("charge scope {text:?} names no valid {what}"))
         };
@@ -82,6 +93,8 @@ impl FromStr for ChargeScope {
             Ok(Self::M)
         } else if let Some(rest) = text.strip_prefix(OPERATION_PREFIX) {
             name(rest, "Operation").map(Self::Operation)
+        } else if text == EVERY_STATION_SCOPE {
+            Ok(Self::EveryStation)
         } else if let Some(rest) = text.strip_prefix(STATION_PREFIX) {
             name(rest, "Station").map(Self::Station)
         } else {
@@ -404,6 +417,19 @@ pub fn charges_from_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn station_star_is_the_template_and_parses_as_every_station() {
+        assert_eq!("station:*".parse::<ChargeScope>(), Ok(ChargeScope::EveryStation));
+        assert_eq!(ChargeScope::EveryStation.to_string(), "station:*");
+        assert_eq!(ChargeScope::EveryStation.station(), None);
+        // Only the whole word is the template: another name is a Station's.
+        assert_eq!(
+            "station:a*".parse::<ChargeScope>(),
+            Ok(ChargeScope::Station("a*".to_owned()))
+        );
+        assert!("station:".parse::<ChargeScope>().is_err());
+    }
 
     #[test]
     fn a_scope_reads_as_it_is_written() {

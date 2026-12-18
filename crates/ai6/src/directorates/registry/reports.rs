@@ -1883,7 +1883,7 @@ mod tests {
         );
         let station = report(
             "r3",
-            ReportScope::Station("alpha:1".to_owned()),
+            ReportScope::Station("alpha-1".to_owned()),
             agent("s2", "S-1"),
             12.0,
         );
@@ -1904,7 +1904,7 @@ mod tests {
             ["r1", "r2"]
         );
         assert_eq!(
-            listed(ReportFilter::all().in_scope(ReportScope::Station("alpha:1".to_owned()))),
+            listed(ReportFilter::all().in_scope(ReportScope::Station("alpha-1".to_owned()))),
             ["r3"]
         );
         assert_eq!(listed(ReportFilter::all().about_mission("G-1")), ["r1"]);

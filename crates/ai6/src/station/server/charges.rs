@@ -421,6 +421,7 @@ fn may_run(state: &DaemonState, charge: &Charge, headquarters: bool) -> bool {
     match &charge.scope {
         ChargeScope::M => headquarters,
         ChargeScope::Station(station) => *station == state.station_id,
+        ChargeScope::EveryStation => false,
         ChargeScope::Operation(operation) => {
             let Ok(operation) = state.roster.operation(operation) else {
                 return false;
@@ -464,17 +465,32 @@ fn has_handler(state: &DaemonState, charge: &Charge) -> bool {
     }
 }
 
+/// The charges of the roster this Station may be asked to keep: every record but the `station:*`
+/// template, and for its own scope the template when it has no record of its own.
+fn charges_here(state: &DaemonState) -> Vec<Charge> {
+    let mut charges: Vec<Charge> = state
+        .roster
+        .charges()
+        .values()
+        .filter(|charge| charge.scope != ChargeScope::EveryStation)
+        .cloned()
+        .collect();
+    if let Some(own) = state.roster.station_charge(&state.station_id)
+        && !charges.iter().any(|charge| charge.scope == own.scope)
+    {
+        charges.push(own);
+    }
+    charges
+}
+
 /// One pass over this Station's charges: on a check-in, claims, renews and stops them and looks
 /// at their areas; every round, takes their Cables and wakes those with something waiting.
 pub(super) async fn tend(state: &DaemonState, headquarters: bool, check_in: bool) {
     let state = &state.current();
     if check_in {
-        let wanted: Vec<Charge> = state
-            .roster
-            .charges()
-            .values()
+        let wanted: Vec<Charge> = charges_here(state)
+            .into_iter()
             .filter(|charge| may_run(state, charge, headquarters) && has_handler(state, charge))
-            .cloned()
             .collect();
         for live in state.charges.all() {
             if !wanted.iter().any(|charge| charge.scope == live.scope) {
@@ -1171,6 +1187,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                     .as_deref()
                     .is_none_or(|quarantined| quarantined == operation),
                 ChargeScope::Station(station) => quarantine.by == format!("station:{station}"),
+                ChargeScope::EveryStation => false,
             };
             if ours {
                 found.push(

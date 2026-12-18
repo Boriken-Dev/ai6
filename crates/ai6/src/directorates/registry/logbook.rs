@@ -344,7 +344,7 @@ mod tests {
                 .unwrap();
         }
         registry
-            .file_station_report(&report("station b", 99))
+            .file_station_report(&report("station/b", 99))
             .unwrap();
         let logbook = store.handle().logbook("station-a").unwrap();
         assert_eq!(logbook.len(), LogbookLimits::default().entries.or_max());
@@ -352,8 +352,8 @@ mod tests {
         assert_eq!(logbook.last().unwrap(), &report("station-a", 24));
         assert_eq!(logbook.last().unwrap().worst(), Some(Severity::Warning));
         assert_eq!(
-            registry.logbook("station b").unwrap(),
-            [report("station b", 99)]
+            registry.logbook("station/b").unwrap(),
+            [report("station/b", 99)]
         );
         assert!(registry.logbook("station_b").unwrap().is_empty());
     }

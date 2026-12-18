@@ -4536,11 +4536,13 @@ pub(super) fn unix_time() -> io::Result<f64> {
         .as_secs_f64())
 }
 
+/// A Station ID is also the name of its charge scope (`station:<id>`), so it must be one: no
+/// whitespace, control character or `:`, at most 128 bytes, and not `*`, which names the template.
 pub(crate) fn validate_station_id(station: &str) -> io::Result<()> {
-    if station.is_empty() || station.len() > 256 || station.chars().any(char::is_control) {
+    if !crate::directorates::m::charges::is_scope_name(station) || station == "*" {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "station ID must be non-empty, at most 256 UTF-8 bytes, and contain no control characters",
+            "station ID must be non-empty, at most 128 UTF-8 bytes, contain no whitespace, control character or `:`, and not be `*`",
         ));
     }
     Ok(())
@@ -4767,6 +4769,26 @@ pub(super) fn asks_differently(filed: &Brief, new: &Brief) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_station_id_that_is_no_charge_scope_is_refused() {
+        // Every Station ID is the name of its charge scope, so one that could not be is refused;
+        // `*` is the template's. The production IDs stay valid.
+        for good in ["asgard-borr", "gungnir", "midgard-borr", "hq-1", "a.b_c"] {
+            validate_station_id(good).unwrap();
+            assert!(
+                format!("station:{good}")
+                    .parse::<crate::directorates::m::charges::ChargeScope>()
+                    .is_ok(),
+                "{good}"
+            );
+        }
+        let long = "s".repeat(129);
+        for bad in ["", "*", "a b", "a:b", "tab\there", long.as_str()] {
+            assert!(validate_station_id(bad).is_err(), "{bad:?}");
+        }
+        validate_station_id(&"s".repeat(128)).unwrap();
+    }
+
     #[test]
     fn how_many_cables_one_read_takes_is_a_setting() {
         let dir = tempfile::tempdir().unwrap();

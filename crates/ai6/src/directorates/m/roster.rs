@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::bounds::{Limit, Seconds};
 use crate::directorates::m::approvals::{GreenInkDefinition, GreenInkPolicy};
 use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
-use crate::directorates::m::charges::{Charge, charges_from_records};
+use crate::directorates::m::charges::{
+    Charge, ChargeScope, EVERY_STATION_SCOPE, charges_from_records,
+};
 use crate::directorates::m::config::StoredRecord;
 use crate::directorates::m::cover::{Cover, CoverError, Covers};
 use crate::directorates::m::harness::HarnessPolicy;
@@ -1408,6 +1410,18 @@ impl Roster {
     /// The charges there are, by scope (`m`, `operation:<codename>`, `station:<id>`).
     pub fn charges(&self) -> &BTreeMap<String, Charge> {
         &self.charges
+    }
+
+    /// The charge that keeps `station`: its own `station:<id>` record, else the `station:*`
+    /// template under the Station's own scope, so its claim, lease and logbook are the
+    /// Station's. `None` when neither exists: the Station is uncovered.
+    pub fn station_charge(&self, station: &str) -> Option<Charge> {
+        let own = ChargeScope::Station(station.to_owned());
+        if let Some(charge) = self.charges.get(&own.to_string()) {
+            return Some(charge.clone());
+        }
+        let template = self.charges.get(EVERY_STATION_SCOPE)?;
+        Some(Charge::new(own, template.settings.clone()))
     }
 
     /// Checks that each charge names an Agent of the global roster, and Operations the roster has:
@@ -3809,6 +3823,47 @@ mod tests {
 
     static TEST_DIRECTORY_ID: std::sync::atomic::AtomicUsize =
         std::sync::atomic::AtomicUsize::new(0);
+
+    #[test]
+    fn a_station_without_its_own_charge_is_kept_by_the_template_under_its_own_scope() {
+        use crate::directorates::m::charges::ChargeDefinition;
+        let template = ChargeDefinition::new("T");
+        let own = ChargeDefinition::new("O");
+        let build = |charges: &[(ChargeScope, &ChargeDefinition)]| {
+            charges
+                .iter()
+                .fold(
+                    Roster::builder()
+                        .agent(Agent::new("T"))
+                        .agent(Agent::new("O")),
+                    |builder, (scope, settings)| {
+                        builder.charge(Charge::new(scope.clone(), (*settings).clone()))
+                    },
+                )
+                .build()
+                .unwrap()
+        };
+        let roster = build(&[
+            (ChargeScope::EveryStation, &template),
+            (ChargeScope::Station("kept".to_owned()), &own),
+        ]);
+        let by_template = roster.station_charge("new").unwrap();
+        assert_eq!(by_template.scope, ChargeScope::Station("new".to_owned()));
+        assert_eq!(by_template.settings, template);
+        assert_eq!(roster.station_charge("kept").unwrap().settings, own);
+        assert!(roster.charges().contains_key("station:*"));
+
+        let bare = build(&[(ChargeScope::Station("kept".to_owned()), &own)]);
+        assert_eq!(bare.station_charge("new"), None);
+        // A template naming no Agent of the roster is refused like any charge.
+        let missing = ChargeDefinition::new("nobody");
+        assert!(
+            Roster::builder()
+                .charge(Charge::new(ChargeScope::EveryStation, missing))
+                .build()
+                .is_err()
+        );
+    }
 
     #[test]
     fn an_operation_may_list_the_stations_allowed_to_run_it() {

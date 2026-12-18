@@ -127,6 +127,7 @@ fn in_scope(scope: &ChargeScope, operation: Option<&str>, station: Option<&str>)
         ChargeScope::M => true,
         ChargeScope::Operation(own) => operation == Some(own.as_str()),
         ChargeScope::Station(own) => station == Some(own.as_str()),
+        ChargeScope::EveryStation => false,
     }
 }
 
@@ -539,6 +540,7 @@ pub(in crate::station::server) fn survey(
         ChargeScope::M => None,
         ChargeScope::Operation(operation) => Some(ReportScope::Operation(operation.clone())),
         ChargeScope::Station(station) => Some(ReportScope::Station(station.clone())),
+        ChargeScope::EveryStation => None,
     };
     let mut filter = ReportFilter::all().in_state(ReportState::Open);
     if let Some(scope) = scope {
@@ -611,7 +613,7 @@ pub(in crate::station::server) fn report_duty(
     let scope = match &charge.scope {
         ChargeScope::M => ReportScope::Global,
         ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
-        ChargeScope::Station(_) => return None,
+        ChargeScope::Station(_) | ChargeScope::EveryStation => return None,
     };
     let filter = ReportFilter::all()
         .in_state(ReportState::Open)

@@ -198,6 +198,7 @@ fn standing(scope: &ChargeScope, tools: &str) -> String {
             "Station {station}: whether it runs well and can provide Agents and resources, its \
              Runs, Theaters and safe houses"
         ),
+        ChargeScope::EveryStation => "every Station that has no charge of its own".to_owned(),
     };
     format!(
         "You keep charge {scope} for AI6: one standing Run supervising {area}. You are not a \
@@ -251,7 +252,7 @@ fn keeping(scope: &ChargeScope) -> String {
              to verify first: with `verify_mission` and `redispatch` you decide one only when \
              the Operation has no charge, or its charge has not."
         ),
-        ChargeScope::Station(_) => format!(
+        ChargeScope::Station(_) | ChargeScope::EveryStation => format!(
             "{reading} You keep your Station: you act on the Missions it holds. You never decide \
              an Operation's outcome: a Mission waiting to be verified is its Operation's 00's, \
              and when its Operation has no charge you say so with `notify_person`. \
