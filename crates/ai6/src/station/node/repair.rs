@@ -745,9 +745,11 @@ fn remove_release(dir: &Path) -> io::Result<()> {
                 use std::os::unix::fs::PermissionsExt as _;
                 fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
             }
+            // Off Unix the read-only flag is the only permission: clearing it writes no mode bits.
             #[cfg(not(unix))]
             {
                 let mut permissions = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
                 permissions.set_readonly(false);
                 fs::set_permissions(path, permissions)?;
             }
