@@ -96,6 +96,11 @@ impl Source for Flaky {
         self.check()?;
         self.inner.prove(station, peer, seen_at)
     }
+
+    fn audit(&self, record: &AuditRecord) -> io::Result<()> {
+        self.check()?;
+        self.inner.audit(record)
+    }
 }
 
 fn trust_of(dir: &Path, source: Arc<dyn Source>) -> Arc<Trust> {

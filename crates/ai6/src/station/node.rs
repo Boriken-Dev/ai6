@@ -16,11 +16,14 @@
 //! * [`local`]: grants made on the host, which need no Registry.
 //! * [`trust`]: who may connect and what each may do, from the Registry's grants and the signed
 //!   records of the Stations' nodes, with the last good copy kept for a dark Registry.
+//! * [`audit`] and [`act`]: the node's events and every act AI6 starts over it, in the audit log.
 //! * [`dial`] and [`refresh`]: the links the node keeps up, and the reads that keep it current.
 //! * [`serve`]: the listeners and the node's threads.
 
 use std::fmt;
 
+pub mod act;
+pub mod audit;
 pub mod dial;
 pub mod grant;
 pub mod key;

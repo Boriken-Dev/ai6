@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::audit::{AuditConfig, AuditEvents};
 use super::lock::NodeLock;
 use super::refresh::keep_fresh;
 use super::serve::{NodeParts, Running, start};
@@ -14,6 +15,7 @@ use super::trust::{Described, RegistrySource, Signer, Snapshot, Source, Trust, T
 use super::{NodeError, key};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::node_grants::NodeGrant;
+use crate::directorates::registry::store::AuditRecord;
 use crate::station::limits::NodeLimits;
 
 /// Opens the Registry again each time it is asked for one: a node that starts while the Registry
@@ -129,6 +131,10 @@ impl Source for LazySource {
     fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
         self.with(|source| source.prove(station, peer, seen_at))
     }
+
+    fn audit(&self, record: &AuditRecord) -> io::Result<()> {
+        self.with(|source| source.audit(record))
+    }
 }
 
 /// A Registry that is not there: every read fails, so the node answers from what it kept.
@@ -216,12 +222,26 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
 /// The node cannot start.
 pub fn start_node(config: &RunConfig) -> Result<Running, NodeError> {
     let trust = trust_for(config)?;
-    let mut node = start(NodeParts::new(
-        &config.state_dir,
-        config.limits.clone(),
-        trust.clone(),
-        trust.clone(),
-    ))?;
+    let events = AuditEvents::start(
+        AuditConfig::new(
+            &config.state_dir,
+            &config.station,
+            trust.clone(),
+            trust.clone(),
+        )
+        .spool_max(config.limits.spool_max)
+        .retry(config.limits.refresh.0),
+    )
+    .map_err(|error| NodeError::new(format!("the node's audit cannot start: {error}")))?;
+    let mut node = start(
+        NodeParts::new(
+            &config.state_dir,
+            config.limits.clone(),
+            trust.clone(),
+            trust.clone(),
+        )
+        .events(events),
+    )?;
     keep_fresh(
         &mut node,
         trust,

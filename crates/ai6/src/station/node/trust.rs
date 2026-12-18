@@ -21,6 +21,7 @@ use bohio::policy::Grant;
 use coqui_peer::{KeyMaterial, PeerId};
 use serde::{Deserialize, Serialize};
 
+use super::audit::{Actors, AuditSink};
 use super::local::{LocalGrants, unix_now};
 use super::{NodeError, grant, settings};
 use crate::directorates::registry::backend::RegistryBackend;
@@ -117,6 +118,16 @@ pub trait Source: Send + Sync {
     fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> {
         let _ = (station, peer, seen_at);
         Ok(None)
+    }
+
+    /// Files `record` in the audit log.
+    ///
+    /// # Errors
+    ///
+    /// The Registry cannot be written.
+    fn audit(&self, record: &AuditRecord) -> io::Result<()> {
+        let _ = record;
+        Err(io::Error::other("no Registry is configured for the node"))
     }
 }
 
@@ -220,6 +231,10 @@ impl Source for RegistrySource {
             at: unix_now(),
         })?;
         self.registry.prove_bohio_key(peer, seen_at)
+    }
+
+    fn audit(&self, record: &AuditRecord) -> io::Result<()> {
+        self.registry.record_audit(record)
     }
 
     fn publish(&self) -> io::Result<()> {
@@ -612,6 +627,35 @@ impl Keys for Trust {
 
     fn stranger(&self, peer: &PeerId, _key: &KeyMaterial, source: Option<SocketAddr>) {
         self.note_stranger(peer, source);
+    }
+}
+
+impl Actors for Trust {
+    fn actor_of(&self, peer: &str) -> String {
+        if let Some(snapshot) = self.current() {
+            if let Some(node) = snapshot.nodes.iter().find(|node| node.node_id == peer) {
+                let kind = if snapshot.headquarters.as_deref() == Some(node.station.as_str()) {
+                    "headquarters"
+                } else {
+                    "station"
+                };
+                return format!("{kind}:{}", node.station);
+            }
+            if let Some(key) = snapshot
+                .keys
+                .iter()
+                .find(|key| key.id == peer && key.proven())
+            {
+                return format!("person:{}", key.person);
+            }
+        }
+        format!("unknown:{peer}")
+    }
+}
+
+impl AuditSink for Trust {
+    fn record(&self, record: &AuditRecord) -> io::Result<()> {
+        self.source.audit(record)
     }
 }
 
