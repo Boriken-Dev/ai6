@@ -533,6 +533,13 @@ pub struct NodeBootstrap {
     #[schema(title = "Headquarters Stations")]
     #[map(default)]
     pub headquarters: Vec<String>,
+    /// Whether `ai6 serve` serves this host's node on its own threads when no `ai6 theater serve`
+    /// holds the node lock. Default: no, so a Station serves no node, opens no node port, makes no
+    /// node key and publishes no node record until the owner turns it on here or runs
+    /// `ai6 theater serve` on the host.
+    #[schema(title = "Serve the node in the Station")]
+    #[map(default)]
+    pub in_process: bool,
 }
 
 /// `[station.peers]`: where this Station listens for other Stations. A Station listens for
@@ -2169,6 +2176,10 @@ mod tests {
         (
             ".station.node.headquarters",
             "which Stations this host's node accepts as Headquarters: read once at start, out of reach of anyone who can write the Registry",
+        ),
+        (
+            ".station.node.in_process",
+            "whether this host serves a node at all is the host's own choice, out of reach of anyone who can write the Registry",
         ),
         (".station.secrets", "the table for the host's secret files"),
         (

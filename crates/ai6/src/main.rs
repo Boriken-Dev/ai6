@@ -2648,12 +2648,16 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
     }
 }
 
-/// Serves the node on this Station's own threads when no `ai6 theater serve` holds the node lock,
-/// and says so. What it returns stops the node when dropped.
+/// Serves the node on this Station's own threads when the bootstrap file's `[station.node]
+/// in_process` says so and no `ai6 theater serve` holds the node lock, and says so. What it
+/// returns stops the node when dropped.
 fn host_node_in_process(
     located: &Located<Bootstrap>,
     opened: &Opened,
 ) -> Option<ai6::station::node::serve::Hosting> {
+    if !located.value.station.node.in_process {
+        return None;
+    }
     let record = node_record(located, &opened.state_dir);
     let settings = match ai6::station::node::settings::resolve(&opened.state_dir, record) {
         Ok(settings) => settings,

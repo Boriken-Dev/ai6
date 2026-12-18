@@ -1309,7 +1309,7 @@ pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> 
 pub struct SecretSettings { dir: Option<PathBuf> }
 pub struct StationSettings { id: Option<String>, state_dir: Option<PathBuf>, listen: Option<SocketAddr>,
     plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings, peers: PeerSettings, node: NodeBootstrap }
-pub struct NodeBootstrap { headquarters: Vec<String> }   // [station.node] headquarters: the Stations this host's node accepts as Headquarters (default none: no Station is); read once at start, out of a Registry writer's reach
+pub struct NodeBootstrap { headquarters: Vec<String>, in_process: bool }   // [station.node] headquarters: the Stations this host's node accepts as Headquarters (default none: no Station is); in_process: `ai6 serve` serves the node itself (default false: no node until the owner installs one); both read once at start, out of a Registry writer's reach
 pub struct AccessSettings { chief: Vec<String> }   // [unex.access] chief: always-chief subjects
 pub struct PagesSettings { dir: Option<PathBuf>, origin: Option<String>, listen: Option<SocketAddr> }
 pub struct UnexTlsSettings { certificate: Option<PathBuf>, key: Option<PathBuf> }   // [unex.tls]: PEM files; both or neither
@@ -2582,7 +2582,7 @@ and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the pla
 `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
-the node itself.
+the node itself, which it does only with `[station.node] in_process = true` in its bootstrap file.
 
 Gotchas: a question the node cannot answer is refused (an unreadable local grants file, no snapshot and no cache); a grant
 removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node believes a Registry document only when the roots its Station pins (`trust.json` in the sealing directory) vouch for its signature

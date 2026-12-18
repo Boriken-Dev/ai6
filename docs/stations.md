@@ -896,8 +896,11 @@ applies at its restart.
 that is down or crash-looping can still be reached. `ai6 theater serve id` prints the node's id
 (`sha256:` and 64 hex digits), which a client pins.
 
-`ai6 serve` serves the node on its own threads only when no such process holds the lock (a
-development Station, a host without the service). It says `serving the Bohío node in-process; it
+`ai6 serve` serves the node on its own threads only when the host's own bootstrap file asks for it
+with `[station.node] in_process = true` and no such process holds the lock (a development Station, a
+host without the service). Without it a Station serves no node, opens no node port, makes no node key
+and publishes no node record: a host has a node only once its owner installs `ai6 theater serve` or
+turns this on. With it, the Station says `serving the Bohío node in-process; it
 stops with the Station`, and its check-in carries `node.hosting = "in-process"`: a node that does
 not outlive its Station.
 
