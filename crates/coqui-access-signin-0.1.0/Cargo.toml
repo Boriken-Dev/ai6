@@ -1,4 +1,4 @@
-# coqui-access/crates/coqui-access-signin at f509a0b6b09d7677cfb7bb07e1d00595608b59b4, with what it inherits written out.
+# coqui-access/crates/coqui-access-signin at 2c4fffacc98eee164c35a29bb5f125ce595223d8, with what it inherits written out.
 [package]
 name = "coqui-access-signin"
 description = "Sign-in rules: which methods a sign-in may use from where it is made, and what it still needs"
@@ -22,7 +22,7 @@ git = "https://github.com/Boriken-Dev/coqui-net-acl"
 rev = "7c0698359da28a177a159d0f25e25ed0ae5eae7c"
 [dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "11500898fa95bf9155da8ed524d183c87951d83e"
+rev = "087bb76f425398939936736ceb89f56945b88793"
 [features]
 test-support = []
 [dev-dependencies]
@@ -31,11 +31,11 @@ path = "."
 features = ["test-support"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "11500898fa95bf9155da8ed524d183c87951d83e"
+rev = "087bb76f425398939936736ceb89f56945b88793"
 default-features = false
 features = ["json"]
 [dev-dependencies.serde_json]
 version = "1"
 [dev-dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "11500898fa95bf9155da8ed524d183c87951d83e"
+rev = "087bb76f425398939936736ceb89f56945b88793"

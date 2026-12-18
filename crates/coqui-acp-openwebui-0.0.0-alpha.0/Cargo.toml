@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-openwebui at 4340e2801ed220ed5cf5870ecf5bf0506ee6c9d4, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-openwebui at 4c62a2db589950a69d8a719b2c3bd35f8c85b916, with what it inherits written out.
 test = [{ name = "openwebui", required-features = ["standin"] }]
 [package]
 name = "coqui-acp-openwebui"
@@ -31,7 +31,7 @@ path = "crates/coqui-acp-api"
 features = ["contract"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "11500898fa95bf9155da8ed524d183c87951d83e"
+rev = "087bb76f425398939936736ceb89f56945b88793"
 default-features = false
 [lints]
 [lints.rust]

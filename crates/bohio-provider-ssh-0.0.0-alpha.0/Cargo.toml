@@ -1,4 +1,4 @@
-# bohio/providers/ssh at ef250c2eeb1f62473ec31f24bb5ea2d7f3ed7e4c, with what it inherits written out.
+# bohio/providers/ssh at 475f3e8e6c4e22a055509b465002cd5aead8f90c, with what it inherits written out.
 [package]
 name = "bohio-provider-ssh"
 description = "A Bohío provider for a machine reached over SSH: its terminal, its processes and, over SFTP, its files"
