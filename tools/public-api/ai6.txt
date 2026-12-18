@@ -356,6 +356,7 @@ pub ai6::bootstrap::UnexSettings::access: ai6::bootstrap::AccessSettings
 pub ai6::bootstrap::UnexSettings::agent_link_identity: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::UnexSettings::browser_link_identity: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::UnexSettings::ca_file: core::option::Option<std::path::PathBuf>
+pub ai6::bootstrap::UnexSettings::client_cert: core::option::Option<alloc::string::String>
 pub ai6::bootstrap::UnexSettings::factor_key: core::option::Option<ai6::bootstrap::SecretRef>
 pub ai6::bootstrap::UnexSettings::factor_key_min_bytes: core::option::Option<u64>
 pub ai6::bootstrap::UnexSettings::liaison: ai6::bootstrap::LiaisonSettings
@@ -11787,7 +11788,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::release_held(&self, &str, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::requeue_held(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_held(&self, &str, &str, &str, &ai6::directorates::registry::outcome::MissionOutcome) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::withdraw_brief(&self, &str, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
-pub fn ai6::directorates::registry::sql::redact(&str) -> alloc::string::String
 pub mod ai6::directorates::registry::station_links
 #[non_exhaustive] pub struct ai6::directorates::registry::station_links::Enrolled
 pub ai6::directorates::registry::station_links::Enrolled::changed: bool
