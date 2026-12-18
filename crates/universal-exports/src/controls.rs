@@ -1059,7 +1059,15 @@ pub(crate) async fn request_control(
     Json(request): Json<ControlRequest>,
 ) -> Result<(StatusCode, Json<ControlStatus>), ApiError> {
     // A Run's UID or handle acts on its Mission, with that Run the one expected.
-    let acted = crate::acted_mission(&gateway, &mission_id).await?;
+    // An entry of a Station's own queue (`drop`, `reload`) is named as that Station knows it,
+    // which the Registry may not.
+    let acted = match ControlAction::parse(&request.action) {
+        Some(ControlAction::Drop | ControlAction::Reload) => crate::Acted {
+            mission: crate::mission_key(&gateway, &mission_id).await?,
+            run: None,
+        },
+        _ => crate::acted_mission(&gateway, &mission_id).await?,
+    };
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     let mission = MissionId::new(acted.mission).map_err(|_| ApiError::bad_request())?;
@@ -3089,14 +3097,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_unknown_id_is_refused_not_taken_as_a_mission() {
         let served = served().await;
-        for (action, extra) in [
-            ("drop", serde_json::json!({"station": "worker"})),
-            ("cancel", serde_json::json!({})),
-        ] {
-            let mut body = serde_json::json!({"action": action, "idempotency_key": "nobody"});
-            body.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
+        for action in ["cancel", "retry", "resume", "interrupt"] {
+            let body = serde_json::json!({"action": action, "idempotency_key": "nobody"});
             let asked = ask(&served, &served.operator, "G", "run-nobody-knows", body).await;
             assert_eq!(asked.status(), StatusCode::NOT_FOUND, "{action}");
         }
