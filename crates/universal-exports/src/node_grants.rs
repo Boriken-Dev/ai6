@@ -610,12 +610,19 @@ impl HostChecks {
         }
         let gateway = gateway.clone();
         runtime.spawn(async move {
-            loop {
-                if let Err(error) = refresh_answers(&gateway).await {
-                    tracing::warn!(status = %error.status, "who may reach a Station host was not checked");
+            // This loop holds a handle of its own, so it ends when none but its own is left:
+            // a gateway that was dropped must be able to end (its relay stops with it).
+            let alone = |gateway: &Gateway| Arc::strong_count(&gateway.host_checks) <= 1;
+            let mut asked: Option<std::time::Instant> = None;
+            while !alone(&gateway) {
+                let recheck = gateway.config.unex().gateway.host_recheck.0;
+                if asked.is_none_or(|at| at.elapsed() >= recheck) {
+                    asked = Some(std::time::Instant::now());
+                    if let Err(error) = refresh_answers(&gateway).await {
+                        tracing::warn!(status = %error.status, "who may reach a Station host was not checked");
+                    }
                 }
-                let wait = gateway.config.unex().gateway.host_recheck.0;
-                tokio::time::sleep(wait).await;
+                tokio::time::sleep(recheck.min(Duration::from_millis(500))).await;
             }
         });
     }
