@@ -595,6 +595,11 @@ pub struct UnexSettings {
     /// public roots. Default: the public roots alone.
     #[schema(title = "More certificate authorities to trust")]
     pub ca_file: Option<PathBuf>,
+    /// The operator CLI's client certificate selection: auto, none, a thumbprint or subject
+    /// query. The private key stays in the operating system's keystore. Default: auto, a sole
+    /// certificate whose issuer the server asks for.
+    #[schema(title = "Operator CLI client certificate")]
+    pub client_cert: Option<String>,
     /// The credential of the Station channel: a Station publishes with it, and Universal Exports
     /// accepts it. `ai6ctl` never reads it. Default: none; a Station publishes nothing, and
     /// `universal-exports` refuses to start.
@@ -2148,6 +2153,10 @@ mod tests {
         (
             ".unex.ca_file",
             "the CA a process trusts when it reaches the gateway",
+        ),
+        (
+            ".unex.client_cert",
+            "the certificate ai6ctl presents when it reaches the gateway",
         ),
         (
             ".unex.station_token",

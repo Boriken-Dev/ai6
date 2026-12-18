@@ -95,6 +95,7 @@ coqui-net-acl = "=0.0.0-alpha.0"
 coqui-peer-tls = { version = "=0.0.0-alpha.1", features = ["generate", "ca", "tokio", "serde"] }
 # The configuration types coqui-peer-tls returns; shared with ureq, on the ring provider.
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+coqui-sslcontext = { git = "https://github.com/Boriken-Dev/coqui-sslcontext", rev = "a271e69f82b5fe3a4535d3e6b7e96b7232487e81" }
 # PEM parsing and the trust-anchor check of a `ca_file`, without a crypto provider.
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 rustls-webpki = { version = "0.103", default-features = false }

@@ -24,6 +24,7 @@ tokio-rustls = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
 futures-util = { workspace = true }
 webpki-root-certs = { workspace = true }
+coqui-sslcontext = { workspace = true, features = ["system", "pkcs11"] }
 # `liaison loopback`: the A2A loopback endpoint and the proven link it dials.
 coqui-a2a = { workspace = true, features = ["loopback"] }
 cabuya = { workspace = true }
@@ -38,6 +39,9 @@ rustls = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+coqui-sslcontext = { workspace = true, features = ["issue"] }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
+coqui-access-kit = { workspace = true }
 ai6 = { path = "../ai6", features = ["sqlite", "daemon", "publisher", "station-tls", "cables-mcp"] }
 axum = { workspace = true }
 rcgen = { workspace = true }

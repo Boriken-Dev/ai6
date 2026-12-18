@@ -78,14 +78,14 @@ impl Target {
 /// Attaches through the gateway at `server` (an `http` or `https` origin) with `hello` (see
 /// [`Target::hello`]), reading
 /// the person's lines from `input` and printing what the Run shows to `out`; the gateway's
-/// refusals of a request go to `err`. `authorities` are DER certificates trusted besides the
-/// public roots for `https`.
+/// refusals of a request go to `err`. Uses the HTTP client's trust and client certificate
+/// selection for `https`.
 ///
 /// Returns when the person detaches or the Run closes; an error when the gateway refuses the
 /// attachment or the connection ends without either.
 pub(crate) async fn attach<I, O, E>(
     server: &Url,
-    authorities: &[Vec<u8>],
+    tls: Arc<rustls::ClientConfig>,
     hello: AttachmentInput,
     waits: Waits,
     input: I,
@@ -119,7 +119,7 @@ where
     if secure {
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host)
             .map_err(|_| "Universal Exports URL has an invalid host name".to_owned())?;
-        let connector = tokio_rustls::TlsConnector::from(tls_config(authorities)?);
+        let connector = tokio_rustls::TlsConnector::from(tls);
         let stream = within(waits.connect, connector.connect(name, tcp))
             .await
             .map_err(|_| unreachable())?
@@ -136,29 +136,6 @@ where
             .map_err(|_| unreachable())?;
         attachment(socket, hello, waits, input, out, err).await
     }
-}
-
-fn tls_config(authorities: &[Vec<u8>]) -> Result<Arc<tokio_rustls::rustls::ClientConfig>, String> {
-    use tokio_rustls::rustls::pki_types::CertificateDer;
-    use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto};
-
-    let mut roots = RootCertStore::empty();
-    for certificate in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
-        roots
-            .add(certificate.clone())
-            .map_err(|_| "a public root certificate is not usable".to_owned())?;
-    }
-    for der in authorities {
-        roots
-            .add(CertificateDer::from(der.clone()))
-            .map_err(|_| "a certificate of the CA file is not usable".to_owned())?;
-    }
-    let config = ClientConfig::builder_with_provider(Arc::new(crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| "could not initialize TLS".to_owned())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
 }
 
 /// The conversation over an open WebSocket: the hello, then frames out and lines in.

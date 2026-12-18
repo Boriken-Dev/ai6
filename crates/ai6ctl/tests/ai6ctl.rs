@@ -2056,6 +2056,358 @@ fn a_ca_file_that_trusts_nothing_is_refused_naming_it_before_any_request() {
     }
 }
 
+// Each test launches the CLI with a private SoftHSM token and p11-kit configuration.
+// The gateway's test endpoint uses the same mTLS authenticator as its page routes.
+#[cfg(target_os = "linux")]
+mod client_certificates {
+    use super::*;
+    use coqui_access_kit::pick::Pick;
+    use coqui_access_mtls::{MtlsAccounts, TrustMode};
+    use coqui_sslcontext::{CertificateAuthority, ClientAuth, Trust};
+    use std::io::{Read, Write};
+    use std::path::{Path, PathBuf};
+
+    struct Keystore {
+        directory: tempfile::TempDir,
+        config: PathBuf,
+        module: PathBuf,
+        authority: CertificateAuthority,
+    }
+
+    impl Keystore {
+        fn new() -> Option<Self> {
+            let module = [
+                "/usr/lib64/pkcs11/libsofthsm2.so",
+                "/usr/lib/softhsm/libsofthsm2.so",
+                "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
+                "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|path| path.exists());
+            let Some(module) = module else {
+                eprintln!("SoftHSM is unavailable");
+                return None;
+            };
+            let directory = tempfile::tempdir().unwrap();
+            let dir = directory.path();
+            let tokens = dir.join("tokens");
+            std::fs::create_dir(&tokens).unwrap();
+            let config = dir.join("softhsm2.conf");
+            std::fs::write(
+                &config,
+                format!(
+                    "directories.tokendir = {}\nobjectstore.backend = file\n",
+                    tokens.display()
+                ),
+            )
+            .unwrap();
+            let shim = dir.join("login.so");
+            let built = Command::new("cc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&shim)
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/softhsm-login.c"
+                ))
+                .arg("-ldl")
+                .status()
+                .unwrap();
+            assert!(built.success(), "build the test-only PKCS#11 module");
+            let modules = dir.join("pkcs11/modules");
+            std::fs::create_dir_all(&modules).unwrap();
+            std::fs::write(
+                modules.join("softhsm2.module"),
+                format!("module: {}\n", shim.display()),
+            )
+            .unwrap();
+            std::fs::write(modules.join("opensc.module"), "module:\n").unwrap();
+            let keystore = Self {
+                directory,
+                config,
+                module,
+                authority: CertificateAuthority::builder("Client Test CA")
+                    .create()
+                    .unwrap(),
+            };
+            keystore.tool(
+                "softhsm2-util",
+                &[
+                    "--init-token",
+                    "--free",
+                    "--label",
+                    "ai6ctl-test",
+                    "--pin",
+                    "1234",
+                    "--so-pin",
+                    "5678",
+                ],
+            );
+            Some(keystore)
+        }
+
+        fn tool(&self, program: &str, args: &[&str]) {
+            let output = Command::new(program)
+                .args(args)
+                .env("SOFTHSM2_CONF", &self.config)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{program}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        fn add(&self, name: &str, id: &str) -> String {
+            let leaf = self
+                .authority
+                .leaf(["localhost"])
+                .common_name(name)
+                .issue()
+                .unwrap();
+            let dir = self.directory.path();
+            let key = dir.join(format!("{id}.key"));
+            let cert = dir.join(format!("{id}.der"));
+            std::fs::write(&key, leaf.key_pem()).unwrap();
+            std::fs::write(&cert, leaf.certificate_der().as_ref()).unwrap();
+            self.tool(
+                "softhsm2-util",
+                &[
+                    "--import",
+                    key.to_str().unwrap(),
+                    "--token",
+                    "ai6ctl-test",
+                    "--label",
+                    name,
+                    "--id",
+                    id,
+                    "--pin",
+                    "1234",
+                ],
+            );
+            std::fs::remove_file(key).unwrap();
+            self.tool(
+                "pkcs11-tool",
+                &[
+                    "--module",
+                    self.module.to_str().unwrap(),
+                    "--login",
+                    "--pin",
+                    "1234",
+                    "--write-object",
+                    cert.to_str().unwrap(),
+                    "--type",
+                    "cert",
+                    "--label",
+                    "",
+                    "--id",
+                    id,
+                ],
+            );
+            leaf.info()
+                .unwrap()
+                .sha1()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+
+        fn health(
+            &self,
+            server: &str,
+            ca: &Path,
+            args: &[&str],
+            env: Option<&str>,
+        ) -> std::process::Output {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_ai6ctl"));
+            command
+                .arg("--server")
+                .arg(server)
+                .arg("--ca-file")
+                .arg(ca)
+                .args(args)
+                .arg("health")
+                .env_remove("UNEX_CLIENT_CERT")
+                .env_remove("AI6_CONFIG")
+                .env_remove("P11_KIT_NO_USER_CONFIG")
+                .env("XDG_CONFIG_HOME", self.directory.path())
+                .env("HOME", self.directory.path())
+                .env("SOFTHSM2_CONF", &self.config)
+                .env("AI6_TEST_SOFTHSM_MODULE", &self.module);
+            if let Some(value) = env {
+                command.env("UNEX_CLIENT_CERT", value);
+            }
+            command.output().unwrap()
+        }
+
+        fn gateway(&self, require_certificate: bool) -> (String, PathBuf) {
+            let server_ca = CertificateAuthority::builder("Gateway Test CA")
+                .create()
+                .unwrap();
+            let server_ca_file = self.directory.path().join("server-ca.pem");
+            std::fs::write(&server_ca_file, server_ca.certificate_pem()).unwrap();
+            let client_ca_file = self.directory.path().join("client-ca.pem");
+            std::fs::write(&client_ca_file, self.authority.certificate_pem()).unwrap();
+            let authenticator = MtlsAccounts::builder()
+                .trust(TrustMode::Ca)
+                .ca(coqui_peer_tls::CaPolicy::new(client_ca_file))
+                .account(vec![Pick::new("subject.cn", "id")])
+                .build()
+                .unwrap();
+            let trust = Trust::Roots(vec![self.authority.certificate_der().clone()]);
+            let auth = if require_certificate {
+                ClientAuth::Required(trust)
+            } else {
+                ClientAuth::Optional(trust)
+            };
+            let config = server_ca
+                .issue(["127.0.0.1"])
+                .unwrap()
+                .server_config(auth)
+                .unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let server = format!("https://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for stream in listener.incoming().map_while(Result::ok) {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(10)))
+                        .unwrap();
+                    let connection = rustls::ServerConnection::new(config.clone()).unwrap();
+                    let mut tls = rustls::StreamOwned::new(connection, stream);
+                    let mut request = Vec::new();
+                    let mut byte = [0];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        if tls.read(&mut byte).ok() != Some(1) {
+                            break;
+                        }
+                        request.push(byte[0]);
+                    }
+                    if !request.ends_with(b"\r\n\r\n") {
+                        continue;
+                    }
+                    let certificates = tls
+                        .conn
+                        .peer_certificates()
+                        .map(|chain| chain.iter().map(|der| der.to_vec().into()).collect());
+                    let verdict = authenticator
+                        .authenticate(Attempt {
+                            secure: Some(true),
+                            certificates,
+                            ..Attempt::default()
+                        })
+                        .unwrap();
+                    let allowed = matches!(verdict, Verdict::Valid(ref lookup)
+                        if lookup.by == "id" && lookup.value == "alice");
+                    let status = if allowed || !require_certificate {
+                        "204 No Content"
+                    } else {
+                        "401 Unauthorized"
+                    };
+                    let _ = write!(
+                        tls,
+                        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    tls.conn.send_close_notify();
+                    let _ = tls.flush();
+                }
+            });
+            (server, server_ca_file)
+        }
+    }
+
+    #[test]
+    fn a_client_certificate_from_a_test_keystore_signs_in_through_mtls() {
+        let Some(keystore) = Keystore::new() else {
+            return;
+        };
+        keystore.add("alice", "01");
+        let (server, ca) = keystore.gateway(true);
+        let output = keystore.health(&server, &ca, &[], None);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn ca_file_trust_is_kept_with_a_client_certificate() {
+        let Some(keystore) = Keystore::new() else {
+            return;
+        };
+        let thumbprint = keystore.add("alice", "01");
+        keystore.add("bob", "02");
+        let (server, ca) = keystore.gateway(true);
+        let config = keystore.directory.path().join("ai6.cfg");
+        std::fs::write(&config, "[unex]\nclient_cert = \"alice\"\n").unwrap();
+        let config = config.to_str().unwrap();
+        let output = keystore.health(&server, &ca, &["--config", config], None);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = keystore.health(&server, &ca, &["--config", config], Some("none"));
+        assert!(!output.status.success());
+        let output = keystore.health(
+            &server,
+            &ca,
+            &["--config", config, "--client-cert", &thumbprint],
+            Some("none"),
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let wrong_ca = keystore.directory.path().join("client-ca.pem");
+        let output = keystore.health(&server, &wrong_ca, &["--client-cert", "alice"], None);
+        assert!(!output.status.success());
+    }
+
+    #[test]
+    fn auto_with_two_matching_certificates_fails_naming_both() {
+        let Some(keystore) = Keystore::new() else {
+            return;
+        };
+        let alice = keystore.add("alice", "01");
+        let bob = keystore.add("bob", "02");
+        // An optional certificate request must fail locally on ambiguity, even if
+        // the gateway would accept a connection carrying no certificate.
+        let (server, ca) = keystore.gateway(false);
+        let output = keystore.health(&server, &ca, &[], None);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "ambiguous selection succeeded");
+        for name in [
+            "alice",
+            "bob",
+            alice.as_str(),
+            bob.as_str(),
+            "ai6ctl-test",
+            "--client-cert",
+        ] {
+            assert!(said.contains(name), "{name} missing from {said}");
+        }
+        let output = keystore.health(&server, &ca, &["--client-cert", "alice"], None);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = keystore.health(&server, &ca, &["--client-cert", "CN="], None);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{said}");
+        assert!(said.contains("alice") && said.contains("bob"), "{said}");
+        let output = keystore.health(&server, &ca, &["--client-cert", "none"], None);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[tokio::test]
 async fn ai6ctl_starts_from_the_one_file_every_program_shares_and_refuses_a_key_nobody_knows() {
     let (url, stop) = health_stand_in().await;
