@@ -31,6 +31,7 @@ pub mod key;
 pub mod local;
 pub mod lock;
 pub mod refresh;
+pub mod repair;
 pub mod run;
 pub mod serve;
 pub mod settings;

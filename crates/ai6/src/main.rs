@@ -565,11 +565,56 @@ enum TheaterCommand {
         #[command(flatten)]
         bootstrap: BootstrapArg,
     },
+    /// Repair this host's Station from this host: its status and log, its configuration check, a
+    /// restart, an install of a release and a return to an earlier one, each answering with one JSON
+    /// object. A release's files are put in `releases/<release>.partial` under `[node] install_dir`
+    /// first; `install` checks each against the manifest before anything changes and takes the
+    /// release back when the Station is not up and checking in within `[node] health_wait`. Exits
+    /// non-zero when the verb did not do what it was asked.
+    Repair {
+        #[command(subcommand)]
+        verb: RepairVerb,
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+    },
     /// Offer a local stdio ACP agent over a gateway's agent link, dialing out so a firewall or
     /// NAT in between is no matter. Proves this machine's key, relays the agent's lines
     /// unread, and dials again after a lost link. Ends with the agent's status, or 2 when the
     /// remote is not accepted.
     Dial(Box<dial::DialArgs>),
+}
+
+/// What `ai6 theater repair` can do.
+#[derive(Debug, Subcommand)]
+enum RepairVerb {
+    /// Whether the Station's unit runs and checks in, which release it runs, which are installed.
+    Status,
+    /// The last lines of the Station's log.
+    Logs {
+        /// How many lines.
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
+    },
+    /// Run the current release's `ai6 config check`.
+    ConfigCheck,
+    /// Restart the Station's unit.
+    Restart,
+    /// Return to an earlier release: the one named, else the one before the current.
+    Rollback {
+        /// The release to return to.
+        release: Option<String>,
+    },
+    /// Install a release whose files are in its `.partial` directory, and run it.
+    Install {
+        /// The release's name: letters, digits, '.', '_' and '-'.
+        release: String,
+        /// The manifest: a JSON file listing every file of the release and its SHA-256.
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+        /// The SHA-256 the manifest must have, when a decision approved one.
+        #[arg(long = "manifest-sha256", value_name = "HEX")]
+        manifest_sha256: Option<String>,
+    },
 }
 
 /// What `ai6 theater serve` can do besides serving.
@@ -2215,6 +2260,7 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
             expires,
         ),
         TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap),
+        TheaterCommand::Repair { verb, bootstrap } => theater_repair(&bootstrap, verb),
     }
 }
 
@@ -2373,6 +2419,80 @@ fn listed(label: &str, entries: &[String]) -> String {
         String::new()
     } else {
         format!("  {label} {}", entries.join(","))
+    }
+}
+
+/// Runs `ai6 theater repair`: prints one JSON object, and the exit code says whether the verb did
+/// what it was asked.
+fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
+    use ai6::station::node::repair::{
+        ANSWER_GRACE, CheckIns, HEALTH_POLL, RegistryCheckIns, Repair, RepairError,
+        ServiceControl as _, SystemClock, SystemService, Unreadable, failure_json,
+    };
+    let control = Arc::new(SystemService::new(ANSWER_GRACE));
+    let run = || -> Result<(String, bool, Option<String>), RepairError> {
+        let located = load_bootstrap(bootstrap).map_err(RepairError::failed)?;
+        let state_dir = located
+            .state_dir()
+            .map_err(|error| RepairError::failed(error.to_string()))?;
+        let record = node_record(&located, &state_dir);
+        let limits = ai6::station::node::settings::resolve(&state_dir, record)
+            .map_err(|error| RepairError::failed(error.to_string()))?
+            .limits;
+        let station = station_in(&located, &state_dir);
+        let check_ins: Arc<dyn CheckIns> = match open_registry(&located) {
+            Ok(registry) => Arc::new(RegistryCheckIns::new(registry, station)),
+            Err(failure) => Arc::new(Unreadable::new(failure.message)),
+        };
+        let node_unit = limits.node_unit_name().to_owned();
+        let repair = Repair::new(
+            limits,
+            control.clone(),
+            check_ins,
+            Arc::new(SystemClock),
+            HEALTH_POLL,
+        );
+        let report = match verb {
+            RepairVerb::Status => repair.status()?,
+            RepairVerb::Logs { lines } => repair.logs(lines)?,
+            RepairVerb::ConfigCheck => repair.config_check()?,
+            RepairVerb::Restart => repair.restart()?,
+            RepairVerb::Rollback { release } => repair.rollback(release.as_deref())?,
+            RepairVerb::Install {
+                release,
+                manifest,
+                manifest_sha256,
+            } => repair.install(&release, &manifest, manifest_sha256.as_deref())?,
+        };
+        let text = serde_json::to_string(&report)
+            .map_err(|error| RepairError::failed(error.to_string()))?;
+        // The node that answered runs the release it just moved to: it restarts its own unit once
+        // the answer is out.
+        Ok((
+            text,
+            report.ok(),
+            report.restart_node().then_some(node_unit),
+        ))
+    };
+    match run() {
+        Ok((text, ok, restart_node)) => {
+            println!("{text}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            if let Some(unit) = restart_node
+                && let Err(error) = control.restart_after_answer(&unit)
+            {
+                eprintln!("ai6: the node's own restart could not be started: {error}");
+            }
+            if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            println!("{}", failure_json(&error));
+            ExitCode::FAILURE
+        }
     }
 }
 

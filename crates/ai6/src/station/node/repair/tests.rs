@@ -1,0 +1,544 @@
+#![cfg(unix)]
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use super::*;
+use crate::bounds::Seconds;
+
+/// One restart a fake host was asked for, with what the links named at that moment.
+#[derive(Debug, Clone)]
+struct Restarted {
+    unit: String,
+    current: Option<String>,
+    node: Option<String>,
+}
+
+#[derive(Default)]
+struct State {
+    now: f64,
+    restarts: Vec<Restarted>,
+    after_answer: Vec<String>,
+    bad: BTreeSet<String>,
+    seen: Option<f64>,
+}
+
+/// A host whose service manager, check-ins and clock are one fake: a Station running a release
+/// named in `bad` never comes up, and time passes only when something waits.
+struct Host {
+    layout: Layout,
+    state: Mutex<State>,
+}
+
+impl Host {
+    fn new(root: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            layout: Layout {
+                root: root.to_owned(),
+            },
+            state: Mutex::new(State {
+                now: 1000.0,
+                ..State::default()
+            }),
+        })
+    }
+
+    fn breaks(&self, release: &str) {
+        self.state.lock().unwrap().bad.insert(release.to_owned());
+    }
+
+    fn restarts(&self) -> Vec<Restarted> {
+        self.state.lock().unwrap().restarts.clone()
+    }
+
+    fn running_is_bad(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        self.layout
+            .named_by(CURRENT)
+            .is_some_and(|release| state.bad.contains(&release))
+    }
+}
+
+impl ServiceControl for Host {
+    fn restart(&self, unit: &str) -> Result<(), String> {
+        let broken = self.running_is_bad();
+        let mut state = self.state.lock().unwrap();
+        state.restarts.push(Restarted {
+            unit: unit.to_owned(),
+            current: self.layout.named_by(CURRENT),
+            node: self.layout.named_by(NODE),
+        });
+        if !broken {
+            state.seen = Some(state.now + 1.0);
+        }
+        Ok(())
+    }
+
+    fn restart_after_answer(&self, unit: &str) -> Result<(), String> {
+        self.state
+            .lock()
+            .unwrap()
+            .after_answer
+            .push(unit.to_owned());
+        Ok(())
+    }
+
+    fn active(&self, _unit: &str) -> Result<bool, String> {
+        Ok(!self.running_is_bad())
+    }
+
+    fn logs(&self, unit: &str, lines: usize) -> Result<String, String> {
+        Ok(format!("{unit}: the last {lines} lines"))
+    }
+
+    fn config_check(&self, binary: &Path) -> Result<CheckRun, String> {
+        Ok(CheckRun {
+            code: Some(0),
+            output: format!("{} says fine", binary.display()),
+        })
+    }
+}
+
+impl CheckIns for Host {
+    fn last_seen(&self, _within: Duration) -> Result<Option<f64>, String> {
+        Ok(self.state.lock().unwrap().seen)
+    }
+}
+
+impl Clock for Host {
+    fn now(&self) -> f64 {
+        self.state.lock().unwrap().now
+    }
+
+    fn pause(&self, span: Duration) {
+        self.state.lock().unwrap().now += span.as_secs_f64();
+    }
+}
+
+struct Install {
+    dir: tempfile::TempDir,
+    host: Arc<Host>,
+    repair: Repair,
+}
+
+fn install_with(keep: u32) -> Install {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::new(&dir.path().join("station"));
+    let limits = NodeLimits {
+        install_dir: Some(dir.path().join("station").display().to_string()),
+        releases_keep: keep,
+        health_wait: Seconds::new(5),
+        ..NodeLimits::default()
+    };
+    fs::create_dir_all(dir.path().join("station").join(RELEASES)).unwrap();
+    let repair = Repair::new(
+        limits,
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        Duration::from_secs(1),
+    );
+    Install { dir, host, repair }
+}
+
+impl Install {
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("station")
+    }
+
+    /// Puts release `id`'s files where a delivery leaves them and writes their manifest, which it
+    /// returns the path of.
+    fn stage(&self, id: &str, files: &[(&str, &str, bool)]) -> PathBuf {
+        let partial = self.root().join(RELEASES).join(format!("{id}{PARTIAL}"));
+        for (path, text, _) in files {
+            let file = partial.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let manifest = Manifest::new(
+            id,
+            files
+                .iter()
+                .map(|(path, text, executable)| {
+                    ManifestFile::new(*path, sha256_hex(text.as_bytes()), *executable)
+                })
+                .collect(),
+        );
+        let file = self.dir.path().join(format!("{id}.manifest.json"));
+        fs::write(&file, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        file
+    }
+
+    fn files(id: &str) -> Vec<(&'static str, String, bool)> {
+        vec![
+            ("bin/ai6", format!("the program of {id}"), true),
+            ("lib/station/plugin.so", format!("a library of {id}"), false),
+        ]
+    }
+
+    fn put(&self, id: &str) -> Result<Report, RepairError> {
+        let owned = Self::files(id);
+        let files: Vec<(&str, &str, bool)> = owned
+            .iter()
+            .map(|(path, text, executable)| (*path, text.as_str(), *executable))
+            .collect();
+        let manifest = self.stage(id, &files);
+        self.repair.install(id, &manifest, None)
+    }
+
+    fn layout(&self) -> Layout {
+        Layout { root: self.root() }
+    }
+
+    fn moved(report: Report) -> MoveReport {
+        match report {
+            Report::Install(moved) | Report::Rollback(moved) => moved,
+            other => panic!("not a move: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn install_checks_every_hash_before_switching() {
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    let restarts = install.host.restarts().len();
+
+    // One file of the release is not what the manifest says.
+    let manifest = install.stage(
+        "r2",
+        &[
+            ("bin/ai6", "the program of r2", true),
+            ("lib/a.so", "a", false),
+        ],
+    );
+    fs::write(
+        install
+            .root()
+            .join(RELEASES)
+            .join("r2.partial")
+            .join("lib/a.so"),
+        "not a",
+    )
+    .unwrap();
+    let Err(RepairError::Refused { message }) = install.repair.install("r2", &manifest, None)
+    else {
+        panic!("a release with a file that is not in its manifest was installed");
+    };
+    assert!(message.contains("lib/a.so"), "{message}");
+    let layout = install.layout();
+    assert_eq!(layout.named_by(CURRENT).as_deref(), Some("r1"));
+    assert!(
+        !layout.release("r2").exists(),
+        "a release was installed unchecked"
+    );
+    assert_eq!(
+        install.host.restarts().len(),
+        restarts,
+        "the Station was restarted"
+    );
+
+    // A file the manifest does not list, one it lists and the release lacks, and a path out of the
+    // release are each refused too.
+    fs::write(
+        install
+            .root()
+            .join(RELEASES)
+            .join("r2.partial")
+            .join("lib/a.so"),
+        "a",
+    )
+    .unwrap();
+    fs::write(
+        install
+            .root()
+            .join(RELEASES)
+            .join("r2.partial")
+            .join("lib/extra.so"),
+        "x",
+    )
+    .unwrap();
+    let Err(RepairError::Refused { message }) = install.repair.install("r2", &manifest, None)
+    else {
+        panic!("an unlisted file was installed");
+    };
+    assert!(message.contains("lib/extra.so"), "{message}");
+
+    let escaping = Manifest::new(
+        "r2",
+        vec![ManifestFile::new("bin/../../etc/x", "0".repeat(64), false)],
+    );
+    let file = install.dir.path().join("escaping.json");
+    fs::write(&file, serde_json::to_vec(&escaping).unwrap()).unwrap();
+    let Err(RepairError::Refused { message }) = install.repair.install("r2", &file, None) else {
+        panic!("a path out of the release was accepted");
+    };
+    assert!(message.contains("not a file of a release"), "{message}");
+
+    // The digest a decision approved must be the manifest's.
+    let Err(RepairError::Refused { message }) =
+        install
+            .repair
+            .install("r2", &manifest, Some(&"0".repeat(64)))
+    else {
+        panic!("a manifest other than the approved one was used");
+    };
+    assert!(message.contains("not the one approved"), "{message}");
+}
+
+#[test]
+fn an_installed_file_has_the_access_its_manifest_gives_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    let mode = |path: &str| {
+        fs::metadata(install.layout().release("r1").join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode("bin/ai6"), 0o755);
+    assert_eq!(mode("lib/station/plugin.so"), 0o644);
+}
+
+#[test]
+fn a_release_that_fails_the_health_wait_is_rolled_back() {
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    install.host.breaks("r2");
+
+    let report = Install::moved(install.put("r2").unwrap());
+    assert!(!report.ok);
+    assert!(report.rolled_back, "{report:?}");
+    assert_eq!(report.current.as_deref(), Some("r1"));
+    assert_eq!(report.previous.as_deref(), Some("r1"));
+    assert!(
+        report
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("was not up and checking in"),
+        "{report:?}"
+    );
+    let layout = install.layout();
+    assert_eq!(layout.named_by(CURRENT).as_deref(), Some("r1"));
+    assert_eq!(layout.named_by(NODE).as_deref(), Some("r1"));
+    // The Station was restarted onto r2, then back onto r1.
+    let restarts = install.host.restarts();
+    let last = &restarts[restarts.len() - 2..];
+    assert_eq!(last[0].current.as_deref(), Some("r2"));
+    assert_eq!(last[1].current.as_deref(), Some("r1"));
+    assert!(!Report::Install(report).ok());
+}
+
+#[test]
+fn the_node_moves_forward_only_after_the_health_wait() {
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    install.host.breaks("r2");
+    assert!(!Install::moved(install.put("r2").unwrap()).ok);
+    assert_eq!(install.layout().named_by(NODE).as_deref(), Some("r1"));
+
+    let report = Install::moved(install.put("r3").unwrap());
+    assert!(
+        report.ok && report.node_moved && report.restart_node,
+        "{report:?}"
+    );
+    assert_eq!(install.layout().named_by(NODE).as_deref(), Some("r3"));
+    // When the Station was restarted onto r3 the node still ran r1.
+    let restart = install
+        .host
+        .restarts()
+        .into_iter()
+        .find(|restart| restart.current.as_deref() == Some("r3"))
+        .unwrap();
+    assert_eq!(restart.node.as_deref(), Some("r1"));
+    assert_eq!(restart.unit, "ai6-station.service");
+    assert!(Report::Install(report).restart_node());
+}
+
+#[test]
+fn rollback_names_the_release_it_returned_to() {
+    let install = install_with(3);
+    for id in ["r1", "r2", "r3"] {
+        assert!(Install::moved(install.put(id).unwrap()).ok);
+    }
+    let back = Install::moved(install.repair.rollback(None).unwrap());
+    assert!(back.ok, "{back:?}");
+    assert_eq!(back.release, "r2");
+    assert_eq!(back.previous.as_deref(), Some("r3"));
+    assert_eq!(install.layout().named_by(CURRENT).as_deref(), Some("r2"));
+    assert_eq!(install.layout().named_by(NODE).as_deref(), Some("r2"));
+
+    // A release named is the one returned to; the current one is not.
+    let named = Install::moved(install.repair.rollback(Some("r1")).unwrap());
+    assert_eq!(named.release, "r1");
+    let Err(RepairError::Refused { message }) = install.repair.rollback(Some("r1")) else {
+        panic!("a rollback to the current release was taken");
+    };
+    assert!(message.contains("current"), "{message}");
+    assert!(install.repair.rollback(Some("nope")).is_err());
+
+    // One that does not get healthy leaves the Station on the release it was on.
+    install.host.breaks("r3");
+    let refused = Install::moved(install.repair.rollback(Some("r3")).unwrap());
+    assert!(!refused.ok && refused.rolled_back);
+    assert_eq!(refused.release, "r3");
+    assert_eq!(refused.current.as_deref(), Some("r1"));
+}
+
+#[test]
+fn pruning_keeps_current_and_node() {
+    let install = install_with(0);
+    let layout = install.layout();
+    let mut history = History::default();
+    for id in ["r1", "r2", "r3", "r4"] {
+        fs::create_dir_all(layout.release(id).join("bin")).unwrap();
+        history.push(&layout, id).unwrap();
+    }
+    point(&layout.link(CURRENT), &layout.release("r3")).unwrap();
+    point(&layout.link(NODE), &layout.release("r1")).unwrap();
+
+    let removed = install.repair.prune(&layout, &history).unwrap();
+    assert_eq!(removed, ["r2", "r4"], "the oldest others go; none is held");
+    assert!(layout.release("r1").is_dir() && layout.release("r3").is_dir());
+    assert!(!layout.release("r2").exists() && !layout.release("r4").exists());
+    assert_eq!(layout.named_by(CURRENT).as_deref(), Some("r3"));
+    assert_eq!(layout.named_by(NODE).as_deref(), Some("r1"));
+
+    // Keeping two leaves what is held and the two newest of the rest.
+    let install = install_with(2);
+    let layout = install.layout();
+    let mut history = History::default();
+    for id in ["a", "b", "c", "d", "e"] {
+        fs::create_dir_all(layout.release(id)).unwrap();
+        history.push(&layout, id).unwrap();
+    }
+    point(&layout.link(CURRENT), &layout.release("e")).unwrap();
+    point(&layout.link(NODE), &layout.release("e")).unwrap();
+    let removed = install.repair.prune(&layout, &history).unwrap();
+    assert_eq!(removed, ["a", "b"]);
+}
+
+#[test]
+fn install_without_install_dir_is_unsupported_naming_the_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::new(dir.path());
+    let repair = Repair::new(
+        NodeLimits::default(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        Duration::from_secs(1),
+    );
+    let manifest = dir.path().join("m.json");
+    fs::write(&manifest, "{}").unwrap();
+    for refused in [
+        repair.install("r1", &manifest, None),
+        repair.rollback(None),
+        repair.config_check(),
+    ] {
+        let Err(RepairError::Unsupported { setting, .. }) = refused else {
+            panic!("a verb that needs the install directory ran without one");
+        };
+        assert_eq!(setting, "[node] install_dir");
+    }
+    // What needs no install directory still works.
+    let Report::Status(status) = repair.status().unwrap() else {
+        panic!("not a status");
+    };
+    assert_eq!(status.station_unit, "ai6-station.service");
+    assert_eq!(status.station_active, Some(true));
+    assert!(status.current.is_none() && status.releases.is_empty());
+    assert!(matches!(repair.restart().unwrap(), Report::Restart(_)));
+    assert!(matches!(repair.logs(7).unwrap(), Report::Logs(logs) if logs.text.contains("7 lines")));
+}
+
+#[test]
+fn status_and_config_check_name_the_current_release() {
+    let install = install_with(3);
+    assert!(Install::moved(install.put("r1").unwrap()).ok);
+    assert!(Install::moved(install.put("r2").unwrap()).ok);
+    let Report::Status(status) = install.repair.status().unwrap() else {
+        panic!("not a status");
+    };
+    assert_eq!(status.current.as_deref(), Some("r2"));
+    assert_eq!(status.node.as_deref(), Some("r2"));
+    assert_eq!(status.releases, ["r1", "r2"]);
+    assert!(
+        status.last_check_in.is_some() && status.problems.is_empty(),
+        "{status:?}"
+    );
+    let Report::ConfigCheck(run) = install.repair.config_check().unwrap() else {
+        panic!("not a check");
+    };
+    assert!(
+        run.output.contains("current/bin/ai6"),
+        "the current release's program is the one that checks: {}",
+        run.output
+    );
+}
+
+#[test]
+fn a_report_is_one_json_object_that_names_its_verb() {
+    let install = install_with(3);
+    let report = install.put("r1").unwrap();
+    let text = serde_json::to_string(&report).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["verb"], "install");
+    assert_eq!(value["release"], "r1");
+    assert_eq!(serde_json::from_str::<Report>(&text).unwrap(), report);
+    let error = serde_json::to_value(RepairError::Unsupported {
+        setting: "[node] install_dir".to_owned(),
+        message: "x".to_owned(),
+    })
+    .unwrap();
+    assert_eq!(error["kind"], "unsupported");
+}
+
+/// A user unit of the systemd that runs the test, restarted through the real manager; only with
+/// `AI6_TEST_SYSTEMD_USER=1`.
+#[test]
+fn repair_live() {
+    if std::env::var("AI6_TEST_SYSTEMD_USER").as_deref() != Ok("1") {
+        eprintln!(
+            "skipped repair_live: AI6_TEST_SYSTEMD_USER=1 runs it against `systemctl --user`"
+        );
+        return;
+    }
+    let unit = format!("ai6-repair-live-{}", std::process::id());
+    let started = std::process::Command::new("systemd-run")
+        .args([
+            "--user",
+            "--collect",
+            &format!("--unit={unit}"),
+            "--",
+            "sleep",
+            "600",
+        ])
+        .status()
+        .unwrap();
+    assert!(started.success(), "a user unit could not be started");
+    let service = SystemService::new(Duration::from_secs(1)).for_user();
+    let unit_name = format!("{unit}.service");
+    let outcome = std::panic::catch_unwind(|| {
+        assert!(service.active(&unit_name).unwrap());
+        service.restart(&unit_name).unwrap();
+        assert!(
+            service.active(&unit_name).unwrap(),
+            "not running after restart"
+        );
+        assert!(service.logs(&unit_name, 5).is_ok());
+        service.restart_after_answer(&unit_name).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            service.active(&unit_name).unwrap(),
+            "not running after a late restart"
+        );
+    });
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "stop", &unit_name])
+        .status();
+    outcome.unwrap();
+}
