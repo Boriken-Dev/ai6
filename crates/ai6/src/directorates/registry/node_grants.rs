@@ -331,10 +331,21 @@ impl FromStr for NodeScope {
     fn from_str(text: &str) -> Result<Self, String> {
         match (text, text.strip_prefix("station:")) {
             ("*", _) => Ok(Self::Every),
-            (_, Some(id)) if !id.is_empty() => Ok(Self::Station(id.to_owned())),
+            (_, Some(id)) => station_id(id).map(Self::Station),
             _ => Err("a node is `*` or `station:<id>`".to_owned()),
         }
     }
+}
+
+/// `id` as a Station ID, which is also its charge scope's name, so `station:<id>` means the same
+/// Station here as in a charge; `station:*` is the charge template, and every node is `*`.
+fn station_id(id: &str) -> Result<String, String> {
+    if id == "*" {
+        return Err("`station:*` names no Station; every node is `*`".to_owned());
+    }
+    super::store::validate_station_id(id)
+        .map(|()| id.to_owned())
+        .map_err(|error| format!("`station:{id}`: {error}"))
 }
 
 /// Who a grant is to.
@@ -366,7 +377,7 @@ impl FromStr for NodeSubject {
             return Ok(Self::Headquarters);
         }
         match (text.strip_prefix("station:"), text.strip_prefix("person:")) {
-            (Some(id), _) if !id.is_empty() => Ok(Self::Station(id.to_owned())),
+            (Some(id), _) => station_id(id).map(Self::Station),
             (_, Some(id)) if !id.is_empty() => Ok(Self::Person(id.to_owned())),
             _ => Err("a subject is `headquarters`, `station:<id>` or `person:<id>`".to_owned()),
         }
@@ -1432,6 +1443,18 @@ mod tests {
             assert!(text.parse::<NodeSubject>().is_err(), "{text}");
         }
         assert!("station:".parse::<NodeScope>().is_err());
+    }
+
+    #[test]
+    fn a_station_in_a_scope_or_subject_is_one_a_charge_could_name() {
+        for text in ["station:*", "station:a:b", "station:a b", "station:a\tb"] {
+            assert!(text.parse::<NodeScope>().is_err(), "{text}");
+            assert!(text.parse::<NodeSubject>().is_err(), "{text}");
+        }
+        let long = format!("station:{}", "a".repeat(129));
+        assert!(long.parse::<NodeScope>().is_err());
+        let error = "station:*".parse::<NodeScope>().unwrap_err();
+        assert!(error.contains("every node is `*`"), "{error}");
         assert!(NodeScope::Every.covers("x"));
         assert!(NodeScope::Station("x".to_owned()).covers("x"));
         assert!(!NodeScope::Station("x".to_owned()).covers("y"));
