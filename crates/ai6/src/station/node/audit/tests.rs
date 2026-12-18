@@ -357,3 +357,63 @@ fn every_audited_event_is_a_record_the_registry_takes() {
         "a record the Registry refused went to the spool"
     );
 }
+
+/// A Registry whose writes wait for the test, so the queue in front of it fills.
+struct Held {
+    inner: Memory,
+    gate: Mutex<()>,
+}
+
+impl AuditSink for Held {
+    fn record(&self, record: &AuditRecord) -> io::Result<()> {
+        let _wait = self.gate.lock().unwrap();
+        self.inner.record(record)
+    }
+}
+
+#[test]
+fn a_flood_of_refused_keys_never_takes_the_place_of_an_act_in_a_full_queue() {
+    let state = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Held {
+        inner: Memory::default(),
+        gate: Mutex::new(()),
+    });
+    let audit = AuditEvents::start(
+        AuditConfig::new(
+            state.path(),
+            "me",
+            sink.clone(),
+            Arc::new(Names(Vec::new())),
+        )
+        .queue(8)
+        .retry(Duration::from_secs(3600))
+        .stranger_window(Duration::from_secs(3600)),
+    )
+    .unwrap();
+    let act = |id: &str| record("me", "station:a", "station.host.exec", id);
+    let gate = sink.gate.lock().unwrap();
+    // The writer takes this one and waits on the Registry.
+    audit.record(act("first"));
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..100 {
+        audit.event(&refused(&peer(), "bohio"));
+        audit.event(&NodeEvent::Stranger {
+            peer: peer(),
+            source: None,
+        });
+    }
+    for index in 0..4 {
+        audit.record(act(&format!("act-{index}")));
+    }
+    drop(gate);
+    audit.flush();
+    let held = sink.inner.held.lock().unwrap().clone();
+    let acts = held
+        .iter()
+        .filter(|held| held.action == "station.host.exec")
+        .count();
+    assert_eq!(
+        acts, 5,
+        "a flood of refused keys left an act without a place"
+    );
+}

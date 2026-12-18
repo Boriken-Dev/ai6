@@ -20,7 +20,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -151,6 +151,8 @@ pub struct AuditEvents {
     station: String,
     actors: Arc<dyn Actors>,
     queue: SyncSender<Message>,
+    capacity: usize,
+    pending: Arc<AtomicUsize>,
     lost: Arc<AtomicU64>,
     writer: Mutex<Option<JoinHandle<()>>>,
 }
@@ -183,6 +185,8 @@ impl AuditEvents {
         } = config;
         let (queue, inbox) = mpsc::sync_channel::<Message>(capacity);
         let lost = Arc::new(AtomicU64::new(0));
+        let pending = Arc::new(AtomicUsize::new(0));
+        let queued = Arc::clone(&pending);
         let retry = retry.min(stranger_window);
         let mut writer = Writer {
             sink,
@@ -195,7 +199,11 @@ impl AuditEvents {
             .name("node-audit".to_owned())
             .spawn(move || {
                 loop {
-                    match inbox.recv_timeout(retry) {
+                    let received = inbox.recv_timeout(retry);
+                    if matches!(received, Ok(Message::Record(_) | Message::Stranger { .. })) {
+                        queued.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    match received {
                         Ok(Message::Record(record)) => writer.handle(&record),
                         Ok(Message::Stranger { source, peer }) => writer.stranger(&source, &peer),
                         Ok(Message::Flush(done)) => {
@@ -219,6 +227,8 @@ impl AuditEvents {
             station,
             actors,
             queue,
+            capacity,
+            pending,
             lost,
             writer: Mutex::new(Some(handle)),
         }))
@@ -230,10 +240,31 @@ impl AuditEvents {
         self.offer(Message::Record(Box::new(record)));
     }
 
+    /// Queues `message` unless the queue has no room for one of its rank: a refused key may fill
+    /// half of it and a link three quarters, so a flood of them never leaves an act, an opened
+    /// stream or a grant without a place.
     fn offer(&self, message: Message) {
+        let limit = match &message {
+            Message::Stranger { .. } => self.capacity / 2,
+            Message::Record(record) => match keep_rank(record) {
+                0 => self.capacity / 2,
+                1 => self.capacity * 3 / 4,
+                _ => self.capacity,
+            },
+            Message::Flush(_) => self.capacity,
+        };
+        if self.pending.fetch_add(1, Ordering::SeqCst) >= limit.max(1) {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+            self.lost.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
         match self.queue.try_send(message) {
-            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Ok(()) => {}
+            Err(TrySendError::Disconnected(_)) => {
+                self.pending.fetch_sub(1, Ordering::SeqCst);
+            }
             Err(TrySendError::Full(_)) => {
+                self.pending.fetch_sub(1, Ordering::SeqCst);
                 self.lost.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -649,20 +680,18 @@ impl Spool {
         {
             dropped = counted(&records.remove(0));
         }
-        let size = |held: &[AuditRecord], dropped: u64| -> u64 {
-            let marker = (dropped > 0).then(|| self.marker(dropped));
-            held.iter()
-                .chain(marker.as_ref())
-                .map(|held| line(held).map_or(0, |bytes| bytes.len() as u64))
-                .sum()
-        };
+        let length = |held: &AuditRecord| line(held).map_or(0, |bytes| bytes.len() as u64);
+        // Each record is measured once; the marker, which counts the ones that went, always stays.
+        let mut sizes: Vec<u64> = records.iter().map(length).collect();
+        let mut total: u64 = sizes.iter().sum();
         // The oldest of the least that matters goes first: a refused key before a link, a link
         // before an act, an opened stream or a grant, which go only when nothing else is left.
-        while records.len() > 1 && size(&records, dropped.max(1)) > max {
+        while records.len() > 1 && total + length(&self.marker(dropped.max(1))) > max {
             let victim = (0..=2)
                 .find_map(|rank| records.iter().position(|held| keep_rank(held) == rank))
                 .unwrap_or(0);
             records.remove(victim);
+            total -= sizes.remove(victim);
             dropped += 1;
         }
         if dropped > 0 {
