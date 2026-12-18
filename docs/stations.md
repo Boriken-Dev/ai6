@@ -942,6 +942,62 @@ out of reach), `ai6 theater grants` lists them with the Registry's, and
 tells the Registry of each one the next time it reads it (the audit action
 `station.host.grant.local`).
 
+### People, and what the gateway adds
+
+A person reaches a Station's host with a Bohío client, a key their own client holds. Two actions
+at `station:<id>` govern it, both held by the chief and seeded in no other role
+([access](access.md)): `station.host.grant` makes and takes away grants to that Station's node
+(on every Station, for a grant to every node), and `station.host` is what a person must also hold
+there, at every question, for a grant to them to count.
+
+```console
+# a person enrols the key their client prints (their own sign-in; an API key may not)
+POST /v1/user/me/bohio-keys                      {"id": "sha256:…", "label": "laptop"}
+GET  /v1/user/me/bohio-keys                      # pending or proven
+DELETE /v1/user/me/bohio-keys/{key}
+
+# a person with station.host.grant on the Station
+GET    /v1/user/stations/{id}/host/grants
+POST   /v1/user/stations/{id}/host/grants        {"subject": "person:ana", "allow": ["info", "fs.read"],
+                                                  "fs_roots": ["/var/lib/ai6"], "expires_in": 7200}
+DELETE /v1/user/stations/{id}/host/grants/{grant}
+```
+
+A key stays pending until a node sees it complete a handshake (`[unex.gateway] bohio_key_proof_wait`,
+600 seconds): that proves its holder has the private key. One key belongs to one person; another
+person enrolling it is refused. A node proves a key at its next refresh, and audits it
+(`station.host.key.proved`).
+
+The gateway asks, every `[unex.gateway] host_recheck` seconds, whether each person who enrolled a
+key and holds a grant to a node holds `station.host` on that Station, and keeps each answer in the
+Registry for `host_answer_life` seconds (`node_people`). A node accepts a person's key only while a
+standing answer says yes: a person who lost `station.host`, a person the directory no longer knows
+and a gateway that stopped asking are each refused at the node's next question. The same holds when the Registry is dark: the kept copy answers for the Stations and Headquarters, but a person's answer lapses after `host_answer_life`, so the people lose the way in until a gateway asks again.
+
+A grant of `exec`, `shell`, `session`, `forward.connect`, `forward.listen` or `power` is a fact the
+policy in force judges (`facts.grant.reaches`): the shipped `default` reports it with the answer
+(`findings` in the `201`), a profile a person chose may refuse it by rule (`403`, naming the policy,
+the layer and the rule), and `open` asks nothing. Every route is audited before it acts
+(`station.host.grant`, `station.host.revoke`, `station.host.key.enrol`, `station.host.key.remove`),
+and one that cannot be audited does nothing.
+
+### What is audited
+
+Every event the node reports is an audit record `station.host.<event>` (`link_up`, `link_down`,
+`opened`, `refused`, `revoked`, `paired`, `pairing_refused`, `stranger`, `forwarded`, `power`,
+`media`, `vscode`). The actor is the peer's subject (`station:<id>`, `headquarters:<id>`,
+`person:<id>`, else `unknown:sha256:…`), the resource and the first word of the target
+`station:<id>`, followed by what Bohío says of the event (the protocol, the target of a forward).
+Bohío's events carry no command or path, so what a person runs with their own client is audited
+per stream; what AI6 itself starts over a node (M's tools, the gateway's repair routes, a Theater's
+commands) is audited with its command, `station.host.act`, before it runs, and does not run when its
+record cannot be written.
+
+While the Registry cannot be written the records wait in `<state>/node/audit-spool.jsonl`
+(private) and go out first, in order, once it can. Past `[node] spool_max` bytes the oldest are
+dropped and one `station.host.audit_dropped` record counts them. The dialing and the forwards a
+node keeps up are logged, not audited.
+
 ## Provider libraries: pins and publishers
 
 A Station runs every provider library it loads with its own privileges, so it checks them

@@ -261,6 +261,33 @@ carrier retries only the answer, never the send. A peer's link up writes `liaiso
 other gateways that are up leave the peer to that link while the note is fresh (`presence_ttl`), and
 dial anyway for a Cable that has waited unclaimed longer than twice `presence_ttl`.
 
+## Host grants and Bohío keys (`node_grants.rs`)
+
+```rust
+// NodeGrant, NodeScope, NodeSubject, BohioKey and HostAnswer are `ai6::directorates::registry::node_grants`'s; these are the crate root's.
+pub struct HostGrantRequest { id: Option<String>, node: Option<NodeScope> /* "*" | "station:<id>"; the route's Station by default */,
+    subject: NodeSubject /* "headquarters" | "station:<id>" | "person:<id>" */, allow: Vec<String> /* Bohío names */,
+    fs_roots: Vec<String>, programs: Vec<String>, expires_in: Option<f64> /* seconds from now */ }   // deny_unknown_fields
+pub struct HostGrantsView { station: String, grants: Vec<NodeGrant>, permissions: Vec<String> }  // permissions: every name a grant may use
+pub struct HostGrantMade { grant: NodeGrant, findings: Vec<ai6::wire::SettingFinding> }
+pub struct BohioKeyRequest { id: String /* sha256:64 hex */, label: Option<String> }
+pub struct BohioKeysView { keys: Vec<BohioKey> }
+```
+
+| Route | Needs | Does |
+| --- | --- | --- |
+| `GET /v1/user/stations/{id}/host/grants` | `station.host.grant` on `station:<id>` | the grants that apply to the Station's node, with every permission name |
+| `POST /v1/user/stations/{id}/host/grants` | the same; for `node: "*"` on every Station in the Registry | judges the grant by the policy in force (`HostGrantMade.findings`: reported; refused by a rule: `403` with the policy, layer and rule), audits `station.host.grant`, then makes it: `201`; `409` for an ID used before (a grant taken away keeps its ID); `400` for an unknown permission, `404` for a Station not in the Registry |
+| `DELETE /v1/user/stations/{id}/host/grants/{grant}` | the same | audits `station.host.revoke`, takes it away (a tombstone): `204`, `404` for none |
+| `GET /v1/user/me/bohio-keys` | sign-in | the person's own keys, `pending` or `proven` |
+| `POST /v1/user/me/bohio-keys` | the person's own sign-in (an API key is `403`) | audits `station.host.key.enrol`; the key is pending for `[unex.gateway] bohio_key_proof_wait` until a node sees it complete a handshake; `201`, `200` when the person already holds it, `409` when another does |
+| `DELETE /v1/user/me/bohio-keys/{key}` | sign-in | audits `station.host.key.remove`; `404` for a key the person does not hold |
+
+Every route audits before it acts and does nothing when it cannot. The gateway asks every `[unex.gateway] host_recheck` (and
+after each grant) whether each person who holds a key and a grant to a node holds `station.host` on that Station, and writes the answer
+(`HostAnswer`, family `node_people`) for `host_answer_life`; the node accepts the person's keys only while a standing answer says yes.
+The Moneypenny coverage table excludes these routes with a reason: they are not offered to chat.
+
 ## Authorization types
 
 ```rust

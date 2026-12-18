@@ -190,7 +190,7 @@ are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
 `config.manage`, `config.read`, `plugin.manage`, `pool.manage`, `pool.read`,
 `roster.manage`, `roster.read`, `run.context`, `run.delete`, `run.input`, `run.read`,
-`secret.provide`, `secret.reveal`, `station.configure`, `station.enroll` and `station.read`. `run.context` reads what an agent was given and did
+`secret.provide`, `secret.reveal`, `station.configure`, `station.enroll`, `station.host`, `station.host.grant` and `station.read`. `station.host` and `station.host.grant` (at `station:<id>`, held by the chief and seeded in no other role) let a person reach a Station host through its Bohío node and make the grants that say how ([The Station's Bohío node](stations.md#the-stations-bohio-node)). `run.context` reads what an agent was given and did
 in a Run ([Run context](missions.md#run-context)): on an Operation its Missions'
 Runs, and with `audit.read` on `config:assistant` another person's conversations with
 Moneypenny ([her conversation log](assistant.md#her-conversation-log)); an API key reads even its own

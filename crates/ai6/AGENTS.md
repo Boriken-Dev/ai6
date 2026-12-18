@@ -2462,13 +2462,32 @@ pub mod trust {                             // who may connect and what each may
     pub const CACHE_FILE: &str;             // "grants.json" (private): the last good Snapshot
     pub const STRANGERS_KEPT: usize;        // 64
     pub const LOCAL_GRANT_ACTION: &str;     // "station.host.grant.local"
-    pub struct Snapshot { pub taken_at: f64, pub nodes: Vec<StationNode> /* verified */, pub grants: Vec<NodeGrant>, pub headquarters: Option<String> /* holder of a live lease when read */ }
-    pub trait Source { fn snapshot(&self, now: f64) -> io::Result<Snapshot>; fn publish(&self) -> io::Result<()>; fn seed(&self, &NodeGrant) -> io::Result<()>; fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>; }
+    pub const KEY_PROVED_ACTION: &str;     // "station.host.key.proved"
+    pub struct Snapshot { pub taken_at: f64, pub nodes: Vec<StationNode> /* verified */, pub grants: Vec<NodeGrant>, pub headquarters: Option<String> /* holder of a live lease when read */, pub keys: Vec<BohioKey>, pub answers: Vec<HostAnswer> }
+    pub trait Source { fn snapshot(&self, now: f64) -> io::Result<Snapshot>; fn publish(&self) -> io::Result<()>; fn seed(&self, &NodeGrant) -> io::Result<()>; fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>;
+        fn prove(&self, peer: &str, seen_at: f64) -> io::Result<Option<String>> /* default none: a pending key seen to handshake in time becomes proven, audited first */;
+        fn audit(&self, &AuditRecord) -> io::Result<()> /* default: refused */; }
     pub struct RegistrySource;              // ::new(registry, Option<Described>, Option<Signer>): reads, verifies each node record, publishes the node's own
     pub struct TrustConfig;                 // ::new(state_dir, station, source).default_roots(..).clock(..)
     pub struct Trust;                       // Keys + Grants (bohio::node): Trust::new(config) -> Arc<Trust> starts from the kept snapshot
     impl Trust { pub fn refresh(&self) -> io::Result<()>; pub fn dark(&self) -> bool; pub fn current(&self) -> Option<Arc<Snapshot>>;
-        pub fn grant_of(&self, peer: &PeerId) -> io::Result<Option<Grant>>; pub fn local(&self) -> &LocalGrants; pub fn strangers(&self) -> Vec<Stranger>; }
+        pub fn grant_of(&self, peer: &PeerId) -> io::Result<Option<Grant>>; pub fn local(&self) -> &LocalGrants; pub fn strangers(&self) -> Vec<Stranger>;
+        pub fn note_stranger(&self, peer: &PeerId, source: Option<SocketAddr>); }   // a person's key counts once proven AND a standing answer says they hold `station.host` here
+}
+pub mod audit {                             // the node's events as audit records; never blocks a link thread
+    pub const SPOOL_FILE: &str;             // "audit-spool.jsonl" (private), under <state>/node/
+    pub const DROPPED_ACTION: &str;         // "station.host.audit_dropped": one record counts what the spool dropped
+    pub const ACT_ACTION: &str;             // "station.host.act"
+    pub trait AuditSink { fn record(&self, &AuditRecord) -> io::Result<()>; }    // Trust is one (the Registry's audit log)
+    pub trait Actors { fn actor_of(&self, peer: &str) -> String; }              // station:<id> | headquarters:<id> | person:<id> | unknown:sha256:…
+    pub struct AuditConfig;                 // ::new(state_dir, station, sink, actors).spool_max(Limit).retry(Duration)
+    pub struct AuditEvents;                 // bohio NodeEvents: AuditEvents::start(config) -> io::Result<Arc<Self>>; flush() waits for the writer
+    pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRecord;   // resource and target `station:<id>` + detail
+}
+pub mod act {                               // every act AI6 starts over a node goes through audited()
+    pub struct Act<'a>;                     // ::new(actor, station, verb, argv: &[String])
+    pub enum ActError<E> { NotAudited(io::Error), Failed(E) }
+    pub fn audited<T, E>(sink: &dyn AuditSink, act: &Act, call: impl FnOnce() -> Result<T, E>) -> Result<T, ActError<E>>;   // record first; the call does not run when it cannot be written
 }
 pub mod dial { pub const HEADQUARTERS: &str; pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target>; pub struct Dialer; }
 pub mod refresh { pub fn keep_fresh(running: &mut Running, trust: Arc<Trust>, every: Duration, dial: Vec<String>, station: String); }
@@ -2493,6 +2512,14 @@ pub trait NodeGrantStore: FactorStore {                         // every Registr
     fn put_node_grant_once(&self, &NodeGrant) -> io::Result<bool>;   // false when the ID was ever used, by a grant or by one taken away
     fn revoke_node_grant(&self, id: &str, by: &str, at: f64) -> io::Result<bool>;   // leaves a tombstone
 }
+// People's keys: the families `bohio_keys` (a person's client keys) and `node_people` (the gateway's answers)
+pub enum BohioKeyState { Pending { expires_at: f64 }, Proven { at: f64 } }
+pub struct BohioKey { pub id: String /* sha256:64 hex */, person: String, label: Option<String>, enrolled_at: f64, state: BohioKeyState }   // ::pending(id, person, label, at, expires_at); proven(); stands(now)
+pub enum Enrolled { Made, Kept, HeldByAnother }   pub enum KeyRemoved { Removed, Unknown, HeldByAnother }
+pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: f64, expires_at: f64 }   // ::new(..); permits(now): yes and not lapsed
+// NodeGrantStore also: bohio_keys(), bohio_key(id), enrol_bohio_key(&BohioKey, now) -> Enrolled (one key, one person; a lapsed pending one is not held),
+//   prove_bohio_key(id, seen_at) -> Option<person> (pending, enrolled before and not lapsed at seen_at), remove_bohio_key(id, person) -> KeyRemoved,
+//   host_answers(), put_host_answer(&HostAnswer), drop_lapsed_host_answers(now) -> usize
 // station::identity: sign_station_node(&Identity, StationNode) -> Result<StationNode, String>; check_station_node(&StationNode, Option<&str> fingerprint) -> Result<(), ()>
 ```
 
@@ -2507,7 +2534,11 @@ Gotchas: a question the node cannot answer is refused (an unreadable local grant
 removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node record is verified by its
 own signature only: the Registry's write access decides which Station may name a node (no pin is wired). The default grant
 `default:<station>` is made once; deleting it leaves a tombstone. `headquarters` is the lease holder when the snapshot was read;
-a dark Registry keeps the last holder.
+a dark Registry keeps the last holder. A person's key reaches this node only when it is proven (a handshake seen after it was enrolled and within
+`[unex.gateway] bohio_key_proof_wait`), a grant names the person, and the gateway's answer in `node_people` for this Station says they hold
+`station.host` and has not lapsed (`host_answer_life`): with none, the key is refused. The node proves a stranger at its next refresh, not in the
+link's thread. `EffectivePolicy::judge_node_grant(allow) -> Result<Vec<SettingFinding>, String>` judges `facts.grant.reaches` (the permissions of
+a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`): findings to report, or the refusal line.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
 workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
 beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the
