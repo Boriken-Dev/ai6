@@ -14,15 +14,14 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 | `acp` | The Agent Client Protocol wire (`section_00::acp`): `AcpRun`, `AcpFacade`; part of `daemon`. Adds `agent-client-protocol`, `coqui-acp` and `futures`; no async runtime. | No |
 | `gate` | The green ink gate's client of a Station (`section_00::gate`), for agent providers; part of `daemon`. | No |
 | `station-tls` | Persistent Station certificate identities and peer/CA mutual TLS (`coqui-peer-tls`). | No |
-| `sqlite` | `SqlRegistry` and `SqlProvider` in a SQLite file. | No |
-| `postgres` | `SqlRegistry` and `SqlProvider` in PostgreSQL, shared by the Stations of an HA deployment. | No |
+| `sqlite` | `SqlRegistry` and `SqlProvider` in a SQLite file (`coqui-db`'s SQLite driver). | No |
+| `postgres` | `SqlRegistry` and `SqlProvider` in PostgreSQL, shared by the Stations of an HA deployment (`coqui-db`'s PostgreSQL driver). | No |
 | `cli` | The `ai6` command with all of the above and Ctrl-C handling. | No |
 
 MSRV: Rust 1.89. The crate depends on Guatiao, `coqui-access`, `coqui-roles`, `coqui-peer` (digest text for pins), serde, toml, fs2, sha2, lru, zeroize, and `rustls-pki-types` and `rustls-webpki` (no crypto provider) to read a `ca_file`.
 `daemon` adds Axum, Tokio, Guatiao provider loading, `ureq`, `subtle`, `futures-util` and `ring` (Ed25519 publisher signatures),
 `publisher` adds `url`, `webpki-root-certs`, `station-tls`, and `cabuya`, `coqui-transport-web` and `coqui-a2a` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
-`sqlite` adds `rusqlite` with SQLite compiled in (a C compiler at build time); `postgres`
-adds `tokio-postgres`, Tokio, `tokio-rustls`, rustls (ring) and `rustls-native-certs`. `cli` adds clap and Tokio signal support. The crate builds as a
+The SQL layer is `coqui-db`, always a dependency (it is small without a driver) and a git dependency at a pinned revision: `sqlite` turns on its SQLite driver (SQLite compiled in, so a C compiler at build time) and `postgres` its PostgreSQL driver (`tokio-postgres`, Tokio, `tokio-rustls`, rustls (ring) and `rustls-native-certs`). `cli` adds clap and Tokio signal support. The crate builds as a
 Rust library and contains no `unsafe` code. `cables-mcp` adds RMCP's Streamable HTTP
 server, JSON Schema support, constant-time bearer checks and per-Run tokens; the
 default feature set remains dependency-light.
@@ -2447,14 +2446,14 @@ what is missing, when that role cannot make it. Writes also refuse, `Unsupported
 newer than this build's.
 
 TLS: `sslmode=verify-full` is the default: TLS (rustls, ring), with the server's certificate
-checked against the platform's roots (`rustls-native-certs`), or, as libpq does, only
+checked against the platform's roots (`coqui-db`'s `rustls-native-certs`), or, as libpq does, only
 against `sslrootcert=PATH` (PEM) when given (`sslrootcert=system` keeps the platform's),
 and its name or IP address checked. `sslmode=require` encrypts but accepts any certificate;
 `sslmode=disable` sends everything in clear. Both are accepted and named by `weakenings`;
 `ai6 serve` and `universal-exports` print them at start. A password comes from the location,
 or from `SqlOptions::password` when the location has none (the commands pass their
 bootstrap file's `[provider]` and `[registry] password`); a password in the location is
-visible in the process list. Messages from the command show locations through `redact`.
+visible in the process list. Messages from the command show locations through `coqui_db::location::redact`.
 
 Timeouts (`SqlOptions::for_lease(L)`, no floor; a sub-millisecond server timeout is sent as
 1 ms, since PostgreSQL reads 0 as none): each run runs
@@ -2484,7 +2483,10 @@ to `AlreadyExists`, a lost PostgreSQL connection to `ConnectionAborted`; the nex
 reconnects. Each handle drives its PostgreSQL connection on a runtime thread of its own and
 waits on it with a parking executor, so calls work on any thread, an async worker included
 (they block it, as file I/O does), and dropping a handle never blocks; one connection per
-handle, one transaction at a time.
+handle, one transaction at a time. The connections, the isolation of each kind of transaction, the reconnects, the
+migration of the schema and the TLS above are `coqui-db`'s; this crate keeps the clock, the revisions, the schema files and
+the stores. `PostgresTestSchema` and `sql::redact` are no longer exported here: a test of another crate makes its schema with
+`coqui_db::testing::TestSchema`, and a message hides a password with `coqui_db::location::redact`.
 
 Where the stores differ: keys are stored as given rather than as file-safe names, so two
 quarantine or usage keys that differ only in characters a file name cannot hold stay
