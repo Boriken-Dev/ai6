@@ -2505,6 +2505,7 @@ pub mod theater {                          // another Station's host as a Theate
                                             // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
 }
 pub mod host {                              // another Station's host, asked by M's tools and by people through Headquarters; `HostService` is the one place that judges it
+                                            // Ask, HostReply, Outcome, HostRequest, HostAnswer and the two actions are `ai6::wire::station_host`'s, re-exported here; that module builds without any feature (ai6ctl reads it)
     pub enum Ask { Status, Logs { lines: Option<u32> }, ConfigCheck, Restart, Rollback { release: Option<String> }, Install { release, manifest: String, manifest_sha256: String }, Exec { argv, cwd, timeout_ms } }   // Serialize/Deserialize, tag `verb` (kebab-case); verb(), args() (what a decision covers), command() (`ai6 theater repair …` for the verbs), check()
     pub struct HostReply { pub verb: String, pub ok: bool, code: Option<i64>, stdout: String, stderr: String, truncated: bool, timed_out: bool }   // what the command left; stdout and stderr are data from the host
     pub enum Outcome { Ran(HostReply), Waiting { request: Box<RepairRequest>, rule: String }, Refused { reason: String } }   // tag `outcome`; Waiting: the profile holds the verb for a person's decision

@@ -5,7 +5,7 @@
 //! on `station:ID`; deciding a request needs `approval.decide` and `station.host` there, and not being who asked.
 
 use ai6::directorates::registry::repair_requests::RepairRequest;
-use ai6::station::node::host::{Ask, HostReply, Outcome};
+use ai6::wire::station_host::{Ask, HostReply, Outcome};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
 use serde::Serialize;
