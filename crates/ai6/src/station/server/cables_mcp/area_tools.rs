@@ -217,3 +217,43 @@ impl CableTools {
             .await
     }
 }
+
+#[derive(Deserialize, JsonSchema)]
+struct RestartChargeArgs {
+    /// The charge's scope: m is refused, operation:<codename> or station:<id>.
+    charge: String,
+    /// Why, from what you found; it goes on the audit record.
+    reason: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ProposeChargeArgs {
+    /// The charge's scope: m, operation:<codename> or station:<id>.
+    charge: String,
+    /// The Agent you propose should keep it, by codename.
+    agent: String,
+    /// Why it should; the person who applies the record reads this.
+    reason: String,
+}
+
+#[tool_router(router = m_area_router, vis = "pub(super)")]
+impl CableTools {
+    /// Restart another charge.
+    #[tool(
+        description = "Restart another charge: its Run ends and its next turn starts fresh with its logbook, as a person's restart does; its failed-turn count starts again. Use it for a charge that is failing or lapsed. It changes no configuration. Audited before it is done, with charge:m as the actor."
+    )]
+    async fn restart_charge(&self, Parameters(args): Parameters<RestartChargeArgs>) -> String {
+        self.with_area(move |desk| desk.restart(&args.charge, &args.reason))
+            .await
+    }
+
+    /// Propose another Agent for a charge.
+    #[tool(
+        description = "Propose that another Agent keep a charge: files a charge-proposal Report carrying the record it would be written as, which a person with config.manage on config:charge applies. It changes nothing: you never write configuration."
+    )]
+    async fn propose_charge(&self, Parameters(args): Parameters<ProposeChargeArgs>) -> String {
+        let run = self.bound_run();
+        self.with_area(move |desk| desk.propose(&args.charge, &args.agent, &args.reason, run))
+            .await
+    }
+}

@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::super::DaemonState;
-use crate::directorates::m::charges::{Charge, ChargeScope};
+use crate::directorates::m::charges::{Charge, ChargeScope, EVERY_STATION_SCOPE};
 use crate::directorates::registry::reports::{ReportFilter, ReportScope, ReportState};
 use crate::directorates::registry::runs::{RunRecord, RunStatus, heal_superseded};
 use crate::directorates::registry::store::Brief;
+use crate::wire::CoverageState;
 
 /// The states a Mission is over in.
 fn is_over(state: &str) -> bool {
@@ -51,7 +52,7 @@ pub(in crate::station::server) struct MissionView {
 #[derive(Debug, Clone)]
 pub(in crate::station::server) struct Stuck {
     /// `run-lost`, `verifying`, `queued`, `blocked`, `held`, `charge-lapsed`, `charge-failing` or
-    /// `charge-wake-missed`.
+    /// `charge-wake-missed`, `charge-missing`, `charge-unstartable` or `charge-unclaimed`.
     pub(in crate::station::server) condition: &'static str,
     pub(in crate::station::server) since: f64,
     pub(in crate::station::server) why: String,
@@ -417,83 +418,297 @@ fn judge(
     }
 }
 
-/// The other charges that are stuck, for M's charge: a lease that lapsed, or a last turn that
-/// failed to run, for longer than `stuck_charge_after`.
-fn charges_stuck(state: &DaemonState, charge: &Charge, now: f64) -> Vec<Stuck> {
+/// What M's survey remembers of a gap it has seen, so each is told once and only after
+/// `stuck_charge_after`: the keys of [`Survey`]'s `first_seen` that start with this.
+const GAP: &str = "gap:";
+
+/// When the gap `key` was first seen, remembering that it still stands.
+fn gap_since(
+    first_seen: &mut BTreeMap<String, f64>,
+    standing: &mut Vec<String>,
+    key: String,
+    now: f64,
+) -> f64 {
+    standing.push(key.clone());
+    *first_seen.entry(key).or_insert(now)
+}
+
+/// The charge `scope` as the roster keeps it: its own record, or for a Station the template.
+fn charge_in_force(state: &DaemonState, scope: &str) -> Option<Charge> {
+    let current = state.current();
+    let roster = &current.roster;
+    roster.charges().get(scope).cloned().or_else(|| {
+        scope
+            .strip_prefix("station:")
+            .and_then(|station| roster.station_charge(station))
+    })
+}
+
+/// When the run of failed turns the record counts began: the oldest of the last `failed_turns`
+/// turns in its logbook.
+fn failing_since(record: &crate::directorates::registry::charges::ChargeRecord) -> Option<f64> {
+    let turns: Vec<f64> = record
+        .logbook
+        .iter()
+        .filter(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
+        .map(|entry| entry.at)
+        .collect();
+    let count = (record.failed_turns as usize).min(turns.len());
+    turns
+        .len()
+        .checked_sub(count)
+        .and_then(|from| turns.get(from))
+        .copied()
+}
+
+/// The other charges that are not kept, for M's charge, each behind `stuck_charge_after`: a lease
+/// that lapsed (naming the Station that held it, and when that went dark), turns that failed or
+/// took no action as often as the charge's own `failing_after`, a Station with no charge, a
+/// charge whose Agent no Station can start, and a charge no Station ever claimed.
+fn charges_stuck(
+    state: &DaemonState,
+    charge: &Charge,
+    now: f64,
+    first_seen: &mut BTreeMap<String, f64>,
+) -> Vec<Stuck> {
+    let mut standing = Vec::new();
+    let found = charges_not_kept(state, charge, now, first_seen, &mut standing);
+    first_seen.retain(|key, _| !key.starts_with(GAP) || standing.contains(key));
+    found
+}
+
+fn charges_not_kept(
+    state: &DaemonState,
+    charge: &Charge,
+    now: f64,
+    first_seen: &mut BTreeMap<String, f64>,
+    standing: &mut Vec<String>,
+) -> Vec<Stuck> {
     let Some(after) = charge.settings.stuck_charge_after.get() else {
         return Vec::new();
     };
+    let after = after.as_secs_f64();
     let own = charge.scope.to_string();
     let Ok(records) = state.intake.charges() else {
         return Vec::new();
     };
-    let wanted: Vec<String> = state.current().roster.charges().keys().cloned().collect();
-    records
-        .into_iter()
+    let current = state.current();
+    // The Stations heard from within the dark window, and the age that makes one dark.
+    let known = state
+        .intake
+        .stations(std::time::Duration::from_secs(super::DARK_WINDOW_SECS))
+        .unwrap_or_default();
+    let dark_after = state
+        .intake
+        .limits()
+        .stations
+        .gone_dark_after
+        .0
+        .as_secs_f64();
+    let dark_for = |station: &str| {
+        known
+            .iter()
+            .find(|record| record.station() == station)
+            .filter(|record| now - record.seen() > dark_after)
+            .map(|record| (now - record.seen()) as u64)
+    };
+    let mut wanted: Vec<String> = current
+        .roster
+        .charges()
+        .keys()
+        .filter(|scope| scope.as_str() != EVERY_STATION_SCOPE)
+        .cloned()
+        .collect();
+    for record in &known {
+        if let Some(kept) = current.roster.station_charge(record.station()) {
+            let scope = kept.scope.to_string();
+            if !wanted.contains(&scope) {
+                wanted.push(scope);
+            }
+        }
+    }
+    let mut stuck = Vec::new();
+    for record in records
+        .iter()
         .filter(|record| record.scope != own && wanted.contains(&record.scope))
-        .filter_map(|record| {
-            let after = after.as_secs_f64();
-            if record.lease_expires < now && now - record.lease_expires >= after {
-                return Some(Stuck {
-                    condition: "charge-lapsed",
-                    since: record.lease_expires,
+    {
+        if record.lease_expires < now && now - record.lease_expires >= after {
+            let dark = dark_for(&record.station)
+                .map(|secs| format!("; Station {} went dark {secs}s ago", record.station))
+                .unwrap_or_else(|| format!("; Station {} held it", record.station));
+            stuck.push(Stuck {
+                condition: "charge-lapsed",
+                since: record.lease_expires,
+                why: format!(
+                    "its lease lapsed {}s ago: no Station is running the charge{dark}",
+                    (now - record.lease_expires) as u64
+                ),
+                key: format!(
+                    "stuck:charge-lapsed:{}:{}",
+                    record.scope, record.lease_expires
+                ),
+                view: None,
+                charge: Some(record.scope.clone()),
+            });
+            continue;
+        }
+        let kept = charge_in_force(state, &record.scope);
+        // A charge holding its lease whose next timer wake passed its own `wake_missed_after`
+        // ago with no turn begun: evidence for M, not a restart.
+        let grace = kept
+            .as_ref()
+            .and_then(|charge| charge.settings.wake_missed_after.get());
+        if let (Some(due), Some(grace)) = (record.next_wake, grace) {
+            let overdue = due + grace.as_secs_f64();
+            if record.lease_expires > now
+                && record.running_since.is_none()
+                && now > overdue
+                && now - overdue >= after
+            {
+                stuck.push(Stuck {
+                    condition: "charge-wake-missed",
+                    since: due,
                     why: format!(
-                        "its lease lapsed {}s ago: no Station is running the charge",
-                        (now - record.lease_expires) as u64
+                        "its next wake was due {}s ago and no turn started",
+                        (now - due) as u64
                     ),
-                    key: format!(
-                        "stuck:charge-lapsed:{}:{}",
-                        record.scope, record.lease_expires
-                    ),
+                    key: format!("stuck:charge-wake-missed:{}:{due}", record.scope),
                     view: None,
                     charge: Some(record.scope.clone()),
                 });
+                continue;
             }
-            // A charge holding its lease whose next timer wake passed its own `wake_missed_after`
-            // ago with no turn begun: evidence for M, not a restart.
-            let grace = state
-                .current()
-                .roster
-                .charges()
-                .get(&record.scope)
-                .and_then(|charge| charge.settings.wake_missed_after.get());
-            if let (Some(due), Some(grace)) = (record.next_wake, grace) {
-                let overdue = due + grace.as_secs_f64();
-                if record.lease_expires > now
-                    && record.running_since.is_none()
-                    && now > overdue
-                    && now - overdue >= after
-                {
-                    return Some(Stuck {
-                        condition: "charge-wake-missed",
-                        since: due,
-                        why: format!(
-                            "its next wake was due {}s ago and no turn started",
-                            (now - due) as u64
-                        ),
-                        key: format!("stuck:charge-wake-missed:{}:{due}", record.scope),
-                        view: None,
-                        charge: Some(record.scope.clone()),
-                    });
-                }
-            }
-            let failed = record
+        }
+        // Turns in a row that failed or took no action (a wake that needs a tool and used none
+        // counts), as often as the charge's own `failing_after`.
+        let failing = kept
+            .as_ref()
+            .and_then(|charge| charge.settings.failing_after.get())
+            .filter(|failing| record.failed_turns > 0 && u64::from(record.failed_turns) >= *failing)
+            .and_then(|_| failing_since(record))
+            .map(|since| {
+                (
+                    since,
+                    format!(
+                        "its last {} turns failed or took no action",
+                        record.failed_turns
+                    ),
+                )
+            });
+        let refused = || {
+            record
                 .logbook
                 .iter()
                 .rev()
                 .find(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
-                .filter(|entry| entry.kind == "turn-refused")?;
-            let since = failed.at;
-            (now - since >= after).then(|| Stuck {
+                .filter(|entry| entry.kind == "turn-refused")
+                .map(|entry| (entry.at, "its last turn did not run".to_owned()))
+        };
+        if let Some((since, why)) = failing.or_else(refused)
+            && now - since >= after
+        {
+            stuck.push(Stuck {
                 condition: "charge-failing",
                 since,
-                why: "its last turn did not run".to_owned(),
+                why,
                 key: format!("stuck:charge-failing:{}:{since}", record.scope),
                 view: None,
                 charge: Some(record.scope.clone()),
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    // A Station with no charge, or one whose Agent it cannot start.
+    for record in &known {
+        let scope = format!("station:{}", record.station());
+        let dark = dark_for(record.station())
+            .map(|secs| format!("; the Station is dark, last seen {secs}s ago"))
+            .unwrap_or_default();
+        let reported = record
+            .check_in()
+            .charge_coverage
+            .iter()
+            .find(|cover| cover.scope == scope);
+        let missing = current.roster.station_charge(record.station()).is_none()
+            || (dark.is_empty()
+                && reported.is_some_and(|cover| cover.state == CoverageState::Missing));
+        if missing {
+            let since = gap_since(first_seen, standing, format!("{GAP}missing:{scope}"), now);
+            if now - since >= after {
+                stuck.push(Stuck {
+                    condition: "charge-missing",
+                    since,
+                    why: format!(
+                        "Station {} has no charge: there is no `{scope}` record and no \
+                         `{EVERY_STATION_SCOPE}` template{dark}",
+                        record.station()
+                    ),
+                    key: format!("stuck:charge-missing:{scope}"),
+                    view: None,
+                    charge: Some(scope),
+                });
+            }
+            continue;
+        }
+        if let Some(cover) = reported.filter(|cover| cover.state == CoverageState::Unstartable) {
+            let since = gap_since(
+                first_seen,
+                standing,
+                format!("{GAP}unstartable:{scope}"),
+                now,
+            );
+            if now - since >= after {
+                stuck.push(Stuck {
+                    condition: "charge-unstartable",
+                    since,
+                    why: format!(
+                        "{}; Agent {}, handlers it lacks: {}{dark}",
+                        cover.why,
+                        cover.agent.as_deref().unwrap_or("none"),
+                        if cover.lacks.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            cover.lacks.join(", ")
+                        }
+                    ),
+                    key: format!(
+                        "stuck:charge-unstartable:{scope}:{}",
+                        cover.agent.as_deref().unwrap_or_default()
+                    ),
+                    view: None,
+                    charge: Some(scope),
+                });
+            }
+        }
+    }
+    // A roster charge no Station ever claimed: an Operation's, or a live Station's own.
+    for scope in &wanted {
+        let station = scope.strip_prefix("station:");
+        let claimable = scope != &own
+            && match station {
+                Some(station) => known
+                    .iter()
+                    .any(|record| record.station() == station && dark_for(station).is_none()),
+                None => true,
+            };
+        if !claimable || records.iter().any(|record| &record.scope == scope) {
+            continue;
+        }
+        let since = gap_since(first_seen, standing, format!("{GAP}unclaimed:{scope}"), now);
+        if now - since >= after {
+            stuck.push(Stuck {
+                condition: "charge-unclaimed",
+                since,
+                why: format!(
+                    "no Station has claimed it in the {}s since it was first seen",
+                    (now - since) as u64
+                ),
+                key: format!("stuck:charge-unclaimed:{scope}"),
+                view: None,
+                charge: Some(scope.clone()),
+            });
+        }
+    }
+    stuck
 }
 
 /// Reads the area of `charge`: its Missions, what is stuck in them and its open Reports. Blocks.
@@ -528,13 +743,13 @@ pub(in crate::station::server) fn survey(
             )
         })
         .collect();
-    first_seen.retain(|key, _| blocked.contains(key));
+    first_seen.retain(|key, _| blocked.contains(key) || key.starts_with(GAP));
     let mut stuck: Vec<Stuck> = missions
         .iter()
         .filter_map(|view| judge(view, charge, now, first_seen, live_stations))
         .collect();
     if charge.scope == ChargeScope::M {
-        stuck.extend(charges_stuck(state, charge, now));
+        stuck.extend(charges_stuck(state, charge, now, first_seen));
     }
     let scope = match &charge.scope {
         ChargeScope::M => None,

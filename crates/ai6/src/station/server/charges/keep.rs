@@ -58,6 +58,11 @@ impl AreaDesk {
         }
     }
 
+    /// Whether the charge is M's.
+    pub(in crate::station::server) fn is_m(&self) -> bool {
+        self.scope == ChargeScope::M
+    }
+
     /// Whether the charge is a Station's.
     pub(in crate::station::server) fn is_station(&self) -> bool {
         self.scope.station().is_some()
@@ -866,7 +871,7 @@ impl AreaDesk {
         let note = note.map(str::trim).filter(|note| !note.is_empty());
         let target: ChargeScope = target.parse()?;
         let name = target.to_string();
-        if !self.state.current().roster.charges().contains_key(&name) {
+        if !self.is_charge(&target) {
             return Err(format!("{name} is not a charge on the roster"));
         }
         let allowed = match &self.scope {
@@ -943,12 +948,120 @@ impl AreaDesk {
             })
     }
 
+    /// Whether `target` is a charge there is: a record of the roster, or a Station kept by the
+    /// `station:*` template.
+    fn is_charge(&self, target: &ChargeScope) -> bool {
+        let state = self.state.current();
+        state.roster.charges().contains_key(&target.to_string())
+            || target
+                .station()
+                .is_some_and(|station| state.roster.station_charge(station).is_some())
+    }
+
+    /// Whether this is M's charge, the only one that restarts or proposes.
+    fn require_m(&self, what: &str) -> Result<(), String> {
+        (self.scope == ChargeScope::M)
+            .then_some(())
+            .ok_or_else(|| format!("only M's charge {what}"))
+    }
+
+    /// Restarts the charge `target`: its Run ends and its next turn starts fresh with its logbook,
+    /// as a person's restart does. M's charge only; audited before it is done with `charge:m` as
+    /// the actor. A charge's Agent is changed by a person (see [`Self::propose`]), never here.
+    pub(in crate::station::server) fn restart(
+        &self,
+        target: &str,
+        reason: &str,
+    ) -> Result<String, String> {
+        self.admit()?;
+        self.require_m("restarts another charge")?;
+        let target: ChargeScope = target.parse()?;
+        let name = target.to_string();
+        if !self.is_charge(&target) {
+            return Err(format!("{name} is not a charge on the roster"));
+        }
+        if target == self.scope {
+            return Err("you may not restart yourself".to_owned());
+        }
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err("say why it is restarted".to_owned());
+        }
+        self.audit("charge.restart", None, &format!("{name}: {reason}"))?;
+        self.state
+            .intake
+            .restart_charge(&name, &self.actor())
+            .map_err(|error| error.to_string())?;
+        reply(&Restarted { restarted: &name })
+    }
+
+    /// Files a `charge-proposal` Report for a person: the charge `target` with its record as it
+    /// would be with `agent`, which someone with `config.manage` on `config:charge` applies. It
+    /// changes nothing: M never writes configuration. M's charge only.
+    pub(in crate::station::server) fn propose(
+        &self,
+        target: &str,
+        agent: &str,
+        reason: &str,
+        run: Option<String>,
+    ) -> Result<String, String> {
+        self.require_m("proposes a charge")?;
+        let target: ChargeScope = target.parse()?;
+        let name = target.to_string();
+        let roster = self.state.current().roster.clone();
+        let mut settings = match &target {
+            ChargeScope::Station(station) => {
+                roster.station_charge(station).map(|charge| charge.settings)
+            }
+            _ => roster
+                .charges()
+                .get(&name)
+                .map(|charge| charge.settings.clone()),
+        }
+        .ok_or_else(|| format!("{name} is not a charge on the roster"))?;
+        if roster.agent(None, agent).is_err() {
+            return Err(format!("{agent} is not an Agent on the roster"));
+        }
+        agent.clone_into(&mut settings.agent);
+        let record = guatiao::ToValue::to_value(&settings)
+            .map_err(|error| format!("the record could not be written: {error}"))
+            .and_then(|value| crate::directorates::m::config::StoredRecord::from_value(&value))
+            .and_then(|record| serde_json::to_string(&record).map_err(|error| error.to_string()))?;
+        let proposal = serde_json::to_string(&ChargeProposal {
+            charge: &name,
+            record: serde_json::from_str::<serde_json::Value>(&record)
+                .map_err(|error| error.to_string())?,
+        })
+        .map_err(|error| error.to_string())?;
+        let filing = ReportFiling {
+            title: format!("Proposal: {name} to be kept by Agent {agent}"),
+            text: format!(
+                "{}\n\nApply by writing the record to `charges/{name}`:\n{proposal}",
+                reason.trim()
+            ),
+            severity: Some("warning".to_owned()),
+            kind: Some("charge-proposal".to_owned()),
+            ..ReportFiling::default()
+        };
+        self.file(filing, run, "charge.proposed")
+    }
+
     /// Files a Report in the charge's own scope for a person, who sees it in the attention list:
     /// what was found, and what the charge did or could not do. Blocks.
     pub(in crate::station::server) fn notify(
         &self,
         filing: ReportFiling,
         run: Option<String>,
+    ) -> Result<String, String> {
+        self.file(filing, run, "charge.notified")
+    }
+
+    /// Files `filing` in the charge's own scope, audited as `action` before it is filed.
+    fn file(
+        &self,
+        filing: ReportFiling,
+        run: Option<String>,
+        action: &str,
     ) -> Result<String, String> {
         self.admit()?;
         let state = &self.state;
@@ -974,7 +1087,7 @@ impl AreaDesk {
                 .report_settings()
                 .unwrap_or_else(|_| state.roster.settings().reports.clone()),
         )?;
-        self.audit("charge.notified", None, &report.id)?;
+        self.audit(action, None, &report.id)?;
         state
             .intake
             .file_report(&report)
@@ -1078,6 +1191,20 @@ struct Withdrawn<'a> {
 struct CancelAsked<'a> {
     cancel_asked: bool,
     mission: &'a str,
+}
+
+/// A charge restarted.
+#[derive(Serialize)]
+struct Restarted<'a> {
+    restarted: &'a str,
+}
+
+/// What a `charge-proposal` Report carries for the person who applies it: the charge and the
+/// record to write for it.
+#[derive(Serialize)]
+struct ChargeProposal<'a> {
+    charge: &'a str,
+    record: serde_json::Value,
 }
 
 /// A charge asked to look.

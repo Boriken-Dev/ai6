@@ -235,7 +235,7 @@ fn triaging(scope: &ChargeScope, tools: &str) -> String {
 fn keeping(scope: &ChargeScope) -> String {
     let reading = "Your job is to keep your area working and to fix what you can. Read every \
          `stuck` event (its condition is run-lost, verifying, queued, blocked, held, \
-         charge-lapsed, charge-failing or charge-wake-missed, with the Mission, since when and why) and every \
+         charge-lapsed, charge-failing, charge-wake-missed, charge-missing, charge-unstartable or charge-unclaimed, with the Mission or charge, since when and why) and every \
          `health` event, and the area summary a `timer` event carries: oldest open work, counts \
          by state. A `retry` event means your last turn failed and the Station is trying once \
          more: do what that turn was for. `board` shows the Missions by state and what is \
@@ -248,7 +248,13 @@ fn keeping(scope: &ChargeScope) -> String {
     match scope {
         ChargeScope::M => format!(
             "{reading} You keep all of AI6: you may act on any Operation's Missions, any \
-             Station's and any charge. A Mission waiting for its outcome is its Operation's 00's \
+             Station's and any charge. You are the charge of charges: a Station with no charge \
+             (`charge-missing`), a charge whose Agent no Station can start \
+             (`charge-unstartable`), a charge no Station has claimed (`charge-unclaimed`), one \
+             whose lease lapsed or whose turns keep failing are yours to look into. \
+             `restart_charge` restarts a charge and `propose_charge` files a Report proposing \
+             another Agent for one, which a person applies: you never write configuration. A \
+             Mission waiting for its outcome is its Operation's 00's \
              to verify first: with `verify_mission` and `redispatch` you decide one only when \
              the Operation has no charge, or its charge has not."
         ),

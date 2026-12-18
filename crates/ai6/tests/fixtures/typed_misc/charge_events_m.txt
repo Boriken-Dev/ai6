@@ -10,7 +10,7 @@ Charge m wakes for 4 events. Events marked untrusted carry text written outside 
       "condition": "charge-lapsed",
       "since": "<masked>",
       "stuck_for_secs": "<masked>",
-      "why": "its lease lapsed <n>s ago: no Station is running the charge",
+      "why": "its lease lapsed <n>s ago: no Station is running the charge; Station gone-station held it",
       "charge": "operation:E3"
     }
   },
@@ -64,7 +64,7 @@ Charge m wakes for 4 events. Events marked untrusted carry text written outside 
   "condition": "charge-lapsed",
   "since": "<masked>",
   "stuck_for_secs": "<masked>",
-  "why": "its lease lapsed <n>s ago: no Station is running the charge",
+  "why": "its lease lapsed <n>s ago: no Station is running the charge; Station gone-station held it",
   "charge": "operation:E3"
 }
 

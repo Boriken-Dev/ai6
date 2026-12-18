@@ -1814,3 +1814,312 @@ async fn a_leased_secret_a_charge_said_is_masked_in_its_logbook_entry() {
     ENDINGS.lock().unwrap().remove(&key(tag));
     charges::close_all(&state).await;
 }
+
+// ---- M is the charge of charges ----
+
+/// M's survey with `first_seen` kept across calls, as its charge keeps it.
+async fn m_survey(
+    state: &DaemonState,
+    first_seen: BTreeMap<String, f64>,
+) -> (charges::area::Survey, BTreeMap<String, f64>) {
+    let m = state.roster.charges().get("m").cloned().unwrap();
+    let looking = state.clone();
+    off_the_workers(move || {
+        let mut first_seen = first_seen;
+        let survey = charges::area::survey(&looking, &m, &mut first_seen, unix_now());
+        (survey, first_seen)
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_is_told_once_of_a_station_with_no_charge() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p1", "stn-p1");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\n", true),
+        "",
+    );
+    // A Station that checked in, with no `station:stn-p1x` record and no template.
+    state
+        .intake
+        .check_in("stn-p1x", crate::wire::CheckIn::default())
+        .unwrap();
+    let (survey, seen) = m_survey(&state, BTreeMap::new()).await;
+    let missing: Vec<_> = survey
+        .stuck
+        .iter()
+        .filter(|stuck| stuck.condition == "charge-missing")
+        .collect();
+    assert_eq!(missing.len(), 1, "{:?}", survey.stuck);
+    assert_eq!(missing[0].charge.as_deref(), Some("station:stn-p1x"));
+    assert!(missing[0].why.contains("no charge"), "{}", missing[0].why);
+
+    // The same gap stands under the same key and the same clock, so the charge is told once.
+    let (again, _) = m_survey(&state, seen).await;
+    let key = |survey: &charges::area::Survey| {
+        survey
+            .stuck
+            .iter()
+            .find(|stuck| stuck.condition == "charge-missing")
+            .map(|stuck| (stuck.key.clone(), stuck.since))
+    };
+    assert_eq!(key(&survey), key(&again));
+    // A Station with its own record is not a gap.
+    assert!(survey.stuck.iter().all(|stuck| stuck.charge.as_deref()
+        != Some(&format!("station:{station}"))
+        || stuck.condition != "charge-missing"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_is_told_of_a_charge_no_station_claims() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p2", "stn-p2");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\n", true),
+        "",
+    );
+    let unclaimed = |survey: &charges::area::Survey| {
+        survey.stuck.iter().any(|stuck| {
+            stuck.condition == "charge-unclaimed"
+                && stuck.charge.as_deref() == Some(scope(tag).as_str())
+        })
+    };
+    let (survey, _) = m_survey(&state, BTreeMap::new()).await;
+    assert!(unclaimed(&survey), "{:?}", survey.stuck);
+
+    state
+        .intake
+        .claim_charge(
+            &scope(tag),
+            &format!("k{tag}"),
+            "elsewhere",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    let (survey, _) = m_survey(&state, BTreeMap::new()).await;
+    assert!(!unclaimed(&survey), "{:?}", survey.stuck);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_is_told_of_a_charge_whose_unacted_turns_reach_failing_after() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p3", "stn-p3");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\nfailing_after = 2\n", true),
+        "",
+    );
+    let scope_name = format!("station:{station}");
+    let held = state
+        .intake
+        .claim_charge(
+            &scope_name,
+            &format!("s{tag}"),
+            "elsewhere",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    // A turn that took no tool call ends `unacted`: the Registry counts it as failed.
+    let unacted = |at: f64| {
+        state
+            .intake
+            .update_charge(
+                &scope_name,
+                "elsewhere",
+                held.fence,
+                None,
+                ChargeUpdate::default()
+                    .log(ChargeLogEntry::new("turn", "woke for a stuck event", at))
+                    .log(ChargeLogEntry::new(
+                        "unacted",
+                        "none of its tools answered a call",
+                        at,
+                    ))
+                    .turn_ended(true),
+            )
+            .unwrap();
+    };
+    let failing = |survey: &charges::area::Survey| {
+        survey.stuck.iter().any(|stuck| {
+            stuck.condition == "charge-failing"
+                && stuck.charge.as_deref() == Some(scope_name.as_str())
+        })
+    };
+    unacted(10.0);
+    let (survey, _) = m_survey(&state, BTreeMap::new()).await;
+    assert!(
+        !failing(&survey),
+        "one turn is under failing_after: {:?}",
+        survey.stuck
+    );
+    unacted(20.0);
+    let (survey, _) = m_survey(&state, BTreeMap::new()).await;
+    assert!(failing(&survey), "{:?}", survey.stuck);
+    let told = survey
+        .stuck
+        .iter()
+        .find(|stuck| stuck.condition == "charge-failing")
+        .unwrap();
+    assert!(told.why.contains("2 turns"), "{}", told.why);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_restarts_a_charge_audited_as_charge_m() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p4", "stn-p4");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_run_lost_after = 0\n", true),
+        "",
+    );
+    state
+        .intake
+        .claim_charge(
+            &scope(tag),
+            &format!("k{tag}"),
+            "elsewhere",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    let m_key = charges::run_key(&ChargeScope::M);
+    let (acts, target) = (m_key.clone(), scope(tag));
+    acting(m_key.clone(), move |tools, event| {
+        if event["kind"] == "stuck" && event["detail"]["condition"] == "run-lost" {
+            call(
+                tools,
+                &acts,
+                "restart_charge",
+                json!({"charge": target, "reason": "its Mission was lost"}),
+            );
+        }
+    });
+    seed_dark(&state, &names_of(tag), "p4-a");
+    headquarters_until(&state, "M restarts the charge", || {
+        !answered(&m_key, "restart_charge").is_empty()
+    })
+    .await;
+    let answer = answered(&m_key, "restart_charge").remove(0);
+    assert!(answer.contains("\"restarted\""), "{answer}");
+    assert!(tool_names(&m_key).contains(&"propose_charge".to_owned()));
+    let restarts: Vec<String> = state
+        .intake
+        .audit_records()
+        .unwrap()
+        .iter()
+        .filter(|record| record.actor == "charge:m" && record.action == "charge.restart")
+        .map(|record| record.target.clone())
+        .collect();
+    assert_eq!(restarts, [format!("{}: its Mission was lost", scope(tag))]);
+    let record = state.intake.charge(&scope(tag)).unwrap().unwrap();
+    assert!(
+        record
+            .controls
+            .iter()
+            .any(|control| control.restart && control.by == "charge:m"),
+        "a restart is waiting, asked by charge:m: {:?}",
+        record.controls
+    );
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_proposes_a_charge_and_nothing_changes_until_a_person_applies_it() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p5", "stn-p5");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_run_lost_after = 0\n", true),
+        "",
+    );
+    let m_key = charges::run_key(&ChargeScope::M);
+    let (acts, target) = (m_key.clone(), format!("station:{station}"));
+    acting(m_key.clone(), move |tools, event| {
+        if event["kind"] == "stuck" && event["detail"]["condition"] == "run-lost" {
+            call(
+                tools,
+                &acts,
+                "propose_charge",
+                json!({"charge": target, "agent": "M", "reason": "its Agent cannot start here"}),
+            );
+        }
+    });
+    seed_dark(&state, &names_of(tag), "p5-a");
+    headquarters_until(&state, "M proposes", || {
+        !answered(&m_key, "propose_charge").is_empty()
+    })
+    .await;
+    let answer = answered(&m_key, "propose_charge").remove(0);
+    assert!(answer.contains("\"filed\":true"), "{answer}");
+    let filed = state
+        .intake
+        .reports(&ReportFilter::all().in_scope(ReportScope::M))
+        .unwrap();
+    let proposal = filed
+        .iter()
+        .find(|report| report.kind == "charge-proposal")
+        .expect("a charge-proposal Report");
+    assert!(
+        proposal.text.contains("\"agent\":\"M\""),
+        "{}",
+        proposal.text
+    );
+    assert!(proposal.text.contains(&format!("station:{station}")));
+    // Nothing was written: the roster still names the Agent it did.
+    assert_eq!(
+        state.roster.charges()[&format!("station:{station}")]
+            .settings
+            .agent,
+        format!("s{tag}")
+    );
+    assert_eq!(audits(&state, "charge.proposed"), 1);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_charge_has_neither_restart_nor_propose() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p6", "stn-p6");
+    let state = kit(root.path(), tag, station, ("", true), "");
+    let own = ChargeScope::Station(station.to_owned());
+    let agent = format!("s{tag}");
+    let (restart, propose) = off_the_workers({
+        let desk = desk(&state, own, &agent);
+        move || (desk.restart("m", "x"), desk.propose("m", "M", "x", None))
+    })
+    .await;
+    assert!(restart.is_err(), "{restart:?}");
+    assert!(propose.unwrap_err().contains("only M's charge"));
+    // And its tools do not list them.
+    let st_key = station_key(station);
+    acting(st_key.clone(), |_, _| {});
+    charges::tend(&state, false, true).await;
+    super::station::wake(&state, &format!("station:{station}"), "look");
+    tend_until(&state, "the Station's charge looks", || {
+        super::station::TOOL_NAMES
+            .lock()
+            .unwrap()
+            .contains_key(&st_key)
+    })
+    .await;
+    let names = tool_names(&st_key);
+    for tool in ["restart_charge", "propose_charge"] {
+        assert!(!names.contains(&tool.to_owned()), "{tool} in {names:?}");
+    }
+    assert!(names.contains(&"wake_charge".to_owned()));
+    charges::close_all(&state).await;
+}
