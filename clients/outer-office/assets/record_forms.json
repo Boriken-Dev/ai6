@@ -14810,7 +14810,7 @@
                 "null"
               ],
               "title": "Station service",
-              "description": "The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the platform's usual name, `ai6-station.service` or `AI6 Station`."
+              "description": "The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`."
             },
             "node_unit": {
               "type": [
@@ -14818,7 +14818,7 @@
                 "null"
               ],
               "title": "Node service",
-              "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. None: the platform's usual name, `ai6-theater.service` or `AI6 Node`."
+              "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`."
             },
             "install_dir": {
               "type": [
@@ -14826,7 +14826,7 @@
                 "null"
               ],
               "title": "Release directory",
-              "description": "The directory that holds the Station's releases, `current` and `node`; none leaves installing and rolling back a release unsupported on this host."
+              "description": "The directory that holds the Station's releases, `current` and `node`. Default: none, which leaves installing and rolling back a release unsupported on this host."
             },
             "releases_keep": {
               "type": "integer",

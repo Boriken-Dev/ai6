@@ -2304,16 +2304,16 @@ pub struct NodeLimits {
     #[schema(title = "Nodes this one dials")]
     #[map(default = NodeLimits::default().dial)]
     pub dial: Vec<String>,
-    /// The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the
-    /// platform's usual name, `ai6-station.service` or `AI6 Station`.
+    /// The service unit (Linux) or scheduled task (Windows) that runs the Station.
+    /// Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`.
     #[schema(title = "Station service")]
     pub station_unit: Option<String>,
-    /// The service unit (Linux) or scheduled task (Windows) that runs the node. None: the
-    /// platform's usual name, `ai6-theater.service` or `AI6 Node`.
+    /// The service unit (Linux) or scheduled task (Windows) that runs the node.
+    /// Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`.
     #[schema(title = "Node service")]
     pub node_unit: Option<String>,
-    /// The directory that holds the Station's releases, `current` and `node`; none leaves
-    /// installing and rolling back a release unsupported on this host.
+    /// The directory that holds the Station's releases, `current` and `node`.
+    /// Default: none, which leaves installing and rolling back a release unsupported on this host.
     #[schema(title = "Release directory")]
     pub install_dir: Option<String>,
     /// How many releases stay installed, besides the ones `current` and `node` name.

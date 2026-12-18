@@ -1984,9 +1984,9 @@ dark; a change applies at its restart.
 | --- | --- | --- |
 | `listen` | `tcp://0.0.0.0:17630` | **Node listeners.** The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials. |
 | `dial` | none | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
-| `station_unit` | none | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. None: the platform's usual name, `ai6-station.service` or `AI6 Station`. |
-| `node_unit` | none | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. None: the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
-| `install_dir` | none | **Release directory.** The directory that holds the Station's releases, `current` and `node`; none leaves installing and rolling back a release unsupported on this host. |
+| `station_unit` | see meaning | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`. |
+| `node_unit` | see meaning | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
+| `install_dir` | see meaning | **Release directory.** The directory that holds the Station's releases, `current` and `node`. Default: none, which leaves installing and rolling back a release unsupported on this host. |
 | `releases_keep` | 3 | **Releases kept.** How many releases stay installed, besides the ones `current` and `node` name. |
 | `health_wait` | 120 | **Release health wait.** Seconds a new release has to show its Station up and checking in before it is rolled back. |
 | `refresh` | 30 | **Grant refresh.** Seconds between the node's reads of the grants in the Registry. A grant removed there ends at the next read; the last good copy answers while the Registry is dark. |
