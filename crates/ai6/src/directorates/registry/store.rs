@@ -1246,9 +1246,14 @@ impl FileRegistry {
     /// has no tombstone.
     pub(super) fn retirement_locked(&self, key: &str) -> io::Result<Option<String>> {
         match fs::read(self.tombstone_path(key)) {
-            Ok(bytes) => serde_json::from_slice::<StoredTombstone>(&bytes)
-                .map(|stored| Some(retirement(key, stored.operation, stored.handle)))
-                .map_err(|error| invalid_data(format!("invalid Mission tombstone: {error}"))),
+            Ok(bytes) => {
+                serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)
+                    .map_err(|error| invalid_data(format!("invalid Mission tombstone: {error}")))?;
+                // A tombstone that is valid JSON but not this shape still retires the key.
+                let stored = serde_json::from_slice::<StoredTombstone>(&bytes).ok();
+                let (operation, handle) = stored.map_or((None, None), |s| (s.operation, s.handle));
+                Ok(Some(retirement(key, operation, handle)))
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
