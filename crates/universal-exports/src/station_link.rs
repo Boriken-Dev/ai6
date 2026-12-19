@@ -16,35 +16,36 @@
 //! to the Station through the relay (`station:<id>` mail), so it is taken at whichever gateway the
 //! Station is linked or polling at.
 //!
+//! The link is served on a WebSocket, and on WebTransport when `[unex.link] webtransport` names a
+//! UDP address; `GET /v1/links` is the document that tells a Station which. Every message on it is
+//! a guatiao value in guatiao's wire form (`ai6::wire::link`).
+//!
 //! `diptel/1`, opened by the Station, carries what its Runs publish, answered as the HTTP routes
-//! answer it (same helpers, same statuses). `a2a/1`, opened here, carries what this gateway asks
-//! of the Station: each control and each terminal input is an A2A message to the Station's agent,
-//! and its answer is the task the message became. While a Station's link is up its controls and
-//! inputs go this way; when it is not, the Station polls the HTTP routes as before.
+//! answer it (same helpers, same statuses). `orders/1`, opened here, carries what this gateway
+//! asks of the Station: each control and each terminal input is a `Handed` order whose frame is
+//! carried as it is, and its answer is what the Station did. While a Station's link is up its
+//! controls and inputs go this way; when it is not, the Station polls the HTTP routes as before.
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::factors::FactorStore;
 use ai6::directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 use ai6::wire::link::{
-    DIPTEL, Done, Enrolment, FRAME_MEDIA_TYPE, Hello, LINK_PATH, Offer, Order, Publish, Reply,
-    Welcome, unframe,
+    DIPTEL, Done, Enrolment, GUATIAO_MEDIA_TYPE, Handed, Hello, LINK_PATH, LinkDocument, ORDERS,
+    Offer, Order, Publish, Reply, Transport, Welcome, decode, encode,
 };
 use ai6_diptel::control_frames;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Extension, Path as RoutePath, State};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use cabuya::auth::{self, Proof, Sealed};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{Heartbeat, LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
-use coqui_a2a::model::{Message, Part, Role, SendMessageRequest, SendMessageResponse, Task};
-use coqui_a2a::{Client, ClientTimeouts};
 use coqui_peer::PeerId;
 use coqui_transport_web::Channel;
 use tokio::runtime::Handle;
@@ -170,6 +171,8 @@ impl LinkCache {
 pub(crate) struct StationLinks {
     held: Mutex<Held>,
     cache: OnceLock<Arc<LinkCache>>,
+    /// The UDP port the Station links are served on over WebTransport; 0 while none is.
+    webtransport: AtomicU16,
 }
 
 #[derive(Default)]
@@ -522,6 +525,140 @@ pub(crate) async fn unlink(
     }
 }
 
+/// `GET /v1/links`: how the Station link can be dialled, as a guatiao value in its wire form: the
+/// transports this gateway offers, WebTransport first when it listens for it, and the WebSocket
+/// always. It says nothing a Station could not learn by dialling, so it asks for no proof.
+pub(crate) async fn document(State(gateway): State<Gateway>) -> Result<Response, ApiError> {
+    gateway
+        .browser_links
+        .as_ref()
+        .ok_or_else(ApiError::unavailable)?;
+    let mut transports = Vec::new();
+    let port = gateway.station_links.webtransport.load(Ordering::SeqCst);
+    if port != 0 {
+        transports.push(Transport::WebTransport { port });
+    }
+    transports.push(Transport::WebSocket);
+    let body = encode(&LinkDocument { transports }).map_err(|_| ApiError::internal())?;
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static(GUATIAO_MEDIA_TYPE),
+        )],
+        body,
+    )
+        .into_response())
+}
+
+impl Gateway {
+    /// Starts the opt-in UDP listener Station links may also be dialled on, and has
+    /// `GET /v1/links` offer it. Drop the returned guard to stop accepting links.
+    ///
+    /// # Errors
+    ///
+    /// Station links are off, TLS or the UDP listener could not start, or no Tokio runtime is
+    /// active.
+    pub fn start_station_webtransport(
+        &self,
+        address: SocketAddr,
+        tls: Arc<rustls::ServerConfig>,
+    ) -> io::Result<StationWebTransport> {
+        let browser = self
+            .browser_links
+            .clone()
+            .ok_or_else(|| io::Error::other("Station links are off"))?;
+        let runtime = Handle::try_current().map_err(io::Error::other)?;
+        let gateway = self.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let (ready, waiting) = std::sync::mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("station-webtransport".into())
+            .spawn(move || {
+                let limits = gateway.config.unex().gateway.clone();
+                let mut transport = coqui_transport_web::Limits::default();
+                transport.max_message = record_bytes();
+                transport.handshake = limits.station_proof_wait.0;
+                let listener = coqui_transport_web::webtransport::Listener::builder(address, tls)
+                    .limits(transport)
+                    .build();
+                let listener = match listener {
+                    Ok(listener) => listener,
+                    Err(error) => {
+                        let _ = ready.send(Err(io::Error::other(error)));
+                        return;
+                    }
+                };
+                let _ = ready.send(Ok(listener.local_addr()));
+                while !stopping.load(Ordering::Relaxed) {
+                    let pending = match listener.next(Some(Duration::from_millis(250))) {
+                        Ok(pending) => pending,
+                        Err(coqui_transport_web::Failure::Timeout) => continue,
+                        Err(_) => break,
+                    };
+                    let Some(place) = gateway
+                        .station_links
+                        .admit(limits.station_unproven_links, limits.station_proof_wait.0)
+                    else {
+                        continue;
+                    };
+                    let (gateway, browser, runtime) =
+                        (gateway.clone(), Arc::clone(&browser), runtime.clone());
+                    spawn_link(move || {
+                        if let Ok(channel) = pending.handshake() {
+                            run(&channel, &gateway, browser.proof(), &runtime, place);
+                            channel.close();
+                        }
+                    });
+                }
+            })?;
+        let address = waiting.recv().map_err(io::Error::other)??;
+        self.station_links
+            .webtransport
+            .store(address.port(), Ordering::SeqCst);
+        Ok(StationWebTransport {
+            address,
+            stop,
+            links: Arc::clone(&self.station_links),
+            thread: Some(thread),
+        })
+    }
+}
+
+/// The Station links' WebTransport listener, while its gateway serves.
+pub struct StationWebTransport {
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    links: Arc<StationLinks>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for StationWebTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StationWebTransport")
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StationWebTransport {
+    /// The UDP address the listener bound.
+    #[must_use]
+    pub fn local_addr(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+impl Drop for StationWebTransport {
+    fn drop(&mut self) {
+        self.links.webtransport.store(0, Ordering::SeqCst);
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// `GET /v1/links/station`: the link itself. It carries its own proof, so it sits outside
 /// `/v1/station/`, where every request is proved by its own header.
 pub(crate) async fn socket(
@@ -573,7 +710,7 @@ fn run<C: Channel>(
     let Ok(Some(first)) = sealed.receive(Some(unproven.left())) else {
         return;
     };
-    let Ok(hello) = serde_json::from_slice::<Hello>(&first) else {
+    let Some(hello) = decode::<Hello>(&first) else {
         return;
     };
     let station = hello.station.clone();
@@ -611,7 +748,7 @@ fn run<C: Channel>(
         .with_check(|| !place.ended() && binding.enrolled())
         .with_check_every(recheck);
     let max_message = message_bytes(gateway);
-    let Ok(welcome) = serde_json::to_vec(&Welcome { max_message }) else {
+    let Ok(welcome) = encode(&Welcome { max_message }) else {
         return;
     };
     if sealed.send(&welcome).is_err() {
@@ -660,16 +797,14 @@ fn publishing(
     caller: &StationCaller,
 ) {
     while let Ok(Some(message)) = stream.receive(None) {
-        let reply = match unframe::<Publish>(&message) {
-            Some((publish, bytes)) => {
-                publish_one(gateway, runtime, station, caller, publish, bytes)
-            }
+        let reply = match decode::<Publish>(&message) {
+            Some(publish) => publish_one(gateway, runtime, station, caller, publish),
             None => Reply {
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 registered: None,
             },
         };
-        let Ok(reply) = serde_json::to_vec(&reply) else {
+        let Ok(reply) = encode(&reply) else {
             break;
         };
         if stream.send(&reply).is_err() {
@@ -699,12 +834,10 @@ fn publish_one(
     station: &str,
     caller: &StationCaller,
     publish: Publish,
-    bytes: &[u8],
 ) -> Reply {
     let gateway = gateway.clone();
     let station = station.to_owned();
     let caller = caller.clone();
-    let bytes = bytes.to_vec();
     let answered = on_runtime(runtime, async move {
         let token = gateway.config.station_token.clone();
         let status = |outcome: Result<(), ApiError>| Reply {
@@ -725,7 +858,7 @@ fn publish_one(
                 if matches!(caller, StationCaller::Shared) {
                     request.station = Some(station);
                 }
-                match register_for_station(&gateway, &caller, &token, *request).await {
+                match register_for_station(&gateway, &caller, &token, request).await {
                     Ok(registered) => Reply {
                         status: StatusCode::CREATED.as_u16(),
                         registered: Some(registered),
@@ -743,8 +876,12 @@ fn publish_one(
             } => status(
                 lifecycle_for_station(&gateway, &caller, &token, run_id, sequence, report).await,
             ),
-            Publish::Terminal { run_id, sequence } => status(
-                terminal_for_station(&gateway, &caller, &token, run_id, sequence, bytes).await,
+            Publish::Terminal {
+                run_id,
+                sequence,
+                frame,
+            } => status(
+                terminal_for_station(&gateway, &caller, &token, run_id, sequence, frame.0).await,
             ),
         }
     });
@@ -875,7 +1012,7 @@ impl Gateway {
     }
 }
 
-/// Carries what the gateway holds for the Station to it on `a2a/1` until the link ends: its
+/// Carries what the gateway holds for the Station to it on `orders/1` until the link ends: its
 /// controls, and the input people type at its Runs.
 fn orders<C: Channel>(
     mux: &Mux<'_, C>,
@@ -893,10 +1030,41 @@ fn orders<C: Channel>(
     gateway.note_link_down(station, &link);
 }
 
-fn client<'m, 'c, C: Channel>(mux: &'m Mux<'c, C>, gateway: &Gateway) -> Client<'m, 'c, C> {
-    let mut timeouts = ClientTimeouts::default();
-    timeouts.answer = gateway.config.unex().controls.ttl.0;
-    Client::new(mux).with_timeouts(timeouts)
+/// One `orders/1` stream to the Station: orders go one at a time, each answered. A stream that
+/// failed on the way, or whose answer did not come in time, is dropped and a new one opened for
+/// the next order, so a late answer is never taken for the next order's.
+struct Asker<'m, 'c, C: Channel> {
+    mux: &'m Mux<'c, C>,
+    answer: Duration,
+    stream: Option<cabuya::mux::Stream<'c, C>>,
+}
+
+impl<'m, 'c, C: Channel> Asker<'m, 'c, C> {
+    fn new(mux: &'m Mux<'c, C>, gateway: &Gateway) -> Self {
+        Self {
+            mux,
+            answer: gateway.config.unex().controls.ttl.0,
+            stream: None,
+        }
+    }
+
+    /// What the Station answered `handed`; `None` when it did not.
+    fn ask(&mut self, handed: &Handed) -> Option<Done> {
+        let message = encode(handed).ok()?;
+        if self.stream.is_none() {
+            self.stream = Some(self.mux.open(ORDERS).ok()?);
+        }
+        let stream = self.stream.as_ref()?;
+        let answered = stream
+            .send(&message)
+            .ok()
+            .and_then(|()| stream.receive(Some(self.answer)).ok().flatten())
+            .and_then(|bytes| decode::<Done>(&bytes));
+        if answered.is_none() {
+            self.stream = None;
+        }
+        answered
+    }
 }
 
 fn poll_wait(gateway: &Gateway) -> Duration {
@@ -916,7 +1084,7 @@ fn controls<C: Channel>(
     mut fresh: bool,
     place: &Place,
 ) {
-    let client = client(mux, gateway);
+    let mut asker = Asker::new(mux, gateway);
     while up(mux, place) {
         let wait = poll_wait(gateway);
         let taken = on_runtime(runtime, {
@@ -934,14 +1102,14 @@ fn controls<C: Channel>(
                     continue;
                 };
                 let id = control.control_id().as_str().to_owned();
-                let context = control.mission_id().as_str().to_owned();
-                let Some(request) = order(&Order::Control, &frame, &context) else {
-                    continue;
-                };
                 // Handed over and never answered is what a Station that stopped mid-control
                 // leaves; the control expires, or is handed again to the Station's next start.
                 // A Station answers for its own controls only, as a certified one does over HTTP.
-                if let Some(Done::Control(report)) = answer(client.send_message(&request))
+                let handed = Handed {
+                    order: Order::Control,
+                    frame: guatiao::Bytes(frame),
+                };
+                if let Some(Done::Control(report)) = asker.ask(&handed)
                     && report.station == station
                 {
                     let gateway = gateway.clone();
@@ -963,7 +1131,7 @@ fn inputs<C: Channel>(
     station: &str,
     place: &Place,
 ) {
-    let client = client(mux, gateway);
+    let mut asker = Asker::new(mux, gateway);
     while up(mux, place) {
         let wait = poll_wait(gateway);
         let taken = on_runtime(runtime, {
@@ -976,46 +1144,15 @@ fn inputs<C: Channel>(
         let Some(input) = input else {
             continue;
         };
-        let carried = Order::Input {
-            operation_id: input.operation_id.to_string(),
-            mission_id: input.mission_id.to_string(),
-            run_id: input.run_id.to_string(),
-        };
-        if let Some(request) = order(&carried, &input.frame, input.run_id.as_str()) {
-            let _ = client.send_message(&request);
-        }
+        let _ = asker.ask(&Handed {
+            order: Order::Input {
+                operation_id: input.operation_id.to_string(),
+                mission_id: input.mission_id.to_string(),
+                run_id: input.run_id.to_string(),
+            },
+            frame: guatiao::Bytes(input.frame),
+        });
     }
-}
-
-/// The message that carries `order`: the order as a data part and `frame` as a raw part.
-fn order(order: &Order, frame: &[u8], context: &str) -> Option<SendMessageRequest> {
-    let data = serde_json::to_value(order).ok()?;
-    let frame = Part {
-        raw: Some(STANDARD.encode(frame)),
-        media_type: Some(FRAME_MEDIA_TYPE.to_owned()),
-        ..Part::default()
-    };
-    Some(SendMessageRequest::new(Message {
-        message_id: Uuid::new_v4().to_string(),
-        context_id: Some(context.to_owned()),
-        role: Role::User,
-        parts: vec![Part::data(data), frame],
-        ..Message::default()
-    }))
-}
-
-/// What the Station answered: the data part of its task's status message.
-fn answer(sent: Result<SendMessageResponse, coqui_a2a::ClientError>) -> Option<Done> {
-    let Ok(SendMessageResponse::Task(task)) = sent else {
-        return None;
-    };
-    done_of(&task)
-}
-
-fn done_of(task: &Task) -> Option<Done> {
-    let message = task.status.message.as_ref()?;
-    let data = message.parts.iter().find_map(|part| part.data.clone())?;
-    serde_json::from_value(data).ok()
 }
 
 /// The family each gateway records its link key under, one document per host.

@@ -7,25 +7,18 @@ use std::time::Duration;
 
 use ai6::wire::RunRegistration;
 use ai6::wire::link::{
-    DIPTEL, Done, Enrolment, FRAME_MEDIA_TYPE, Hello, Offer, Order, Publish, Reply, Welcome, frame,
+    DIPTEL, Done, Enrolment, Handed, Hello, LinkDocument, ORDERS, Offer, Order, Publish, Reply,
+    Transport, Welcome, decode, encode,
 };
 use ai6_diptel::station::{ControlReport, LifecycleReport};
 use ai6_diptel::{
     ControlId, FrameReceiver, IncomingFrame, MissionControl, MissionId, OperationId, RunId,
     TerminalData, TerminalDirection, terminal_frames,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
-use coqui_a2a::error::A2aError;
-use coqui_a2a::model::{
-    AgentCard, Message, Part, Role, SendMessageRequest, SendMessageResponse, Task, TaskState,
-    TaskStatus,
-};
-use coqui_a2a::{Agent, Caller, PROTOCOL, Server};
 use coqui_peer::PeerId;
 use coqui_transport_web::websocket::{Channel, Dialer, Frames};
 use coqui_transport_web::{Channel as _, Dialer as _, Kind, Limits as TransportLimits};
@@ -116,12 +109,12 @@ async fn offer(base: &str, station: &str, identity: &Identity) -> Offer {
     response.json().await.unwrap()
 }
 
-/// What a Station grants the gateway: `a2a/1`.
+/// What a Station grants the gateway: `orders/1`.
 struct Grants(String);
 
 impl PeerStore for Grants {
     fn get(&self, peer: &str) -> Result<Option<PeerRecord>, cabuya::Error> {
-        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(PROTOCOL)))
+        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(ORDERS)))
     }
 
     fn put(&self, _: &PeerRecord) -> Result<(), cabuya::Error> {
@@ -153,6 +146,20 @@ fn connect<R>(
     let channel = dialer
         .dial(Kind::WebSocket, &url.parse().unwrap(), WAIT)
         .unwrap();
+    let result = welcomed(&channel, offer, identity, station, body);
+    channel.close();
+    result
+}
+
+/// Proves `identity` on `channel`, names `station` and runs `body` once the gateway welcomes it;
+/// `None` when it did not.
+fn welcomed<C: coqui_transport_web::Channel, R>(
+    channel: &C,
+    offer: &Offer,
+    identity: &Identity,
+    station: &str,
+    body: impl FnOnce(&Sealed<'_, C>) -> R,
+) -> Option<R> {
     let gateway: PeerId = offer.peer.parse().unwrap();
     let proof = Proof::builder(identity.clone())
         .responders(Trust::pinned([gateway]))
@@ -160,15 +167,15 @@ fn connect<R>(
         .unwrap();
     let established = auth::prove_out(
         &proof,
-        &channel,
+        channel,
         WAIT,
         proof.method().record_length(offer.max_message),
     )
     .unwrap();
-    let sealed = Sealed::new(&channel, established.session);
+    let sealed = Sealed::new(channel, established.session);
     sealed
         .send(
-            &serde_json::to_vec(&Hello {
+            &encode(&Hello {
                 station: station.to_owned(),
                 fresh: true,
             })
@@ -177,23 +184,23 @@ fn connect<R>(
         .unwrap();
     let welcomed = matches!(
         sealed.receive(Some(WAIT)),
-        Ok(Some(bytes)) if serde_json::from_slice::<Welcome>(&bytes).is_ok()
+        Ok(Some(bytes)) if decode::<Welcome>(&bytes).is_some()
     );
     let result = welcomed.then(|| body(&sealed));
     sealed.close();
-    channel.close();
     result
 }
 
-/// Serves the link as a Station until `stop`, with `agent` for the gateway's orders, and runs
+/// Serves the link as a Station until `stop`, with `script` for the gateway's orders, and runs
 /// `opener` beside it.
 fn serve<C: coqui_transport_web::Channel>(
     sealed: &C,
     offer: &Offer,
-    agent: impl Agent + 'static,
+    script: Script,
     opener: impl FnOnce(&Mux<'_, C>) + Send,
 ) {
-    let services = Server::new(agent).serving(Services::default());
+    let services =
+        Services::default().with(ORDERS, Box::new(move |stream, _| script.answer(stream)));
     let store = Grants(offer.peer.clone());
     let host = Host {
         store: &store,
@@ -218,76 +225,49 @@ fn serve<C: coqui_transport_web::Channel>(
     );
 }
 
-/// A Station's agent that records each order and answers it as a Station that did it.
+/// A Station that records each order and answers it as a Station that did it.
 struct Script {
     orders: mpsc::Sender<(Order, Vec<u8>)>,
 }
 
-impl Agent for Script {
-    fn agent_card(&self, _: &Caller<'_>) -> AgentCard {
-        AgentCard {
-            name: "test Station".to_owned(),
-            ..AgentCard::default()
+impl Script {
+    /// Answers each order of one `orders/1` stream.
+    fn answer(&self, stream: &dyn cabuya::mux::LinkStream) {
+        while let Ok(Some(message)) = stream.receive(None) {
+            let Some(Handed { order, frame }) = decode(&message) else {
+                break;
+            };
+            let done = match &order {
+                Order::Control => Done::Control(ControlReport::new(
+                    "worker",
+                    "applied",
+                    Some("abandoned".to_owned()),
+                    None,
+                )),
+                Order::Input { .. } => Done::Input { taken: true },
+            };
+            self.orders.send((order, frame.0)).unwrap();
+            if stream.send(&encode(&done).unwrap()).is_err() {
+                break;
+            }
         }
-    }
-
-    fn send_message(
-        &self,
-        _: &Caller<'_>,
-        request: SendMessageRequest,
-    ) -> Result<SendMessageResponse, A2aError> {
-        let data = request
-            .message
-            .parts
-            .iter()
-            .find_map(|part| part.data.clone())
-            .unwrap();
-        let order: Order = serde_json::from_value(data).unwrap();
-        let raw = request
-            .message
-            .parts
-            .iter()
-            .find(|part| part.raw.is_some())
-            .unwrap();
-        assert_eq!(raw.media_type.as_deref(), Some(FRAME_MEDIA_TYPE));
-        let frame = STANDARD.decode(raw.raw.as_deref().unwrap()).unwrap();
-        let done = match &order {
-            Order::Control => Done::Control(ControlReport::new(
-                "worker",
-                "applied",
-                Some("abandoned".to_owned()),
-                None,
-            )),
-            Order::Input { .. } => Done::Input { taken: true },
-        };
-        self.orders.send((order, frame)).unwrap();
-        let message = Message {
-            message_id: "answer".to_owned(),
-            role: Role::Agent,
-            parts: vec![Part::data(serde_json::to_value(&done).unwrap())],
-            ..Message::default()
-        };
-        Ok(SendMessageResponse::Task(Task {
-            id: "task-1".to_owned(),
-            context_id: request.message.context_id,
-            status: TaskStatus {
-                state: TaskState::Completed,
-                message: Some(message),
-                ..TaskStatus::default()
-            },
-            ..Task::default()
-        }))
+        stream.close();
     }
 }
 
 /// One request on the `diptel/1` stream and its answer.
-fn publish<C: coqui_transport_web::Channel>(
-    stream: &C,
-    request: &Publish,
-    payload: &[u8],
-) -> Reply {
-    stream.send(&frame(request, payload).unwrap()).unwrap();
-    serde_json::from_slice(&stream.receive(Some(WAIT)).unwrap().unwrap()).unwrap()
+fn publish<C: coqui_transport_web::Channel>(stream: &C, request: &Publish) -> Reply {
+    stream.send(&encode(request).unwrap()).unwrap();
+    decode(&stream.receive(Some(WAIT)).unwrap().unwrap()).unwrap()
+}
+
+/// A terminal event of `run` that carries `frame`.
+fn terminal(run: &str, sequence: u64, frame: &[u8]) -> Publish {
+    Publish::Terminal {
+        run_id: run.to_owned(),
+        sequence,
+        frame: guatiao::Bytes(frame.to_vec()),
+    }
 }
 
 async fn control_status(rig: &Rig, id: &str) -> String {
@@ -330,36 +310,29 @@ async fn a_station_on_the_link_publishes_a_run_and_takes_a_control() {
                     let stream = mux.open(DIPTEL).unwrap();
                     let registered = publish(
                         &stream,
-                        &Publish::Register(Box::new(RunRegistration {
+                        &Publish::Register(RunRegistration {
                             operation_id: "G".to_owned(),
                             mission_id: "mission-g".to_owned(),
                             run_id: "run-linked".to_owned(),
                             mission: None,
                             station: None,
-                        })),
-                        &[],
+                        }),
                     );
                     assert_eq!(registered.status, 201);
                     assert_eq!(registered.registered.unwrap().next_sequence, 1);
-                    let output = |sequence| Publish::Terminal {
-                        run_id: "run-linked".to_owned(),
-                        sequence,
-                    };
-                    assert_eq!(publish(&stream, &output(1), b"first").status, 202);
+                    let output = |sequence, frame: &[u8]| terminal("run-linked", sequence, frame);
+                    assert_eq!(publish(&stream, &output(1, b"first")).status, 202);
                     let state = Publish::Lifecycle {
                         run_id: "run-linked".to_owned(),
                         sequence: 2,
                         report: LifecycleReport::new("G", "mission-g", "working", None),
                     };
-                    assert_eq!(publish(&stream, &state, &[]).status, 202);
+                    assert_eq!(publish(&stream, &state).status, 202);
                     // Sent again, an event the gateway holds is a conflict, as over HTTP.
-                    assert_eq!(publish(&stream, &output(3), b"third").status, 202);
-                    assert_eq!(publish(&stream, &output(3), b"third").status, 409);
-                    let unknown = Publish::Terminal {
-                        run_id: "run-nobody".to_owned(),
-                        sequence: 1,
-                    };
-                    assert_eq!(publish(&stream, &unknown, b"x").status, 404);
+                    assert_eq!(publish(&stream, &output(3, b"third")).status, 202);
+                    assert_eq!(publish(&stream, &output(3, b"third")).status, 409);
+                    let unknown = terminal("run-nobody", 1, b"x");
+                    assert_eq!(publish(&stream, &unknown).status, 404);
                     let _ = published.send(());
                     hold(mux, &stop);
                 });
@@ -1919,17 +1892,9 @@ async fn a_station_cannot_write_another_stations_run_on_the_link() {
                         sequence: 1,
                         report: LifecycleReport::new("G", "mission-g", "working", None),
                     },
-                    &[],
                 );
-                let terminal = publish(
-                    &stream,
-                    &Publish::Terminal {
-                        run_id: run.to_owned(),
-                        sequence: 2,
-                    },
-                    b"output",
-                );
-                statuses = Some([lifecycle.status, terminal.status]);
+                let output = publish(&stream, &terminal(run, 2, b"output"));
+                statuses = Some([lifecycle.status, output.status]);
             });
             statuses
         })
@@ -2145,4 +2110,175 @@ async fn a_caller_of_the_shared_token_naming_no_station_drains_the_post_of_unown
         drained.headers()["x-ai6-run-id"].to_str().unwrap(),
         "run-left"
     );
+}
+
+/// A self-signed certificate for the loopback, as a server's TLS settings, and the pin a Station
+/// dials it with.
+fn webtransport_tls() -> (
+    Arc<rustls::ServerConfig>,
+    coqui_transport_web::CertificatePin,
+) {
+    use sha2::{Digest, Sha256};
+
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+    params.not_before = time::OffsetDateTime::now_utc() - time::Duration::minutes(1);
+    params.not_after = params.not_before + time::Duration::days(1);
+    let certificate = params.self_signed(&key).unwrap();
+    let pin =
+        coqui_transport_web::CertificatePin::from_bytes(Sha256::digest(certificate.der()).into());
+    let tls = Arc::new(
+        crate::tls_server_config(certificate.pem().as_bytes(), key.serialize_pem().as_bytes())
+            .unwrap(),
+    );
+    (tls, pin)
+}
+
+/// What `GET /v1/links` answers at `base`.
+async fn document(base: &str) -> LinkDocument {
+    let response = reqwest::Client::new()
+        .get(format!("{base}/v1/links"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        ai6::wire::link::GUATIAO_MEDIA_TYPE
+    );
+    decode(&response.bytes().await.unwrap()).expect("a guatiao value")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_document_offers_webtransport_only_while_the_gateway_listens_for_it() {
+    let rig = rig().await;
+    let websocket_only = LinkDocument {
+        transports: vec![Transport::WebSocket],
+    };
+    assert_eq!(document(&rig.served.base).await, websocket_only);
+
+    let (tls, _) = webtransport_tls();
+    let listener = rig
+        .gateway
+        .start_station_webtransport("127.0.0.1:0".parse().unwrap(), tls)
+        .unwrap();
+    let port = listener.local_addr().port();
+    assert_eq!(
+        document(&rig.served.base).await,
+        LinkDocument {
+            transports: vec![Transport::WebTransport { port }, Transport::WebSocket],
+        }
+    );
+    drop(listener);
+    assert_eq!(
+        document(&rig.served.base).await,
+        websocket_only,
+        "a listener that is gone is no longer offered"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_station_on_webtransport_publishes_a_run_and_takes_a_control() {
+    let rig = rig().await;
+    let station = identity();
+    let base = rig.served.base.clone();
+    let offer = offer(&base, "worker", &station).await;
+    let (tls, pin) = webtransport_tls();
+    let listener = rig
+        .gateway
+        .start_station_webtransport("127.0.0.1:0".parse().unwrap(), tls)
+        .unwrap();
+    let address = listener.local_addr();
+    let (orders, taken) = mpsc::channel();
+    let (published, published_at) = tokio::sync::oneshot::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let linked = {
+        let (stop, offer) = (Arc::clone(&stop), offer.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut transport = TransportLimits::default();
+            transport.max_message = auth::MAX_PROOF_MESSAGE;
+            let channel = coqui_transport_web::webtransport::Dialer::builder(vec![pin])
+                .limits(transport)
+                .build()
+                .unwrap()
+                .dial(
+                    Kind::WebTransport,
+                    &format!("https://{address}/v1/links/station")
+                        .parse()
+                        .unwrap(),
+                    WAIT,
+                )
+                .unwrap();
+            let result = welcomed(&channel, &offer, &station, "worker", |sealed| {
+                serve(sealed, &offer, Script { orders }, |mux| {
+                    let stream = mux.open(DIPTEL).unwrap();
+                    let registered = publish(
+                        &stream,
+                        &Publish::Register(RunRegistration {
+                            operation_id: "G".to_owned(),
+                            mission_id: "mission-g".to_owned(),
+                            run_id: "run-wt".to_owned(),
+                            mission: None,
+                            station: None,
+                        }),
+                    );
+                    assert_eq!(registered.status, 201);
+                    let frame: Vec<u8> = (0..=255).collect();
+                    assert_eq!(publish(&stream, &terminal("run-wt", 1, &frame)).status, 202);
+                    let _ = published.send(());
+                    hold(mux, &stop);
+                });
+            });
+            channel.close();
+            result
+        })
+    };
+    tokio::time::timeout(WAIT, published_at)
+        .await
+        .expect("the Station published over WebTransport")
+        .unwrap();
+
+    let asked = ask(
+        &rig.served,
+        &rig.served.operator,
+        "G",
+        "mission-g",
+        json!({"action": "cancel", "idempotency_key": "cancel-wt"}),
+    )
+    .await;
+    assert_eq!(asked.status(), StatusCode::ACCEPTED);
+    let queued: serde_json::Value = asked.json().await.unwrap();
+    let control_id = queued["control_id"].as_str().unwrap().to_owned();
+    let (order, frame) = tokio::task::spawn_blocking(move || taken.recv_timeout(WAIT).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(order, Order::Control);
+    let mut receiver = FrameReceiver::new();
+    let template = MissionControl::new(
+        ControlId::new("schema").unwrap(),
+        OperationId::new("schema").unwrap(),
+        MissionId::new("schema").unwrap(),
+        ai6_diptel::ControlAction::Cancel,
+    );
+    receiver
+        .accept(&ai6_diptel::control_frames(&template).unwrap().0)
+        .unwrap();
+    match receiver.accept(&frame).unwrap() {
+        Some(IncomingFrame::Control(control)) => {
+            assert_eq!(control.control_id().as_str(), control_id);
+        }
+        other => panic!("expected the control, got {other:?}"),
+    }
+    let mut state = String::new();
+    for _ in 0..100 {
+        state = control_status(&rig, &control_id).await;
+        if state == "applied" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(state, "applied");
+
+    stop.store(true, Ordering::SeqCst);
+    assert!(linked.await.unwrap().is_some());
 }

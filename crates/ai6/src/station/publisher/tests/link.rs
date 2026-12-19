@@ -1,24 +1,28 @@
 //! A Station's link to a gateway, against a gateway that serves the same Runs over HTTP and over
 //! the link: what is published on one is held for the other, a sequence the gateway holds is a
-//! `409` on either, and an unknown Run is a `404` on either.
+//! `409` on either, and an unknown Run is a `404` on either. The link is dialled on the transport
+//! the gateway's link document offers: WebTransport where it answers, the WebSocket where it does
+//! not.
 
 use std::net::SocketAddr;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-use base64::Engine;
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{Limits as MuxLimits, LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
-use coqui_a2a::Client;
-use coqui_a2a::model::{Message, Part, Role, SendMessageRequest, SendMessageResponse};
 use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use coqui_transport_web::{Channel as _, Limits as TransportLimits};
+use rcgen::{CertificateParams, KeyPair};
+use rustls::pki_types::PrivatePkcs8KeyDer;
 
 use super::*;
 use crate::station::limits::GatewayLink;
-use crate::wire::link::{DIPTEL, Enrolment, Hello, Offer, Publish, Reply, Welcome, unframe};
+use crate::wire::link::{
+    DIPTEL, Enrolment, Handed, Hello, LinkDocument, ORDERS, Offer, Publish, Reply, Transport,
+    Welcome, decode, encode,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// What a link carries at most; the gateway states it as its own limit.
@@ -45,10 +49,15 @@ pub(super) struct FakeLink {
     ending: AtomicBool,
     /// Ends the link without answering the next event the Station publishes on it.
     losing_reply: AtomicBool,
+    /// What the link document offers, most preferred first.
+    document: Mutex<Vec<Transport>>,
+    /// The transport each link that was welcomed came over, in order.
+    came_over: Mutex<Vec<&'static str>>,
     orders: Mutex<mpsc::Sender<OrderCall>>,
     taking: Mutex<Receiver<OrderCall>>,
     stopping: AtomicBool,
     accepting: Mutex<Option<thread::JoinHandle<()>>>,
+    webtransport: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl FakeLink {
@@ -73,10 +82,13 @@ impl FakeLink {
             refusing: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             losing_reply: AtomicBool::new(false),
+            document: Mutex::new(vec![Transport::WebSocket]),
+            came_over: Mutex::new(Vec::new()),
             orders: Mutex::new(orders),
             taking: Mutex::new(taking),
             stopping: AtomicBool::new(false),
             accepting: Mutex::new(None),
+            webtransport: Mutex::new(None),
         });
         let accepting = {
             let link = Arc::clone(&link);
@@ -91,7 +103,7 @@ impl FakeLink {
                     let (link, runs, stated) = (Arc::clone(&link), runs.clone(), stated.clone());
                     thread::spawn(move || {
                         if let Ok(channel) = pending.handshake() {
-                            link.serve(&channel, &runs, &stated);
+                            link.serve(&channel, &runs, &stated, "websocket");
                             channel.close();
                         }
                     });
@@ -102,10 +114,81 @@ impl FakeLink {
         link
     }
 
+    /// Also answers WebTransport on a UDP port of its own and offers it first; the port.
+    pub(super) fn offer_webtransport(self: &Arc<Self>, runs: &Runs, stated: &Stated) -> u16 {
+        let key = KeyPair::generate().unwrap();
+        let certificate = CertificateParams::new(vec!["localhost".to_owned()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let config = Arc::new(
+            rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .unwrap(),
+        );
+        let mut transport = TransportLimits::default();
+        transport.max_message = auth::MAX_PROOF_MESSAGE;
+        let listener = coqui_transport_web::webtransport::Listener::builder(
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            config,
+        )
+        .limits(transport)
+        .build()
+        .unwrap();
+        let port = listener.local_addr().port();
+        self.offer(vec![Transport::WebTransport { port }, Transport::WebSocket]);
+        let (link, runs, stated) = (Arc::clone(self), runs.clone(), stated.clone());
+        let accepting = thread::spawn(move || {
+            while !link.stopping.load(Ordering::SeqCst) {
+                let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+                    continue;
+                };
+                let (link, runs, stated) = (Arc::clone(&link), runs.clone(), stated.clone());
+                thread::spawn(move || {
+                    if let Ok(channel) = pending.handshake() {
+                        link.serve(&channel, &runs, &stated, "webtransport");
+                        channel.close();
+                    }
+                });
+            }
+        });
+        self.webtransport.lock().unwrap().replace(accepting);
+        port
+    }
+
+    /// What the link document offers from now on.
+    pub(super) fn offer(&self, transports: Vec<Transport>) {
+        *self.document.lock().unwrap() = transports;
+    }
+
+    /// What `GET /v1/links` answers.
+    pub(super) fn document(&self) -> Vec<u8> {
+        encode(&LinkDocument {
+            transports: self.document.lock().unwrap().clone(),
+        })
+        .unwrap()
+    }
+
+    /// The transport each welcomed link came over, in order.
+    fn came_over(&self) -> Vec<&'static str> {
+        self.came_over.lock().unwrap().clone()
+    }
+
     pub(super) fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.ending.store(true, Ordering::SeqCst);
         if let Some(accepting) = self.accepting.lock().unwrap().take() {
+            let _ = accepting.join();
+        }
+        if let Some(accepting) = self.webtransport.lock().unwrap().take() {
             let _ = accepting.join();
         }
     }
@@ -164,6 +247,7 @@ impl FakeLink {
         channel: &C,
         runs: &Runs,
         stated: &Stated,
+        over: &'static str,
     ) {
         let proof = Proof::builder(self.identity.clone())
             .initiators(Trust::asked(|_, _, _| true))
@@ -186,7 +270,7 @@ impl FakeLink {
         let Ok(Some(hello)) = sealed.receive(Some(WAIT)) else {
             return;
         };
-        let Ok(hello) = serde_json::from_slice::<Hello>(&hello) else {
+        let Some(hello) = decode::<Hello>(&hello) else {
             return;
         };
         let held = self.enrolled.lock().unwrap().clone();
@@ -195,7 +279,7 @@ impl FakeLink {
         }
         if sealed
             .send(
-                &serde_json::to_vec(&Welcome {
+                &encode(&Welcome {
                     max_message: MAX_MESSAGE,
                 })
                 .unwrap(),
@@ -206,6 +290,7 @@ impl FakeLink {
         }
         *self.fresh.lock().unwrap() = Some(hello.fresh);
         self.welcomed.fetch_add(1, Ordering::SeqCst);
+        self.came_over.lock().unwrap().push(over);
         self.up.store(true, Ordering::SeqCst);
         let (this, runs, stated) = (Arc::clone(self), runs.clone(), stated.clone());
         let services = Services::default().with(
@@ -217,7 +302,7 @@ impl FakeLink {
                         // The event is held, and the Station never hears so.
                         break;
                     }
-                    if stream.send(&serde_json::to_vec(&reply).unwrap()).is_err() {
+                    if stream.send(&encode(&reply).unwrap()).is_err() {
                         break;
                     }
                 }
@@ -250,7 +335,7 @@ impl FakeLink {
 
     /// What the gateway does with one request on the stream: the HTTP route's answer.
     fn apply(&self, runs: &Runs, stated: &Stated, message: &[u8]) -> Reply {
-        let Some((request, payload)) = unframe::<Publish>(message) else {
+        let Some(request) = decode::<Publish>(message) else {
             return Reply {
                 status: 400,
                 registered: None,
@@ -263,7 +348,7 @@ impl FakeLink {
         match request {
             Publish::Register(registration) => {
                 let answer =
-                    held_register(runs, stated, &serde_json::to_value(&*registration).unwrap());
+                    held_register(runs, stated, &serde_json::to_value(&registration).unwrap());
                 Reply {
                     status: 201,
                     registered: Some(serde_json::from_value(answer).unwrap()),
@@ -280,11 +365,15 @@ impl FakeLink {
                 &serde_json::to_vec(&report).unwrap(),
                 "link",
             )),
-            Publish::Terminal { run_id, sequence } => status(held_event(
+            Publish::Terminal {
+                run_id,
+                sequence,
+                frame,
+            } => status(held_event(
                 runs,
                 stated,
                 (&run_id, "terminal", sequence),
-                payload,
+                &frame.0,
                 "link",
             )),
         }
@@ -292,7 +381,9 @@ impl FakeLink {
 
     /// Gives the Station each order the test queues, until the link ends.
     fn carry_orders<C: coqui_transport_web::Channel>(&self, mux: &Mux<'_, C>) {
-        let client = Client::new(mux);
+        let Ok(stream) = mux.open(ORDERS) else {
+            return;
+        };
         while matches!(mux.link_state(), LinkState::Up) && !self.ending.load(Ordering::SeqCst) {
             let call = self
                 .taking
@@ -302,26 +393,16 @@ impl FakeLink {
             let Ok((order, frame, answer)) = call else {
                 continue;
             };
-            let message = Message {
-                message_id: "order".to_owned(),
-                role: Role::User,
-                parts: vec![
-                    Part::data(serde_json::to_value(&order).unwrap()),
-                    Part {
-                        raw: Some(base64::engine::general_purpose::STANDARD.encode(frame)),
-                        ..Part::default()
-                    },
-                ],
-                ..Message::default()
-            };
-            let done = match client.send_message(&SendMessageRequest::new(message)) {
-                Ok(SendMessageResponse::Task(task)) => task
-                    .status
-                    .message
-                    .and_then(|message| message.parts.into_iter().find_map(|part| part.data))
-                    .and_then(|data| serde_json::from_value(data).ok()),
-                _ => None,
-            };
+            let message = encode(&Handed {
+                order,
+                frame: guatiao::Bytes(frame),
+            })
+            .unwrap();
+            let done = stream
+                .send(&message)
+                .ok()
+                .and_then(|()| stream.receive(Some(WAIT)).ok().flatten())
+                .and_then(|bytes| decode::<Done>(&bytes));
             let _ = answer.send(done);
         }
     }
@@ -565,4 +646,62 @@ fn a_station_set_to_http_only_never_dials() {
     assert_eq!(gateway.link().enrolments(), 0, "nothing was enrolled");
     assert!(!publisher.health().link.up);
     assert_eq!(publisher.health().link.error, None);
+}
+
+#[test]
+fn a_station_dials_webtransport_when_the_document_offers_it_and_publishes_over_it() {
+    let gateway = Restartable::start_with_link();
+    gateway
+        .link()
+        .offer_webtransport(&gateway.runs, &gateway.stated);
+    let directory = tempfile::tempdir().unwrap();
+    let publisher = linked(&gateway, quick(), directory.path());
+    let _controls = publisher.receive_controls("hq").unwrap();
+    until("the link is up", || gateway.link().up());
+    assert_eq!(gateway.link().came_over(), ["webtransport"]);
+
+    let telemetry = telemetry_of(&publisher, "mission-a");
+    telemetry.bind(RunId::try_new("run-a").unwrap());
+    let frame: Vec<u8> = (0..=255).collect();
+    telemetry.publish_terminal(&frame);
+    until("the Run's output reaches the gateway", || {
+        gateway.output("run-a") == frame
+    });
+    let routes = gateway.routes("run-a");
+    assert!(
+        !routes.is_empty() && routes.iter().all(|route| *route == "link"),
+        "{routes:?}"
+    );
+}
+
+#[test]
+fn a_station_dials_the_websocket_when_the_webtransport_address_does_not_answer() {
+    let gateway = Restartable::start_with_link();
+    // A UDP port that is held and answers nothing.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    gateway.link().offer(vec![
+        Transport::WebTransport {
+            port: silent.local_addr().unwrap().port(),
+        },
+        Transport::WebSocket,
+    ]);
+    let limits = PublisherLimits {
+        link_proof_wait: crate::bounds::Seconds(Duration::from_secs(2)),
+        ..quick()
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let publisher = linked(&gateway, limits, directory.path());
+    let _controls = publisher.receive_controls("hq").unwrap();
+    until("the link is up", || gateway.link().up());
+    assert_eq!(gateway.link().came_over(), ["websocket"]);
+}
+
+#[test]
+fn a_station_dials_the_websocket_when_the_document_offers_nothing_else() {
+    let gateway = Restartable::start_with_link();
+    let directory = tempfile::tempdir().unwrap();
+    let publisher = linked(&gateway, quick(), directory.path());
+    let _controls = publisher.receive_controls("hq").unwrap();
+    until("the link is up", || gateway.link().up());
+    assert_eq!(gateway.link().came_over(), ["websocket"]);
 }

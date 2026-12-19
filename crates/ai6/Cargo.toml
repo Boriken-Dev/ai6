@@ -25,7 +25,7 @@ acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 gate = ["http", "dep:url"]
 # Adds bounded background event publication to the Universal Exports gateway, over HTTP and over the
 # link a Station holds to it (`ai6::station::gateway_link`).
-publisher = ["daemon", "link-key", "http", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
+publisher = ["daemon", "link-key", "http", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web"]
 # `ai6::private_file::open_link_key`: a cabuya link key written owner-only.
 link-key = ["dep:cabuya"]
 # `ai6::tls`: the system's roots and a deployment's own authorities, as a trust for a TLS client.
@@ -101,10 +101,8 @@ coqui-acp-bridge = { workspace = true, optional = true }
 cabuya = { workspace = true, optional = true }
 agentic-peer = { workspace = true, optional = true }
 coqui-transport = { workspace = true, optional = true }
-coqui-transport-web = { workspace = true, optional = true }
+coqui-transport-web = { workspace = true, optional = true, features = ["webtransport"] }
 coqui-peer-webcrypto = { workspace = true, optional = true }
-# The Station's agent on the link: the gateway's controls and input as A2A tasks.
-coqui-a2a = { workspace = true, optional = true, features = ["tasks"] }
 # What a Theater's work acts on: the environment kind and the host kinds, and the run of a command to its end.
 agentic-host.workspace = true
 agentic-host-child.workspace = true

@@ -25,7 +25,9 @@ use coqui_transport_web::{Channel as _, Limits as TransportLimits};
 
 use ai6::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use ai6::directorates::registry::sql::SqlRegistry;
-use ai6::wire::link::{DIPTEL, Enrolment, Hello, Offer, Reply, Welcome};
+use ai6::wire::link::{
+    DIPTEL, Enrolment, Hello, LinkDocument, Offer, Reply, Transport, Welcome, decode, encode,
+};
 use ai6::{AuditStore, HeadquartersLease, Limited, RosterErrorKind, StationStore};
 /// A record from a JSON literal.
 macro_rules! json {
@@ -184,7 +186,12 @@ fn answer(
     if reader.read_exact(&mut body).is_err() {
         return;
     }
-    let (status, answer) = if request.contains(" /v1/station/link ") {
+    let (status, answer): (&str, Vec<u8>) = if request.starts_with("GET /v1/links ") {
+        let document = LinkDocument {
+            transports: vec![Transport::WebSocket],
+        };
+        ("200 OK", encode(&document).unwrap())
+    } else if request.contains(" /v1/station/link ") {
         let enrolment: Enrolment = serde_json::from_slice(&body).unwrap();
         enrolments
             .lock()
@@ -196,15 +203,16 @@ fn answer(
             path: format!("ws://{link}/link"),
             max_message: 1 << 20,
         };
-        ("200 OK", serde_json::to_string(&offer).unwrap())
+        ("200 OK", serde_json::to_vec(&offer).unwrap())
     } else {
-        ("204 No Content", String::new())
+        ("204 No Content", Vec::new())
     };
     let _ = write!(
         writer,
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         answer.len()
     );
+    let _ = writer.write_all(&answer);
 }
 
 /// Serves one link: welcomes it when its key is the one the Station it names enrolled, answers
@@ -237,14 +245,14 @@ fn serve_link<C: coqui_transport_web::Channel>(
     let Ok(Some(hello)) = sealed.receive(Some(Duration::from_secs(10))) else {
         return;
     };
-    let Ok(hello) = serde_json::from_slice::<Hello>(&hello) else {
+    let Some(hello) = decode::<Hello>(&hello) else {
         return;
     };
     let enrolled = enrolments.lock().unwrap().get(&hello.station).cloned();
     if enrolled.as_deref() != Some(peer.as_str()) {
         return;
     }
-    let welcome = serde_json::to_vec(&Welcome {
+    let welcome = encode(&Welcome {
         max_message: 1 << 20,
     })
     .unwrap();
@@ -255,7 +263,7 @@ fn serve_link<C: coqui_transport_web::Channel>(
     let services = Services::default().with(
         DIPTEL,
         Box::new(|stream, _| {
-            let none = serde_json::to_vec(&Reply {
+            let none = encode(&Reply {
                 status: 404,
                 registered: None,
             })

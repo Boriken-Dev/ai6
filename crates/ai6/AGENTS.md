@@ -20,7 +20,7 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 
 MSRV: Rust 1.89. The crate depends on Guatiao, `coqui-access`, `coqui-roles`, `coqui-peer` (digest text for pins), serde, toml, fs2, sha2, lru, zeroize, and `rustls-pki-types` and `rustls-webpki` (no crypto provider) to read a `ca_file`.
 `daemon` adds Axum, Tokio, Guatiao provider loading, `ureq`, `subtle`, `futures-util` and `ring` (Ed25519 publisher signatures),
-`publisher` adds `url`, `coqui-syshttp` (the system's proxy and trust for every outbound client: `ai6::http`, `ai6::tls`), `station-tls`, and `cabuya`, `coqui-transport-web` and `coqui-a2a` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
+`publisher` adds `url`, `coqui-syshttp` (the system's proxy and trust for every outbound client: `ai6::http`, `ai6::tls`), `station-tls`, and `cabuya` and `coqui-transport-web` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
 The SQL layer is `coqui-db`, always a dependency (it is small without a driver) and a git dependency at a pinned revision: `sqlite` turns on its SQLite driver (SQLite compiled in, so a C compiler at build time) and `postgres` its PostgreSQL driver (`tokio-postgres`, Tokio, `tokio-rustls`, rustls (ring) and `rustls-native-certs`). `cli` adds clap and Tokio signal support. The crate builds as a
 Rust library and contains no `unsafe` code. `cables-mcp` adds RMCP's Streamable HTTP
 server, JSON Schema support, constant-time bearer checks and per-Run tokens; the

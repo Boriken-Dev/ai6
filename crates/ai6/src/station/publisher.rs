@@ -2065,8 +2065,8 @@ fn register(
     // On the link when it is up; a link lost on the way means HTTP, and a Run registered twice
     // is registered once.
     let wait = config.limits.get().request_timeout.0;
-    let on_link = LinkPublish::Register(Box::new(registration.clone()));
-    if let Some(reply) = link.publish(&on_link, &[], wait) {
+    let on_link = LinkPublish::Register(registration.clone());
+    if let Some(reply) = link.publish(&on_link, wait) {
         return registered_on_link(reply);
     }
     let url = config
@@ -2140,7 +2140,7 @@ fn publish_lifecycle(
         sequence,
         report: lifecycle.clone(),
     };
-    if let Some(reply) = link.publish(&request, &[], wait) {
+    if let Some(reply) = link.publish(&request, wait) {
         return published_on_link(
             &reply,
             "lifecycle request failed",
@@ -2170,8 +2170,9 @@ fn publish_terminal(
     let request = LinkPublish::Terminal {
         run_id: run_id.as_str().to_owned(),
         sequence,
+        frame: guatiao::Bytes(bytes.to_vec()),
     };
-    if let Some(reply) = link.publish(&request, bytes, wait) {
+    if let Some(reply) = link.publish(&request, wait) {
         return published_on_link(
             &reply,
             "terminal output request failed",
@@ -2563,33 +2564,41 @@ mod tests {
             }
             let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
             let parts: Vec<&str> = path.split('/').collect();
-            let (status, answer) = if path == "/v1/station/runs" {
+            let (status, answer): (&str, Vec<u8>) = if path == "/v1/station/runs" {
                 let registration: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 (
                     "201 Created",
-                    held_register(runs, stated, &registration).to_string(),
+                    held_register(runs, stated, &registration)
+                        .to_string()
+                        .into_bytes(),
                 )
             } else if path == "/v1/station/link" {
                 match link.and_then(|link| link.enrol(&body)) {
-                    Some(answer) => ("200 OK", answer),
-                    None => ("404 Not Found", String::new()),
+                    Some(answer) => ("200 OK", answer.into_bytes()),
+                    None => ("404 Not Found", Vec::new()),
+                }
+            } else if path == "/v1/links" {
+                match link {
+                    Some(link) => ("200 OK", link.document()),
+                    None => ("404 Not Found", Vec::new()),
                 }
             } else if path.starts_with("/v1/station/runs/") && parts.len() == 7 {
                 let sequence: u64 = parts[6].parse().unwrap();
                 let status =
                     held_event(runs, stated, (parts[4], parts[5], sequence), &body, "http");
-                (status, String::new())
+                (status, Vec::new())
             } else {
                 // An input or control poll, with nothing waiting.
                 thread::sleep(Duration::from_millis(20));
-                ("204 No Content", String::new())
+                ("204 No Content", Vec::new())
             };
             let _ = write!(
                 writer,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{answer}",
+                 Connection: close\r\n\r\n",
                 answer.len()
             );
+            let _ = writer.write_all(&answer);
         }
 
         /// Stops listening and forgets everything.

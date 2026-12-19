@@ -748,6 +748,22 @@ async fn run(cli: Cli) -> Result<(), String> {
     } else {
         None
     };
+    let _station_webtransport = match browser.link.webtransport {
+        Some(address) => {
+            let tls = tls
+                .clone()
+                .ok_or("[unex.link] webtransport needs [unex.tls]")?;
+            let listener = gateway
+                .start_station_webtransport(address, tls)
+                .map_err(|error| format!("Station link WebTransport: {error}"))?;
+            eprintln!(
+                "universal-exports: Station links over WebTransport listen on {}",
+                listener.local_addr()
+            );
+            Some(listener)
+        }
+        None => None,
+    };
     let poll = settings.located.value.provider.poll();
     if !poll.is_zero() {
         tokio::spawn(follow_policy(

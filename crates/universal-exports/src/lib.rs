@@ -57,6 +57,7 @@ pub use node_grants::{
     BohioKeyRequest, BohioKeysView, HostGrantMade, HostGrantRequest, HostGrantsView,
 };
 pub use policy::{GatewayPolicy, GatewaySubject};
+pub use station_link::StationWebTransport;
 mod moneypenny;
 mod oo_preferences;
 #[cfg(test)]
@@ -113,6 +114,8 @@ mod source_reads_tests;
 mod station_auth;
 mod station_forget;
 mod station_link;
+#[cfg(all(test, unix))]
+mod station_link_e2e_tests;
 #[cfg(test)]
 mod station_link_tests;
 mod stations_pairing;
@@ -3218,6 +3221,7 @@ impl Gateway {
             .route("/v1/auth/link-keys", post(browser_link::pair))
             .route("/v1/socket/browser/link", get(browser_link::socket))
             .route("/v1/station/link", post(station_link::enrol))
+            .route("/v1/links", get(station_link::document))
             .route("/v1/links/station", get(station_link::socket))
             .route(
                 "/v1/user/stations/{station_id}",

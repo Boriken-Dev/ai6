@@ -649,6 +649,20 @@ pub struct UnexTlsSettings {
     pub key: Option<PathBuf>,
 }
 
+/// `[unex.link]`: how Stations may dial the link they hold to the gateway. The WebSocket on the
+/// gateway's own listener is always offered; this adds a transport, which `GET /v1/links` then
+/// lists first.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct UnexLinkSettings {
+    /// The UDP address the gateway also listens on for Station links over WebTransport. Needs
+    /// `[unex.tls]`, and UDP forwarding from the public origin's host to this address's port.
+    /// Default: none, no UDP port is opened, and Stations dial the WebSocket.
+    #[schema(title = "Station links over WebTransport")]
+    pub webtransport: Option<SocketAddr>,
+}
+
 /// The default address of the pages' own listener.
 pub const DEFAULT_PAGES_LISTEN: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 7083);
@@ -756,6 +770,10 @@ pub struct UnexSettings {
     #[schema(title = "The gateway's own TLS")]
     #[map(default)]
     pub tls: UnexTlsSettings,
+    /// `[unex.link]`: the transports Stations dial their link on.
+    #[schema(title = "Station links")]
+    #[map(default)]
+    pub link: UnexLinkSettings,
     /// `[unex.liaison]`: A2A for agents outside AI6.
     #[schema(title = "Liaison")]
     #[map(default)]
@@ -2365,6 +2383,14 @@ mod tests {
             "the pages' origin, fixed while the gateway runs",
         ),
         (".unex.pages.listen", "a bound listener has one address"),
+        (
+            ".unex.link",
+            "the table for the transports Station links are dialled on",
+        ),
+        (
+            ".unex.link.webtransport",
+            "a bound listener has one address, bound at start",
+        ),
         (".unex.tls", "the table for the gateway's own certificate"),
         (
             ".unex.tls.certificate",

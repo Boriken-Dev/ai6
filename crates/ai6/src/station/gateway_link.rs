@@ -5,13 +5,14 @@
 //! dial. The link proves that key both ways, names the Station in its first sealed message and
 //! is served only if the gateway holds that key enrolled for this Station.
 //!
-//! Over it the Station opens one `diptel/1` stream and publishes Runs on it, numbered as the
-//! HTTP routes number them, and the gateway opens `a2a/1` streams to give the Station its
-//! controls and its Runs' terminal input as A2A messages to the Station's agent. While the link
-//! is up the Station's HTTP polls for those rest, and a publish that finds the link down, or
-//! loses it on the way, goes over HTTP: a repeat of an event the gateway already holds answers
-//! `409`, which the publisher already reads as "have it". Every message is typed in
-//! [`crate::wire::link`].
+//! The link is dialled over the transports the gateway's link document offers (WebTransport
+//! where the gateway listens for it, else WebSocket), by availability. Over it the Station opens
+//! one `diptel/1` stream and publishes Runs on it, numbered as the HTTP routes number them, and
+//! the gateway opens `orders/1` streams to give the Station its controls and its Runs' terminal
+//! input. While the link is up the Station's HTTP polls for those rest, and a publish that finds
+//! the link down, or loses it on the way, goes over HTTP: a repeat of an event the gateway
+//! already holds answers `409`, which the publisher already reads as "have it". Every message is
+//! a guatiao value, typed in [`crate::wire::link`].
 
 use std::io;
 use std::path::PathBuf;
@@ -21,22 +22,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{Heartbeat, LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
-use coqui_a2a::error::{A2aError, ErrorKind};
-use coqui_a2a::model::{
-    AgentCard, CancelTaskRequest, GetTaskRequest, ListTasksRequest, ListTasksResponse, Message,
-    Part, Role, SendMessageRequest, SendMessageResponse, Task, TaskState,
-};
-use coqui_a2a::tasks::TaskStore;
-use coqui_a2a::{Agent, Caller, PROTOCOL, Server};
 use coqui_peer::PeerId;
-use coqui_transport_web::websocket::{Dialer, Frames};
-use coqui_transport_web::{Channel, Dialer as _, Kind, Limits as TransportLimits};
+use coqui_transport_web::websocket::{self, Frames};
+use coqui_transport_web::webtransport::{self, ClientTrust};
+use coqui_transport_web::{
+    Channel, Dialer as DialerKind, Endpoints, Failure, Kind, Limits as TransportLimits,
+    NoPreflight, connect,
+};
 use url::Url;
 
 use crate::private_file::open_link_key;
@@ -45,7 +41,8 @@ use crate::station::publisher::{
     GatewayTrust, LiveLimits, Retry, gateway_agent, sleep_while_running,
 };
 use crate::wire::link::{
-    DIPTEL, Done, ENROLMENT_PATH, Enrolment, Hello, Offer, Order, Publish, Reply, Welcome, frame,
+    DIPTEL, DOCUMENT_PATH, Done, ENROLMENT_PATH, Enrolment, GUATIAO_MEDIA_TYPE, Handed, Hello,
+    LinkDocument, ORDERS, Offer, Order, Publish, Reply, Transport, Welcome, decode, encode,
 };
 
 /// What carries out an order the gateway gave on the link: the Station's own handling of a control
@@ -168,23 +165,18 @@ impl LinkHandle {
 
     /// Publishes `request` on the link and returns what the gateway answered; `None` when the
     /// link is down or was lost on the way, which says nothing of whether the gateway took it.
-    pub(crate) fn publish(
-        &self,
-        request: &Publish,
-        payload: &[u8],
-        wait: Duration,
-    ) -> Option<Reply> {
+    pub(crate) fn publish(&self, request: &Publish, wait: Duration) -> Option<Reply> {
         let driver = self
             .0
             .driver
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()?;
-        let message = frame(request, payload).ok()?;
+        let message = encode(request).ok()?;
         let (answer, answered) = mpsc::sync_channel(1);
         driver.send(Call { message, answer }).ok()?;
         let bytes = answered.recv_timeout(wait.saturating_mul(2)).ok()??;
-        serde_json::from_slice(&bytes).ok()
+        decode(&bytes)
     }
 
     /// The link as the Station's health reports it.
@@ -326,25 +318,38 @@ impl Dialing {
             .peer
             .parse()
             .map_err(|_| "the gateway named a link key that is not a peer ID".to_owned())?;
-        let url = link_url(&self.origin, &offer.path)?;
+        let document = self.document(limits)?;
+        let endpoints = endpoints(&self.origin, &offer.path, &document)?;
         let proof = Proof::builder(identity)
             .responders(Trust::pinned([gateway]))
             .build()
             .map_err(|error| format!("the link key: {error}"))?;
-        let mut transport = TransportLimits::default();
-        transport.max_message = auth::MAX_PROOF_MESSAGE;
-        let mut dialer = Dialer::builder().limits(transport).frames(Frames::Binary);
-        if url.scheme() == "wss" {
-            dialer = dialer.tls(tls_client()?);
-        }
-        let mut dialer = dialer.build().map_err(|error| error.to_string())?;
         let wait = limits.link_proof_wait.0;
-        let channel = dialer
-            .dial(Kind::WebSocket, &url, wait)
+        let mut dialer = Dialers::new(&endpoints)?;
+        let link = connect(&endpoints, &mut dialer, &mut NoPreflight, wait)
             .map_err(|failure| format!("could not connect to the gateway's link: {failure}"))?;
-        let result = self.serve(&channel, &proof, &gateway, &offer, limits);
-        channel.close();
+        let result = self.serve(link.channel(), &proof, &gateway, &offer, limits);
+        link.channel().close();
         result
+    }
+
+    /// Reads how the gateway's link can be dialled.
+    fn document(&self, limits: &PublisherLimits) -> Result<LinkDocument, String> {
+        let agent = gateway_agent(&self.tls, limits.request_timeout.0);
+        let url = self
+            .origin
+            .join(DOCUMENT_PATH)
+            .map_err(|error| error.to_string())?;
+        let mut response = agent
+            .get(url.as_str())
+            .header("Accept", GUATIAO_MEDIA_TYPE)
+            .call()
+            .map_err(|error| format!("the gateway's link document could not be read: {error}"))?;
+        let bytes = response
+            .body_mut()
+            .read_to_vec()
+            .map_err(|error| format!("the gateway's link document could not be read: {error}"))?;
+        decode(&bytes).ok_or_else(|| "the gateway's link document was not understood".to_owned())
     }
 
     /// Enrols the link key and learns whom to dial.
@@ -398,7 +403,7 @@ impl Dialing {
         let sealed = Sealed::new(channel, established.session)
             .with_check(move || running.load(Ordering::Acquire));
         let fresh = self.handle.take_fresh();
-        let hello = serde_json::to_vec(&Hello {
+        let hello = encode(&Hello {
             station: self.config.station.clone(),
             fresh,
         })
@@ -406,7 +411,7 @@ impl Dialing {
         let welcomed = sealed.send(&hello).is_ok()
             && matches!(
                 sealed.receive(Some(wait)),
-                Ok(Some(bytes)) if serde_json::from_slice::<Welcome>(&bytes).is_ok()
+                Ok(Some(bytes)) if decode::<Welcome>(&bytes).is_some()
             );
         if !welcomed {
             self.handle.restore_fresh(fresh);
@@ -416,11 +421,9 @@ impl Dialing {
         self.handle.connected();
         let id = gateway.to_string();
         let store = GatewayOnly(id.clone());
-        let services = Server::new(StationAgent {
-            store: TaskStore::builder().build(),
-            carry: Arc::clone(&self.carry),
-        })
-        .serving(Services::default());
+        let carry = Arc::clone(&self.carry);
+        let services =
+            Services::default().with(ORDERS, Box::new(move |stream, _| carrying(stream, &carry)));
         let host = Host {
             store: &store,
             services: &services,
@@ -449,12 +452,12 @@ impl Dialing {
     }
 }
 
-/// The peers the Station lets open streams: the gateway it pinned, for `a2a/1` alone.
+/// The peers the Station lets open streams: the gateway it pinned, for `orders/1` alone.
 struct GatewayOnly(String);
 
 impl PeerStore for GatewayOnly {
     fn get(&self, peer: &str) -> Result<Option<PeerRecord>, cabuya::Error> {
-        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(PROTOCOL)))
+        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(ORDERS)))
     }
 
     fn put(&self, _: &PeerRecord) -> Result<(), cabuya::Error> {
@@ -500,94 +503,113 @@ fn drive<C: Channel>(mux: &Mux<'_, C>, handle: &LinkHandle, running: &AtomicBool
     stream.close();
 }
 
-/// The Station's agent: each order the gateway sends becomes a task, ends in the task's state
-/// and says what was done in the status message's data part.
-struct StationAgent {
-    store: TaskStore,
-    carry: Carry,
-}
-
-impl Agent for StationAgent {
-    fn agent_card(&self, _: &Caller<'_>) -> AgentCard {
-        AgentCard {
-            name: "AI6 Station".to_owned(),
-            description: "Takes the controls and the terminal input the gateway gives a Station."
-                .to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            ..AgentCard::default()
+/// Answers each order the gateway sends on an `orders/1` stream, one at a time, until the
+/// stream ends: the order is carried out, and what the Station did is the answer.
+fn carrying(stream: &dyn cabuya::mux::LinkStream, carry: &Carry) {
+    while let Ok(Some(message)) = stream.receive(None) {
+        let Some(answer) = carried(carry, &message) else {
+            break;
+        };
+        if stream.send(&answer).is_err() {
+            break;
         }
     }
+    stream.close();
+}
 
-    fn send_message(
-        &self,
-        caller: &Caller<'_>,
-        request: SendMessageRequest,
-    ) -> Result<SendMessageResponse, A2aError> {
-        let (order, frame) = order_of(&request.message)?;
-        let task = self.store.create(caller, &request)?;
-        self.store
-            .update_status(&task.id, TaskState::Working, None)?;
-        let done = (self.carry)(order, frame);
-        let state = match &done {
-            Done::Control(report) if report.outcome == "applied" => TaskState::Completed,
-            Done::Input { taken: true } => TaskState::Completed,
-            Done::Control(_) | Done::Input { .. } => TaskState::Rejected,
+/// What the Station answers one `orders/1` message: the [`Done`] of the order it holds, as wire
+/// bytes; `None` for a message that is no order, which ends the stream.
+fn carried(carry: &Carry, message: &[u8]) -> Option<Vec<u8>> {
+    let Handed { order, frame } = decode(message)?;
+    encode(&carry(order, frame.0)).ok()
+}
+
+/// The endpoints the link document offers, for the origin the Station enrols at: the origin's
+/// own address for a WebSocket, and its host with the UDP port the document names for WebTransport.
+fn endpoints(origin: &Url, path: &str, document: &LinkDocument) -> Result<Endpoints, String> {
+    let mut builder = Endpoints::builder();
+    for transport in &document.transports {
+        match transport {
+            Transport::WebSocket => {
+                let url = link_url(origin, path)?;
+                builder = builder
+                    .allow_plain_websocket(url.scheme() == "ws")
+                    .websocket(url.as_str());
+            }
+            Transport::WebTransport { port } => {
+                let mut url = origin.join(path).map_err(|error| error.to_string())?;
+                url.set_scheme("https")
+                    .map_err(|()| "the gateway's origin has no WebTransport scheme".to_owned())?;
+                url.set_port(Some(*port))
+                    .map_err(|()| "the gateway's origin names no host".to_owned())?;
+                builder = builder.webtransport(url.as_str());
+            }
+        }
+    }
+    builder
+        .build()
+        .map_err(|error| format!("the gateway's link document offers no usable transport: {error}"))
+}
+
+/// The two drivers a link may open on, each built only when the endpoints use it.
+struct Dialers {
+    websocket: Option<websocket::Dialer>,
+    webtransport: Option<webtransport::Dialer>,
+}
+
+impl Dialers {
+    fn new(endpoints: &Endpoints) -> Result<Self, String> {
+        let mut transport = TransportLimits::default();
+        transport.max_message = auth::MAX_PROOF_MESSAGE;
+        let websocket = match endpoints.websocket() {
+            Some(url) => {
+                let mut dialer = websocket::Dialer::builder()
+                    .limits(transport)
+                    .frames(Frames::Binary);
+                if url.scheme() == "wss" {
+                    dialer = dialer.tls(tls_client()?);
+                }
+                Some(dialer.build().map_err(|error| error.to_string())?)
+            }
+            None => None,
         };
-        let data = serde_json::to_value(&done)
-            .map_err(|_| A2aError::new(ErrorKind::Internal, "the answer could not be written"))?;
-        let message = Message {
-            message_id: format!("{}-done", task.id),
-            role: Role::Agent,
-            parts: vec![Part::data(data)],
-            ..Message::default()
+        let webtransport = match endpoints.webtransport() {
+            Some(_) => Some(
+                webtransport::Dialer::builder(ClientTrust::Config(tls_client()?))
+                    .limits(transport)
+                    .build()
+                    .map_err(|error| format!("WebTransport could not be set up: {error:?}"))?,
+            ),
+            None => None,
         };
-        Ok(SendMessageResponse::Task(self.store.update_status(
-            &task.id,
-            state,
-            Some(message),
-        )?))
-    }
-
-    fn get_task(&self, caller: &Caller<'_>, request: GetTaskRequest) -> Result<Task, A2aError> {
-        self.store.get(caller, &request)
-    }
-
-    fn list_tasks(
-        &self,
-        caller: &Caller<'_>,
-        request: ListTasksRequest,
-    ) -> Result<ListTasksResponse, A2aError> {
-        self.store.list(caller, &request)
-    }
-
-    fn cancel_task(
-        &self,
-        caller: &Caller<'_>,
-        request: CancelTaskRequest,
-    ) -> Result<Task, A2aError> {
-        self.store.cancel(caller, &request)
+        Ok(Self {
+            websocket,
+            webtransport,
+        })
     }
 }
 
-/// The order a message carries: its data part, and its raw part's bytes.
-fn order_of(message: &Message) -> Result<(Order, Vec<u8>), A2aError> {
-    let invalid = |why: &str| A2aError::new(ErrorKind::InvalidParams, why);
-    let data = message
-        .parts
-        .iter()
-        .find_map(|part| part.data.clone())
-        .ok_or_else(|| invalid("the message carries no order"))?;
-    let order =
-        serde_json::from_value(data).map_err(|_| invalid("the order was not understood"))?;
-    let frame = message
-        .parts
-        .iter()
-        .find_map(|part| part.raw.as_deref())
-        .map(|raw| STANDARD.decode(raw))
-        .transpose()
-        .map_err(|_| invalid("the frame is not base64"))?
-        .unwrap_or_default();
-    Ok((order, frame))
+impl DialerKind for Dialers {
+    type Connection = Box<dyn Channel>;
+
+    fn dial(
+        &mut self,
+        kind: Kind,
+        endpoint: &Url,
+        timeout: Duration,
+    ) -> Result<Self::Connection, Failure> {
+        match kind {
+            Kind::WebTransport => {
+                let dialer = self.webtransport.as_mut().ok_or(Failure::Unsupported)?;
+                Ok(Box::new(dialer.dial(kind, endpoint, timeout)?))
+            }
+            // The WebSocket driver refuses any kind but its own.
+            other => {
+                let dialer = self.websocket.as_mut().ok_or(Failure::Unsupported)?;
+                Ok(Box::new(dialer.dial(other, endpoint, timeout)?))
+            }
+        }
+    }
 }
 
 /// The WebSocket address of the link the gateway offered: the origin's with its scheme, and `path`.
@@ -640,55 +662,9 @@ mod tests {
         assert!(!handle.take_fresh());
     }
 
-    /// The agent's server, and a caller as the gateway is to it.
-    fn served(carry: Carry) -> Server {
-        Server::new(StationAgent {
-            store: TaskStore::builder().build(),
-            carry,
-        })
-    }
-
-    /// A message carrying `order` and `frame`, as the gateway sends one.
-    fn message(order: Option<&Order>, frame: &[u8]) -> serde_json::Value {
-        let mut parts = Vec::new();
-        if let Some(order) = order {
-            parts.push(Part::data(serde_json::to_value(order).unwrap()));
-        }
-        parts.push(Part {
-            raw: Some(STANDARD.encode(frame)),
-            ..Part::default()
-        });
-        serde_json::to_value(SendMessageRequest::new(Message {
-            message_id: "order".to_owned(),
-            role: Role::User,
-            parts,
-            ..Message::default()
-        }))
-        .unwrap()
-    }
-
-    fn call(
-        server: &Server,
-        method: coqui_a2a::wire::Method,
-        params: serde_json::Value,
-    ) -> Result<coqui_a2a::Reply, A2aError> {
-        let claims = std::collections::BTreeMap::new();
-        let mut parameters = coqui_a2a::wire::ServiceParameters::default();
-        parameters.set("a2a-version", "1.0").unwrap();
-        let watch = coqui_a2a::Watch::new();
-        server.call(
-            &Caller::local("local:gateway", &claims, &parameters, &watch),
-            method,
-            params,
-        )
-    }
-
-    #[test]
-    fn an_order_becomes_a_task_that_ends_in_what_the_station_did() {
-        use coqui_a2a::Reply as Answer;
-        use coqui_a2a::wire::Method;
-
-        let carry: Carry = Arc::new(|order, frame| match order {
+    /// What the Station does with `order`, as the test carries it out.
+    fn carry() -> Carry {
+        Arc::new(|order, frame| match order {
             Order::Control => Done::Control(ControlReport::new(
                 "hq",
                 "rejected",
@@ -698,66 +674,105 @@ mod tests {
             Order::Input { .. } => Done::Input {
                 taken: frame == b"keys",
             },
-        });
-        let server = served(carry);
-        let done_of = |answer: Answer| {
-            let Answer::Message(SendMessageResponse::Task(task)) = answer else {
-                panic!("a task")
-            };
-            let data = task
-                .status
-                .message
-                .and_then(|message| message.parts.into_iter().find_map(|part| part.data))
-                .unwrap();
-            (
-                task.status.state,
-                serde_json::from_value::<Done>(data).unwrap(),
-            )
-        };
+        })
+    }
 
-        let control = call(
-            &server,
-            Method::SendMessage,
-            message(Some(&Order::Control), b"frame"),
-        )
-        .unwrap();
+    /// The message the gateway sends for `order` and `frame`.
+    fn handed(order: Order, frame: &[u8]) -> Vec<u8> {
+        encode(&Handed {
+            order,
+            frame: guatiao::Bytes(frame.to_vec()),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_order_is_answered_with_what_the_station_did() {
+        let carry = carry();
+        let done_of = |message: Vec<u8>| decode::<Done>(&carried(&carry, &message).unwrap());
+
         assert_eq!(
-            done_of(control),
-            (
-                TaskState::Rejected,
-                Done::Control(ControlReport::new(
-                    "hq",
-                    "rejected",
-                    None,
-                    Some("not now".to_owned())
-                ))
-            ),
-            "a control the Station rejected is a rejected task, with its reason"
+            done_of(handed(Order::Control, b"frame")),
+            Some(Done::Control(ControlReport::new(
+                "hq",
+                "rejected",
+                None,
+                Some("not now".to_owned())
+            ))),
+            "a control the Station rejected is answered with its reason"
         );
         let input = Order::Input {
             operation_id: "G".to_owned(),
             mission_id: "m".to_owned(),
             run_id: "r".to_owned(),
         };
-        let typed = call(&server, Method::SendMessage, message(Some(&input), b"keys")).unwrap();
         assert_eq!(
-            done_of(typed),
-            (TaskState::Completed, Done::Input { taken: true })
+            done_of(handed(input.clone(), b"keys")),
+            Some(Done::Input { taken: true })
         );
-        let lost = call(
-            &server,
-            Method::SendMessage,
-            message(Some(&input), b"other"),
+        assert_eq!(
+            done_of(handed(input, b"other")),
+            Some(Done::Input { taken: false })
+        );
+        // A message that is no order is not carried out, and ends the stream.
+        assert!(carried(&carry, b"not an order").is_none());
+    }
+
+    #[test]
+    fn the_frame_of_an_order_reaches_the_station_as_the_gateway_sent_it() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let carry: Carry = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |_, frame| {
+                *seen.lock().unwrap() = frame;
+                Done::Input { taken: true }
+            })
+        };
+        let frame: Vec<u8> = (0..=255).collect();
+        let message = handed(Order::Control, &frame);
+        assert!(
+            message.windows(frame.len()).any(|window| window == frame),
+            "the frame is in the message as it is"
+        );
+        carried(&carry, &message).unwrap();
+        assert_eq!(*seen.lock().unwrap(), frame);
+    }
+
+    fn document(transports: Vec<Transport>) -> LinkDocument {
+        LinkDocument { transports }
+    }
+
+    #[test]
+    fn the_link_is_dialled_on_each_transport_the_document_offers() {
+        let origin: Url = "https://gateway.example/".parse().unwrap();
+        let both = endpoints(
+            &origin,
+            "v1/links/station",
+            &document(vec![
+                Transport::WebTransport { port: 4433 },
+                Transport::WebSocket,
+            ]),
         )
         .unwrap();
         assert_eq!(
-            done_of(lost),
-            (TaskState::Rejected, Done::Input { taken: false })
+            both.webtransport().map(Url::as_str),
+            Some("https://gateway.example:4433/v1/links/station")
         );
-
-        // A message that carries no order, or a frame that is not base64, is not carried out.
-        let none = call(&server, Method::SendMessage, message(None, b"x")).unwrap_err();
-        assert_eq!(none.kind(), Some(ErrorKind::InvalidParams));
+        assert_eq!(
+            both.websocket().map(Url::as_str),
+            Some("wss://gateway.example/v1/links/station")
+        );
+        let socket = endpoints(
+            &origin,
+            "v1/links/station",
+            &document(vec![Transport::WebSocket]),
+        )
+        .unwrap();
+        assert!(socket.webtransport().is_none());
+        assert!(
+            endpoints(&origin, "v1/links/station", &document(Vec::new())).is_err(),
+            "a document that offers nothing is no link"
+        );
     }
 
     #[test]
@@ -767,10 +782,11 @@ mod tests {
         let request = Publish::Terminal {
             run_id: "run".to_owned(),
             sequence: 1,
+            frame: guatiao::Bytes(b"x".to_vec()),
         };
         assert!(
             handle
-                .publish(&request, b"x", Duration::from_millis(10))
+                .publish(&request, Duration::from_millis(10))
                 .is_none()
         );
         let health = handle.health(GatewayLink::Off);
