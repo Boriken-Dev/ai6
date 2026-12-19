@@ -150,6 +150,7 @@ listen = "0.0.0.0:7443"               # default: none, and it listens for Statio
 
 [station.node]                        # this host's Bohío node: what the Registry cannot change
 headquarters = ["hq-1"]               # the Stations this node accepts as Headquarters; default none, so no Station is until you name one for this host
+in_process = true                     # `ai6 serve` serves this node too; default false: no node, node port or node key until set or `ai6 theater serve` runs
 
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
