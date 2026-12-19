@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -312,6 +313,55 @@ impl AssistantReach {
 
 /// The endpoint's path on Universal Exports, relative to its origin.
 pub const ASSISTANT_MCP_PATH: &str = "v1/moneypenny/mcp";
+
+/// What the assistant's harness did, in provider-neutral terms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum AssistantEventKind {
+    /// A Station took the job: the harness has the message. `text` is unset.
+    Accepted,
+    /// A Station refused the job; `text` says why, in AI6's words. Universal Exports may offer
+    /// the job to another Station.
+    Rejected,
+    /// Text the assistant wrote.
+    Text,
+    /// The assistant called tools, named in [`AssistantEvent::tools`].
+    Tool,
+    /// The assistant finished answering the message; `text` is its final answer when the
+    /// harness reports one.
+    Completed,
+    /// The harness stopped before finishing; `text` says why when it can.
+    Failed,
+    /// The model's provider refused more work until a quota resets.
+    Limit,
+    /// The assistant stopped answering because the person interrupted it; the harness stays up
+    /// for the next message.
+    Interrupted,
+    /// The Station closed the conversation's harness (idle, closed by request, or stopping). The
+    /// Run can be resumed by a later job.
+    Closed,
+    /// Something the person and the assistant should know about her workspace, in `text`: work
+    /// saved to a branch of its own because `main` refused it, or a repository that could not be
+    /// opened.
+    Notice,
+    /// The assistant asked to send a Cable: nothing was sent, and [`AssistantEvent::cable`] is what
+    /// waits for the person's confirmation.
+    CableProposal,
+    /// A Cable left on the person's behalf; [`AssistantEvent::cable`] says which.
+    CableSent,
+    /// The harness announced the commands it takes (an ACP agent's `available_commands_update`):
+    /// [`AssistantEvent::commands`] is the whole list now, replacing any earlier one.
+    Commands,
+    /// The harness runs a new Run that continues an earlier one from the conversation's recap:
+    /// [`AssistantEvent::continues`] is the earlier Run, kept as it was, and `text` says why it was
+    /// not resumed (its native context is on another Station, or resuming it failed).
+    Continued,
+    /// A kind a newer sender names and this reader does not know.
+    #[serde(untagged)]
+    #[map(other)]
+    Other(String),
+}
 
 /// A Station took the job: the harness has the message. `text` is unset.
 pub const EVENT_ACCEPTED: &str = "accepted";
@@ -1183,6 +1233,64 @@ fn cut(mut text: String, limit: usize) -> String {
 mod tests {
     use super::*;
     use crate::bounds::Limit;
+
+    #[test]
+    fn assistant_event_kinds_keep_their_wire_words() {
+        let kinds = [
+            (EVENT_ACCEPTED, "accepted"),
+            (EVENT_REJECTED, "rejected"),
+            (EVENT_TEXT, "text"),
+            (EVENT_TOOL, "tool"),
+            (EVENT_COMPLETED, "completed"),
+            (EVENT_FAILED, "failed"),
+            (EVENT_LIMIT, "limit"),
+            (EVENT_INTERRUPTED, "interrupted"),
+            (EVENT_CLOSED, "closed"),
+            (EVENT_NOTICE, "notice"),
+            (EVENT_CABLE_PROPOSAL, "cable_proposal"),
+            (EVENT_CABLE_SENT, "cable_sent"),
+            (EVENT_COMMANDS, "commands"),
+            (EVENT_CONTINUED, "continued"),
+        ];
+        for (kind, word) in kinds {
+            let event = AssistantEvent::new(kind, None);
+            let json = serde_json::to_value(&event).unwrap();
+            assert_eq!(json["kind"], word);
+            assert_eq!(
+                serde_json::from_value::<AssistantEvent>(json).unwrap(),
+                event
+            );
+            assert_eq!(ai6_diptel::word_of(&event.kind), word);
+            assert_eq!(ai6_diptel::from_word(word), Some(event.kind));
+            let typed = ai6_diptel::from_word::<AssistantEventKind>(word).unwrap();
+            assert!(!matches!(typed, AssistantEventKind::Other(_)));
+            assert_eq!(ai6_diptel::word_of(&typed), word);
+            let json = serde_json::to_value(&typed).unwrap();
+            assert_eq!(json, word);
+            assert_eq!(
+                serde_json::from_value::<AssistantEventKind>(json).unwrap(),
+                typed
+            );
+        }
+        let event: AssistantEvent = serde_json::from_str(r#"{"kind":"future_event"}"#).unwrap();
+        assert_eq!(
+            serde_json::to_value(&event).unwrap()["kind"],
+            "future_event"
+        );
+
+        fn schema_of<T: guatiao::Schema>(_: &T) -> guatiao::Value {
+            T::schema().unwrap()
+        }
+        let kind = AssistantEventKind::Other("future_event".to_owned());
+        assert_eq!(ai6_diptel::from_word("future_event"), Some(kind.clone()));
+        assert_eq!(ai6_diptel::word_of(&kind), "future_event");
+        let schema = schema_of(&kind);
+        let schema = <&guatiao::Map>::try_from(&schema).unwrap();
+        assert!(
+            schema.get("examples").is_some(),
+            "the known words are in the schema"
+        );
+    }
 
     fn limits() -> AssistantLimits {
         AssistantLimits::default()
