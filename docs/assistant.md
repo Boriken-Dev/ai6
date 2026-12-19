@@ -936,7 +936,7 @@ The menu reads `GET /v1/user/moneypenny/commands[?conversation=ID]`, as the sign
   from each `SKILL.md`, read when the menu is asked for, so the directories must be readable by
   Universal Exports as they must be for the roster check.
 - **Harness commands** are those a Station reported for the conversation in an event of kind
-  `commands` (`EVENT_COMMANDS`, whose `commands` are `{name, description, input_hint}`), the
+  `commands` (`AssistantEventKind::Commands`, whose `commands` are `{name, description, input_hint}`), the
   whole list each time. The route returns them only for the person's own conversation
   (`404` for another's) and drops names with anything but letters, digits and `-_:.`. No shipped
   handler sends this event yet: an ACP agent's `available_commands_update` is read in the ACP

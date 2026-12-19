@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `ai6ctl approve --answers` and the file roster read a document's format through the same detection as every other configuration document (`anycfg`): a first line `#!json`, `#!yaml` or `#!toml`, a `%YAML` marker, or the extension; a file holding only such a first line is read as an empty document of that format.
 - The Station keeps one HTTP agent for each of its links to Universal Exports (host requests, pairing, Source reads, MCP tool listings and the assistant desk), and one for the Cables of a Run it relays, so a connection and its TLS handshake are reused between polls and requests.
 - `tools/sdk/check_lock.py` refuses a library the Flutter app pins at a different git revision than `Cargo.toml` does, unless `tools/sdk/library_pins.txt` lists that exact pair.
+- Moneypenny event kinds use `AssistantEventKind` with guatiao-derived values and schema; the `AssistantEvent::kind` field and constructor take the enum. All 14 existing wire words stay the same, and `Other(String)` preserves an unknown kind from a newer sender.
+
 - `RunState`, `ControlAction`, `TerminalDirection`, `PoolStrategy` and `CredentialsSource` are derived vocabularies (`ToValue`, `FromValue`, `Schema`) with the spellings they had; their hand-written `as_str` and `parse` are gone (`ai6_diptel::from_word` and `word_of` read and write one), and `PoolStrategy` becomes the pool crate's `Strategy` through one `From`. The wire vectors are unchanged.
 - The settings notices a Station and the gateway report are typed values, not sentences. Each carries its `class` (`configured`, `risk_status` or `fallback`), a `kind` (`non_default`, `unencrypted`, `open_to_others`, `made_private`, `plugin_unpinned`, `plugin_mismatch`, `not_applied`, `unavailable`, or a kind a newer sender names), the `path` of the setting, its `value` and `default` as shown, a `detail` and the `scope` it was found in. `settings.notices` of `/v1/stations`, a Theater's `notices` and the check-in's `intake_non_default` are lists of them where they were lists of sentences, and `ai6ctl` and Outer Office write each as one line made from its fields. The class of a notice comes from the code that reports it; no wording is read back, so a change of words cannot change a class. A handler's report of its settings (`AgentHandler::weakenings`) and the plugin scan's `notices` (formerly `weakened`) carry the same type. The handler kind's plugin floor hash moved with it, so handler libraries are rebuilt with the Station.
 - The SQL Registry and roster run on the shared `coqui-db` library instead of a copy of its connection, transaction, TLS and migration code. The tables, the lock key of the migration and the revisions are as they were, so a database a Station already runs opens unchanged. `ai6::PostgresTestSchema` and `ai6::directorates::registry::sql::redact` are gone: tests use `coqui_db::testing::TestSchema` and the gateway's messages use `coqui_db::location::redact`.
@@ -1163,7 +1165,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of the app on the same conversation, draft and theme (a `BroadcastChannel` between the two pages). A
   blocked pop-up says so; closing or reloading either page brings the chat back. `docs/assistant.md`.
 - Moneypenny's `/` commands: the composer's menu lists her skills and what her harness announced
-  (`GET /v1/user/moneypenny/commands`, `EVENT_COMMANDS`, `ai6::AssistantCommand`,
+  (`GET /v1/user/moneypenny/commands`, `AssistantEventKind::Commands`, `ai6::AssistantCommand`,
   `skill_summary`); `/name args` runs a skill of hers, and an unknown name goes as text with a notice.
 - `ai6ctl mission settle HANDLE --reason`, `ai6ctl station queue list|drop|reload STATION [ENTRY]` and
   `ai6ctl sleeper disable|enable OPERATION NAME`. A Sleeper that is disabled mints nothing, keeps its
@@ -2542,7 +2544,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A Cable body exposes her conversation too: the Station shows one only after Universal
   Exports has recorded the exposure (`POST /v1/station/assistant/exposure`). In an exposed
   conversation a Cable she sends or replies with is held by the Station and shown as a
-  proposal (`EVENT_CABLE_PROPOSAL`) with its recipient, lifetime and
+  proposal (`AssistantEventKind::CableProposal`) with its recipient, lifetime and
   text, whose digest (`AssistantCable::request_digest`) Universal Exports checks against what
   it shows; the person confirms it (checked again, audited `moneypenny.confirmed`, then sent
   through a `cable_confirm` job within the answer timeout) or cancels it (`cable_discard`).
@@ -2558,7 +2560,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   message no Station has accepted is withdrawn; otherwise Universal Exports queues an
   interrupt job (`AssistantJob::interrupt`) for the Station running her harness, whose
   desk calls the handler's interrupt (stream-json for Claude Code, `turn/interrupt` for
-  Codex) and reports the turn as `interrupted` (`EVENT_INTERRUPTED`). The conversation
+  Codex) and reports the turn as `interrupted` (`AssistantEventKind::Interrupted`). The conversation
   shows a `notice` entry, the harness stays up for the next message, and she is told the
   person stopped her. The Station reports a message `accepted` before anything her harness
   says about it, and nothing of a turn whose `accepted` Universal Exports refused.

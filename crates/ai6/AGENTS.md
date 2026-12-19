@@ -6366,12 +6366,12 @@ pub const ASSISTANT_CABLE_MCP_TOKEN_ENV: &str = "AI6_ASSISTANT_CABLE_MCP_TOKEN";
 pub const ASSISTANT_CABLE_MCP_SERVER: &str = "cables";
 // The bounds of jobs, reports and changes are AssistantLimits ([assistant.limits]), passed to
 // each validate(); both the Station and Universal Exports check them.
-pub const EVENT_ACCEPTED, EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, EVENT_COMPLETED,
-          EVENT_FAILED, EVENT_LIMIT, EVENT_INTERRUPTED, EVENT_CLOSED: &str; // "accepted", …
-pub const EVENT_NOTICE: &str = "notice";       // text: work saved elsewhere than main, a repository not opened
-pub const EVENT_CONTINUED: &str = "continued"; // `continues`: the earlier Run a new Run carries on, `text` why it was not resumed
-pub const EVENT_CABLE_PROPOSAL: &str = "cable_proposal"; // `cable`: held, body included
-pub const EVENT_CABLE_SENT: &str = "cable_sent";      // `cable`: sent, `cable_id` set
+// ToValue, FromValue, Schema, Serialize, Deserialize: one snake_case word on the wire.
+pub enum AssistantEventKind {
+    Accepted, Rejected, Text, Tool, Completed, Failed, Limit, Interrupted, Closed,
+    Notice, CableProposal, CableSent, Commands, Continued, Other(String),
+}
+// Other preserves an unknown word from a newer sender; Universal Exports ignores it.
 pub struct AssistantJob { pub job_id: String, pub conversation_id: String, pub agent_id: String,
     pub route: Option<RouteRef> /* default, omitted when None: the route `run_id` ran on, the only one it resumes on */,
     pub message: String, pub context: Vec<String> /* default: standing context */,
@@ -6496,12 +6496,13 @@ pub struct AssistantRun { pub account: Option<AccountRef>, pub model: Option<Str
     pub tokens: Option<u64> }   // what the harness ran on for these events; Default
 impl AssistantReport { pub fn cut_texts(&mut self, limits: &AssistantLimits); } // each text to
     // event_bytes, on a char boundary; the desk cuts every report it sends
-pub struct AssistantEvent { pub kind: String, pub text: Option<String>, pub tools: Vec<String>,
+pub struct AssistantEvent { pub kind: AssistantEventKind, pub text: Option<String>, pub tools: Vec<String>,
     pub cable: Option<AssistantCable> /* default, omitted when None */,
     pub continues: Option<String> /* default, omitted when None: the earlier Run of a `continued` event */,
+    pub commands: Vec<AssistantCommand> /* default, omitted when empty: current harness commands */,
     pub shared: Vec<AssistantSharedBase> /* default, omitted when empty: on a `tool` event,
         one per propose_shared_change call, at most shared_bases */ }
-impl AssistantEvent { pub fn new(kind: &str, text: Option<String>) -> Self; } // text as given
+impl AssistantEvent { pub fn new(kind: AssistantEventKind, text: Option<String>) -> Self; } // text as given
 pub const ASSISTANT_SHARED_CHANGE_TOOL: &str = "propose_shared_change";
 pub struct AssistantSharedBase { pub group: String /* the call's, the checkout name */,
     pub path: String, pub content: String /* hex SHA-256 of the call's content */,
