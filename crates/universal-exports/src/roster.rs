@@ -1114,7 +1114,7 @@ pub(crate) async fn refused_by_stored(
 }
 
 /// The scopes the charge records would leave uncovered once `removing` are gone and `adding` are
-/// stored, that D89 requires covered: `m` and each Station the Registry knows. With `whole` false
+/// stored, of those that must stay covered: `m` and each Station the Registry knows. With `whole` false
 /// only a gap the stored records did not have counts, so a roster that was already short is not
 /// held against the change that removes an Operation's charge; with `whole` true, any gap does.
 /// The rule is structural: neither `force` nor a policy lifts it.
@@ -1541,7 +1541,7 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
-    // Nothing leaves `m` or a known Station without a charge (D89); `force` does not lift it.
+    // Nothing leaves `m` or a known Station without a charge; `force` does not lift it.
     if record == ConfigRecord::Charge {
         let gaps = charge_gaps(&gateway, &source, vec![key.clone()], Vec::new(), false).await?;
         if !gaps.is_empty() {
@@ -1815,7 +1815,7 @@ pub(crate) async fn apply(
     };
     let source = source(&gateway)?;
     // An apply that states M's charge or a Station's is a statement about coverage: it leaves none of `m`
-    // and the known Stations without a charge (D89). An Operation's charge alone is judged as a put is.
+    // and the known Stations without a charge. An Operation's charge alone is judged as a put is.
     let charge_keys: Vec<String> = records
         .iter()
         .filter(|(family, key, _)| {

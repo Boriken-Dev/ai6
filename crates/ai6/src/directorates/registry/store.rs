@@ -4796,7 +4796,7 @@ mod tests {
     fn a_station_id_that_is_no_charge_scope_is_refused() {
         // Every Station ID is the name of its charge scope, so one that could not be is refused;
         // `*` is the template's. The production IDs stay valid.
-        for good in ["asgard-borr", "gungnir", "midgard-borr", "hq-1", "a.b_c"] {
+        for good in ["station-a", "hq-west", "edge-01", "hq-1", "a.b_c"] {
             validate_station_id(good).unwrap();
             assert!(
                 format!("station:{good}")
