@@ -1982,10 +1982,8 @@ impl Worker {
     }
 
     fn lengthen_pause(&mut self) {
-        self.pause = self
-            .pause
-            .saturating_mul(2)
-            .min(self.config.limits.get().retry_max_delay.0);
+        self.pause =
+            Backoff::doubling(self.pause, self.config.limits.get().retry_max_delay.0).wait_after(2);
     }
 
     fn report(&self, reason: &'static str) {

@@ -121,6 +121,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::backoff::Backoff;
 use crate::directorates::m::approvals::GREEN_INK_REASON;
 use crate::directorates::m::config::{ConfigProvider, FileProvider};
 use crate::directorates::m::cover::{CoverAudit, CoverReport};
@@ -5235,13 +5236,7 @@ fn start_backoff(state: &DaemonState, mission_id: &str) -> Duration {
         *count
     };
     let limits = &state.station.limits().scheduler;
-    backoff_delay(limits.retry_backoff.0, limits.retry_backoff_max.0, failures)
-}
-
-/// `base` doubled for each failure after the first, at most `most`.
-fn backoff_delay(base: Duration, most: Duration, failures: u32) -> Duration {
-    let doublings = failures.saturating_sub(1).min(31);
-    base.saturating_mul(1u32 << doublings).min(most)
+    Backoff::doubling(limits.retry_backoff.0, limits.retry_backoff_max.0).wait_after(failures)
 }
 
 /// The entries of this Station's own queue as its check-in lists them: Missions waiting to start

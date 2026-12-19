@@ -1271,17 +1271,19 @@ async fn a_missing_safe_house_provider_fails_the_brief_once_with_its_reason() {
 fn start_retries_back_off_to_their_bound() {
     let delays: Vec<u64> = (1..=9)
         .map(|failures| {
-            backoff_delay(Duration::from_secs(5), Duration::from_secs(600), failures).as_secs()
+            Backoff::doubling(Duration::from_secs(5), Duration::from_secs(600))
+                .wait_after(failures)
+                .as_secs()
         })
         .collect();
     assert_eq!(delays, [5, 10, 20, 40, 80, 160, 320, 600, 600]);
     assert_eq!(
-        backoff_delay(Duration::ZERO, Duration::from_secs(600), 40),
+        Backoff::doubling(Duration::ZERO, Duration::from_secs(600)).wait_after(40),
         Duration::ZERO,
         "no floor"
     );
     assert_eq!(
-        backoff_delay(Duration::from_secs(5), Duration::from_secs(2), 1),
+        Backoff::doubling(Duration::from_secs(5), Duration::from_secs(2)).wait_after(1),
         Duration::from_secs(2),
         "the bound wins"
     );

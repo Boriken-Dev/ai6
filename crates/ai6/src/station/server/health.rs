@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::{DaemonState, recovery, unix_now};
+use crate::backoff::Backoff;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::Degradation;
 use crate::directorates::registry::runs::{RunEnd, RunEndKind};
@@ -100,11 +101,11 @@ pub(super) fn claim_failed(state: &DaemonState, key: &str, error: &std::io::Erro
             link: false,
         });
     entry.failures = entry.failures.saturating_add(1);
-    let wait = scheduler
-        .claim_backoff
-        .0
-        .saturating_mul(2u32.saturating_pow(entry.failures - 1))
-        .min(scheduler.claim_backoff_max.0.max(scheduler.claim_backoff.0));
+    let wait = Backoff::doubling(
+        scheduler.claim_backoff.0,
+        scheduler.claim_backoff_max.0.max(scheduler.claim_backoff.0),
+    )
+    .wait_after(entry.failures);
     entry.retry_at = unix_now() + wait.as_secs_f64();
     entry.reason = error.to_string();
     entry.link = link_error(error);
