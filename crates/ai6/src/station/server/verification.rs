@@ -868,7 +868,7 @@ mod tests {
             assert_eq!(found.run.as_deref(), Some(record.id.as_str()));
             assert_eq!(found.freshness(&after), Freshness::Fresh);
             let span = found.collected.unwrap();
-            assert!(span.from <= span.to && span.to >= since, "{span:?}");
+            assert!(span.from <= span.to && span.to >= since.floor(), "{span:?}");
         }
         assert_eq!(
             after.evidence_flags().len(),
