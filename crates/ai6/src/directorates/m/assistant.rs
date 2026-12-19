@@ -420,17 +420,6 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
-    /// The policy a [`RunNetwork::policy`] spells; anything but `limited` and `open` is
-    /// `denied`.
-    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
-    pub(crate) fn from_reach(policy: &str) -> Self {
-        match policy {
-            "limited" => Self::Limited,
-            "open" => Self::Open,
-            _ => Self::Denied,
-        }
-    }
-
     /// The policy as `[assistant]` and [`RunNetwork::policy`] spell it.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -510,21 +499,21 @@ impl AssistantNarrowing {
                 .unwrap_or_else(|| deployment.interpreters.clone()),
             network: match (network, hosts) {
                 (NetworkPolicy::Open, None) => RunNetwork {
-                    policy: NetworkPolicy::Open.as_str().to_owned(),
+                    policy: NetworkPolicy::Open,
                     allowed_hosts: Vec::new(),
                     denied,
                     locked: false,
                 },
                 // A host list narrows the hosts; `limited` without one keeps the deployment's.
                 (NetworkPolicy::Open | NetworkPolicy::Limited, hosts) => RunNetwork {
-                    policy: NetworkPolicy::Limited.as_str().to_owned(),
+                    policy: NetworkPolicy::Limited,
                     allowed_hosts: hosts
                         .unwrap_or_else(|| deployment.network.allowed_hosts.clone()),
                     denied,
                     locked: false,
                 },
                 (NetworkPolicy::Denied, _) => RunNetwork {
-                    policy: NetworkPolicy::Denied.as_str().to_owned(),
+                    policy: NetworkPolicy::Denied,
                     allowed_hosts: Vec::new(),
                     denied,
                     locked: false,
@@ -904,7 +893,7 @@ impl AssistantSettings {
         AssistantReach {
             interpreters: self.interpreters.clone(),
             network: RunNetwork {
-                policy: self.network.as_str().to_owned(),
+                policy: self.network,
                 allowed_hosts: self.allowed_hosts.clone(),
                 denied: self.denied_networks.clone(),
                 locked: false,
@@ -1527,11 +1516,11 @@ mod tests {
             settings.reach_for("007", &[]),
             AssistantReach::default(),
         ] {
-            assert_eq!(reach.network.policy, "denied");
+            assert_eq!(reach.network.policy.as_str(), "denied");
             assert!(reach.network.reaches_nothing());
             assert!(!reach.network.open());
         }
-        assert_eq!(RunNetwork::default().policy, "denied");
+        assert_eq!(RunNetwork::default().policy.as_str(), "denied");
         assert!(
             crate::directorates::m::policies::EffectivePolicy::shipped_default()
                 .judge_section(
@@ -1597,11 +1586,11 @@ mod tests {
         assert_eq!(settings.validate(), Ok(()));
         let analyst = settings.reach_for("q", &["analysts".to_owned()]);
         assert_eq!(analyst.interpreters, ["python3"]);
-        assert_eq!(analyst.network.policy, "limited");
+        assert_eq!(analyst.network.policy.as_str(), "limited");
         assert_eq!(analyst.network.allowed_hosts, ["pypi.org"]);
         assert!(analyst.unsandboxed_scripts);
         let both = settings.reach_for("q", &["analysts".to_owned(), "contractors".to_owned()]);
-        assert_eq!(both.network.policy, "denied", "the strictest table wins");
+        assert_eq!(both.network.policy.as_str(), "denied", "the strictest table wins");
         assert_eq!(both.interpreters, ["python3"]);
         let eve = settings.reach_for("eve@sis", &[]);
         assert_eq!(eve.interpreters, ["python3", "node"]);
@@ -1651,7 +1640,7 @@ mod tests {
         .unwrap();
         assert_eq!(open.validate(), Ok(()));
         let ops = open.reach_for("q", &["ops".to_owned()]);
-        assert_eq!(ops.network.policy, "limited");
+        assert_eq!(ops.network.policy.as_str(), "limited");
         assert_eq!(ops.network.allowed_hosts, ["a.example"]);
         assert!(
             crate::directorates::m::records::from_toml::<AssistantSettings>(
@@ -2296,7 +2285,7 @@ lives = 1"
                 .reaches_nothing()
         );
         assert_eq!(parsed.skills_for("q", &[]), ["eng/charts"]);
-        assert_eq!(parsed.reach_for("q", &[]).network.policy, "open");
+        assert_eq!(parsed.reach_for("q", &[]).network.policy.as_str(), "open");
     }
 
     #[test]

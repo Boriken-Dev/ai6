@@ -1003,10 +1003,10 @@ fn what_an_assistant_cannot_be_held_to_is_refused_plainly() {
         })
         .is_some()
     );
-    assert!(refused(|mode| mode.network.policy = "open".to_owned()).is_some());
+    assert!(refused(|mode| mode.network.policy = ai6::NetworkPolicy::Open).is_some());
     assert!(
         refused(|mode| {
-            mode.network.policy = "limited".to_owned();
+            mode.network.policy = ai6::NetworkPolicy::Limited;
             mode.network.allowed_hosts = vec!["a.example".to_owned()];
         })
         .is_some()

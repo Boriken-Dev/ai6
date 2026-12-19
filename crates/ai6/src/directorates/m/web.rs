@@ -92,7 +92,7 @@ pub fn narrowed(own: &RunNetwork, asked: Option<&BriefWeb>) -> Resolved {
             )),
         };
     }
-    let held = NetworkPolicy::from_reach(&own.policy);
+    let held = own.policy;
     let held_reach = reach(held, &own.allowed_hosts);
     let wanted = reach(asked.policy, &asked.hosts);
     let too_loose = wanted > held_reach
@@ -113,7 +113,7 @@ pub fn narrowed(own: &RunNetwork, asked: Option<&BriefWeb>) -> Resolved {
         };
     }
     let mut network = own.clone();
-    network.policy = wanted.as_str().to_owned();
+    network.policy = wanted;
     network.allowed_hosts = match wanted {
         NetworkPolicy::Limited => asked.hosts.clone(),
         _ => Vec::new(),
@@ -138,7 +138,7 @@ mod tests {
 
     fn net(policy: NetworkPolicy, hosts: &[&str]) -> RunNetwork {
         RunNetwork {
-            policy: policy.as_str().to_owned(),
+            policy,
             allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             ..RunNetwork::default()
         }
@@ -197,7 +197,7 @@ mod tests {
             &open,
             Some(&ask(NetworkPolicy::Limited, &["a.example.com"])),
         );
-        assert_eq!(limited.network.policy, "limited");
+        assert_eq!(limited.network.policy.as_str(), "limited");
         assert_eq!(limited.network.allowed_hosts, ["a.example.com"]);
         assert_eq!(limited.refused, None);
         let none = narrowed(&open, Some(&ask(NetworkPolicy::Denied, &[])));

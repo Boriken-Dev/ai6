@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::agent::{AssistantMode, McpServerRef, RunNetwork};
-use crate::directorates::m::assistant::{AssistantLimits, RepoKind, file_safe, skill_ref};
+use crate::directorates::m::assistant::{
+    AssistantLimits, NetworkPolicy, RepoKind, file_safe, skill_ref,
+};
 use crate::directorates::m::roster::RouteRef;
 
 /// The prefix of the environment variables holding the assistant's MCP endpoint
@@ -178,15 +180,9 @@ pub fn interpreter_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-/// Checks a network policy: `limited`, `denied` or `open`, with hosts as [`host_pattern`]
+/// Checks a network policy's hosts as [`host_pattern`]
 /// accepts them.
 fn check_network(network: &RunNetwork) -> Result<(), String> {
-    if !matches!(network.policy.as_str(), "limited" | "denied" | "open") {
-        return Err(format!(
-            "network policy {:?} is not limited, denied or open",
-            network.policy
-        ));
-    }
     for host in &network.allowed_hosts {
         if !host_pattern(host) {
             return Err(format!("{host:?} is not a host name"));
@@ -226,16 +222,6 @@ pub const SCRIPT_ENVIRONMENT: [&str; 14] = [
     "TZ",
 ];
 
-/// How strict a network policy is: `denied` before `limited` before `open`; an unknown one
-/// counts as `denied`.
-fn policy_rank(policy: &str) -> u8 {
-    match policy {
-        "limited" => 1,
-        "open" => 2,
-        _ => 0,
-    }
-}
-
 /// What a conversation's harness may run and reach besides its MCP servers, as Universal
 /// Exports works it out for the person from the roster's `[assistant]` and its narrowing
 /// tables. The default runs nothing and reaches nothing.
@@ -263,7 +249,7 @@ impl AssistantReach {
             .cloned()
             .collect();
         let (mine, theirs) = (&self.network, &cap.network);
-        let rank = policy_rank(&mine.policy).min(policy_rank(&theirs.policy));
+        let rank = mine.policy.min(theirs.policy);
         let mut denied = mine.denied.clone();
         for entry in &theirs.denied {
             if !denied.contains(entry) {
@@ -271,11 +257,11 @@ impl AssistantReach {
             }
         }
         let mut network = match rank {
-            2 => RunNetwork {
-                policy: "open".to_owned(),
+            NetworkPolicy::Open => RunNetwork {
+                policy: NetworkPolicy::Open,
                 ..RunNetwork::default()
             },
-            1 => {
+            NetworkPolicy::Limited => {
                 // An `open` side reaches every host the other lists.
                 let hosts = match (mine.open(), theirs.open()) {
                     (true, _) => theirs.allowed_hosts.clone(),
@@ -288,13 +274,13 @@ impl AssistantReach {
                         .collect(),
                 };
                 RunNetwork {
-                    policy: "limited".to_owned(),
+                    policy: NetworkPolicy::Limited,
                     allowed_hosts: hosts,
                     ..RunNetwork::default()
                 }
             }
             _ => RunNetwork {
-                policy: "denied".to_owned(),
+                policy: NetworkPolicy::Denied,
                 ..RunNetwork::default()
             },
         };
@@ -1234,7 +1220,7 @@ mod tests {
         AssistantReach {
             interpreters: interpreters.iter().map(|name| (*name).to_owned()).collect(),
             network: RunNetwork {
-                policy: policy.to_owned(),
+                policy: serde_json::from_value(policy.into()).unwrap(),
                 allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
                 ..RunNetwork::default()
             },
@@ -1284,11 +1270,9 @@ mod tests {
         let denied = reach(&[], "denied", &[]);
         assert_eq!(wide.capped_by(&denied), denied);
         assert_eq!(denied.capped_by(&open), denied);
-        let unknown = reach(&["python3"], "everything", &["a.example"]);
-        assert_eq!(
-            open.capped_by(&unknown).network.policy,
-            "denied",
-            "an unknown policy counts as the strictest"
+        assert!(
+            serde_json::from_str::<RunNetwork>(r#"{"policy": "everything"}"#).is_err(),
+            "a policy that is none of the three is refused where it is read"
         );
         let mut loose = open.clone();
         loose.unsandboxed_scripts = true;

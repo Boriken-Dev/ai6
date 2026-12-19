@@ -96,7 +96,7 @@ fn table(asked: Arc<Mutex<Vec<String>>>) -> Resolver {
 
 fn network(policy: &str, hosts: &[&str], denied: &[&str]) -> RunNetwork {
     RunNetwork {
-        policy: policy.to_owned(),
+        policy: serde_json::from_value(policy.into()).unwrap(),
         allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
         denied: denied.iter().map(|entry| (*entry).to_owned()).collect(),
         locked: false,

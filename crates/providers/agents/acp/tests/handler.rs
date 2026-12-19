@@ -1079,7 +1079,7 @@ fn a_tool_profile_flag_hands_the_agent_a_profile_of_only_the_allowed_tools() {
         let mut wide = AssistantMode::moneypenny();
         wide.interpreters = vec!["python3".to_owned()];
         wide.files = vec!["personal".to_owned()];
-        wide.network.policy = "open".to_owned();
+        wide.network.policy = ai6::directorates::m::assistant::NetworkPolicy::Open;
         let (_, said) = profiled(wide, resume);
         assert!(
             said.contains(

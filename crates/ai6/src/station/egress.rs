@@ -36,6 +36,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::agent::RunNetwork;
 use crate::directorates::section_00::denied::DenyList;
 use crate::directorates::section_00::gate::host_in;
@@ -213,9 +214,9 @@ impl Policy {
     /// The message of the `web_denied` entry that is none of a category, a network, an address
     /// and a host name.
     pub(crate) fn new(network: &RunNetwork, own: Vec<Own>) -> Result<Self, String> {
-        let allow = match network.policy.as_str() {
-            "open" => None,
-            "limited" => Some(
+        let allow = match network.policy {
+            NetworkPolicy::Open => None,
+            NetworkPolicy::Limited => Some(
                 network
                     .allowed_hosts
                     .iter()

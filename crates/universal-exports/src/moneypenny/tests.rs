@@ -4516,7 +4516,7 @@ async fn each_job_carries_what_the_persons_groups_and_own_table_narrow_her_reach
         ["python3"],
         "the ops table narrows"
     );
-    assert_eq!(operator.reach.network.policy, "limited");
+    assert_eq!(operator.reach.network.policy.as_str(), "limited");
     assert_eq!(operator.reach.network.allowed_hosts, ["pypi.org"]);
     assert!(!operator.reach.unsandboxed_scripts);
     // The job also carries the person's groups, so the Station re-caps by the same tables.
@@ -4531,7 +4531,7 @@ async fn each_job_carries_what_the_persons_groups_and_own_table_narrow_her_reach
     let (_viewer_app, viewer) = accepted(&served, &served.viewer, "Hello.").await;
     assert_eq!(viewer.reach.interpreters, ["python3", "node"]);
     assert_eq!(
-        viewer.reach.network.policy, "denied",
+        viewer.reach.network.policy.as_str(), "denied",
         "the viewer's own table"
     );
     assert!(viewer.reach.network.allowed_hosts.is_empty());

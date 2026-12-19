@@ -1646,9 +1646,9 @@ fn script_settings(
     );
     // Claude Code 2.1.310 does not open the sandbox to `WebFetch(domain:*)` given in
     // `--allowedTools`, so an open network names every host here itself.
-    let hosts: Vec<&str> = match mode.network.policy.as_str() {
-        "open" => vec!["*"],
-        "limited" => mode
+    let hosts: Vec<&str> = match mode.network.policy {
+        ai6::NetworkPolicy::Open => vec!["*"],
+        ai6::NetworkPolicy::Limited => mode
             .network
             .allowed_hosts
             .iter()
@@ -4159,7 +4159,7 @@ mod tests {
     #[test]
     fn her_default_network_offers_no_web_tool() {
         let mode = AssistantMode::moneypenny();
-        assert_eq!(mode.network.policy, "denied");
+        assert_eq!(mode.network.policy.as_str(), "denied");
         let tools = offered_tools(&mode);
         assert!(
             !tools.contains(&"WebFetch") && !tools.contains(&"WebSearch"),
@@ -6119,7 +6119,7 @@ mod tests {
 
     fn web_net(policy: &str, hosts: &[&str]) -> RunNetwork {
         RunNetwork {
-            policy: policy.to_owned(),
+            policy: serde_json::from_value(policy.into()).unwrap(),
             allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             denied: vec!["loopback".to_owned(), "metadata".to_owned()],
             locked: false,
@@ -8297,7 +8297,7 @@ denied_tools = [\"Bash(rm *)\"]
                 Vec::new()
             },
             network: ai6::RunNetwork {
-                policy: policy.to_owned(),
+                policy: serde_json::from_value(policy.into()).unwrap(),
                 allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
                 ..Default::default()
             },
@@ -8627,7 +8627,7 @@ denied_tools = [\"Bash(rm *)\"]
         let mode = AssistantMode {
             interpreters: vec!["python3".to_owned(), "node".to_owned()],
             network: ai6::RunNetwork {
-                policy: "limited".to_owned(),
+                policy: ai6::NetworkPolicy::Limited,
                 allowed_hosts: vec!["docs.python.org".to_owned()],
                 ..Default::default()
             },
@@ -8799,7 +8799,7 @@ denied_tools = [\"Bash(rm *)\"]
             .unwrap();
             // A network that reaches nothing cannot reach a range either.
             let mut quiet = mode.clone();
-            quiet.network.policy = "denied".to_owned();
+            quiet.network.policy = ai6::NetworkPolicy::Denied;
             quiet.network.denied = vec![range.to_owned()];
             let mut argv = Vec::new();
             add_assistant(

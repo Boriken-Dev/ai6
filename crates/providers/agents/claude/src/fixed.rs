@@ -149,7 +149,7 @@ fn assistant(policy: &str, hosts: &[&str], scripts: bool) -> AssistantMode {
             Vec::new()
         },
         network: ai6::RunNetwork {
-            policy: policy.to_owned(),
+            policy: serde_json::from_value(policy.into()).unwrap(),
             allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             ..Default::default()
         },

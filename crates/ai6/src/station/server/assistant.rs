@@ -58,7 +58,7 @@ use super::routes::{self, OnRoute};
 use super::{DaemonState, credentials, medical, station_terminal, unix_now, vetting};
 use crate::bounds::TimeLimit;
 use crate::directorates::m::assistant::{
-    AssistantDeskLimits, AssistantLimits, AssistantSettings, NetworkPolicy, skill_ref,
+    AssistantDeskLimits, AssistantLimits, AssistantSettings, skill_ref,
 };
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::policies::facts::{NetworkReach, StationFacts};
@@ -1774,7 +1774,7 @@ impl Desk {
                 .into_builder()
                 .network(policy, pool.assistant_hosts().to_vec())
                 .build();
-            job_reach.network.policy = policy.as_str().to_owned();
+            job_reach.network.policy = policy;
             job_reach.network.allowed_hosts = pool.assistant_hosts().to_vec();
         }
         let job_reach = job_reach.capped_by(&settings.deployment_reach());
@@ -1858,7 +1858,7 @@ impl Desk {
     ) -> (Option<String>, Vec<String>) {
         let digest = conversation_digest(&job.conversation_id);
         let mut risks = Vec::new();
-        let reach_policy = NetworkPolicy::from_reach(&reach.network.policy);
+        let reach_policy = reach.network.policy;
         let network_reach = NetworkReach::of(reach_policy, &reach.network.allowed_hosts);
         if network_reach != NetworkReach::None {
             let mut facts = StationFacts::default();
@@ -5545,7 +5545,7 @@ auth_token = { secret = "gateway-key" }
                 RoutedAsk::Resume(..) => None,
             })
             .unwrap_or_else(|| NetOf {
-                policy: "none started".to_owned(),
+                allowed_hosts: vec!["none started".to_owned()],
                 ..NetOf::default()
             });
         let rejected = fixture.texts("c-net", EVENT_REJECTED);
@@ -5559,7 +5559,8 @@ auth_token = { secret = "gateway-key" }
     async fn a_pool_limit_applies_to_its_accounts_runs() {
         let (default, _) = network_on_pool("", false).await;
         assert_eq!(
-            default.policy, "denied",
+            default.policy.as_str(),
+            "denied",
             "a pool that sets none leaves the record's"
         );
         let (limited, _) = network_on_pool(
@@ -5567,16 +5568,16 @@ auth_token = { secret = "gateway-key" }
             false,
         )
         .await;
-        assert_eq!(limited.policy, "limited");
+        assert_eq!(limited.policy.as_str(), "limited");
         assert_eq!(limited.allowed_hosts, ["docs.example.com"]);
         let (open, _) = network_on_pool("assistant_network = \"open\"", false).await;
-        assert_eq!(open.policy, "open");
+        assert_eq!(open.policy.as_str(), "open");
     }
 
     #[tokio::test]
     async fn a_harness_that_cannot_be_limited_does_not_start_her_unless_the_reach_is_open() {
         let (started, rejected) = network_on_pool("", true).await;
-        assert_eq!(started.policy, "none started", "{started:?}");
+        assert_eq!(started.allowed_hosts, ["none started"], "{started:?}");
         assert!(
             rejected
                 .iter()
@@ -5586,7 +5587,7 @@ auth_token = { secret = "gateway-key" }
             "{rejected:?}"
         );
         let (open, rejected) = network_on_pool("assistant_network = \"open\"", true).await;
-        assert_eq!(open.policy, "open", "{rejected:?}");
+        assert_eq!(open.policy.as_str(), "open", "{rejected:?}");
     }
 
     #[tokio::test]
@@ -8185,7 +8186,7 @@ event_bytes = 7
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: interpreters.iter().map(|name| (*name).to_owned()).collect(),
                 network: crate::directorates::section_00::agent::RunNetwork {
-                    policy: policy.to_owned(),
+                    policy: serde_json::from_value(policy.into()).unwrap(),
                     allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
                     ..Default::default()
                 },
@@ -8228,7 +8229,8 @@ event_bytes = 7
         let mode = start.assistant.unwrap();
         assert_eq!(mode.interpreters, ["python3"], "only what both name");
         assert_eq!(
-            mode.network.policy, "limited",
+            mode.network.policy.as_str(),
+            "limited",
             "never wider than the roster"
         );
         assert_eq!(mode.network.allowed_hosts, ["docs.python.org", "pypi.org"]);
@@ -8338,7 +8340,7 @@ event_bytes = 7
             .unwrap();
         assert_eq!(mode.interpreters, ["python3"]);
         assert!(mode.unsandboxed);
-        assert_eq!(mode.network.policy, "open");
+        assert_eq!(mode.network.policy.as_str(), "open");
         let risks: Vec<_> = events(&loose, "c-u")
             .into_iter()
             .filter(|event| event.kind == EVENT_NOTICE)
@@ -8399,7 +8401,7 @@ event_bytes = 7
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned(), "node".to_owned()],
                 network: crate::directorates::section_00::agent::RunNetwork {
-                    policy: "open".to_owned(),
+                    policy: crate::NetworkPolicy::Open,
                     allowed_hosts: Vec::new(),
                     ..Default::default()
                 },
@@ -8419,7 +8421,8 @@ event_bytes = 7
             "the group narrows interpreters"
         );
         assert_eq!(
-            mode.network.policy, "denied",
+            mode.network.policy.as_str(),
+            "denied",
             "the group denies the network"
         );
         fixture.desk.close_all();
@@ -8458,7 +8461,7 @@ event_bytes = 7
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned()],
                 network: crate::directorates::section_00::agent::RunNetwork {
-                    policy: "open".to_owned(),
+                    policy: crate::NetworkPolicy::Open,
                     allowed_hosts: Vec::new(),
                     ..Default::default()
                 },
@@ -8496,7 +8499,7 @@ event_bytes = 7
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: vec!["python3".to_owned()],
                 network: crate::directorates::section_00::agent::RunNetwork {
-                    policy: "open".to_owned(),
+                    policy: crate::NetworkPolicy::Open,
                     allowed_hosts: Vec::new(),
                     ..Default::default()
                 },
@@ -8515,7 +8518,7 @@ event_bytes = 7
             reach: crate::directorates::section_00::assistant::AssistantReach {
                 interpreters: Vec::new(),
                 network: crate::directorates::section_00::agent::RunNetwork {
-                    policy: "denied".to_owned(),
+                    policy: crate::NetworkPolicy::Denied,
                     allowed_hosts: Vec::new(),
                     ..Default::default()
                 },
@@ -8554,7 +8557,7 @@ event_bytes = 7
             mode.interpreters.is_empty(),
             "the restarted harness runs no script"
         );
-        assert_eq!(mode.network.policy, "denied");
+        assert_eq!(mode.network.policy.as_str(), "denied");
         drop(asked);
         fixture.desk.close_all();
     }

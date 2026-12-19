@@ -10,6 +10,7 @@ use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio};
 
@@ -378,7 +379,7 @@ pub struct AssistantMode {
 pub struct RunNetwork {
     /// `denied` (nothing, the default), `limited` (only `allowed_hosts`) or `open` (everything the Station
     /// reaches, the Station itself included; a weakening).
-    pub policy: String,
+    pub policy: NetworkPolicy,
     /// Host names a `limited` policy reaches; ignored otherwise.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
@@ -397,7 +398,7 @@ pub struct RunNetwork {
 impl Default for RunNetwork {
     fn default() -> Self {
         Self {
-            policy: "denied".to_owned(),
+            policy: NetworkPolicy::Denied,
             allowed_hosts: Vec::new(),
             denied: Vec::new(),
             locked: false,
@@ -409,12 +410,13 @@ impl RunNetwork {
     /// Whether the policy reaches nothing besides the MCP servers: `denied`, or `limited`
     /// with no host.
     pub fn reaches_nothing(&self) -> bool {
-        self.policy == "denied" || (self.policy == "limited" && self.allowed_hosts.is_empty())
+        self.policy == NetworkPolicy::Denied
+            || (self.policy == NetworkPolicy::Limited && self.allowed_hosts.is_empty())
     }
 
     /// Whether the policy reaches any host at all: `open`.
     pub fn open(&self) -> bool {
-        self.policy == "open"
+        self.policy == NetworkPolicy::Open
     }
 }
 

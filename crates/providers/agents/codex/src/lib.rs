@@ -2549,7 +2549,7 @@ mod tests {
 
     fn web_of(policy: &str, hosts: &[&str]) -> RunNetwork {
         RunNetwork {
-            policy: policy.to_owned(),
+            policy: serde_json::from_value(policy.into()).unwrap(),
             allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             ..RunNetwork::default()
         }
@@ -6024,7 +6024,7 @@ mod tests {
             std::env::temp_dir().join(format!("ai6-codex-context-{}.md", std::process::id()));
         std::fs::write(&context, "CONTEXT-FILE-MARKER: her memory\n").unwrap();
         let mut mode = AssistantMode::moneypenny();
-        mode.network.policy = "limited".to_owned();
+        mode.network.policy = ai6::NetworkPolicy::Limited;
         mode.interpreters.push("python3".to_owned());
         mode.files = vec!["personal".to_owned(), "scratch".to_owned()];
         mode.context_file = Some(context.to_string_lossy().into_owned());
@@ -6864,7 +6864,7 @@ mod tests {
 
     #[test]
     fn her_default_network_is_denied_and_the_handler_keeps_to_it() {
-        assert_eq!(AssistantMode::moneypenny().network.policy, "denied");
+        assert_eq!(AssistantMode::moneypenny().network.policy.as_str(), "denied");
         let handler = CodexHandler::try_from(CodexConfig {
             executable: "codex".to_owned(),
             ..CodexConfig::default()
@@ -6884,7 +6884,7 @@ mod tests {
         ]);
         let mut mode = AssistantMode::moneypenny();
         mode.files.push("personal".to_owned());
-        mode.network.policy = "open".to_owned();
+        mode.network.policy = ai6::NetworkPolicy::Open;
         let argv = assistant_argv("codex", &environment, &mode, None).unwrap();
         assert_no_built_in_tools(&argv);
         assert!(

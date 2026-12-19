@@ -2880,7 +2880,7 @@ impl Operation {
     /// `web_hosts` when it is `limited`, and `web_denied`.
     pub fn web_network(&self) -> crate::directorates::section_00::agent::RunNetwork {
         crate::directorates::section_00::agent::RunNetwork {
-            policy: self.web.as_str().to_owned(),
+            policy: self.web,
             allowed_hosts: match self.web {
                 NetworkPolicy::Limited => self.web_hosts.clone(),
                 _ => Vec::new(),
@@ -5137,13 +5137,13 @@ sources = {{ jira = \"GUA\" }}\n",
             ["loopback", "link-local", "metadata", "private"]
         );
         let limited = roster.operation("L").unwrap().web_network();
-        assert_eq!(limited.policy, "limited");
+        assert_eq!(limited.policy.as_str(), "limited");
         assert_eq!(limited.allowed_hosts, ["docs.example.com", "*.example.org"]);
         assert_eq!(
             limited.denied,
             ["loopback", "link-local", "metadata", "private"]
         );
-        assert_eq!(roster.operation("O").unwrap().web_network().policy, "open");
+        assert_eq!(roster.operation("O").unwrap().web_network().policy.as_str(), "open");
         assert_eq!(
             roster.operation("K").unwrap().web_network(),
             limited,
