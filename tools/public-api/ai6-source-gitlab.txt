@@ -15,6 +15,7 @@ pub fn ai6_source_gitlab::Gitlab::landed(&self, ai6_api::tracker::LandedRequest)
 pub fn ai6_source_gitlab::Gitlab::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6_source_gitlab::Gitlab::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
 pub fn ai6_source_gitlab::Gitlab::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::target(&self, ai6_api::tracker::TargetLookup) -> core::result::Result<ai6_api::tracker::TargetAnswer, guatiao::library::kind::ProviderError>
 pub fn ai6_source_gitlab::Gitlab::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl core::convert::TryFrom<ai6_source_gitlab::Settings> for ai6_source_gitlab::Gitlab
 pub type ai6_source_gitlab::Gitlab::Error = guatiao::library::kind::ProviderError
