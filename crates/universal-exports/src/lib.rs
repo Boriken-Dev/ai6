@@ -31,6 +31,7 @@ mod documents_tests;
 mod factor_seal;
 #[cfg(test)]
 mod follow_up_tests;
+pub mod gateway_keys;
 mod green_ink;
 #[cfg(all(test, feature = "cli"))]
 mod ha_tests;
@@ -196,9 +197,10 @@ pub use held::{HeldBriefDecision, HeldBriefEntry, HeldBriefSummary};
 pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, ReplyCounts};
 pub use key_files::KeyFiles;
 pub use keys::KeyProvider;
+pub use link_key::{identity_from_text, identity_text};
 use login_limit::LoginGuard;
 pub use login_limit::LoginLimits;
-pub use moneypenny::{AssistantConfig, PagesConfig, ViewLimits};
+pub use moneypenny::{AssistantConfig, PagesConfig, PagesKey, ViewLimits};
 pub use pools::{
     BoardAccount, BoardClaim, BoardLogin, BoardLoginRequest, BoardUsageRead, BoardWindow, PoolBoard,
 };
@@ -1466,6 +1468,22 @@ impl Gateway {
         Ok(self)
     }
 
+    /// Serves the links to people's own agents as [`Gateway::agent_links`] does, proving the
+    /// gateway by the Noise `identity` the caller holds, wherever it keeps it.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::InvalidConfiguration`] when the key is of another method.
+    pub fn agent_links_with(
+        mut self,
+        identity: cabuya::auth::Identity,
+    ) -> Result<Self, GatewayError> {
+        let links = moneypenny::links::Links::with_identity(identity)
+            .map_err(|_| GatewayError::InvalidConfiguration)?;
+        self.agent_links = Some(Arc::new(links));
+        Ok(self)
+    }
+
     /// Liaison's A2A agent over this gateway, when [`Gateway::liaison`] set one up.
     pub fn liaison(&self) -> Option<liaison::Liaison> {
         let config = self.liaison.clone()?;
@@ -1675,8 +1693,9 @@ impl Gateway {
                 return Err(GatewayError::InvalidConfiguration);
             }
         }
-        let store = moneypenny::pages::PageStore::open(config.dir.clone())
-            .map_err(|_| GatewayError::InvalidConfiguration)?;
+        let store =
+            moneypenny::pages::PageStore::open_keyed(config.dir.clone(), config.key.clone())
+                .map_err(|_| GatewayError::InvalidConfiguration)?;
         let images = moneypenny::images::ImageStore::open(config.dir.join(".images"))
             .map_err(|_| GatewayError::InvalidConfiguration)?;
         self.images = Some(Arc::new(images));

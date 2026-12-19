@@ -107,6 +107,59 @@ impl From<BootstrapError> for io::Error {
     }
 }
 
+/// The file in the pages directory that holds the key page cookies and view tokens are signed
+/// with, when `[unex] pages_key` names none.
+pub const PAGES_KEY_FILE: &str = ".key";
+
+/// A key the gateway keeps: the secret that holds it, and whether `ai6.cfg` names it. One it does
+/// not name is the file at the place earlier releases kept it, read through the `file` provider.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayKey {
+    /// The secret that holds the key.
+    pub reference: SecretRef,
+    /// Whether the configuration names it. The gateway makes no key at start: it stops at one it
+    /// cannot find, named or not, and `universal-exports config make-keys` makes a named one.
+    pub named: bool,
+}
+
+impl GatewayKey {
+    fn of(named: &Option<SecretRef>, default_file: PathBuf) -> Self {
+        match named {
+            Some(reference) => Self::named(reference.clone()),
+            None => Self::unnamed_file(default_file),
+        }
+    }
+
+    /// The secret `reference`, which the configuration names.
+    #[must_use]
+    pub fn named(reference: SecretRef) -> Self {
+        Self {
+            reference,
+            named: true,
+        }
+    }
+
+    /// The file at `path`, which the configuration does not name.
+    #[must_use]
+    pub fn unnamed_file(path: impl AsRef<Path>) -> Self {
+        Self {
+            reference: SecretRef::file(path.as_ref().to_string_lossy()),
+            named: false,
+        }
+    }
+
+    /// The file when the key is held by the `file` provider.
+    pub fn file(&self) -> Option<PathBuf> {
+        match &self.reference {
+            SecretRef::Provider(source) if source.provider == "file" => {
+                Some(PathBuf::from(&source.key))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A reference to a secret, never the secret: the one shape every setting that holds a secret
 /// takes.
 ///
@@ -651,22 +704,34 @@ pub struct UnexSettings {
     /// nothing else names one. Default: the platform's state directory.
     #[schema(title = "Gateway state directory")]
     pub state_dir: Option<PathBuf>,
-    /// The key file the gateway proves itself with to the relays of people's own agents, made the
-    /// first time (Noise). Gateways that serve the agent link behind one address must share it,
-    /// or each relay must pin the gateway it dials. Default: `moneypenny/agent-link-identity` in
-    /// the gateway's state directory.
-    #[schema(title = "The gateway's key for agent links")]
-    pub agent_link_identity: Option<PathBuf>,
+    /// The key the gateway proves itself with to the relays of people's own agents (Noise, the PEM
+    /// text of a PKCS#8 key), a reference to the secret that holds it. Gateways that serve the
+    /// agent link behind one address must share it, or each relay must pin the gateway it dials.
+    /// Default: the `file` provider's `moneypenny/agent-link-identity` in the gateway's state
+    /// directory. A key neither named here nor present there stops the start; a named one its
+    /// provider does not hold stops it too, until `universal-exports config make-keys` makes it.
+    #[schema(title = "The gateway's key for agent links", sensitive)]
+    pub agent_link_identity: Option<SecretRef>,
     /// The key file every gateway sharing a Registry seals what it mails with, so the database
     /// holds no bearer or secret of a person in the clear. Made the first time, readable by its
     /// owner alone; gateways behind one address must share it, or a gateway cannot open what
     /// another sealed. Default: `relay-key` in the gateway's state directory.
     #[schema(title = "The gateway's key for mail between gateways")]
     pub relay_key: Option<PathBuf>,
-    /// The Noise key used on browser links. Default: `browser-link-identity` in the gateway's
-    /// state directory. Replicas behind one origin share this key.
-    #[schema(title = "The gateway's key for browser links")]
-    pub browser_link_identity: Option<PathBuf>,
+    /// The Noise key used on browser links (the PEM text of a PKCS#8 key), a reference to the
+    /// secret that holds it. Replicas behind one origin share this key. Default: the `file`
+    /// provider's `browser-link-identity` in the gateway's state directory. A key neither named
+    /// here nor present there stops the start; a named one its provider does not hold stops it too,
+    /// until `universal-exports config make-keys` makes it.
+    #[schema(title = "The gateway's key for browser links", sensitive)]
+    pub browser_link_identity: Option<SecretRef>,
+    /// The key that signs page cookies and view tokens (32 random bytes, written as base64), a
+    /// reference to the secret that holds it. Gateways serving one set of pages share it. Default:
+    /// the 32 bytes of the file `.key` in the pages directory. A key neither named here nor present
+    /// there stops the start; a named one its provider does not hold stops it too, until
+    /// `universal-exports config make-keys` makes it.
+    #[schema(title = "The key for page cookies and view tokens", sensitive)]
+    pub pages_key: Option<SecretRef>,
     /// Offer WebTransport for browser links. Default: false, with links on WebSocket.
     /// Requires the gateway's TLS certificate and UDP forwarding from the public HTTPS origin.
     #[schema(title = "Offer WebTransport to browsers")]
@@ -709,10 +774,13 @@ pub struct LiaisonSettings {
     /// none, and Liaison is off.
     #[schema(title = "Link listener")]
     pub listen: Option<SocketAddr>,
-    /// The key file the gateway proves itself with to peers, made the first time (Noise).
-    /// Default: `liaison/identity` in the gateway's state directory.
-    #[schema(title = "The gateway's link key")]
-    pub identity: Option<PathBuf>,
+    /// The key the gateway proves itself with to peers (Noise, the PEM text of a PKCS#8 key), a
+    /// reference to the secret that holds it. Default: the `file` provider's `liaison/identity` in
+    /// the gateway's state directory. A key neither named here nor present there stops the start; a
+    /// named one its provider does not hold stops it too, until `universal-exports config
+    /// make-keys` makes it.
+    #[schema(title = "The gateway's link key", sensitive)]
+    pub identity: Option<SecretRef>,
     /// Seconds between looks at the Registry: while an operation waits for a reply, and for
     /// Cables to a peer. Default: 1.
     #[schema(title = "Look for replies every", format = "seconds")]
@@ -835,33 +903,52 @@ impl Located<Bootstrap> {
         self.value.unex.pages.listen.unwrap_or(DEFAULT_PAGES_LISTEN)
     }
 
-    /// Liaison's link key: `[unex.liaison] identity`, else `liaison/identity` in the gateway's
-    /// state directory.
+    /// Liaison's link key: `[unex.liaison] identity`, else the file `liaison/identity` in the
+    /// gateway's state directory.
     ///
     /// # Errors
     ///
     /// As [`unex_state_dir`](Self::unex_state_dir).
-    pub fn liaison_identity(&self) -> Result<PathBuf, BootstrapError> {
-        match &self.value.unex.liaison.identity {
-            Some(path) => Ok(path.clone()),
-            None => Ok(self.unex_state_dir()?.join("liaison").join("identity")),
-        }
+    pub fn liaison_identity(&self) -> Result<GatewayKey, BootstrapError> {
+        let at = self.unex_state_dir()?.join("liaison").join("identity");
+        Ok(GatewayKey::of(&self.value.unex.liaison.identity, at))
     }
 
     /// The key the gateway proves itself with to relays of people's own agents: `[unex]
-    /// agent_link_identity`, else `moneypenny/agent-link-identity` in the gateway's state directory.
+    /// agent_link_identity`, else the file `moneypenny/agent-link-identity` in the gateway's state
+    /// directory.
     ///
     /// # Errors
     ///
     /// As [`unex_state_dir`](Self::unex_state_dir).
-    pub fn agent_link_identity(&self) -> Result<PathBuf, BootstrapError> {
-        match &self.value.unex.agent_link_identity {
-            Some(path) => Ok(path.clone()),
-            None => Ok(self
-                .unex_state_dir()?
-                .join("moneypenny")
-                .join("agent-link-identity")),
-        }
+    pub fn agent_link_identity(&self) -> Result<GatewayKey, BootstrapError> {
+        let at = self
+            .unex_state_dir()?
+            .join("moneypenny")
+            .join("agent-link-identity");
+        Ok(GatewayKey::of(&self.value.unex.agent_link_identity, at))
+    }
+
+    /// The browser and Station link key: `[unex] browser_link_identity`, else the file
+    /// `browser-link-identity` in the gateway's state directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`unex_state_dir`](Self::unex_state_dir).
+    pub fn browser_link_identity(&self) -> Result<GatewayKey, BootstrapError> {
+        let at = self.unex_state_dir()?.join("browser-link-identity");
+        Ok(GatewayKey::of(&self.value.unex.browser_link_identity, at))
+    }
+
+    /// The key page cookies and view tokens are signed with: `[unex] pages_key`, else the file
+    /// [`PAGES_KEY_FILE`] in the pages directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`pages_dir`](Self::pages_dir).
+    pub fn pages_key(&self) -> Result<GatewayKey, BootstrapError> {
+        let at = self.pages_dir()?.join(PAGES_KEY_FILE);
+        Ok(GatewayKey::of(&self.value.unex.pages_key, at))
     }
 
     /// The key file gateways seal their mail with: `[unex] relay_key`, else `relay-key` in the
@@ -1449,11 +1536,17 @@ impl Bootstrap {
         unex.agent_link_identity = unex
             .agent_link_identity
             .take()
-            .map(|identity| beside(dir, &identity));
+            .map(|identity| identity.relative_to(dir));
         unex.browser_link_identity = unex
             .browser_link_identity
             .take()
-            .map(|identity| beside(dir, &identity));
+            .map(|identity| identity.relative_to(dir));
+        unex.pages_key = unex.pages_key.take().map(|key| key.relative_to(dir));
+        unex.liaison.identity = unex
+            .liaison
+            .identity
+            .take()
+            .map(|identity| identity.relative_to(dir));
         unex.pages.dir = unex.pages.dir.take().map(|pages| beside(dir, &pages));
         unex.plugins.resolve(dir);
         value.policies_file = value.policies_file.take().map(|file| beside(dir, &file));
@@ -1463,6 +1556,16 @@ impl Bootstrap {
             ("[unex] station_token", &value.unex.station_token),
             ("[unex] proxy_secret", &value.unex.proxy_secret),
             ("[unex] factor_key", &value.unex.factor_key),
+            (
+                "[unex] agent_link_identity",
+                &value.unex.agent_link_identity,
+            ),
+            (
+                "[unex] browser_link_identity",
+                &value.unex.browser_link_identity,
+            ),
+            ("[unex] pages_key", &value.unex.pages_key),
+            ("[unex.liaison] identity", &value.unex.liaison.identity),
         ] {
             if let Some(SecretRef::Named(_)) = secret {
                 return Err(BootstrapError::invalid(
@@ -2227,6 +2330,10 @@ mod tests {
             "the key the gateway proves itself with to browsers, read when it starts",
         ),
         (
+            ".unex.pages_key",
+            "the key page cookies and view tokens are signed with, read when it starts",
+        ),
+        (
             ".unex.webtransport",
             "decides whether the UDP listener is bound at start",
         ),
@@ -2292,7 +2399,11 @@ mod tests {
         let references = [
             ".provider.password",
             ".registry.password",
+            ".unex.agent_link_identity",
+            ".unex.browser_link_identity",
             ".unex.factor_key",
+            ".unex.liaison.identity",
+            ".unex.pages_key",
             ".unex.proxy_secret",
             ".unex.station_token",
         ];

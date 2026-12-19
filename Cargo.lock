@@ -8016,6 +8016,8 @@ dependencies = [
  "coqui-acp-api",
  "coqui-db",
  "coqui-peer",
+ "coqui-peer-noise",
+ "coqui-peer-webcrypto",
  "coqui-transport-web",
  "futures",
  "futures-util",

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use cabuya::auth::{self, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{CloseReason, LinkStream, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -43,8 +43,23 @@ impl Gateway {
     /// # Errors
     ///
     /// The key cannot be read or created, or it is of another method.
-    pub fn browser_links(mut self, path: &Path, webtransport: bool) -> Result<Self, cabuya::Error> {
+    pub fn browser_links(self, path: &Path, webtransport: bool) -> Result<Self, cabuya::Error> {
         let identity = crate::link_key::open_link_key(path, Method::Noise)?;
+        self.browser_links_with(identity, webtransport)
+    }
+
+    /// Enables the browser link routes with the Noise `identity` the caller holds, wherever it
+    /// keeps it.
+    ///
+    /// # Errors
+    ///
+    /// The key is of another method, or the proof cannot be built.
+    pub fn browser_links_with(
+        mut self,
+        identity: Identity,
+        webtransport: bool,
+    ) -> Result<Self, cabuya::Error> {
+        let identity = identity.of_method(Method::Noise)?;
         let proof = Proof::builder(identity)
             .initiators(Trust::asked(|_, _, _| true))
             .build()?;

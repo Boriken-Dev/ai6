@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use cabuya::auth::{self, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::Side;
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -94,13 +94,30 @@ impl LinkListener {
         tls: Option<Arc<rustls::ServerConfig>>,
         identity: &Path,
     ) -> Result<Self, LiaisonError> {
-        let config = liaison.inner.config.clone();
-        let identity_path = identity;
         if let Some(parent) = identity.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| LiaisonError::new(format!("the link key's directory: {error}")))?;
         }
-        let identity = crate::link_key::open_link_key(identity_path, Method::DEFAULT)
+        let identity = crate::link_key::open_link_key(identity, Method::DEFAULT)
+            .map_err(|error| LiaisonError::new(format!("the link key: {error}")))?;
+        Self::start_with(liaison, address, tls, identity)
+    }
+
+    /// As [`LinkListener::start`], proving itself with the Noise `identity` the caller holds,
+    /// wherever it keeps it.
+    ///
+    /// # Errors
+    ///
+    /// The key is of another method, a peer id is not one, or the address cannot be bound.
+    pub fn start_with(
+        liaison: &Liaison,
+        address: SocketAddr,
+        tls: Option<Arc<rustls::ServerConfig>>,
+        identity: Identity,
+    ) -> Result<Self, LiaisonError> {
+        let config = liaison.inner.config.clone();
+        let identity = identity
+            .of_method(Method::DEFAULT)
             .map_err(|error| LiaisonError::new(format!("the link key: {error}")))?;
         let outbound = Outbound::new(liaison.clone(), identity.clone());
         let peer_id = identity.peer_id().to_string();

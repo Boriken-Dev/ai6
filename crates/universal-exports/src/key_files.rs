@@ -1,69 +1,41 @@
 //! The private key files the gateway keeps, made owner-only again when something else opened them.
 //!
-//! The gateway writes each of these with no access but its owner's. A file made by an earlier
-//! release, copied back from a backup or moved with its directory's access list can be open to
-//! more, so at start the gateway takes that access off, once, and says which files it did it to,
-//! as a Station does for its own (`ai6::station::private_files`). A file that cannot be restricted
-//! is a weakening the gateway reports while it keeps running.
+//! A key the `file` secret provider holds is a file the gateway writes with no access but its
+//! owner's. A file made by an earlier release, copied back from a backup or moved with its
+//! directory's access list can be open to more, so at start the gateway takes that access off,
+//! once, and says which files it did it to, as a Station does for its own
+//! (`ai6::station::private_files`). A file that cannot be restricted is a weakening the gateway
+//! reports while it keeps running. A key another provider holds is that provider's to keep.
 
 use std::path::PathBuf;
 
 use ai6::private_file::{self, Kept};
 
-use crate::moneypenny::pages::KEY_FILE as PAGES_KEY_FILE;
-
-/// Where the gateway keeps its private key files.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The files the gateway keeps keys in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KeyFiles {
-    /// The key the gateway proves itself with to relays of people's own agents.
-    pub agent_link: PathBuf,
-    /// Liaison's link key.
-    pub liaison: PathBuf,
-    /// The key of the gateway's links with browsers and Stations.
-    pub browser_link: PathBuf,
-    /// The pages directory, whose `.key` signs page cookies and view tokens.
-    pub pages_dir: PathBuf,
-    /// The key the gateways sharing a Registry seal their mail with, when the gateway has one.
-    pub relay_key: Option<PathBuf>,
+    files: Vec<PathBuf>,
 }
 
 impl KeyFiles {
-    /// The files kept at these places.
+    /// No files yet.
     #[must_use]
-    pub fn new(
-        agent_link: impl Into<PathBuf>,
-        liaison: impl Into<PathBuf>,
-        browser_link: impl Into<PathBuf>,
-        pages_dir: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            agent_link: agent_link.into(),
-            liaison: liaison.into(),
-            browser_link: browser_link.into(),
-            pages_dir: pages_dir.into(),
-            relay_key: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// These files with the relay key kept at `path`.
+    /// These files with a key kept at `path`.
     #[must_use]
-    pub fn relay_key(mut self, path: impl Into<PathBuf>) -> Self {
-        self.relay_key = Some(path.into());
+    pub fn file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.files.push(path.into());
         self
     }
 
     /// Every file, whether it exists yet or not.
     #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![
-            self.agent_link.clone(),
-            self.liaison.clone(),
-            self.browser_link.clone(),
-            self.pages_dir.join(PAGES_KEY_FILE),
-        ];
-        paths.extend(self.relay_key.clone());
-        paths
+        self.files.clone()
     }
 
     /// Takes every access but the owner's off each file that has more and answers which. A file
@@ -91,20 +63,17 @@ mod tests {
     }
 
     fn files(root: &Path) -> KeyFiles {
-        KeyFiles::new(
-            root.join("agent-link-identity"),
-            root.join("identity"),
-            root.join("browser-link-identity"),
-            root.join("pages"),
-        )
-        .relay_key(root.join("relay-key"))
+        KeyFiles::new()
+            .file(root.join("first-key"))
+            .file(root.join("second-key"))
+            .file(root.join("pages").join("third-key"))
     }
 
     #[test]
     fn key_files_open_to_others_are_made_private_once_and_named() {
         let root = tempfile::tempdir().unwrap();
         let files = files(root.path());
-        std::fs::create_dir_all(&files.pages_dir).unwrap();
+        std::fs::create_dir_all(root.path().join("pages")).unwrap();
         let all = files.paths();
         for path in &all {
             std::fs::write(path, b"key").unwrap();
@@ -139,19 +108,19 @@ mod tests {
     fn a_key_that_cannot_be_made_private_is_a_weakening_and_the_rest_still_are() {
         let root = tempfile::tempdir().unwrap();
         let files = files(root.path());
-        std::fs::create_dir_all(&files.pages_dir).unwrap();
+        std::fs::create_dir_all(root.path().join("pages")).unwrap();
         let elsewhere = root.path().join("elsewhere");
         std::fs::write(&elsewhere, b"key").unwrap();
         open_up(&elsewhere, 0o644);
         // A link in the key's place is neither followed nor trusted.
-        std::os::unix::fs::symlink(&elsewhere, &files.agent_link).unwrap();
-        let pages_key = files.pages_dir.join(PAGES_KEY_FILE);
-        std::fs::write(&pages_key, b"key").unwrap();
-        open_up(&pages_key, 0o644);
+        std::os::unix::fs::symlink(&elsewhere, root.path().join("first-key")).unwrap();
+        let third = root.path().join("pages").join("third-key");
+        std::fs::write(&third, b"key").unwrap();
+        open_up(&third, 0o644);
 
         let kept = files.keep_private();
-        assert_eq!(kept.tightened, std::slice::from_ref(&pages_key));
-        assert_eq!(mode(&pages_key), 0o600);
+        assert_eq!(kept.tightened, std::slice::from_ref(&third));
+        assert_eq!(mode(&third), 0o600);
         assert_eq!(
             mode(&elsewhere),
             0o644,
@@ -159,10 +128,7 @@ mod tests {
         );
         let weakenings = kept.weakenings();
         assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(
-            weakenings[0].path.contains("agent-link-identity"),
-            "{weakenings:?}"
-        );
+        assert!(weakenings[0].path.contains("first-key"), "{weakenings:?}");
         assert_eq!(
             weakenings[0].kind,
             ai6::station::settings_status::NoticeKind::OpenToOthers,
@@ -178,22 +144,17 @@ mod windows_tests {
     #[test]
     fn a_key_file_with_its_directorys_access_is_made_owner_only_once() {
         let root = tempfile::tempdir().unwrap();
-        let files = KeyFiles::new(
-            root.path().join("agent-link-identity"),
-            root.path().join("identity"),
-            root.path().join("browser-link-identity"),
-            root.path().join("pages"),
-        );
-        std::fs::create_dir_all(&files.pages_dir).unwrap();
+        let key = root.path().join("link-key");
+        let files = KeyFiles::new().file(&key);
         // A file made the usual way takes its directory's access list.
-        std::fs::write(&files.browser_link, b"key").unwrap();
-        assert!(!private_file::is_owner_only(&files.browser_link).unwrap());
+        std::fs::write(&key, b"key").unwrap();
+        assert!(!private_file::is_owner_only(&key).unwrap());
 
         let kept = files.keep_private();
-        assert_eq!(kept.tightened, std::slice::from_ref(&files.browser_link));
+        assert_eq!(kept.tightened, std::slice::from_ref(&key));
         assert!(kept.refused.is_empty(), "{kept:?}");
-        assert!(private_file::is_owner_only(&files.browser_link).unwrap());
-        assert_eq!(std::fs::read(&files.browser_link).unwrap(), b"key");
+        assert!(private_file::is_owner_only(&key).unwrap());
+        assert_eq!(std::fs::read(&key).unwrap(), b"key");
         assert_eq!(files.keep_private(), Kept::default());
     }
 }

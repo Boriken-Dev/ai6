@@ -92,6 +92,9 @@ uuid = { workspace = true, features = ["std"] }
 time = { workspace = true, features = ["formatting"] }
 coqui-a2a = { workspace = true }
 cabuya = { workspace = true }
+# The two key types a link key is read from the text of a secret as (a file is read by cabuya).
+coqui-peer-noise = { workspace = true }
+coqui-peer-webcrypto = { workspace = true }
 coqui-transport-web = { workspace = true, features = ["webtransport"] }
 # A peer's url, and the public roots a wss:// peer is dialed with.
 url = { workspace = true }

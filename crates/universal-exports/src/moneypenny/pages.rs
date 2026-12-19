@@ -476,7 +476,7 @@ fn now() -> f64 {
 
 /// The key the page cookies and view tokens are made with, in the pages directory: hidden, so no
 /// page is ever read from it.
-pub(crate) const KEY_FILE: &str = ".key";
+pub(crate) const KEY_FILE: &str = ai6::bootstrap::PAGES_KEY_FILE;
 
 /// Files a Station sent for a `publish_page` call, until the call takes them.
 struct Staged {
@@ -585,7 +585,13 @@ impl PageStore {
     /// # Errors
     ///
     /// The directory cannot be made or read, or the key cannot be read or made.
+    #[cfg(test)]
     pub(crate) fn open(dir: PathBuf) -> io::Result<Self> {
+        Self::open_keyed(dir, None)
+    }
+
+    /// As [`PageStore::open`], with `key` when the caller holds it, and the key file only when not.
+    pub(crate) fn open_keyed(dir: PathBuf, key: Option<PagesKey>) -> io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -609,7 +615,10 @@ impl PageStore {
                 pages.insert(page.id.clone(), page);
             }
         }
-        let key = read_or_make_key(&dir.join(KEY_FILE))?;
+        let key = match key {
+            Some(key) => key.0.to_vec(),
+            None => read_or_make_key(&dir.join(KEY_FILE))?,
+        };
         Ok(Self {
             dir,
             key,
@@ -1500,6 +1509,60 @@ pub struct PagesConfig {
     pub origin: Option<String>,
     /// `[pages] listen`: the loopback address of the pages' own listener (with `origin`).
     pub listen: Option<std::net::SocketAddr>,
+    pub(crate) key: Option<PagesKey>,
+}
+
+/// The key page cookies and view tokens are signed with: 32 random bytes, which a secret holds as
+/// base64 text. It never prints.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PagesKey([u8; 32]);
+
+impl std::fmt::Debug for PagesKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PagesKey(..)")
+    }
+}
+
+impl PagesKey {
+    /// A new key of 32 random bytes.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(random_bytes())
+    }
+
+    /// The key a secret holds: 32 bytes as base64 text, standard or URL-safe, padded or not.
+    ///
+    /// # Errors
+    ///
+    /// A message that never quotes the text, when it is not 32 bytes of base64.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let plain = text
+            .trim()
+            .trim_end_matches('=')
+            .replace('+', "-")
+            .replace('/', "_");
+        let bytes = URL_SAFE_NO_PAD
+            .decode(plain)
+            .map_err(|_| "the secret is not base64 text".to_owned())?;
+        Self::from_bytes(&bytes).map_err(|_| "the secret is not a key of 32 bytes".to_owned())
+    }
+
+    /// The key in `bytes`, as a pages directory's key file holds it.
+    ///
+    /// # Errors
+    ///
+    /// A message when `bytes` are not 32.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        <[u8; 32]>::try_from(bytes)
+            .map(Self)
+            .map_err(|_| "the key is not 32 bytes".to_owned())
+    }
+
+    /// The key as the text a secret holds.
+    #[must_use]
+    pub fn text(&self) -> String {
+        base64url(&self.0)
+    }
 }
 
 impl PagesConfig {
@@ -1510,7 +1573,16 @@ impl PagesConfig {
             dir: dir.into(),
             origin: None,
             listen: None,
+            key: None,
         }
+    }
+
+    /// Signs page cookies and view tokens with `key`, which the caller holds, in place of the key
+    /// file in the pages directory.
+    #[must_use]
+    pub fn key(mut self, key: PagesKey) -> Self {
+        self.key = Some(key);
+        self
     }
 
     /// Serves pages on their own `origin` and `listen` address.

@@ -805,3 +805,18 @@ fn the_page_key_is_written_for_its_owner_alone_and_read_back() {
     );
     assert_eq!(read_or_make_key(&path).unwrap(), made);
 }
+
+#[test]
+fn a_key_the_caller_holds_signs_in_place_of_a_key_file_and_makes_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let pages = directory.path().join("pages");
+    let held = PagesKey::generate();
+    let store = PageStore::open_keyed(pages.clone(), Some(held.clone())).unwrap();
+    assert!(!pages.join(KEY_FILE).exists(), "no key file was made");
+    let same = PageStore::open_keyed(pages.clone(), Some(held.clone())).unwrap();
+    assert_eq!(store.keyed_text(&["a"]), same.keyed_text(&["a"]));
+    let other = PageStore::open_keyed(pages, Some(PagesKey::generate())).unwrap();
+    assert_ne!(store.keyed_text(&["a"]), other.keyed_text(&["a"]));
+    assert_eq!(PagesKey::parse(&held.text()).unwrap(), held);
+    assert!(format!("{held:?}").len() < 20, "the key is not printed");
+}

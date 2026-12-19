@@ -1,9 +1,29 @@
 use std::process::Command;
 
+/// The gateway's keys, named as files beside ai6.cfg; [`make_keys`] makes them, as the gateway
+/// makes no key at start.
+const KEYS: &str = concat!(
+    "agent_link_identity = { provider = \"file\", key = \"keys/agent-link\" }\n",
+    "browser_link_identity = { provider = \"file\", key = \"keys/browser-link\" }\n",
+    "pages_key = { provider = \"file\", key = \"keys/pages\" }\n",
+);
+
 fn gateway() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_universal-exports"));
     command.env_remove("AI6_CONFIG");
     command
+}
+
+/// Runs `config make-keys` on `config` and answers what it printed; it must succeed.
+fn make_keys(config: &std::path::Path) -> String {
+    let made = gateway()
+        .args(["config", "make-keys", "--config"])
+        .arg(config)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&made.stdout).into_owned();
+    assert!(made.status.success(), "{said} {:?}", made.stderr);
+    said
 }
 
 #[test]
@@ -102,11 +122,12 @@ fn ai6_cfg_and_the_provider_alone_start_the_gateway_on_the_listener_it_names() {
         dir.path().join("ai6.cfg"),
         format!(
             "[unex]\nlisten = \"127.0.0.1:{port}\"\npublic_origin = \"https://localhost\"\n\
-             state_dir = \"state\"\nstation_token = {{ provider = \"file\", key = \"token\" }}\n"
+             state_dir = \"state\"\nstation_token = {{ provider = \"file\", key = \"token\" }}\n{KEYS}"
         ),
     )
     .unwrap();
     std::fs::write(dir.path().join("unex.toml"), "assistant = false\n").unwrap();
+    make_keys(&dir.path().join("ai6.cfg"));
     let mut gateway = gateway()
         .arg("--config")
         .arg(dir.path().join("ai6.cfg"))
@@ -149,11 +170,13 @@ fn one_file(dir: &std::path::Path, port: u16) -> std::path::PathBuf {
     std::fs::write(dir.join("config").join("unex.toml"), "assistant = false\n").unwrap();
     std::fs::write(dir.join("station-token"), "t".repeat(48)).unwrap();
     let text = include_str!("../../ai6/tests/one_file.cfg")
+        .replace("[unex]\n", &format!("[unex]\n{KEYS}"))
         .replace("UNEX_URL", "http://127.0.0.1:9")
         .replace("GATEWAY_LISTEN", &format!("127.0.0.1:{port}"))
         .replace("STATION_LISTEN", "127.0.0.1:9");
     let path = dir.join("ai6.cfg");
     std::fs::write(&path, text).unwrap();
+    make_keys(&path);
     path
 }
 
@@ -426,10 +449,13 @@ fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
     let config = dir.path().join("ai6.cfg");
     std::fs::write(
         &config,
-        "[unex]\npublic_origin = \"https://localhost\"\nstate_dir = \"state\"\n\
-         station_token = { provider = \"inline\", value = \"inline-secret-value-of-some-length\" }\n",
+        format!(
+            "[unex]\npublic_origin = \"https://localhost\"\nstate_dir = \"state\"\n{KEYS}\
+             station_token = {{ provider = \"inline\", value = \"inline-secret-value-of-some-length\" }}\n"
+        ),
     )
     .unwrap();
+    make_keys(&config);
     let check = || {
         gateway()
             .args(["config", "check", "--config"])
@@ -468,8 +494,10 @@ fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
     std::fs::remove_file(dir.path().join("policies.cfg")).unwrap();
     std::fs::write(
         &config,
-        "[unex]\nstate_dir = \"state\"\n\
-         station_token = { provider = \"inline\", value = \"inline-secret-value-of-some-length\" }\n",
+        format!(
+            "[unex]\nstate_dir = \"state\"\n{KEYS}\
+             station_token = {{ provider = \"inline\", value = \"inline-secret-value-of-some-length\" }}\n"
+        ),
     )
     .unwrap();
     let stopped = check();
@@ -477,6 +505,219 @@ fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
     assert_eq!(stopped.status.code(), Some(1), "{said}");
     assert!(
         said.contains("error [unex] public_origin is required"),
+        "{said}"
+    );
+}
+
+/// Starts the gateway on `config` and answers whether it listened on `port` and what it said.
+fn listens_on(command: &mut Command, port: u16) -> (bool, String) {
+    let mut gateway = command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut listening = false;
+    while std::time::Instant::now() < deadline && gateway.try_wait().unwrap().is_none() {
+        if connect_to(port).is_some() {
+            listening = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = gateway.kill();
+    let output = gateway.wait_with_output().unwrap();
+    (
+        listening,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// A gateway whose configuration is `unex` (the keys it names) and the minimum else.
+fn keyed_gateway(dir: &std::path::Path, port: u16, unex: &str) -> std::path::PathBuf {
+    std::fs::write(dir.join("token"), "t".repeat(48)).unwrap();
+    std::fs::write(dir.join("unex.toml"), "assistant = false\n").unwrap();
+    let config = dir.join("ai6.cfg");
+    std::fs::write(
+        &config,
+        format!(
+            "[unex]\nlisten = \"127.0.0.1:{port}\"\npublic_origin = \"https://localhost\"\n\
+             state_dir = \"state\"\nstation_token = {{ provider = \"file\", key = \"token\" }}\n{unex}"
+        ),
+    )
+    .unwrap();
+    config
+}
+
+#[test]
+fn keys_held_by_a_secret_provider_start_a_gateway_with_no_key_file() {
+    use cabuya::auth::{Identity, Method};
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let config = keyed_gateway(
+        dir.path(),
+        port,
+        "agent_link_identity = { provider = \"env\", key = \"UNEX_TEST_AGENT_KEY\" }\n\
+         browser_link_identity = { provider = \"env\", key = \"UNEX_TEST_BROWSER_KEY\" }\n\
+         pages_key = { provider = \"env\", key = \"UNEX_TEST_PAGES_KEY\" }\n",
+    );
+    let pem = |_: ()| {
+        universal_exports::identity_text(&Identity::generate(Method::Noise).unwrap())
+            .unwrap()
+            .as_str()
+            .to_owned()
+    };
+    let (listening, said) = listens_on(
+        gateway()
+            .arg("--config")
+            .arg(&config)
+            .env("UNEX_TEST_AGENT_KEY", pem(()))
+            .env("UNEX_TEST_BROWSER_KEY", pem(()))
+            .env(
+                "UNEX_TEST_PAGES_KEY",
+                universal_exports::PagesKey::generate().text(),
+            ),
+        port,
+    );
+    assert!(
+        listening,
+        "the gateway listens with its keys held elsewhere: {said}"
+    );
+    let state = dir.path().join("state");
+    for kept in [
+        state.join("browser-link-identity"),
+        state.join("moneypenny").join("agent-link-identity"),
+        state.join("pages").join(".key"),
+    ] {
+        assert!(!kept.exists(), "no key file was made at {}", kept.display());
+    }
+}
+
+#[test]
+fn a_gateway_stops_at_a_key_that_is_neither_named_nor_present_and_makes_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let config = keyed_gateway(dir.path(), port, "");
+    let (code, said) = stopped(gateway().arg("--config").arg(&config));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("[unex] agent_link_identity is neither named in ai6.cfg nor present"),
+        "{said}"
+    );
+    assert!(
+        said.contains("provider"),
+        "it says how to name the key: {said}"
+    );
+    let state = dir.path().join("state");
+    assert!(
+        !state
+            .join("moneypenny")
+            .join("agent-link-identity")
+            .exists()
+            && !state.join("browser-link-identity").exists()
+            && !state.join("pages").join(".key").exists(),
+        "nothing was made"
+    );
+}
+
+#[test]
+fn a_named_key_not_there_stops_the_start_until_make_keys_makes_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let config = keyed_gateway(dir.path(), port, KEYS);
+    let keys = dir.path().join("keys");
+    let (code, said) = stopped(gateway().arg("--config").arg(&config));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("[unex] agent_link_identity names") && said.contains("config make-keys"),
+        "the start names the setting and the command: {said}"
+    );
+    assert!(!keys.exists(), "the start made nothing");
+
+    let made = make_keys(&config);
+    for setting in [
+        "[unex] agent_link_identity",
+        "[unex] browser_link_identity",
+        "[unex] pages_key",
+    ] {
+        assert!(made.contains(&format!("made {setting}")), "{made}");
+    }
+    let before: Vec<Vec<u8>> = ["agent-link", "browser-link", "pages"]
+        .iter()
+        .map(|name| std::fs::read(keys.join(name)).unwrap())
+        .collect();
+    let again = make_keys(&config);
+    assert!(
+        !again.contains("made "),
+        "a held key is not made again: {again}"
+    );
+    let (listening, said) = listens_on(gateway().arg("--config").arg(&config), port);
+    assert!(listening, "{said}");
+    let after: Vec<Vec<u8>> = ["agent-link", "browser-link", "pages"]
+        .iter()
+        .map(|name| std::fs::read(keys.join(name)).unwrap())
+        .collect();
+    assert_eq!(before, after, "a key that is there is the key");
+}
+
+#[test]
+fn config_check_says_how_a_deployment_moves_its_key_files_and_fails_on_one_that_is_missing() {
+    use cabuya::auth::{Identity, Method};
+    let dir = tempfile::tempdir().unwrap();
+    let config = keyed_gateway(dir.path(), free_port(), "");
+    let state = dir.path().join("state");
+    // An existing deployment: the key files earlier releases made, at their places.
+    std::fs::create_dir_all(state.join("moneypenny")).unwrap();
+    std::fs::create_dir_all(state.join("pages")).unwrap();
+    for file in [
+        state.join("moneypenny").join("agent-link-identity"),
+        state.join("browser-link-identity"),
+    ] {
+        let key = Identity::generate(Method::Noise).unwrap();
+        std::fs::write(
+            file,
+            universal_exports::identity_text(&key).unwrap().as_str(),
+        )
+        .unwrap();
+    }
+    std::fs::write(state.join("pages").join(".key"), [3u8; 32]).unwrap();
+    let check = gateway()
+        .args(["config", "check", "--config"])
+        .arg(&config)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&check.stdout).into_owned();
+    assert!(check.status.success(), "{said} {:?}", check.stderr);
+    for setting in [
+        "[unex] agent_link_identity",
+        "[unex] browser_link_identity",
+        "[unex] pages_key",
+    ] {
+        assert!(
+            said.contains(&format!("key {setting}: not named")),
+            "{setting}: {said}"
+        );
+    }
+    assert!(said.contains("store its contents there"), "{said}");
+    assert!(
+        said.contains("base64"),
+        "the pages key moves as text: {said}"
+    );
+    assert!(
+        said.contains("provider = \"NAME\", key = \"KEY\""),
+        "it says which setting to set: {said}"
+    );
+
+    std::fs::remove_file(state.join("browser-link-identity")).unwrap();
+    let check = gateway()
+        .args(["config", "check", "--config"])
+        .arg(&config)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&check.stdout).into_owned();
+    assert_eq!(check.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("error [unex] browser_link_identity is neither named in ai6.cfg nor present"),
         "{said}"
     );
 }

@@ -256,6 +256,14 @@ impl Links {
         }
         let identity = ai6::private_file::open_link_key(path, Method::DEFAULT)
             .map_err(|error| format!("the own-agent link key: {error}"))?;
+        Self::with_identity(identity)
+    }
+
+    /// The links of a gateway proving itself with `identity`, a key the caller holds.
+    pub(crate) fn with_identity(identity: cabuya::auth::Identity) -> Result<Self, String> {
+        let identity = identity
+            .of_method(Method::DEFAULT)
+            .map_err(|error| format!("the own-agent link key: {error}"))?;
         // Every key that proves is admitted: who it is, is the link record's to say, and a key
         // with none may only present a code.
         let proof = Proof::builder(identity.clone())

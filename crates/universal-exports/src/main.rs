@@ -74,6 +74,10 @@ enum ConfigCommand {
     /// an `error` line for what would stop the start. Exits non-zero when anything is refused or
     /// unreadable, so a deployment can run it before it restarts the gateway.
     Check,
+    /// Make each key `ai6.cfg` names that its provider does not hold yet, store it there, and
+    /// print one line per key; a key held already is left as it is. The gateway itself makes no
+    /// key at start. Exits non-zero when a key cannot be made or one that is not named is absent.
+    MakeKeys,
 }
 
 /// What the gateway reads from `ai6.cfg` with the command line over it.
@@ -248,6 +252,40 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
     for record in &snapshot.refused {
         println!("unreadable {record}");
     }
+    // The gateway's keys: how a deployment that keeps them in files moves them into a secret
+    // provider, and the key that would stop the start.
+    {
+        use universal_exports::gateway_keys::{describe_standing, standing};
+        let secrets = GatewaySecrets::new(&settings, &snapshot);
+        let listening = settings.located.value.unex.liaison.listen.is_some();
+        match gateway_key_settings(&settings) {
+            Ok(keys) => {
+                for (setting, key) in keys.all() {
+                    if setting == "[unex.liaison] identity" && !listening {
+                        continue;
+                    }
+                    let pages = setting == "[unex] pages_key";
+                    let contents = if pages {
+                        "its 32 bytes as base64 text"
+                    } else {
+                        "its contents"
+                    };
+                    match standing(&secrets, setting, key, pages) {
+                        Ok(held) => {
+                            let (line, refused) = describe_standing(setting, key, &held, contents);
+                            if refused {
+                                errors.push(line);
+                            } else {
+                                println!("{line}");
+                            }
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                }
+            }
+            Err(error) => errors.push(error),
+        }
+    }
     let sealing = match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
         Some(path) => match secret_trust(&path) {
             Ok(trust) => (
@@ -305,11 +343,12 @@ fn install_logging() {
 async fn main() -> ExitCode {
     install_logging();
     let cli = Cli::parse();
-    if let Some(Command::Config {
-        command: ConfigCommand::Check,
-    }) = &cli.command
-    {
-        return match config_check(&cli) {
+    if let Some(Command::Config { command }) = &cli.command {
+        let done = match command {
+            ConfigCommand::Check => config_check(&cli),
+            ConfigCommand::MakeKeys => make_keys(&cli),
+        };
+        return match done {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("universal-exports: {error}");
@@ -514,22 +553,13 @@ async fn run(cli: Cli) -> Result<(), String> {
         .relay_key()
         .map_err(|error| format!("[unex] relay_key: {error}"))?;
     // The gateway owns its key files: what is open to other users is closed before they are used.
-    let key_files = universal_exports::KeyFiles::new(
-        settings
-            .located
-            .agent_link_identity()
-            .map_err(|error| format!("the own-agent link key's directory: {error}"))?,
-        settings
-            .located
-            .liaison_identity()
-            .map_err(|error| format!("[unex.liaison] identity: {error}"))?,
-        browser_link_identity(&settings)?,
-        settings
-            .located
-            .pages_dir()
-            .map_err(|error| format!("[unex.pages] dir: {error}"))?,
-    )
-    .relay_key(relay_key_path.clone());
+    let key_settings = gateway_key_settings(&settings)?;
+    let mut key_files = universal_exports::KeyFiles::new().file(relay_key_path.clone());
+    for (_, key) in key_settings.all() {
+        if let Some(file) = key.file() {
+            key_files = key_files.file(file);
+        }
+    }
     let kept = key_files.keep_private();
     if let Some(report) = kept.report() {
         log("universal-exports", report);
@@ -545,8 +575,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             vec!["the key staying readable by this user alone".to_owned()],
         ));
     }
-    // Every gateway sharing the Registry holds this key; the first to start makes it. A key file
-    // open to other users was closed above, before it is read.
+    // Every key is read now, so a start that has none stops here: a key file open to other users
+    // was closed above, before it is read.
+    let keys = {
+        let secrets = GatewaySecrets::new(&settings, &snapshot);
+        hold_gateway_keys(&secrets, &settings, &key_settings)?
+    };
+    // Every gateway sharing the Registry holds this key; the first to start makes it.
     if let Some(directory) = relay_key_path.parent() {
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("[unex] relay_key: {}: {error}", directory.display()))?;
@@ -608,13 +643,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         };
         gateway = gateway.assistant_config(configured);
         gateway.set_assistant(record.assistant, None);
-        let identity = settings
-            .located
-            .agent_link_identity()
-            .map_err(|error| format!("the own-agent link key's directory: {error}"))?;
-        gateway = gateway.agent_links(&identity).map_err(|error| {
-            format!("the own-agent link key at {}: {error}", identity.display())
-        })?;
+        gateway = gateway
+            .agent_links_with(keys.agent_link.clone())
+            .map_err(|error| format!("[unex] agent_link_identity: {error}"))?;
         let pages = &settings.located.value.unex.pages;
         let pages_dir = settings
             .located
@@ -624,7 +655,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             "universal-exports: pages are kept in {}",
             pages_dir.display()
         );
-        let mut config = universal_exports::PagesConfig::new(pages_dir);
+        let mut config = universal_exports::PagesConfig::new(pages_dir).key(keys.pages.clone());
         if let Some(origin) = &pages.origin {
             let listen = settings.located.pages_listen();
             if listen.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
@@ -658,27 +689,27 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     // Held until the gateway stops; dropping it closes the link listener.
     let _liaison = match liaison_settings.listen {
-        Some(listen) => Some(start_liaison(&settings, &gateway, listen, tls.clone())?),
+        Some(listen) => Some(start_liaison(
+            &gateway,
+            listen,
+            tls.clone(),
+            keys.liaison
+                .clone()
+                .ok_or("[unex.liaison] identity: no key was held")?,
+            liaison_settings.peer.len(),
+        )?),
         None => None,
     };
     let browser = &settings.located.value.unex;
-    let identity = browser_link_identity(&settings)?;
-    if let Some(parent) = identity
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("browser link key directory: {error}"))?;
-    }
     gateway = gateway
-        .browser_links(&identity, browser.webtransport)
-        .map_err(|error| format!("browser link key: {error}"))?;
+        .browser_links_with(keys.browser_link.clone(), browser.webtransport)
+        .map_err(|error| format!("[unex] browser_link_identity: {error}"))?;
     // Replicas behind one origin share this key: a Station pins what the gateway it enrolled at
     // answers with, and another replica must answer with the same.
     match gateway.record_link_key() {
         Ok(others) if !others.is_empty() => {
             let reason = format!(
-                "this gateway's link key differs from the one recorded by {}: a Station that                  enrolled at one gateway would be answered with a key it has not pinned by the                  other; every gateway behind one origin keeps a copy of the same                  browser_link_identity file",
+                "this gateway's link key differs from the one recorded by {}: a Station that                  enrolled at one gateway would be answered with a key it has not pinned by the                  other; every gateway behind one origin holds the same [unex] browser_link_identity",
                 others.join(", ")
             );
             log(
@@ -779,35 +810,226 @@ async fn run(cli: Cli) -> Result<(), String> {
     .map_err(|error| format!("gateway listener failed: {error}"))
 }
 
-/// The browser and Station link key: `[unex] browser_link_identity`, else `browser-link-identity`
-/// in the gateway's state directory.
-fn browser_link_identity(settings: &Settings) -> Result<PathBuf, String> {
-    match &settings.located.value.unex.browser_link_identity {
-        Some(path) => Ok(path.clone()),
-        None => Ok(settings
-            .located
-            .unex_state_dir()
-            .map_err(|error| error.to_string())?
-            .join("browser-link-identity")),
+/// The keys the gateway keeps, as `ai6.cfg` names them or as earlier releases kept them in files.
+struct GatewayKeySettings {
+    agent_link: ai6::bootstrap::GatewayKey,
+    browser_link: ai6::bootstrap::GatewayKey,
+    liaison: ai6::bootstrap::GatewayKey,
+    pages: ai6::bootstrap::GatewayKey,
+}
+
+impl GatewayKeySettings {
+    /// Each key with the setting that names it.
+    fn all(&self) -> [(&'static str, &ai6::bootstrap::GatewayKey); 4] {
+        [
+            ("[unex] agent_link_identity", &self.agent_link),
+            ("[unex] browser_link_identity", &self.browser_link),
+            ("[unex.liaison] identity", &self.liaison),
+            ("[unex] pages_key", &self.pages),
+        ]
+    }
+}
+
+fn gateway_key_settings(settings: &Settings) -> Result<GatewayKeySettings, String> {
+    let located = &settings.located;
+    Ok(GatewayKeySettings {
+        agent_link: located
+            .agent_link_identity()
+            .map_err(|error| format!("[unex] agent_link_identity: {error}"))?,
+        browser_link: located
+            .browser_link_identity()
+            .map_err(|error| format!("[unex] browser_link_identity: {error}"))?,
+        liaison: located
+            .liaison_identity()
+            .map_err(|error| format!("[unex.liaison] identity: {error}"))?,
+        pages: located
+            .pages_key()
+            .map_err(|error| format!("[unex] pages_key: {error}"))?,
+    })
+}
+
+/// The keys the gateway holds once it has started.
+struct GatewayKeys {
+    agent_link: cabuya::auth::Identity,
+    browser_link: cabuya::auth::Identity,
+    /// Held only when Liaison listens.
+    liaison: Option<cabuya::auth::Identity>,
+    pages: universal_exports::PagesKey,
+}
+
+/// `universal-exports config make-keys`: makes each named key its provider does not hold yet, as
+/// [`hold_gateway_keys`] reads them (Liaison's only when it listens), and says what it did.
+fn make_keys(cli: &Cli) -> Result<ExitCode, String> {
+    use universal_exports::gateway_keys::{link_key, pages_key};
+    let settings = settings(cli)?;
+    let provider = open_provider(&settings)?;
+    let snapshot = provider
+        .load_degraded("")
+        .map_err(|error| format!("the configuration provider: {error}"))?;
+    let secrets = GatewaySecrets::new(&settings, &snapshot);
+    let keys = gateway_key_settings(&settings)?;
+    let listening = settings.located.value.unex.liaison.listen.is_some();
+    let mut failed = false;
+    for (setting, key) in keys.all() {
+        if setting == "[unex.liaison] identity" && !listening {
+            continue;
+        }
+        let made = if setting == "[unex] pages_key" {
+            pages_key(&secrets, setting, key, true).map(|held| held.made)
+        } else {
+            link_key(&secrets, setting, key, cabuya::auth::Method::DEFAULT, true)
+                .map(|held| held.made)
+        };
+        let at = key.reference.describe();
+        match made {
+            Ok(true) => println!("made {setting} in {at}"),
+            Ok(false) => println!("held {setting} in {at}"),
+            Err(error) => {
+                failed = true;
+                println!("error {error}");
+            }
+        }
+    }
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Reads each key, or stops: a key the gateway does not find is never made at start, whether
+/// `ai6.cfg` names it (`config make-keys` makes that) or not.
+fn hold_gateway_keys(
+    secrets: &dyn universal_exports::gateway_keys::KeySecrets,
+    settings: &Settings,
+    keys: &GatewayKeySettings,
+) -> Result<GatewayKeys, String> {
+    use cabuya::auth::Method;
+    use universal_exports::gateway_keys::{link_key, pages_key};
+    let hold_link = |setting: &str, key: &ai6::bootstrap::GatewayKey| {
+        Ok::<_, String>(link_key(secrets, setting, key, Method::DEFAULT, false)?.key)
+    };
+    let agent_link = hold_link("[unex] agent_link_identity", &keys.agent_link)?;
+    let browser_link = hold_link("[unex] browser_link_identity", &keys.browser_link)?;
+    let liaison = match settings.located.value.unex.liaison.listen {
+        Some(_) => Some(hold_link("[unex.liaison] identity", &keys.liaison)?),
+        None => None,
+    };
+    let pages = pages_key(secrets, "[unex] pages_key", &keys.pages, false)?.key;
+    Ok(GatewayKeys {
+        agent_link,
+        browser_link,
+        liaison,
+        pages,
+    })
+}
+
+/// The secrets the gateway's keys are held in: the `file` and `env` providers it reads before
+/// anything loads, and any other provider a library gives it, scanned the first time one is named.
+struct GatewaySecrets<'a> {
+    settings: &'a Settings,
+    snapshot: &'a ai6::ConfigSnapshot,
+    plugins: std::cell::OnceCell<Arc<ai6::station::plugins::Plugins>>,
+}
+
+impl<'a> GatewaySecrets<'a> {
+    fn new(settings: &'a Settings, snapshot: &'a ai6::ConfigSnapshot) -> Self {
+        Self {
+            settings,
+            snapshot,
+            plugins: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The provider `source` names, built from the libraries the gateway loads.
+    fn keeper(
+        &self,
+        source: &ai6::directorates::q::secret_kind::SecretSource,
+    ) -> Result<ai6::SecretKeeper, String> {
+        let plugins = self.plugins.get_or_init(|| {
+            Arc::new(
+                plugin_policy(self.settings, self.snapshot)
+                    .scan(&self.settings.located.value.unex.plugins.paths),
+            )
+        });
+        let built = plugins
+            .secret_provider(&source.provider, None)
+            .map_err(|_| format!("secret provider {:?} could not be built", source.provider))?;
+        let keeper = ai6::SecretKeeper::new(built)?;
+        keeper.check_fields(&source.fields)?;
+        Ok(keeper)
+    }
+}
+
+/// The provider a reference names when it is not one every program has.
+fn loaded_source(
+    reference: &ai6::bootstrap::SecretRef,
+) -> Option<&ai6::directorates::q::secret_kind::SecretSource> {
+    match reference {
+        ai6::bootstrap::SecretRef::Provider(source)
+            if !ai6::directorates::q::secret_kind::BUILT_IN.contains(&source.provider.as_str()) =>
+        {
+            Some(source)
+        }
+        _ => None,
+    }
+}
+
+impl universal_exports::gateway_keys::KeySecrets for GatewaySecrets<'_> {
+    fn read(
+        &self,
+        reference: &ai6::bootstrap::SecretRef,
+    ) -> Result<Option<ai6::directorates::m::provider_secrets::Zeroizing<String>>, String> {
+        let Some(source) = loaded_source(reference) else {
+            return universal_exports::gateway_keys::BuiltInSecrets.read(reference);
+        };
+        let keeper = self.keeper(source)?;
+        match keeper.read(&source.key, &source.fields) {
+            Ok(read) => Ok(Some(
+                ai6::directorates::m::provider_secrets::Zeroizing::new(read.value.expose().clone()),
+            )),
+            Err(error) if error.status == ai6::guatiao::Status::GUATIAO_ERR_NOT_FOUND => Ok(None),
+            Err(_) => Err(format!(
+                "{} could not be read; the provider's reason is withheld",
+                reference.describe()
+            )),
+        }
+    }
+
+    fn store_new(&self, reference: &ai6::bootstrap::SecretRef, text: &str) -> Result<bool, String> {
+        let Some(source) = loaded_source(reference) else {
+            return universal_exports::gateway_keys::BuiltInSecrets.store_new(reference, text);
+        };
+        let keeper = self.keeper(source)?;
+        match keeper.store(&source.key, &source.fields, text, None) {
+            Ok(_) => Ok(true),
+            Err(ai6::directorates::q::secret_kind::SecretStoreError::Conflict) => Ok(false),
+            Err(ai6::directorates::q::secret_kind::SecretStoreError::NotOffered) => Err(format!(
+                "{} cannot be written: its provider does not store secrets, so the key must be \
+                 stored there by hand",
+                reference.describe()
+            )),
+            Err(_) => Err(format!(
+                "{} could not be written; the provider's reason is withheld",
+                reference.describe()
+            )),
+        }
     }
 }
 
 /// `[unex.liaison]`: serves A2A to the paired peers on links at `listen`, over TLS when the
-/// gateway has its own, and carries Cables sent to them.
+/// gateway has its own, and carries Cables sent to them, proving itself with `identity`.
 fn start_liaison(
-    settings: &Settings,
     gateway: &universal_exports::Gateway,
     listen: std::net::SocketAddr,
     tls: Option<Arc<rustls::ServerConfig>>,
+    identity: cabuya::auth::Identity,
+    peers: usize,
 ) -> Result<universal_exports::liaison::LinkListener, String> {
-    let located = &settings.located;
     let liaison = gateway.liaison().ok_or("[unex.liaison] is not set up")?;
-    let peers = located.value.unex.liaison.peer.len();
-    let identity = located
-        .liaison_identity()
-        .map_err(|error| format!("[unex.liaison] identity: {error}"))?;
+
     let listener =
-        universal_exports::liaison::LinkListener::start(&liaison, listen, tls, &identity)
+        universal_exports::liaison::LinkListener::start_with(&liaison, listen, tls, identity)
             .map_err(|error| format!("[unex.liaison] {error}"))?;
     eprintln!(
         "universal-exports: Liaison serves A2A links on {} as {} to {peers} paired peer(s)",

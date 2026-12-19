@@ -51,7 +51,7 @@ mod svg;
 pub(crate) mod tools;
 pub(crate) mod views;
 
-pub use pages::PagesConfig;
+pub use pages::{PagesConfig, PagesKey};
 pub use views::ViewLimits;
 
 use std::collections::{HashMap, HashSet};
