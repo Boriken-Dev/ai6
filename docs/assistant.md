@@ -422,6 +422,7 @@ an `ai6ctl apply` document:
 [assistant]
 personal_repo = "/srv/moneypenny/{person_digest}.git"   # or {person}
 allow_elevated = false
+conversations_private = true
 allow_beside_local_missions = false
 
 [assistant.shared.ops]          # a directory group

@@ -9,6 +9,7 @@
 //! [assistant]
 //! personal_repo = "/srv/moneypenny/{person_digest}.git"
 //! allow_elevated = false
+//! conversations_private = true
 //!
 //! [assistant.shared.ops]
 //! repo = "ssh://git@git.example/ops/handbook.git"
