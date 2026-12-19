@@ -411,9 +411,19 @@ pub(super) enum GatePath {
         token: String,
         theater: Arc<TransportClient>,
         port: u16,
+        /// What opens the forward again on `port` when the probe finds it closed.
+        reopen: ForwardReopen,
     },
     /// No way there is open; the reason.
     Down(String),
+}
+
+/// The Cable endpoint a wrapped harness's forward carries, and the slot that holds the forward.
+#[cfg(feature = "cables-mcp")]
+#[derive(Clone)]
+pub(super) struct ForwardReopen {
+    pub(super) target: String,
+    pub(super) forward: Arc<Mutex<Option<crate::directorates::q::transport::Forward>>>,
 }
 
 /// What a re-attached Run's gate is checked by and how far the check may go.
@@ -455,6 +465,8 @@ impl GateCheck {
 enum Probe {
     /// The gate, or the way to it, is down: the reason.
     Down(String),
+    /// The endpoint answers but the forward the harness reaches it through does not.
+    Forward(String),
     /// Nothing on the Theater can make the probe (no `curl` or `nc` to reach the forwarded
     /// port): the gate was not tested, so it is not known to be down.
     Unprobeable(String),
@@ -485,6 +497,7 @@ fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), Probe> {
             token,
             theater,
             port,
+            ..
         } => {
             // The endpoint's desks, then the forward the harness reaches them through.
             GateClient::for_endpoint(url, token, timeout)
@@ -498,12 +511,16 @@ fn gate_answers(path: &GatePath, timeout: Duration) -> Result<(), Probe> {
                     timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
                     ..RunSpec::default()
                 })
-                .map_err(|error| Probe::Down(describe(&error)))?;
+                .map_err(|error| Probe::Forward(describe(&error)))?;
             read_probe(
                 output.code,
                 &String::from_utf8_lossy(&output.stdout.0),
                 *port,
             )
+            .map_err(|probe| match probe {
+                Probe::Down(why) => Probe::Forward(why),
+                other => other,
+            })
         }
     }
 }
@@ -603,8 +620,52 @@ pub(super) fn check_gate_after_reattach(
     };
     let started = Instant::now();
     let mut why = String::new();
+    let mut reopened = false;
     for attempt in 1..=check.tries {
-        match gate_answers(path, check.timeout) {
+        let mut probed = gate_answers(path, check.timeout);
+        // A forward found closed is opened once more, on the port the harness already holds.
+        if let (
+            Err(Probe::Forward(closed)),
+            GatePath::Wrapped {
+                port,
+                reopen,
+                theater,
+                ..
+            },
+            false,
+        ) = (&probed, path, reopened)
+        {
+            reopened = true;
+            let closed = closed.clone();
+            probed = match super::reopen_forward_on(theater, reopen, *port) {
+                Ok(()) => match gate_answers(path, check.timeout) {
+                    Ok(()) => {
+                        note_cause(
+                            state,
+                            mission_id,
+                            "gate-renewed",
+                            run,
+                            [(
+                                TimelineDetailKey::Reason,
+                                format!(
+                                    "the Cable forward was closed ({closed}) and was opened \
+                                     again on port {port}"
+                                ),
+                            )],
+                        );
+                        Ok(())
+                    }
+                    Err(Probe::Forward(why) | Probe::Down(why)) => Err(Probe::Down(format!(
+                        "{closed}; opened again on port {port}, it still did not answer: {why}"
+                    ))),
+                    other => other,
+                },
+                Err(error) => Err(Probe::Down(format!(
+                    "{closed}; it could not be opened again on port {port}: {error}"
+                ))),
+            };
+        }
+        match probed {
             Ok(()) => {
                 note_cause(
                     state,
@@ -633,7 +694,7 @@ pub(super) fn check_gate_after_reattach(
                 );
                 return Err(cause);
             }
-            Err(Probe::Down(error)) => why = error,
+            Err(Probe::Down(error) | Probe::Forward(error)) => why = error,
         }
         let next = started
             .elapsed()

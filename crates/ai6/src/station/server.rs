@@ -3783,20 +3783,13 @@ fn reopen_forward(
     slot: &Mutex<Option<crate::directorates::q::transport::Forward>>,
     port: Option<u16>,
 ) -> Result<String, String> {
-    use crate::directorates::q::transport::ForwardSpec;
     let mut slot = slot
         .lock()
         .map_err(|_| "forward lock was poisoned".to_owned())?;
     if let Some(old) = slot.take() {
         let _ = old.close();
     }
-    let open = |remote_port: u16| {
-        client.forward(&ForwardSpec {
-            remote_host: "127.0.0.1".to_owned(),
-            remote_port,
-            target: target.to_owned(),
-        })
-    };
+    let open = |remote_port: u16| open_forward(client, target, remote_port);
     // The same port keeps a URL the harness already holds valid.
     let forward = match port {
         Some(port) => open(port).or_else(|_| open(0)),
@@ -3811,6 +3804,41 @@ fn reopen_forward(
     let url = format!("http://127.0.0.1:{}/mcp", forward.info().remote_port);
     *slot = Some(forward);
     Ok(url)
+}
+
+#[cfg(feature = "cables-mcp")]
+fn open_forward(
+    client: &TransportClient,
+    target: &str,
+    remote_port: u16,
+) -> Result<crate::directorates::q::transport::Forward, guatiao::library::ProviderError> {
+    use crate::directorates::q::transport::ForwardSpec;
+    client.forward(&ForwardSpec {
+        remote_host: "127.0.0.1".to_owned(),
+        remote_port,
+        target: target.to_owned(),
+    })
+}
+
+/// Opens the closed forward of a wrapped harness again on `port` and nowhere else: the harness
+/// holds that URL, so another port would not reach it.
+#[cfg(feature = "cables-mcp")]
+fn reopen_forward_on(
+    client: &TransportClient,
+    reopen: &recovery::ForwardReopen,
+    port: u16,
+) -> Result<(), String> {
+    let mut slot = reopen
+        .forward
+        .lock()
+        .map_err(|_| "forward lock was poisoned".to_owned())?;
+    if let Some(old) = slot.take() {
+        let _ = old.close();
+    }
+    let forward = open_forward(client, &reopen.target, port)
+        .map_err(|error| crate::directorates::q::transport::describe(&error))?;
+    *slot = Some(forward);
+    Ok(())
 }
 
 /// The Station's side of a Run on a runner; `cables` answers the harness's Cable requests
@@ -8531,6 +8559,10 @@ async fn resume_mission(
                                 token,
                                 theater: route.transport.clone(),
                                 port,
+                                reopen: recovery::ForwardReopen {
+                                    target: route.target.clone(),
+                                    forward: forward.clone(),
+                                },
                             },
                             None => recovery::GatePath::Down(
                                 "the Cable forward to the Theater is not open".to_owned(),

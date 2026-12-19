@@ -900,7 +900,7 @@ async fn live_wrapped(
     );
     let waiting = serde_json::json!([{"tool": "read_cables", "until": "never"}]).to_string();
     start(&state, "mission-1", &waiting).await;
-    let (url, token, forwarded, run) = {
+    let (url, token, forwarded, run, target) = {
         let runs = state.runs.lock().unwrap();
         let operation = &runs["mission-1"];
         let endpoint = operation.cables_mcp.as_ref().unwrap();
@@ -910,6 +910,7 @@ async fn live_wrapped(
             endpoint.token().to_owned(),
             forwarded,
             operation.run.clone(),
+            endpoint.address().to_string(),
         )
     };
     // `http://127.0.0.1:PORT/mcp`: the port the Theater reaches the endpoint on.
@@ -923,6 +924,10 @@ async fn live_wrapped(
         token,
         theater: state.transports.client("box").unwrap(),
         port,
+        reopen: super::recovery::ForwardReopen {
+            target,
+            forward: Arc::new(Mutex::new(None)),
+        },
     };
     (state, path, run, port)
 }
@@ -980,11 +985,13 @@ async fn a_wrapped_harnesss_gate_is_checked_through_its_forwarded_port() {
         url,
         token,
         theater,
+        reopen,
         ..
     } = path
     else {
         unreachable!()
     };
+    // Opened again, the forward reaches nothing: the gate stays unavailable.
     let down = check(
         &state,
         GatePath::Wrapped {
@@ -992,6 +999,10 @@ async fn a_wrapped_harnesss_gate_is_checked_through_its_forwarded_port() {
             token,
             theater,
             port: closed_port,
+            reopen: super::recovery::ForwardReopen {
+                target: "127.0.0.1:1".to_owned(),
+                forward: reopen.forward,
+            },
         },
         Duration::from_millis(1500),
     );
@@ -1029,5 +1040,65 @@ async fn a_wrapped_harnesss_gate_is_checked_through_its_forwarded_port() {
             .unwrap()
             .state,
         MissionState::Working
+    );
+}
+
+/// A wrapped harness whose forward is closed (a Station restart leaves it so) has the forward
+/// opened again once, on the port the harness holds, and the gate answers: the timeline says
+/// `gate-renewed`.
+#[cfg(all(unix, feature = "cables-mcp"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn live_wrapped_gate_is_reopened_after_a_station_restart() {
+    use super::recovery::{GateCheck, GatePath, check_gate_after_reattach};
+    let root = tempfile::tempdir().unwrap();
+    let (state, path, _run, _port) = live_wrapped(root.path()).await;
+    let GatePath::Wrapped {
+        url,
+        token,
+        theater,
+        reopen,
+        ..
+    } = path
+    else {
+        unreachable!()
+    };
+    // The port the harness holds: free, with nothing forwarded on it.
+    let held = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut check = GateCheck::new(
+        &state,
+        Some(GatePath::Wrapped {
+            url,
+            token,
+            theater,
+            port: held,
+            reopen: reopen.clone(),
+        }),
+    );
+    check.tries = 1;
+    check.timeout = Duration::from_secs(10);
+    check.budget = Duration::from_secs(15);
+    let worker = state.clone();
+    let answered = tokio::task::spawn_blocking(move || {
+        check_gate_after_reattach(&worker, "mission-1", Some("run-1"), check)
+    })
+    .await
+    .unwrap();
+    assert_eq!(answered, Ok(()), "the forward is opened again");
+    let renewed = state
+        .intake
+        .timeline_events("G")
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "run" && event.action == "gate-renewed")
+        .count();
+    assert_eq!(renewed, 1);
+    let open = reopen.forward.lock().unwrap();
+    assert_eq!(
+        open.as_ref().map(|forward| forward.info().remote_port),
+        Some(held),
+        "the forward is on the port the harness holds"
     );
 }
