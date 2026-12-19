@@ -560,6 +560,13 @@ a person who removes their last one signs in by another method the policy offers
 and every answer is counted in the login limits, so a client that guesses is held off with `429` as
 one that guesses passwords is.
 
+Outer Office on the web offers **Sign in with a passkey** on its sign-in page when `GET /v1/auth/methods`
+(or a waiting sign-in's `methods`) lists `passkey` and the browser has WebAuthn, and keeps a person's
+passkeys under **Passkeys** in the **API keys** tab of their account page: each with its name, when it was
+made and last used, and add, rename and remove. The options and the browser's answer pass through as
+text. The desktop app has no WebAuthn API: it shows no passkey button and says passkeys are a web
+sign-in.
+
 ## Signing in from a browser
 
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
