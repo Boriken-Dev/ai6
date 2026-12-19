@@ -39,6 +39,9 @@ struct Counts {
     asked: Mutex<Vec<String>>,
     /// Codes the second-factor stand-in was asked to check.
     codes: AtomicUsize,
+    /// Passkey answers the gateway took to the passkey provider: counted by the test as it
+    /// posts one the gateway did not refuse before asking.
+    passkeys: AtomicUsize,
 }
 
 /// The second-factor stand-in of the shared vectors: `123456` for the person already named, and
@@ -516,15 +519,29 @@ async fn every_shared_flow_goes_the_same_through_the_routes() {
     assert!(flows.len() >= 18, "{} flows", flows.len());
     for flow in flows {
         let name = flow["name"].as_str().unwrap();
-        // This gateway loads no passkey provider, so a flow that signs in with one has nothing to ask.
-        if flow["steps"].to_string().contains("\"method\":\"passkey\"") {
-            continue;
-        }
+        let by_passkey = flow["steps"].to_string().contains("\"method\":\"passkey\"");
         // The vectors say `certificate`; this gateway meets a certificate as the identity a
         // trusted proxy asserts.
         let config = proxied(&flow["config"]);
         let ldap = flow["config"].to_string().contains("providers");
-        let h = serve_with(Some(config), ldap, flow_limits()).await;
+        // A flow that signs in with a passkey runs on a gateway that loads the provider, with
+        // the people it names holding a software device each.
+        let h = if by_passkey {
+            serve_passkeys_with(config, ldap, flow_limits()).await
+        } else {
+            serve_with(Some(config), ldap, flow_limits()).await
+        };
+        let mut devices = std::collections::HashMap::new();
+        if by_passkey {
+            for who in ["alice", "bob"] {
+                let mut device = Device::new();
+                let signed = signed_in_by_password(&h, "10.1.2.3", who).await;
+                register_passkey(&h, "10.1.2.3", &signed, &mut device, "flow").await;
+                devices.insert(who, device);
+            }
+            // A device whose passkey no account of this gateway holds.
+            devices.insert("carol", stranger().await);
+        }
         let mut token: Option<String> = None;
         let mut pending: Option<String> = None;
         for (index, step) in flow["steps"].as_array().unwrap().iter().enumerate() {
@@ -538,6 +555,7 @@ async fn every_shared_flow_goes_the_same_through_the_routes() {
                 h.counts.passwords.load(Ordering::SeqCst)
                     + h.counts.proxied.load(Ordering::SeqCst)
                     + h.counts.codes.load(Ordering::SeqCst)
+                    + h.counts.passkeys.load(Ordering::SeqCst)
             };
             let before = calls(&h);
             h.counts.asked.lock().unwrap().clear();
@@ -565,6 +583,16 @@ async fn every_shared_flow_goes_the_same_through_the_routes() {
                     let who = step["name"].as_str().unwrap_or_default();
                     let method = step["method"].as_str().unwrap();
                     let mut body = match method {
+                        "passkey" => {
+                            let device = devices.get_mut(who).expect("a device for this person");
+                            passkey_body(
+                                &h,
+                                address.unwrap_or("10.1.2.3"),
+                                device,
+                                pending.as_deref(),
+                            )
+                            .await
+                        }
                         "password" => {
                             json!({"name": who, "secret": step["secret"].as_str().unwrap()})
                         }
@@ -601,6 +629,16 @@ async fn every_shared_flow_goes_the_same_through_the_routes() {
                         expected_calls = 0;
                     }
                     let (status, answer) = login_as_browser(&h, address, &extra, &body).await;
+                    // The gateway asked its provider unless it refused or rejected the request
+                    // before: a refused answer is `401`, a taken one `201` or `202`.
+                    if method == "passkey"
+                        && matches!(
+                            status,
+                            StatusCode::CREATED | StatusCode::ACCEPTED | StatusCode::UNAUTHORIZED
+                        )
+                    {
+                        h.counts.passkeys.fetch_add(1, Ordering::SeqCst);
+                    }
                     match status {
                         StatusCode::CREATED => {
                             token = answer["token"].as_str().map(str::to_owned);
@@ -2465,6 +2503,11 @@ const SEALING_KEY: &str = "a sealing key of enough bytes.....";
 
 /// A gateway under `policy` whose people may use passkeys, over one file Registry.
 async fn serve_passkeys(policy: Value) -> Served {
+    serve_passkeys_with(policy, false, limits(50)).await
+}
+
+/// [`serve_passkeys`] with the directory `ldap` is asked first when `with_ldap`, and `login`.
+async fn serve_passkeys_with(policy: Value, with_ldap: bool, login: LoginLimits) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let registry = FileRegistry::open(dir.path());
     let shared: Arc<dyn ai6::RegistryBackend> = Arc::new(registry.clone());
@@ -2484,9 +2527,9 @@ async fn serve_passkeys(policy: Value) -> Served {
     );
     let gateway = gateway_with(
         &counts,
-        false,
+        with_ldap,
         &registry,
-        limits(50),
+        login,
         Some(rules(&policy).unwrap()),
         Some(second),
         Some(passkeys),
@@ -2610,6 +2653,16 @@ fn passkey_rule() -> Value {
         {"networks": ["10.0.0.0/8"], "allow": [["password"], ["passkey"]]},
         {"allow": [["passkey"]]}
     ]})
+}
+
+/// A device holding a passkey that no account of another gateway knows, made at a gateway of
+/// its own.
+async fn stranger() -> Device {
+    let elsewhere = serve_passkeys(passkey_rule()).await;
+    let mut device = Device::new();
+    let token = signed_in_by_password(&elsewhere, "10.1.2.3", "alice").await;
+    register_passkey(&elsewhere, "10.1.2.3", &token, &mut device, "elsewhere").await;
+    device
 }
 
 #[tokio::test]
