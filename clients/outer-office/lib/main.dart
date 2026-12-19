@@ -20,6 +20,7 @@ import 'compartments/compartments_page.dart';
 import 'audit/audit_page.dart';
 import 'agents/agent_hub.dart';
 import 'access/person_hub.dart';
+import 'access/passkey_credentials.dart';
 import 'shell/operator_popover.dart';
 import 'agents/agents_page.dart';
 import 'agents/scorecard.dart';
@@ -291,7 +292,9 @@ class MissionBoard extends ChangeNotifier
     http.Client? client,
     Duration? pollInterval = RefreshSettings.defaultRuns,
     OoLimits limits = const OoLimits(),
+    PasskeyCredentials? passkeyCredentials,
   }) : themeId = ooThemePreference(themeId),
+       passkeyCredentials = passkeyCredentials ?? platformPasskeyCredentials(),
        _defaultPollInterval = pollInterval,
        _defaultLimits = limits,
        _client = client ?? http.Client() {
@@ -5635,6 +5638,74 @@ class MissionBoard extends ChangeNotifier
         : ooClock().add(Duration(milliseconds: (seconds * 1000).round()));
   }
 
+  /// The device's WebAuthn: the browser's on the web, none on a desktop build.
+  final PasskeyCredentials passkeyCredentials;
+
+  /// Signs in with a passkey: the first step of a sign-in, or the next step of the one waiting.
+  /// The gateway's options and the device's answer pass through as text.
+  Future<void> loginPasskey() async {
+    final pending = pendingSignIn;
+    loginError = null;
+    loginRetryAt = null;
+    notifyListeners();
+    try {
+      final asked = await _client.post(
+        apiOrigin.resolve('/v1/auth/passkey/challenge'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({'pending': ?pending}),
+      );
+      if (asked.statusCode != 200) {
+        _loginRefused(asked, proxy: false);
+        notifyListeners();
+        return;
+      }
+      final challenge = jsonDecode(asked.body) as Map<String, dynamic>;
+      final String answer;
+      try {
+        answer = await passkeyCredentials.get(challenge['options'] as String);
+      } on PasskeyRefused catch (error) {
+        loginError = error.reason;
+        notifyListeners();
+        return;
+      }
+      final response = await _client.post(
+        apiOrigin.resolve('/v1/auth/login'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'pending': ?pending,
+          'method': 'passkey',
+          'challenge': challenge['challenge'],
+          'secret': answer,
+        }),
+      );
+      await _takeStep(
+        response,
+        'That passkey did not work, or the sign-in ran out. Try again, or start again.',
+      );
+    } on Object {
+      loginError = 'Could not connect to Universal Exports.';
+    }
+    notifyListeners();
+  }
+
+  /// What a sign-in step answered: signed in, waiting for another step, or refused with
+  /// [wrong] for a `401`.
+  Future<void> _takeStep(http.Response response, String wrong) async {
+    switch (response.statusCode) {
+      case 201:
+        pendingSignIn = null;
+        pendingMethods = const [];
+        pendingEnds = null;
+        await _signedIn(jsonDecode(response.body) as Map<String, dynamic>);
+      case 202:
+        _waitForNextStep(response);
+      case 401:
+        loginError = wrong;
+      default:
+        _loginRefused(response, proxy: false);
+    }
+  }
+
   /// Gives the waiting sign-in its next step: a one-time code, or with [recovery] a recovery
   /// code. The code goes only to the gateway and is kept nowhere.
   Future<void> loginCode(String code, {bool recovery = false}) async {
@@ -5653,22 +5724,11 @@ class MissionBoard extends ChangeNotifier
           'secret': code,
         }),
       );
-      switch (response.statusCode) {
-        case 201:
-          pendingSignIn = null;
-          pendingMethods = const [];
-          pendingEnds = null;
-          await _signedIn(jsonDecode(response.body) as Map<String, dynamic>);
-          return;
-        case 202:
-          _waitForNextStep(response);
-        case 401:
-          loginError =
-              'That code did not work, or the sign-in ran out. Try again, or '
-              'start again.';
-        default:
-          _loginRefused(response, proxy: false);
-      }
+      await _takeStep(
+        response,
+        'That code did not work, or the sign-in ran out. Try again, or '
+        'start again.',
+      );
     } on Object {
       loginError = 'Could not connect to Universal Exports.';
     }
@@ -5982,10 +6042,17 @@ class MissionBoard extends ChangeNotifier
 
 /// What `POST /v1/auth/login` accepts, as `GET /v1/auth/methods` says.
 class SignInMethods {
-  const SignInMethods({required this.password, required this.proxy});
+  const SignInMethods({
+    required this.password,
+    required this.proxy,
+    this.passkey = false,
+  });
 
   /// Before the gateway answers, or when it cannot: the form.
   static const unknown = SignInMethods(password: true, proxy: false);
+
+  /// A passkey, from a device that has WebAuthn.
+  final bool passkey;
 
   /// A name and a secret.
   final bool password;
@@ -5998,6 +6065,7 @@ class SignInMethods {
     return SignInMethods(
       password: methods.contains('password'),
       proxy: methods.contains('proxy'),
+      passkey: methods.contains('passkey'),
     );
   }
 }

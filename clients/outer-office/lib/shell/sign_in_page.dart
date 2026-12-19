@@ -79,6 +79,14 @@ class _SignInPageState extends State<SignInPage> {
   final _code = TextEditingController();
   bool _recovery = false;
 
+  /// Whether the waiting sign-in takes a code: a sign-in that waits for a passkey alone does not.
+  bool get _byCode {
+    final methods = widget.board.pendingMethods;
+    return !methods.contains('passkey') ||
+        methods.contains('totp') ||
+        methods.contains('recovery_code');
+  }
+
   bool get _canSendCode =>
       !_submitting && !_holding && _code.text.trim().isNotEmpty;
 
@@ -100,6 +108,18 @@ class _SignInPageState extends State<SignInPage> {
       borderSide: BorderSide(color: tokens.border),
     );
     final canRecover = widget.board.pendingMethods.contains('recovery_code');
+    if (!_byCode) {
+      return [
+        Text(
+          _passkeyHere
+              ? 'Confirm it is you with a passkey.'
+              : 'This sign-in needs a passkey, which only a browser can use. '
+                    'Start again in a browser.',
+          key: const ValueKey('sign-in-help'),
+          style: TextStyle(color: tokens.muted),
+        ),
+      ];
+    }
     return [
       Text(
         _recovery
@@ -166,6 +186,34 @@ class _SignInPageState extends State<SignInPage> {
     if (widget.board.accessToken != null) TextInput.finishAutofillContext();
   }
 
+  /// Whether a passkey may be asked for here: the gateway offers it and this build has WebAuthn.
+  bool get _passkeyHere =>
+      _methods.passkey && widget.board.passkeyCredentials.available;
+
+  Future<void> _signInWithPasskey() async {
+    if (_submitting || _holding) return;
+    setState(() => _submitting = true);
+    await widget.board.loginPasskey();
+    if (mounted) setState(() => _submitting = false);
+  }
+
+  /// The passkey button: [alone] when nothing else signs in, so it is the page's main one.
+  Widget _passkeyButton({required String label, required bool alone}) {
+    final enabled = !_submitting && !_holding;
+    final text = Text(label);
+    return alone
+        ? FilledButton(
+            key: const ValueKey('sign-in-passkey'),
+            onPressed: enabled ? _signInWithPasskey : null,
+            child: text,
+          )
+        : OutlinedButton(
+            key: const ValueKey('sign-in-passkey'),
+            onPressed: enabled ? _signInWithPasskey : null,
+            child: text,
+          );
+  }
+
   Future<void> _signInViaProxy() async {
     if (_submitting || _holding) return;
     setState(() => _submitting = true);
@@ -216,7 +264,24 @@ class _SignInPageState extends State<SignInPage> {
                       const Text(
                         'Continue with the account authenticated by your organization.',
                       ),
-                    if (!waiting && !_methods.password && !_methods.proxy)
+                    if (!waiting &&
+                        !_methods.password &&
+                        !_methods.proxy &&
+                        _passkeyHere)
+                      const Text('Use a passkey saved on this device.'),
+                    if (!waiting &&
+                        !_methods.password &&
+                        !_methods.proxy &&
+                        _methods.passkey &&
+                        !_passkeyHere)
+                      const Text(
+                        'This gateway signs in with a passkey, which only a '
+                        'browser can use. Open Outer Office in a browser.',
+                      ),
+                    if (!waiting &&
+                        !_methods.password &&
+                        !_methods.proxy &&
+                        !_methods.passkey)
                       const Text(
                         'This gateway has no sign-in set up. An administrator can configure '
                         'one.',
@@ -233,18 +298,25 @@ class _SignInPageState extends State<SignInPage> {
                       ),
                     ],
                     if (waiting) ...[
-                      const SizedBox(height: 20),
-                      FilledButton(
-                        onPressed: _canSendCode ? _sendCode : null,
-                        child: _submitting
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Continue'),
-                      ),
+                      if (_passkeyHere &&
+                          widget.board.pendingMethods.contains('passkey')) ...[
+                        const SizedBox(height: 20),
+                        _passkeyButton(label: 'Use a passkey', alone: !_byCode),
+                      ],
+                      if (_byCode) ...[
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: _canSendCode ? _sendCode : null,
+                          child: _submitting
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Continue'),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       TextButton(
                         onPressed: _submitting
@@ -274,6 +346,15 @@ class _SignInPageState extends State<SignInPage> {
                     if (!waiting && _methods.proxy) ...[
                       SizedBox(height: _methods.password ? 12 : 20),
                       _proxyButton(),
+                    ],
+                    if (!waiting && _passkeyHere) ...[
+                      SizedBox(
+                        height: _methods.password || _methods.proxy ? 12 : 20,
+                      ),
+                      _passkeyButton(
+                        label: 'Sign in with a passkey',
+                        alone: !_methods.password && !_methods.proxy,
+                      ),
                     ],
                   ],
                 ),

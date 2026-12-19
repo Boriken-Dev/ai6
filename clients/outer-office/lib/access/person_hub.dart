@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../audit/audit_page.dart';
 import '../factors/second_factor_section.dart';
+import '../factors/passkeys_section.dart';
 import '../keys/keys_section.dart';
 import '../main.dart';
 import '../reports/reports_page.dart';
@@ -154,6 +155,8 @@ class PersonHub extends StatelessWidget {
                               KeysSection(board: board),
                               const SizedBox(height: 18),
                               SecondFactorSection(board: board),
+                              const SizedBox(height: 18),
+                              PasskeysSection(board: board),
                             ],
                           )
                         : PersonKeys(board: board, person: id),
