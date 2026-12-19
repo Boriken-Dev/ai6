@@ -641,7 +641,7 @@ the `kind` of step, its `target` (for a push, `REMOTE:REF` such as
 | `not_required` | The Operation's [green ink policy](operations.md#green-ink) lets this Agent's clearance take the step. |
 | `approved` | A live class authorisation covers it, or a person already signed it; `expires_at` says until when. |
 | `pending` | A person decides. The Mission is `blocked` with reason `green-ink` until then. |
-| `rejected`, `expired` | Do not take the step. A request nobody decides within 24 hours (`request_ttl_secs`) expires as refused, and is kept where a person can [re-arm it](#expired-requests). |
+| `rejected`, `expired` | Do not take the step. A request nobody decides within 24 hours (`request_ttl_secs`) expires undecided, and what then becomes of it is its [`on_expiry`](#when-a-request-expires): by default it is parked, kept where a person can [re-arm it](#expired-requests). |
 
 An incident is one Mission's failure chain. While a green ink request is open, later asks on that
 Mission return `pending` with the first request's ID, including asks from later Runs. The ruling
@@ -770,13 +770,36 @@ authorisation's `ID KINDS PATTERN`), never the Agent's reason or form answers:
 | `green_ink.approved`, `green_ink.rejected`, `green_ink.answered` | the signer | A person decides a step request or submits answers to `ask_person` |
 | `green_ink.revoked` | the person | An approval is withdrawn |
 | `green_ink.expired` | `expiry` | The Station tells the Agent a request expired undecided |
+| `approval.expired.park`, `approval.expired.re_ask`, `approval.expired.enacted` | `expiry` | A request that expired undecided is parked (told as expired), asked again, or has its recommended option approved |
 | `green_ink.rearmed` | the person | A request that expired undecided waits for a decision again |
 | `class_authorization.created`, `class_authorization.revoked` | the person | A class authorisation is granted or withdrawn |
 | `class_authorization.used` | `class:<id>` | A class authorisation approves a request |
 
+### When a request expires
+
+A request may carry the option its Agent recommends (`recommended`, the `id` of one of its `options`) and
+what becomes of it if nobody decides in time (`on_expiry`), both arguments of `request_approval`. Both are
+shown beside the deadline in Outer Office and in `ai6ctl green-ink list`.
+
+| `on_expiry` | At expiry |
+| --- | --- |
+| `park` | The request stays expired, parked for a person to re-arm. Nothing is refused and nothing is taken; the Agent is told it is parked, not refused, and must not take the step. |
+| `re_ask` | The Station opens the same request again with a new deadline, as a person's re-arm would (`rearmed.by` is `expiry`), and tells the Agent it waits again. |
+| `enact_recommendation` | The recommended option is approved: the approval is signed `expiry`, never by a person, covers only that option's step, and the Agent is told its recommendation was enacted. |
+
+A request that names no mode takes its Operation's charge's `default_on_expiry` (`park`; see
+[charges](charges.md#configuration)); a default of `enact_recommendation` falls back to `park` for a request
+with no recommendation or one the policy does not let be enacted. A step that needs green ink is enacted on
+expiry only when the Station's `[approvals] enact_on_expiry_for_green_ink` is on and the effective policy accepts
+it: the shipped `default` profile asks for `false` (a Station with it on is outside that profile, and the request
+is refused when it asks for `enact_recommendation`), and `open` accepts it. The policy is read when the
+request is filed and again at expiry; where it does not accept, the request stays parked. A step that needs no
+green ink (a referral held for a person) is enacted without that check. An approval the expiry signed is never
+read as a person's green ink: clearance changes, stewardship and promotion steps, which need a person, ignore it.
+
 ### Expired requests
 
-A request nobody decided in time counts as refused and leaves the inbox; it does not vanish. The
+A request nobody decided in time leaves the inbox without being refused; it does not vanish. The
 Expired tab of the Green Ink page, `GET .../green-ink/expired?since=UNIX` and `ai6ctl green-ink list
 --expired` list those that expired since `since`, by default within `[text]
 green_ink_expired_window` (30 days), the newest first and at most `[registry.limits.approvals]

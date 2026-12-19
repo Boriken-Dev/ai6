@@ -103,6 +103,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `stuck_blocked_after` | 3,600 | **Blocked or held stuck after.** Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one. |
 | `stuck_charge_after` | 600 | **Charge stuck after.** For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one. |
 | `approval_unconsumed_wakes` | 2 | **Approval unconsumed after wakes.** For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one. |
+| `default_on_expiry` | `park` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). |
 | `max_reports_per_turn` | 10 | **Reports assessed a turn.** Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report. |
 | `failing_after` | 3 | **Failed turns before degraded.** Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one. |
 | `max_text_chars` | 500 | **Text one act records.** Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole. |
@@ -587,6 +588,11 @@ Mission, or, when it cannot, calls `approval_not_enacted { approval, reason }`: 
 [Report](reports.md) of the Operation, kind `approval-not-enacted`, linked to the approval and its Mission,
 which reaches whoever decided through the attention feed (no Cable), and is audited
 `approval.not_enacted`. It changes nothing else: the approval still covers its step until it lapses.
+
+A request an Agent files with `request_approval` may carry a recommended option and an `on_expiry` mode
+(`park`, `re_ask` or `enact_recommendation`); with none, the charge's `default_on_expiry` applies, `park` by
+default. [When a request expires](missions.md#when-a-request-expires) describes what each does and when a
+step that needs green ink may be enacted.
 
 An approval still unused after `approval_unconsumed_wakes` of the charge's turns is told again as a
 `health` event, flag `approval-unconsumed`, naming the request, the Mission and the turns it stood through,
