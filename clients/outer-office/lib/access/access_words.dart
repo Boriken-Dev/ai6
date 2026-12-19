@@ -96,6 +96,8 @@ const _areas = <(String, Map<String, String>)>[
       'station.read': 'see',
       'station.configure': 'configure',
       'station.enroll': 'enroll peers on',
+      'station.host': 'reach and repair the host of',
+      'station.host.grant': 'grant access to the host of',
     },
   ),
   ('Roster', {'roster.read': 'see', 'roster.manage': 'change'}),
