@@ -360,6 +360,7 @@ name = "ai6-agent-claude"
 version = "0.1.0"
 dependencies = [
  "ai6",
+ "ai6-api",
  "ai6-terminal-pty",
  "coqui-acp-claude",
  "serde",
@@ -375,6 +376,7 @@ version = "0.1.0"
 dependencies = [
  "agentic-host-process",
  "ai6",
+ "ai6-api",
  "ai6-terminal-pty",
  "coqui-acp-api",
  "coqui-acp-codex",
@@ -392,6 +394,8 @@ name = "ai6-api"
 version = "0.1.0"
 dependencies = [
  "coqui-acp-api",
+ "coqui-acp-harness",
+ "coqui-builder",
  "guatiao",
  "serde",
  "serde_json",

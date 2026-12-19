@@ -8,7 +8,6 @@ ai6::guatiao::providers!(ClaudeHandler);
 mod loadout;
 mod settings;
 mod stream;
-mod terminal;
 
 #[cfg(test)]
 mod fixed;
@@ -63,7 +62,7 @@ use settings::{
 };
 use stream::{InitializeAnswer, JsonObject, StreamLine};
 
-use terminal::{Link, TerminalSpawn};
+use ai6_api::handler_terminal::{Link, TerminalSpawn};
 
 /// Claude Code AgentHandler configuration.
 #[derive(Debug, Clone, ToValue, FromValue, Schema)]
@@ -2400,6 +2399,7 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
         environment,
         limits,
         link,
+        launch_environment: true,
     };
     let sink = Arc::clone(&shared);
     let session = match Session::start(&launch, &spawner, settings, move |event| sink.tell(event)) {

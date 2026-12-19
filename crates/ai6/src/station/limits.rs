@@ -1467,29 +1467,7 @@ impl SecretPromptLimits {
     }
 }
 
-/// `[terminal_output]`.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
-#[map(deny_unknown_fields)]
-pub struct TerminalOutputLimits {
-    /// Bytes of one line of a JSON harness's output held while the rest arrives.
-    #[schema(title = "Longest line of JSON output", format = "bytes")]
-    #[map(default = TerminalOutputLimits::default().json_line_bytes)]
-    pub json_line_bytes: Limit,
-    /// Bytes of one terminal control sequence before it is read as text.
-    #[schema(title = "Longest terminal control sequence", format = "bytes")]
-    #[map(default = TerminalOutputLimits::default().csi_bytes)]
-    pub csi_bytes: Limit,
-}
-
-impl Default for TerminalOutputLimits {
-    fn default() -> Self {
-        Self {
-            json_line_bytes: Limit::at(64 * MIB),
-            csi_bytes: Limit::at(64),
-        }
-    }
-}
+pub use ai6_api::terminal::TerminalOutputLimits;
 
 /// `[green_ink]`.
 #[non_exhaustive]

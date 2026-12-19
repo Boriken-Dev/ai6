@@ -34,7 +34,6 @@ mod members;
 pub mod mission_proposals;
 pub mod missions;
 pub mod notes;
-mod opaque_json;
 pub mod pages;
 pub mod pairing;
 pub mod policies;
@@ -50,10 +49,10 @@ pub mod secrets;
 pub mod sleepers;
 pub mod station_host;
 pub mod trials;
+pub use ai6_api::OpaqueJson;
 pub(crate) use members::Ordered;
 #[cfg(feature = "daemon")]
 pub(crate) use members::{Items, Soft};
-pub use opaque_json::OpaqueJson;
 
 pub use check_in::{
     AgentClearance, AgentRetirement, ChargeCoverage, ChargeLiveness, CheckIn, ControlLiveness,

@@ -11,7 +11,6 @@ mod limits;
 mod loadout;
 mod policy;
 mod sandbox;
-mod terminal;
 mod tools;
 
 #[cfg(test)]
@@ -64,7 +63,7 @@ use serde::Deserialize;
 #[cfg(test)]
 use serde_json::{Value, json};
 
-use terminal::{Link, TerminalSpawn};
+use ai6_api::handler_terminal::{Link, TerminalSpawn};
 
 /// The visible models in the app server's answer to `model/list` and their reasoning efforts.
 fn models_of(answer: &Reply<ModelList>) -> Answer<Vec<ModelInfo>> {
@@ -1073,6 +1072,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         environment: environment.clone(),
         limits,
         link,
+        launch_environment: false,
     };
     let sink = Arc::clone(&shared);
     let session = AppServer::start(&launch, &spawner, settings, move |event| sink.tell(event))

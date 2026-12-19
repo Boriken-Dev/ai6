@@ -207,6 +207,7 @@ coqui-acp-env = { workspace = true, features = ["testing"] }
 coqui-acp-litellm = { workspace = true, features = ["standin"] }
 coqui-acp-openwebui = { workspace = true, features = ["standin"] }
 coqui-aos = { workspace = true, features = ["test-support"] }
+ai6-api = { path = "../ai6-api", features = ["test-support"] }
 bohio-client.workspace = true
 bohio-proto.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }

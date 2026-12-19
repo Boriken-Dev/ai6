@@ -1,6 +1,6 @@
 [package]
 name = "ai6-api"
-description = "The AI6 provider kinds (Source, Tracker, safe house, account provider) and the values they carry, for providers that do not link the Station"
+description = "The AI6 provider kinds (Source, Tracker, safe house, account provider, terminal) and the values they carry, for providers that do not link the Station"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -10,10 +10,16 @@ repository.workspace = true
 publish.workspace = true
 exclude = [".*", "*.local.*"]
 
+[features]
+# The terminal a Claude Code or Codex handler starts its harness through: the `handler_terminal` module.
+handler-terminal = ["dep:coqui-acp-harness"]
+# `OpaqueJson::of` and `OpaqueJson::json`, for a test that writes JSON by hand.
+test-support = []
+
 [dependencies]
 coqui-acp-api.workspace = true
+coqui-acp-harness = { workspace = true, optional = true }
+coqui-builder.workspace = true
 guatiao = { workspace = true, features = ["provider"] }
 serde = { workspace = true, features = ["std"] }
-
-[dev-dependencies]
 serde_json.workspace = true

@@ -1,21 +1,25 @@
-//! The Station's terminal, as the process `coqui-acp-claude` starts Claude Code through.
+//! The terminal an Agent handler starts its harness through: Claude Code and Codex both write
+//! one JSON value per line to a program the Station's terminal provider runs.
 //!
 //! The terminal may be a pseudo-terminal, whose output carries controls, breaks long lines and
 //! echoes what is written to it, so the output is read through [`JsonLines`] and the echo of each
-//! request is dropped before the driver reads it.
+//! request is dropped before the driver reads it. A handler passes a [`TerminalSpawn`] to its
+//! harness driver as the [`Spawn`] it starts the program with, and keeps the [`Link`] to end the
+//! program and to ask how the last line was read.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ai6::directorates::q::terminal::{
-    AgentTerminal, ExitInfo, JsonLines, READ_TIMED_OUT, STREAM_COLS, Spec, StreamLine, TerminalRun,
+use crate::terminal::{
+    AgentTerminal, ExitInfo, JsonLines, READ_TIMED_OUT, STREAM_COLS, Spec, StreamLine,
+    TerminalOutputLimits, TerminalRun,
 };
-use ai6::guatiao::library::Object;
-use ai6::guatiao::{FromValue, ToValue};
-use ai6::station::limits::TerminalOutputLimits;
-use coqui_acp_claude::harness::process::{Exit, Launch, Process, Spawn, Spawned};
+use coqui_acp_harness::process::{Exit, Launch, Process, Spawn, Spawned};
+use guatiao::FromValue;
+use guatiao::ToValue;
+use guatiao::library::Object;
 use serde::de::IgnoredAny;
 
 /// How long one read of the terminal waits before it looks at whether the Run was ended.
@@ -26,7 +30,7 @@ const ECHOES: usize = 64;
 
 /// What the reader thread and the Run share about the terminal.
 #[derive(Default)]
-pub(crate) struct Link {
+pub struct Link {
     /// Whether the line read last was rebuilt from the terminal's rendering rather than read as
     /// written ([`StreamLine::Json::rebuilt`]); an approval acts on the exact text only.
     pub rebuilt: AtomicBool,
@@ -48,22 +52,31 @@ impl Link {
     }
 }
 
-/// Starts Claude Code on the Station's terminal provider.
-pub(crate) struct TerminalSpawn {
+/// Starts the harness on the Station's terminal provider.
+pub struct TerminalSpawn {
+    /// The Station's terminal provider.
     pub terminal: Object<dyn AgentTerminal>,
-    pub environment: std::collections::BTreeMap<String, String>,
+    /// The Run's environment.
+    pub environment: BTreeMap<String, String>,
+    /// How much of a line of the harness's output is held while the rest arrives, and how long a
+    /// terminal control may be.
     pub limits: TerminalOutputLimits,
+    /// What the Run keeps of the terminal.
     pub link: Arc<Link>,
+    /// Whether [`TerminalSpawn::environment`] is changed by what the launch asks of it (see
+    /// [`child_environment`]), or is the program's whole environment as it stands.
+    pub launch_environment: bool,
 }
 
-/// The environment Claude Code starts with: the Run's own, then what the launch asks of it (`coqui-acp-claude` puts the
-/// hook plugin's token there): `clear_env` starts from nothing, `remove_env` drops variables, and `env` sets over both.
-fn child_environment(
-    run: &std::collections::BTreeMap<String, String>,
+/// The environment a harness starts with: the Run's own, then what the launch asks of it (Claude
+/// Code's hook plugin puts its token there): `clear_env` starts from nothing, `remove_env` drops
+/// variables, and `env` sets over both.
+pub fn child_environment(
+    run: &BTreeMap<String, String>,
     launch: &Launch,
-) -> std::collections::BTreeMap<String, String> {
+) -> BTreeMap<String, String> {
     let mut environment = if launch.clear_env {
-        std::collections::BTreeMap::new()
+        BTreeMap::new()
     } else {
         run.clone()
     };
@@ -94,7 +107,11 @@ impl Spawn for TerminalSpawn {
                 .cwd
                 .as_ref()
                 .map(|cwd| cwd.to_string_lossy().into_owned()),
-            env: Some(child_environment(&self.environment, launch)),
+            env: Some(if self.launch_environment {
+                child_environment(&self.environment, launch)
+            } else {
+                self.environment.clone()
+            }),
             rows: 24,
             cols: STREAM_COLS,
         };
@@ -130,7 +147,7 @@ impl Spawn for TerminalSpawn {
     }
 }
 
-/// The lines written to Claude Code that its terminal may echo back, as the text written.
+/// The lines written to the harness that its terminal may echo back, as the text written.
 #[derive(Default)]
 struct EchoLines(VecDeque<Vec<u8>>);
 
@@ -163,7 +180,7 @@ impl EchoLines {
 
 type Echoes = Arc<Mutex<EchoLines>>;
 
-/// Claude Code's standard input: what is written is also remembered, for the terminal's echo.
+/// The harness's standard input: what is written is also remembered, for the terminal's echo.
 struct Input {
     run: Arc<Object<dyn TerminalRun>>,
     echoes: Echoes,
@@ -185,7 +202,7 @@ impl Write for Input {
     }
 }
 
-/// Claude Code's output as the lines it wrote: controls removed, a line the terminal broke
+/// The harness's output as the lines it wrote: controls removed, a line the terminal broke
 /// joined, the echo of what was written dropped.
 struct Output {
     run: Arc<Object<dyn TerminalRun>>,
@@ -301,21 +318,20 @@ impl Process for Program {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/mod.rs"]
-mod test_support;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use guatiao::library::ProviderError;
+    use guatiao::{Status, Value};
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn the_launch_sets_over_the_runs_environment_and_clears_and_removes_what_it_asks() {
-        let run = std::collections::BTreeMap::from([
+        let run = BTreeMap::from([
             ("KEPT".to_owned(), "1".to_owned()),
             ("DROPPED".to_owned(), "2".to_owned()),
             ("SET".to_owned(), "old".to_owned()),
         ]);
-        let mut launch = Launch::new("claude").env("SET", "new").env("ADDED", "3");
+        let mut launch = Launch::new("harness").env("SET", "new").env("ADDED", "3");
         launch.remove_env = vec!["DROPPED".into()];
         let merged = child_environment(&run, &launch);
         assert_eq!(merged["SET"], "new");
@@ -324,61 +340,9 @@ mod tests {
         assert!(!merged.contains_key("DROPPED"));
         let cleared = child_environment(
             &run,
-            &Launch::new("claude").clear_env(true).env("ONLY", "4"),
+            &Launch::new("harness").clear_env(true).env("ONLY", "4"),
         );
         assert_eq!(cleared.len(), 1, "{cleared:?}");
-    }
-
-    /// A stand-in for Claude Code's `http` hook: a shell that posts a `StopFailure` to the listener with the token
-    /// from its own environment, as the plugin's hook does.
-    #[cfg(unix)]
-    fn post_stop_failure(environment: &std::collections::BTreeMap<String, String>) -> String {
-        const HOOK: &str = r#"exec 3<>/dev/tcp/127.0.0.1/$HOOK_PORT
-body='{"hook_event_name":"StopFailure","error":"rate_limit"}'
-printf 'POST /hook HTTP/1.1\r\nhost: x\r\nX-Coqui-Token: %s\r\ncontent-length: %s\r\n\r\n%s' "$COQUI_ACP_HOOK_TOKEN" "${#body}" "$body" >&3
-head -n1 <&3"#;
-        let out = std::process::Command::new("bash")
-            .arg("-c")
-            .arg(HOOK)
-            .env_clear()
-            .envs(environment)
-            .output()
-            .expect("bash runs the stand-in");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_hook_token_in_the_launch_reaches_claude_code_so_its_post_is_accepted() {
-        use coqui_acp_claude::plugin::{HookEvent, HookReceiver, TOKEN_VARIABLE};
-        let (told, arrived) = std::sync::mpsc::channel();
-        let receiver = HookReceiver::start(&coqui_acp_claude::HookSettings::new(), move |event| {
-            let _ = told.send(event);
-        })
-        .expect("the listener starts");
-        let port = receiver
-            .url()
-            .rsplit(':')
-            .next()
-            .unwrap()
-            .split('/')
-            .next()
-            .unwrap()
-            .to_owned();
-        let run = std::collections::BTreeMap::from([
-            ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
-            ("HOOK_PORT".to_owned(), port),
-        ]);
-        // As the Run's environment alone: no token, so the listener refuses the post.
-        let refused = post_stop_failure(&run);
-        assert!(!refused.contains("200"), "no token, no hook: {refused:?}");
-        let launch = Launch::new("claude").env(TOKEN_VARIABLE, receiver.token());
-        let reply = post_stop_failure(&child_environment(&run, &launch));
-        assert!(reply.contains("200"), "{reply}");
-        let event = arrived
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("the report arrives");
-        assert!(matches!(event, HookEvent::StopFailure(_)), "{event:?}");
     }
 
     #[test]
@@ -392,7 +356,7 @@ head -n1 <&3"#;
         assert!(echoes.take(b"{\"type\":\"user\",\"message\":\"hi\"}"));
         assert!(
             !echoes.take(b"{\"type\":\"user\",\"message\":\"hi\"}"),
-            "an echo is dropped once: the same line read again is Claude Code's own"
+            "an echo is dropped once: the same line read again is the harness's own"
         );
     }
 
@@ -408,74 +372,190 @@ head -n1 <&3"#;
         assert!(echoes.take(format!("{{\"n\":{ECHOES}}}").as_bytes()));
     }
 
-    /// A program on the real `pty` provider that echoes each line it reads, ended `\r\n` as a
-    /// terminal that renders its input does, and then writes a line of its own.
-    #[cfg(unix)]
-    #[test]
-    fn a_pty_program_that_echoes_a_written_line_has_the_echo_dropped() {
-        use ai6::directorates::q::terminal::TerminalBridge;
-        use ai6::station::limits::TerminalOutputLimits;
-        use ai6::station::plugins::Plugins;
-        use std::io::BufRead;
+    /// A terminal whose program echoes each line written to it, ended `\r\n` as a terminal that
+    /// renders its input does, and then writes a line of its own.
+    #[derive(Default)]
+    struct EchoingRun {
+        output: Mutex<VecDeque<u8>>,
+        written: AtomicUsize,
+        killed: AtomicUsize,
+    }
 
-        const SCRIPT: &str = r#"n=0; while IFS= read -r line; do n=$((n+1)); printf '%s\r\n' "$line"; printf '{"own":%s}\n' "$n"; done"#;
-        // The provider is loaded as a plugin Cargo built, as the Station does: two providers
-        // cannot be linked into one binary.
-        let library = super::test_support::built("ai6-terminal-pty");
-        let configs = std::collections::BTreeMap::from([(
-            "pty".to_owned(),
-            ai6::ChosenSettings::from_serde(&serde_json::json!({ "allow_root": true })).unwrap(),
-        )]);
-        let provider = Plugins::scan(&[library])
-            .provider_configs(configs)
-            .terminal("pty", None)
-            .expect("the pty terminal provider loads");
-        let terminal = TerminalBridge::agent_terminal(provider);
+    impl TerminalRun for EchoingRun {
+        fn pid(&self) -> i64 {
+            1
+        }
+
+        fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
+            let mut output = self.output.lock().unwrap();
+            if output.is_empty() {
+                drop(output);
+                std::thread::sleep(std::time::Duration::from_millis(timeout_ms.max(1) as u64));
+                return Ok(READ_TIMED_OUT);
+            }
+            let count = dst.len().min(output.len());
+            for slot in &mut dst[..count] {
+                *slot = output.pop_front().unwrap();
+            }
+            Ok(count as i64)
+        }
+
+        fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
+            let number = self.written.fetch_add(1, Ordering::AcqRel) + 1;
+            let mut output = self.output.lock().unwrap();
+            output.extend(data.trim_ascii_end());
+            output.extend(b"\r\n");
+            output.extend(format!("{{\"own\":{number}}}\r\n").bytes());
+            Ok(())
+        }
+
+        fn resize(&self, _rows: i64, _cols: i64) -> Result<(), ProviderError> {
+            Ok(())
+        }
+
+        fn kill(&self) -> Result<(), ProviderError> {
+            self.killed.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+
+        fn exit_status(&self, _timeout_ms: i64) -> Result<Value, ProviderError> {
+            ExitInfo {
+                running: self.killed.load(Ordering::Acquire) == 0,
+                code: None,
+                signal: None,
+            }
+            .to_value()
+            .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))
+        }
+    }
+
+    /// Hands out one [`EchoingRun`] and remembers the environment it was started with.
+    struct EchoingTerminal {
+        run: Arc<EchoingRun>,
+        spec: Mutex<Option<Spec>>,
+    }
+
+    struct SharedRun(Arc<EchoingRun>);
+
+    impl TerminalRun for SharedRun {
+        fn pid(&self) -> i64 {
+            self.0.pid()
+        }
+
+        fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
+            self.0.read(dst, timeout_ms)
+        }
+
+        fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
+            self.0.write(data)
+        }
+
+        fn resize(&self, rows: i64, cols: i64) -> Result<(), ProviderError> {
+            self.0.resize(rows, cols)
+        }
+
+        fn kill(&self) -> Result<(), ProviderError> {
+            self.0.kill()
+        }
+
+        fn exit_status(&self, timeout_ms: i64) -> Result<Value, ProviderError> {
+            self.0.exit_status(timeout_ms)
+        }
+    }
+
+    impl AgentTerminal for Arc<EchoingTerminal> {
+        fn spawn(&self, spec: &Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            *self.spec.lock().unwrap() = Some(Spec::from_value(spec).unwrap());
+            Ok(SharedRun(Arc::clone(&self.run)).into_object())
+        }
+
+        fn spawn_private(&self, spec: &Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            self.spawn(spec)
+        }
+    }
+
+    fn started(
+        launch_environment: bool,
+        launch: &Launch,
+    ) -> (Spawned, Arc<Link>, Arc<EchoingTerminal>) {
+        let terminal = Arc::new(EchoingTerminal {
+            run: Arc::new(EchoingRun::default()),
+            spec: Mutex::new(None),
+        });
         let link = Arc::new(Link::default());
         let spawn = TerminalSpawn {
-            terminal,
-            environment: Default::default(),
+            terminal: Arc::clone(&terminal).into_object(),
+            environment: BTreeMap::from([("RUN".to_owned(), "1".to_owned())]),
             limits: TerminalOutputLimits::default(),
             link: Arc::clone(&link),
+            launch_environment,
         };
-        let launch = Launch::new("/bin/sh").arg("-c").arg(SCRIPT);
-        let spawned = spawn.spawn(&launch).expect("the pty starts the program");
+        (spawn.spawn(launch).unwrap(), link, terminal)
+    }
+
+    #[test]
+    fn the_echo_of_a_written_line_is_dropped_and_only_the_programs_own_line_is_read() {
+        let (spawned, link, _) = started(true, &Launch::new("harness"));
         let Spawned {
-            mut stdin,
-            stdout,
-            process,
-            ..
+            mut stdin, stdout, ..
         } = spawned;
-        let done = Arc::new(AtomicBool::new(false));
-        let watchdog = {
-            let (done, link) = (Arc::clone(&done), Arc::clone(&link));
-            std::thread::spawn(move || {
-                for _ in 0..300 {
-                    if done.load(Ordering::Acquire) {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                link.kill();
-            })
-        };
         let mut stdout = io::BufReader::new(stdout);
         let written = [
-            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"a\nb \u001b é \"q\""}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"first"}}"#,
             r#"{"type":"user","message":{"role":"user","content":"second"}}"#,
         ];
         for (number, line) in written.iter().enumerate() {
             stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
             let mut read = String::new();
-            stdout.read_line(&mut read).unwrap();
+            io::BufRead::read_line(&mut stdout, &mut read).unwrap();
             assert_eq!(
                 read.trim_end(),
                 format!("{{\"own\":{}}}", number + 1),
-                "the echo of {line} was dropped and only the program's own line read"
+                "the echo of {line} was dropped"
             );
         }
-        done.store(true, Ordering::Release);
-        let _ = process.kill();
-        watchdog.join().unwrap();
+        assert_eq!(*link.last.lock().unwrap(), b"{\"own\":2}");
+        assert!(!link.rebuilt.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn killing_the_link_ends_the_program_and_the_output_then_ends() {
+        let (spawned, link, terminal) = started(true, &Launch::new("harness"));
+        let Spawned {
+            stdout, process, ..
+        } = spawned;
+        link.kill();
+        assert_eq!(terminal.run.killed.load(Ordering::Acquire), 1);
+        let mut stdout = io::BufReader::new(stdout);
+        let mut rest = String::new();
+        assert_eq!(
+            io::Read::read_to_string(&mut stdout, &mut rest).unwrap(),
+            0,
+            "the output of a killed program ends instead of waiting for more"
+        );
+        assert!(
+            process.try_wait().unwrap().is_some(),
+            "the program reports that it ended"
+        );
+    }
+
+    #[test]
+    fn the_program_kills_through_its_process_handle_too() {
+        let (spawned, link, terminal) = started(true, &Launch::new("harness"));
+        spawned.process.kill().unwrap();
+        assert_eq!(terminal.run.killed.load(Ordering::Acquire), 1);
+        assert!(link.killed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_launch_environment_is_applied_only_when_the_handler_asks() {
+        let launch = Launch::new("harness").env("SET", "launch");
+        let (_, _, applied) = started(true, &launch);
+        let env = applied.spec.lock().unwrap().clone().unwrap().env.unwrap();
+        assert_eq!(env["RUN"], "1");
+        assert_eq!(env["SET"], "launch");
+        let (_, _, untouched) = started(false, &launch);
+        let env = untouched.spec.lock().unwrap().clone().unwrap().env.unwrap();
+        assert_eq!(env, BTreeMap::from([("RUN".to_owned(), "1".to_owned())]));
     }
 }

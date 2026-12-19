@@ -20,13 +20,13 @@ impl OpaqueJson {
         serde_json::from_value(self.0)
     }
 
-    pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<T> {
+    /// The payload as a `T`, or `None` when it is not one.
+    pub fn read<T: DeserializeOwned>(&self) -> Option<T> {
         T::deserialize(&self.0).ok()
     }
 
-    pub(crate) fn as_deserializer(
-        &self,
-    ) -> impl serde::de::IntoDeserializer<'_, serde_json::Error> {
+    /// The payload as a deserializer, to read a `T` from it without a copy.
+    pub fn as_deserializer(&self) -> impl serde::de::IntoDeserializer<'_, serde_json::Error> {
         &self.0
     }
 
@@ -85,15 +85,15 @@ impl OpaqueJson {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl OpaqueJson {
     /// `value` as a payload, for a test that writes JSON by hand.
-    pub(crate) fn of(value: serde_json::Value) -> Self {
+    pub fn of(value: serde_json::Value) -> Self {
         Self(value)
     }
 
     /// The payload as a JSON value, for a test to index.
-    pub(crate) fn json(&self) -> serde_json::Value {
+    pub fn json(&self) -> serde_json::Value {
         self.0.clone()
     }
 }

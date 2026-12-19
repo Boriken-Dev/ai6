@@ -16,6 +16,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 tracing.workspace = true
 ai6 = { path = "../../../ai6", default-features = false }
+ai6-api = { path = "../../../ai6-api", features = ["handler-terminal"] }
 coqui-acp-claude.workspace = true
 serde.workspace = true
 serde_json.workspace = true
