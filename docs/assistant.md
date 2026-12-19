@@ -52,6 +52,15 @@ message), Universal Exports sends the earlier Run as `continues` and no `run_id`
 resumes nothing, starts a new Run from the authorized recap and reports the continuation, and
 the earlier Run stays as it was.
 
+Before a harness starts or resumes, the Station asks the tool address it is about to give it
+for the tools the conversation's token sees (`tools/list`). The address is the `station`
+record's `assistant_tools_url` (a base URL, edited live; the path of her endpoint is joined to
+it) or, when that is unset, the address the Station publishes to. A Station that cannot reach
+it, is refused its token, or is not shown `profile` and `attention` starts no harness: the
+message is refused with `tools-unavailable (transport)`, `tools-unavailable (authorization)` or
+`tools-unavailable (missing tools)` and the app shows that as the conversation's error, rather
+than a chat with silently fewer tools. Another Station is tried as for any refusal.
+
 On an [ACP agent](acp.md#the-acp-handler) AI6 does not choose her tools. It refuses what the agent
 asks leave for beyond reading and her own MCP tools, and the rest is the agent's to give up: she
 is not restricted on Grok without the [agent profile](acp.md#grok) that takes its own tools away.
@@ -2028,9 +2037,15 @@ or one of her drawings, opens enlarged on a click, where it pans and zooms; the 
 read back with `GET /v1/user/moneypenny/images/{sha256}`, which answers only them.
 
 **Reading a turn.** A finished turn leads with her answer. The tools she called are one
-collapsed **Sources checked (N)** row after it, which opens to each tool's name and how many
-times it ran; while she is still answering the row reads **Checking sources… (N)** where the
-first call was. A refused tool, a question, a proposal and a view stay where they came, since
+collapsed **Sources checked (N)** row after it. N counts the reads of her data tools that
+answered: the gateway records each call of a read tool as it serves it, with the tool, the
+identifiers it named (the scope; none is every Operation the person may read) and whether it
+answered, so a refused or failed lookup, a shell call and her own reference pages are not
+sources. The row opens to each source with its scope and the time it was read, and lists the
+attempts that did not answer under **Coverage gaps** with the reason. A conversation the
+gateway rebuilds from its log after a restart keeps the names of the tools but not these
+tags, so its earlier turns show no row. While she is still answering the row reads **Checking
+sources… (N)** where the first call was. A refused tool, a question, a proposal and a view stay where they came, since
 they ask something of the person. Above the composer a **scope chip** says what the next
 message is about: by default the page the person is on (**Operation · guatiao**,
 **Mission · m-7**, **Station · station-b**), which is the route sent with the message. The chip's
