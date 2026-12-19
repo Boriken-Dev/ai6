@@ -1,11 +1,12 @@
 //! Another Station's host as a Theater: its environment over that Station's node.
 //!
 //! `access = { station = "<id>" }` names a Station, never an address. Where its node listens and
-//! the key it answers with are the signed record that Station published ([`StationNode`]); the
-//! key this Station answers with is its own node key. What this Station may do on that host is
-//! what the node's grants to it allow: a node that grants it nothing leaves the host unreachable,
-//! with the grant to make named. Every command and terminal started there is audited first
-//! ([`act::audited`]), and not run when the record cannot be written.
+//! the key it answers with are the signed record that Station published
+//! ([`StationNode`](crate::directorates::registry::node_grants::StationNode)); the key this Station
+//! answers with is its own node key. What this Station may do on that host is what the node's
+//! grants to it allow: a node that grants it nothing leaves the host unreachable, with the grant to
+//! make named. Every command and terminal started there is audited first ([`act::audited`]), and
+//! not run when the record cannot be written.
 
 use std::io;
 use std::path::{Path, PathBuf};
