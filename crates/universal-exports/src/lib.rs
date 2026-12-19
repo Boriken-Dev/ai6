@@ -7431,6 +7431,7 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .map(ToString::to_string)
             .collect(),
         evidence: record.evidence.clone(),
+        evidence_flags: record.evidence_flags(),
         probe_requested: record.probe_requested,
         recommendation: record.recommendation.clone(),
         starts: record.starts.clone(),

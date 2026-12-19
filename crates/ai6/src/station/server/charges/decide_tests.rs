@@ -138,6 +138,62 @@ fn the_decision_tools_answer_as_recorded() {
 }
 
 #[test]
+fn a_done_decision_is_held_on_a_finding_another_run_read_and_passes_on_this_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    let key = filed(&state, "G-4", "verifying");
+    let own = desk(&state, "007");
+
+    // The finding `run` leaves names no Run, so it is not fresh coverage of this one.
+    let held = own.decide(&key, "done", "all there", None).unwrap_err();
+    assert!(
+        held.contains("not fresh coverage") && held.contains("read for no named Run"),
+        "{held}"
+    );
+    let record = state.intake.latest_run(&key).unwrap().unwrap();
+    let branch = record.deliverables[0].clone();
+    let other = Evidence::new(
+        branch.clone(),
+        crate::directorates::registry::runs::ProbeResult::Found,
+        "the branch is there",
+        6.0,
+    )
+    .produced_by("an-earlier-run", 1.0, 6.0);
+    state
+        .intake
+        .update_run(
+            &record.id,
+            &state.station_id,
+            record.fence,
+            RunUpdate::default().evidence(vec![other]),
+        )
+        .unwrap();
+    let held = own.decide(&key, "done", "all there", None).unwrap_err();
+    assert!(held.contains("read for another Run"), "{held}");
+
+    // A finding read for this Run, over its interval, is.
+    let record = state.intake.latest_run(&key).unwrap().unwrap();
+    let at = record.coverage_start().unwrap_or_default() + 10.0;
+    let fresh = Evidence::new(
+        branch,
+        crate::directorates::registry::runs::ProbeResult::Found,
+        "the branch is there",
+        at,
+    )
+    .produced_by(record.id.as_str(), at - 5.0, at);
+    state
+        .intake
+        .update_run(
+            &record.id,
+            &state.station_id,
+            record.fence,
+            RunUpdate::default().evidence(vec![fresh]),
+        )
+        .unwrap();
+    own.decide(&key, "done", "all there", None).unwrap();
+}
+
+#[test]
 fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
     use crate::directorates::m::approvals::ActionScope;
     use crate::directorates::registry::approvals::{ApprovalRequest, Ruling};

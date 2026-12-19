@@ -268,20 +268,28 @@ impl DecisionDesk {
                 .get(&record.mission_id)
                 .map(|mission| mission.state)
         }) == Some(MissionState::Verifying);
-        let latest = |evidence: &[crate::directorates::registry::runs::Evidence], wanted: &_| {
+        // What the latest finding of a deliverable says, and whether it is fresh coverage of this
+        // Run: another Run's, or a carried-over one a deliverable does not accept, is not.
+        let latest = |evidence: &[Evidence], wanted: &Deliverable| {
             evidence
                 .iter()
                 .rev()
                 .find(|found| &found.deliverable == wanted)
-                .map(|found| found.result)
+                .map(|found| {
+                    (
+                        found.result,
+                        found.freshness(record).counts(wanted.accepts_prior),
+                    )
+                })
         };
         let mut evidence = record.evidence.clone();
-        // What the charge already read back and found stands; anything else is read now.
+        // What the charge already read back and found for this Run stands; anything else is read
+        // now.
         if here
             && record.deliverables.iter().any(|wanted| {
                 !matches!(
                     latest(&evidence, wanted),
-                    Some(ProbeResult::Found | ProbeResult::Unprobed)
+                    Some((ProbeResult::Found | ProbeResult::Unprobed, true))
                 )
             })
         {
@@ -296,16 +304,23 @@ impl DecisionDesk {
                 .find(|found| &found.deliverable == wanted)
             {
                 None => open.push(format!("{wanted}: not read back yet")),
-                Some(found)
-                    if matches!(found.result, ProbeResult::Missing | ProbeResult::Failed) =>
-                {
-                    open.push(format!(
-                        "{wanted}: {} ({})",
-                        found.result.as_str(),
-                        found.detail
-                    ));
+                Some(found) => {
+                    let freshness = found.freshness(record);
+                    if !freshness.counts(wanted.accepts_prior) {
+                        open.push(format!(
+                            "{wanted}: its finding was {} ({}), so it is not fresh coverage; \
+                             read it back for this Run",
+                            freshness.says(),
+                            found.result.as_str()
+                        ));
+                    } else if matches!(found.result, ProbeResult::Missing | ProbeResult::Failed) {
+                        open.push(format!(
+                            "{wanted}: {} ({})",
+                            found.result.as_str(),
+                            found.detail
+                        ));
+                    }
                 }
-                Some(_) => {}
             }
         }
         if open.is_empty() {

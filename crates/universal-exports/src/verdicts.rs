@@ -1031,6 +1031,10 @@ mod tests {
             "{detail}"
         );
         assert_eq!(attempt["evidence"][0]["result"], "missing");
+        assert_eq!(
+            attempt["evidence_flags"][0]["freshness"], "unattributed",
+            "a finding that names no Run is flagged beside the Run's claim"
+        );
         assert!(
             attempt["evidence"][0]["detail"]
                 .as_str()

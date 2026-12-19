@@ -300,10 +300,10 @@ pub use directorates::registry::pins::{AccountPins, PinChange, PinMatch, PinStor
 pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::runs::{
-    Evidence, FinalReport, Judging, MissionVerdict, NewRun, NewRunBuilder, OutcomeVerdict,
-    ProbeResult, PromptRecord, RanLoadout, RanOn, RolloverCause, RunEnd, RunEndKind, RunError,
-    RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus, RunUpdate, WorkspaceNotes,
-    WorkspaceRollover, judged_run,
+    Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
+    NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, RolloverCause,
+    RunEnd, RunEndKind, RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus,
+    RunUpdate, WorkspaceNotes, WorkspaceRollover, judged_run,
 };
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RunNow, SLEEPER_BRIEF_SOURCE, Sleeper,

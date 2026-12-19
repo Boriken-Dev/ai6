@@ -3602,13 +3602,23 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
         );
     }
     if !found.is_empty() {
-        println!("EVIDENCE\tRESULT\tDETAIL");
+        println!("EVIDENCE\tRESULT\tDETAIL\tRUN\tCOLLECTED\tFRESHNESS");
         for found in found {
+            let freshness = attempt
+                .evidence_flags
+                .iter()
+                .find(|flag| flag.deliverable == found.deliverable && flag.at == found.at)
+                .map_or("fresh", |flag| flag.freshness.as_str());
+            let collected = found.collected.map_or_else(
+                || "-".to_owned(),
+                |span| format!("{}..{}", span.from, span.to),
+            );
             println!(
-                "{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{collected}\t{freshness}",
                 plain(&found.deliverable.to_string()),
                 found.result.as_str(),
-                plain(&found.detail)
+                plain(&found.detail),
+                plain(found.run.as_deref().unwrap_or("-")),
             );
         }
     }

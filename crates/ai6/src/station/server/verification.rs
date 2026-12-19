@@ -141,6 +141,7 @@ pub(super) fn probe_all(
         .safe_house
         .as_ref()
         .and_then(|house| house.branch.clone());
+    let (run, since) = reading_for(state, mission_id);
     deliverables
         .iter()
         .map(|deliverable| {
@@ -151,14 +152,28 @@ pub(super) fn probe_all(
                 (repo.as_deref(), work.as_deref(), own_branch.as_deref()),
                 &limits,
             );
-            Evidence::new(
-                deliverable.clone(),
-                result,
-                detail,
-                state.clock.now() as f64,
-            )
+            let at = state.clock.now() as f64;
+            let found = Evidence::new(deliverable.clone(), result, detail, at);
+            match &run {
+                Some(run) => found.produced_by(run.clone(), since.unwrap_or(at).min(at), at),
+                None => found,
+            }
         })
         .collect()
+}
+
+/// The Run the Mission's probes read for, and when the coverage that Run answers for begins.
+fn reading_for(state: &DaemonState, mission_id: &str) -> (Option<String>, Option<f64>) {
+    let Some(hold) = run_hold(state, mission_id) else {
+        return (None, None);
+    };
+    let since = state
+        .intake
+        .run(&hold.id)
+        .ok()
+        .flatten()
+        .and_then(|record| record.coverage_start());
+    (Some(hold.id), since)
 }
 
 fn probe_one(
@@ -379,11 +394,11 @@ fn record_failed_probe(state: &DaemonState, mission_id: &str, hold: &RunHold, wh
     let Some(deliverable) = deliverable else {
         return;
     };
-    let failed = Evidence::new(
-        deliverable,
-        ProbeResult::Failed,
-        why.to_owned(),
-        state.clock.now() as f64,
+    let at = state.clock.now() as f64;
+    let failed = Evidence::new(deliverable, ProbeResult::Failed, why.to_owned(), at).produced_by(
+        hold.id.clone(),
+        at,
+        at,
     );
     let update = RunUpdate::default().evidence(vec![failed]).probed();
     if let Err(error) = state
@@ -408,11 +423,19 @@ fn report_readback(state: &DaemonState, mission: &Mission, attempt: &str, eviden
     let text = evidence
         .iter()
         .map(|found| {
+            let from = found.run.as_ref().map_or_else(
+                || "no Run named".to_owned(),
+                |run| match found.collected {
+                    Some(span) => format!("Run {run}, collected {} to {}", span.from, span.to),
+                    None => format!("Run {run}"),
+                },
+            );
             format!(
-                "{}: {} ({})",
+                "{}: {} ({}; {from}{})",
                 found.deliverable,
                 found.result.as_str(),
-                found.detail
+                found.detail,
+                if found.prior { ", prior" } else { "" },
             )
         })
         .collect::<Vec<_>>()
@@ -786,6 +809,71 @@ mod tests {
                 ProbeResult::Found
             ],
             "the evidence grows, oldest first"
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn evidence_from_a_previous_run_is_flagged_at_verification() {
+        use crate::directorates::registry::runs::Freshness;
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", AGENTS);
+        let mission_id = mission_for(&state, "stale", "shipper");
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_verifying(&state, &mission_id).await;
+        let record = latest(&state, &mission_id);
+        let hold = run_hold(&state, &mission_id).unwrap();
+        let wanted = record.deliverables[0].clone();
+        let since = record.coverage_start().unwrap_or_default();
+
+        // An earlier Run's finding, offered as this Run's, and context carried over on purpose.
+        let earlier = Evidence::new(wanted.clone(), ProbeResult::Found, "it was there", since)
+            .produced_by("an-earlier-run", since - 100.0, since - 50.0);
+        let carried = Evidence::new(wanted.clone(), ProbeResult::Found, "it was there", since)
+            .produced_by(record.id.as_str(), since, since + 1.0)
+            .reused();
+        state
+            .intake
+            .update_run(
+                &hold.id,
+                &state.station_id,
+                hold.fence,
+                RunUpdate::default().evidence(vec![earlier, carried]),
+            )
+            .unwrap();
+        let flags = latest(&state, &mission_id).evidence_flags();
+        let how: Vec<_> = flags
+            .iter()
+            .map(|flag| (flag.freshness, flag.run.as_deref()))
+            .collect();
+        assert_eq!(
+            how,
+            [
+                (Freshness::OtherRun, Some("an-earlier-run")),
+                (Freshness::Prior, Some(record.id.as_str())),
+            ]
+        );
+        assert!(
+            !Freshness::OtherRun.counts(true),
+            "no deliverable accepts it"
+        );
+        assert!(Freshness::Prior.counts(true) && !Freshness::Prior.counts(false));
+
+        // What the Station reads now is read for this Run, from its start to the probe.
+        assert_eq!(probe_and_record(&state, &mission_id), Ok(2));
+        let after = latest(&state, &mission_id);
+        let read: Vec<_> = after.evidence[2..].iter().collect();
+        assert_eq!(read.len(), 2);
+        for found in read {
+            assert_eq!(found.run.as_deref(), Some(record.id.as_str()));
+            assert_eq!(found.freshness(&after), Freshness::Fresh);
+            let span = found.collected.unwrap();
+            assert!(span.from <= span.to && span.to >= since, "{span:?}");
+        }
+        assert_eq!(
+            after.evidence_flags().len(),
+            2,
+            "the old findings stay flagged"
         );
         stop(&state);
     }

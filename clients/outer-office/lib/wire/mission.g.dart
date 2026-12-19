@@ -331,6 +331,7 @@ class WireBoardMissionHistory {
     this.verdict,
     this.deliverables = const [],
     this.evidence = const [],
+    this.evidenceFlags = const [],
     this.probeRequested,
     this.recommendation,
     this.starts = const [],
@@ -403,6 +404,9 @@ class WireBoardMissionHistory {
   /// What the Station's probes found of those, oldest first.
   final List<WireBoardMissionHistoryEvidence> evidence;
 
+  /// The findings among `evidence` that are not fresh coverage of this run: another Run's, read before its window, carried over from earlier work, or tied to no Run.
+  final List<WireBoardMissionHistoryEvidenceFlags> evidenceFlags;
+
   /// When a probe was asked for, as Unix seconds, until the Station has run it.
   final double? probeRequested;
 
@@ -438,6 +442,7 @@ class WireBoardMissionHistory {
     verdict: json['verdict'] == null ? null : WireBoardMissionHistoryVerdict.fromJson(json['verdict'] as Map<String, dynamic>),
     deliverables: json['deliverables'] == null ? const [] : [for (final item0 in json['deliverables'] as List<dynamic>) item0 as String],
     evidence: json['evidence'] == null ? const [] : [for (final item0 in json['evidence'] as List<dynamic>) WireBoardMissionHistoryEvidence.fromJson(item0 as Map<String, dynamic>)],
+    evidenceFlags: json['evidence_flags'] == null ? const [] : [for (final item0 in json['evidence_flags'] as List<dynamic>) WireBoardMissionHistoryEvidenceFlags.fromJson(item0 as Map<String, dynamic>)],
     probeRequested: json['probe_requested'] == null ? null : (json['probe_requested'] as num).toDouble(),
     recommendation: json['recommendation'] == null ? null : WireBoardMissionHistoryRecommendation.fromJson(json['recommendation'] as Map<String, dynamic>),
     starts: json['starts'] == null ? const [] : [for (final item0 in json['starts'] as List<dynamic>) WireBoardMissionHistoryStarts.fromJson(item0 as Map<String, dynamic>)],
@@ -572,6 +577,9 @@ class WireBoardMissionHistoryEvidence {
     required this.result,
     required this.detail,
     required this.at,
+    this.run,
+    this.collected,
+    this.prior,
   });
 
   /// What was probed.
@@ -586,10 +594,70 @@ class WireBoardMissionHistoryEvidence {
   /// When the probe ran, as Unix seconds.
   final double at;
 
+  /// The Run (its UID) whose look produced it. Evidence no Run is named for is [`Freshness::Unattributed`].
+  final String? run;
+
+  /// The interval it was collected over.
+  final WireBoardMissionHistoryEvidenceCollected? collected;
+
+  /// Whether it is context carried over from earlier work and not read for this Run: it counts as coverage only for a deliverable that `accepts_prior`.
+  final bool? prior;
+
   factory WireBoardMissionHistoryEvidence.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEvidence(
     deliverable: json['deliverable'] as String,
     result: json['result'] as String,
     detail: json['detail'] as String,
+    at: (json['at'] as num).toDouble(),
+    run: json['run'] == null ? null : json['run'] as String,
+    collected: json['collected'] == null ? null : WireBoardMissionHistoryEvidenceCollected.fromJson(json['collected'] as Map<String, dynamic>),
+    prior: json['prior'] == null ? null : json['prior'] as bool,
+  );
+}
+
+/// The interval it was collected over.
+class WireBoardMissionHistoryEvidenceCollected {
+  const WireBoardMissionHistoryEvidenceCollected({
+    required this.from,
+    required this.to,
+  });
+
+  /// When the collection began.
+  final double from;
+
+  /// When it ended.
+  final double to;
+
+  factory WireBoardMissionHistoryEvidenceCollected.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEvidenceCollected(
+    from: (json['from'] as num).toDouble(),
+    to: (json['to'] as num).toDouble(),
+  );
+}
+
+/// The `WireBoardMissionHistoryEvidenceFlags` shape.
+class WireBoardMissionHistoryEvidenceFlags {
+  const WireBoardMissionHistoryEvidenceFlags({
+    required this.deliverable,
+    required this.freshness,
+    this.run,
+    required this.at,
+  });
+
+  /// What was probed.
+  final String deliverable;
+
+  /// Where the finding comes from.
+  final String freshness;
+
+  /// The Run it was read for, when it names one.
+  final String? run;
+
+  /// When it was read, as Unix seconds.
+  final double at;
+
+  factory WireBoardMissionHistoryEvidenceFlags.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEvidenceFlags(
+    deliverable: json['deliverable'] as String,
+    freshness: json['freshness'] as String,
+    run: json['run'] == null ? null : json['run'] as String,
     at: (json['at'] as num).toDouble(),
   );
 }

@@ -740,6 +740,37 @@ pub struct Evidence {
     pub detail: String,
     /// When the probe ran, as Unix seconds.
     pub at: f64,
+    /// The Run (its UID) whose look produced it. Evidence no Run is named for is
+    /// [`Freshness::Unattributed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// The interval it was collected over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collected: Option<Collected>,
+    /// Whether it is context carried over from earlier work and not read for this Run: it counts
+    /// as coverage only for a deliverable that `accepts_prior`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default)]
+    pub prior: bool,
+}
+
+/// The interval a finding was collected over, as Unix seconds.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
+pub struct Collected {
+    /// When the collection began.
+    pub from: f64,
+    /// When it ended.
+    pub to: f64,
+}
+
+impl Collected {
+    /// The interval `from` to `to`.
+    pub fn new(from: f64, to: f64) -> Self {
+        Self { from, to }
+    }
 }
 
 impl Evidence {
@@ -755,8 +786,118 @@ impl Evidence {
             result,
             detail: detail.into(),
             at,
+            run: None,
+            collected: None,
+            prior: false,
         }
     }
+
+    /// This finding as read for the Run `run` over `from` to `to`.
+    #[must_use]
+    pub fn produced_by(mut self, run: impl Into<String>, from: f64, to: f64) -> Self {
+        self.run = Some(run.into());
+        self.collected = Some(Collected::new(from, to));
+        self
+    }
+
+    /// This finding marked as context carried over from earlier work.
+    #[must_use]
+    pub fn reused(mut self) -> Self {
+        self.prior = true;
+        self
+    }
+
+    /// How this finding stands against `run`, the Run whose coverage it would be: whether it
+    /// was read for that Run, over its interval, or is another's or carried over.
+    pub fn freshness(&self, run: &RunRecord) -> Freshness {
+        if self.prior {
+            return Freshness::Prior;
+        }
+        let (Some(by), Some(span)) = (&self.run, &self.collected) else {
+            return Freshness::Unattributed;
+        };
+        if *by != run.id {
+            return Freshness::OtherRun;
+        }
+        // Probes read a clock that counts whole seconds.
+        if run
+            .coverage_start()
+            .is_some_and(|start| span.to < start.floor())
+        {
+            return Freshness::Before;
+        }
+        Freshness::Fresh
+    }
+}
+
+/// Where a finding comes from, against the Run it is offered as coverage for.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
+pub enum Freshness {
+    /// Read for this Run, within its interval.
+    Fresh,
+    /// Marked as context carried over from earlier work.
+    Prior,
+    /// Read for another Run.
+    OtherRun,
+    /// Read for this Run, but before its window or start.
+    Before,
+    /// No Run or interval is named, so it cannot be tied to this one.
+    Unattributed,
+}
+
+impl Freshness {
+    /// The spelling on the wire and in reports.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fresh => "fresh",
+            Self::Prior => "prior",
+            Self::OtherRun => "other-run",
+            Self::Before => "before",
+            Self::Unattributed => "unattributed",
+        }
+    }
+
+    /// Whether a finding of this coverage counts as fresh coverage of a deliverable that does
+    /// or does not accept prior evidence.
+    pub const fn counts(self, accepts_prior: bool) -> bool {
+        match self {
+            Self::Fresh => true,
+            Self::Prior => accepts_prior,
+            Self::OtherRun | Self::Before | Self::Unattributed => false,
+        }
+    }
+
+    /// What it says, for a person reading why a finding does not count.
+    pub const fn says(self) -> &'static str {
+        match self {
+            Self::Fresh => "read for this Run",
+            Self::Prior => "context carried over from earlier work",
+            Self::OtherRun => "read for another Run",
+            Self::Before => "read before this Run's window began",
+            Self::Unattributed => "read for no named Run",
+        }
+    }
+}
+
+/// A finding that is not fresh coverage of the Run it is kept on, shown beside that Run's claim.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
+pub struct EvidenceFlag {
+    /// What was probed.
+    pub deliverable: Deliverable,
+    /// Where the finding comes from.
+    pub freshness: Freshness,
+    /// The Run it was read for, when it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// When it was read, as Unix seconds.
+    pub at: f64,
 }
 
 /// What a person found when they checked a Mission's outcome.
@@ -1004,6 +1145,60 @@ impl RunRecord {
     pub fn leased_at(&self, now: f64) -> bool {
         !self.status.is_closed() && self.lease_expires >= now
     }
+
+    /// When the coverage this Run answers for begins, in Unix seconds: its window's start for a
+    /// standing window, else when it was recorded. `None` when neither is known.
+    pub fn coverage_start(&self) -> Option<f64> {
+        self.window
+            .as_deref()
+            .and_then(window_start)
+            .map(|start| start as f64)
+            .or(self.opened_at)
+    }
+
+    /// The findings kept on this Run that are not fresh coverage of it, oldest first.
+    pub fn evidence_flags(&self) -> Vec<EvidenceFlag> {
+        self.evidence
+            .iter()
+            .filter_map(|found| {
+                let freshness = found.freshness(self);
+                (freshness != Freshness::Fresh).then(|| EvidenceFlag {
+                    deliverable: found.deliverable.clone(),
+                    freshness,
+                    run: found.run.clone(),
+                    at: found.at,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The start of a window labelled `20261025T0300Z`, in Unix seconds; a manual window's label
+/// has none.
+fn window_start(label: &str) -> Option<i64> {
+    let (date, clock) = label.strip_suffix('Z')?.split_once('T')?;
+    let digits = |text: &str, from: usize, to: usize| -> Option<u32> {
+        text.get(from..to)?
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| text[from..to].parse().ok())
+            .flatten()
+    };
+    if date.len() != 8 || clock.len() != 4 {
+        return None;
+    }
+    let month = time::Month::try_from(u8::try_from(digits(date, 4, 6)?).ok()?).ok()?;
+    let day = u8::try_from(digits(date, 6, 8)?).ok()?;
+    let year = i32::try_from(digits(date, 0, 4)?).ok()?;
+    let at = time::Date::from_calendar_date(year, month, day)
+        .ok()?
+        .with_hms(
+            u8::try_from(digits(clock, 0, 2)?).ok()?,
+            u8::try_from(digits(clock, 2, 4)?).ok()?,
+            0,
+        )
+        .ok()?;
+    Some(at.assume_utc().unix_timestamp())
 }
 
 /// A Run to record, built with defaults for the optional parts.
@@ -3957,6 +4152,53 @@ mod tests {
         object.remove("restrictions");
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(registry.run("s-1").unwrap().unwrap().restrictions, None);
+    }
+
+    #[test]
+    fn a_finding_counts_as_coverage_only_for_the_run_and_window_it_was_read_for() {
+        let mut run = opened_for_test("m-1", 2);
+        run.window = Some("20261025T0300Z".to_owned());
+        let start = 1_792_897_200.0;
+        assert_eq!(run.coverage_start(), Some(start), "the window's start");
+        run.window = Some("manual-20261025T030012Z".to_owned());
+        run.opened_at = Some(7.0);
+        assert_eq!(
+            run.coverage_start(),
+            Some(7.0),
+            "a manual window has no start"
+        );
+        run.window = Some("20261025T0300Z".to_owned());
+
+        let wanted = Deliverable::parse("branch:x").unwrap();
+        let found = || Evidence::new(wanted.clone(), ProbeResult::Found, "there", start + 5.0);
+        let id = run.id.clone();
+        let cases = [
+            (found(), Freshness::Unattributed),
+            (
+                found().produced_by("m-1.1", start, start + 5.0),
+                Freshness::OtherRun,
+            ),
+            (
+                found().produced_by(id.as_str(), start - 60.0, start - 30.0),
+                Freshness::Before,
+            ),
+            (
+                found().produced_by(id.as_str(), start, start + 5.0),
+                Freshness::Fresh,
+            ),
+            (
+                found()
+                    .produced_by(id.as_str(), start, start + 5.0)
+                    .reused(),
+                Freshness::Prior,
+            ),
+        ];
+        for (evidence, expected) in cases {
+            assert_eq!(evidence.freshness(&run), expected, "{evidence:?}");
+        }
+        assert!(Freshness::Fresh.counts(false) && !Freshness::Prior.counts(false));
+        let json = serde_json::to_string(&found()).unwrap();
+        assert!(!json.contains("run") && !json.contains("prior"), "{json}");
     }
 
     #[test]

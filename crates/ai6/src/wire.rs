@@ -67,9 +67,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, ExecutionMode, MissionUsage,
-    MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout, Requirements, Resources,
-    Restriction, RouteRef, RunEnd, RunStart, StationReport,
+    AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, EvidenceFlag, ExecutionMode,
+    MissionUsage, MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout,
+    Requirements, Resources, Restriction, RouteRef, RunEnd, RunStart, StationReport,
 };
 pub use ai6_diptel::station::{RuleView, SettingFinding, SettingsStatus};
 
@@ -226,6 +226,10 @@ pub struct MissionRun {
     /// What the Station's probes found of those, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// The findings among `evidence` that are not fresh coverage of this run: another Run's,
+    /// read before its window, carried over from earlier work, or tied to no Run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_flags: Vec<EvidenceFlag>,
     /// When a probe was asked for, as Unix seconds, until the Station has run it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe_requested: Option<f64>,

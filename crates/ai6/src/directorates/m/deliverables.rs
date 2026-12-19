@@ -79,7 +79,14 @@ pub struct Deliverable {
     pub kind: DeliverableKind,
     /// What names it, for the kinds that take one.
     pub target: Option<String>,
+    /// Whether evidence carried over from earlier work, marked prior, may count as its coverage.
+    /// Written `accepts_prior:` before the rest (`accepts_prior:file:out.txt`); the default is
+    /// that only evidence read for the Run counts.
+    pub accepts_prior: bool,
 }
+
+/// What spells [`Deliverable::accepts_prior`] in front of the kind.
+const ACCEPTS_PRIOR: &str = "accepts_prior:";
 
 /// Why a deliverable could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,16 +103,30 @@ impl std::error::Error for InvalidDeliverable {}
 impl Deliverable {
     /// A deliverable of `kind` naming `target`.
     pub fn new(kind: DeliverableKind, target: Option<String>) -> Self {
-        Self { kind, target }
+        Self {
+            kind,
+            target,
+            accepts_prior: false,
+        }
     }
 
-    /// Reads `kind` or `kind:target`.
+    /// This deliverable, counting evidence marked prior as its coverage.
+    #[must_use]
+    pub fn accepting_prior(mut self) -> Self {
+        self.accepts_prior = true;
+        self
+    }
+
+    /// Reads `kind` or `kind:target`, with `accepts_prior:` in front when prior evidence counts.
     ///
     /// # Errors
     ///
     /// For an unknown kind, an empty target, a target with control characters, or a kind that
     /// needs a target and has none.
     pub fn parse(text: &str) -> Result<Self, InvalidDeliverable> {
+        if let Some(rest) = text.trim_start().strip_prefix(ACCEPTS_PRIOR) {
+            return Self::parse(rest).map(Self::accepting_prior);
+        }
         let (name, target) = match text.split_once(':') {
             Some((name, target)) => (name, Some(target)),
             None => (text, None),
@@ -135,6 +156,9 @@ impl Deliverable {
 
 impl fmt::Display for Deliverable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.accepts_prior {
+            f.write_str(ACCEPTS_PRIOR)?;
+        }
         match &self.target {
             Some(target) => write!(f, "{}:{target}", self.kind.as_str()),
             None => f.write_str(self.kind.as_str()),
@@ -204,6 +228,18 @@ mod tests {
             Deliverable::parse("file: x.md ").unwrap().target.as_deref(),
             Some("x.md")
         );
+    }
+
+    #[test]
+    fn prior_evidence_counts_only_for_a_deliverable_that_accepts_it() {
+        let plain = Deliverable::parse("file:out.txt").unwrap();
+        assert!(!plain.accepts_prior);
+        let accepting = Deliverable::parse("accepts_prior:file:out.txt").unwrap();
+        assert!(accepting.accepts_prior);
+        assert_eq!(accepting.to_string(), "accepts_prior:file:out.txt");
+        assert_eq!(accepting.clone(), plain.clone().accepting_prior());
+        assert_ne!(accepting, plain);
+        assert!(Deliverable::parse("accepts_prior:file").is_err());
     }
 
     #[test]
