@@ -722,6 +722,27 @@ async fn pools_lists_an_operations_accounts_and_their_quota() {
         )
     );
     assert_eq!(printed[2], "team\tbeta\tanthropic-api-key\t0\t-\t-\t-\t0");
+    assert_eq!(
+        printed.len(),
+        3,
+        "no account needs a sign-in yet: {printed:?}"
+    );
+    registry
+        .mark_sign_in_needed(&ai6::AccountRef::new("team", "beta"), "401 Unauthorized")
+        .unwrap();
+    let signing = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &["pools", "--operation", "operation-01"],
+        )
+        .await,
+    );
+    assert_eq!(
+        signing[3..],
+        ["", "SIGN_IN_NEEDED\tWHY", "team/beta\t401 Unauthorized"],
+        "{signing:?}"
+    );
     let refused = ai6ctl(
         server.clone(),
         None,

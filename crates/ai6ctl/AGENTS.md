@@ -108,7 +108,8 @@ WebSocket attachments connect directly. API requests continue to use the person'
   as tab-separated `POOL ACCOUNT KIND RUNS WINDOWS READ_UNIX LIMITED_UNTIL_UNIX TOKENS_TODAY` (`READ_UNIX`: when the newest window was last read):
   `RUNS` is `active/max_concurrent` (or the count without a limit), `WINDOWS`
   `name=42.5%` per window (`name=?` without a figure) or `-`, `LIMITED_UNTIL_UNIX` `-`
-  unless in the future; `RUNS` counts other Operations' Runs too. A refusal names
+  unless in the future; `RUNS` counts other Operations' Runs too. When an account needs a sign-in, a blank line and
+  `SIGN_IN_NEEDED WHY` rows (`POOL/ACCOUNT` and the provider's words) follow. A refusal names
   `pool.read`.
 - `ai6ctl pools usage <POOL> <ACCOUNT> --operation <OPERATION_ID>` posts `.../pools/{pool}/{account}/usage`, which asks a
   Station holding the account to read its usage from its provider now (a reading made a moment ago is reused), and prints the

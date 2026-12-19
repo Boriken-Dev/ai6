@@ -5122,6 +5122,9 @@ struct PoolAccount {
     other_runs: usize,
     windows: Vec<PoolWindow>,
     limited_until: Option<f64>,
+    /// Why a person must sign it in again; it does not lapse.
+    #[serde(default)]
+    sign_in_needed: Option<String>,
     tokens_today: u64,
     #[serde(default)]
     login: Option<PoolLogin>,
@@ -5691,6 +5694,24 @@ fn print_pools(board: &PoolBoard, now: f64) {
                 .map_or_else(|| "-".to_owned(), |until| format!("{until:.0}")),
             account.tokens_today,
         );
+    }
+    if board
+        .accounts
+        .iter()
+        .any(|account| account.sign_in_needed.is_some())
+    {
+        println!();
+        println!("SIGN_IN_NEEDED\tWHY");
+        for account in &board.accounts {
+            if let Some(why) = &account.sign_in_needed {
+                println!(
+                    "{}/{}\t{}",
+                    plain(&account.pool),
+                    plain(&account.account),
+                    plain(why)
+                );
+            }
+        }
     }
     if board.accounts.iter().any(|account| account.login.is_some()) {
         println!();
