@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "ai6_agent_handler",
-      "floor_hash": 3530023424,
+      "floor_hash": 3630239796,
       "object": false,
       "doc": "Starts or resumes the configured Agent implementation.",
       "slots": [
@@ -87,6 +87,16 @@
             "type": "value"
           },
           "doc": "Whether the harness can load exactly an assistant's [`AssistantMode::skills`] and no\nother skill: `None` when it can, else why not, in a sentence; a Station installs no\nskill for a handler that cannot. The default: it cannot."
+        },
+        {
+          "name": "assistant_tool_limit",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why the harness is not held, by the handler's own settings, to the tools an assistant is\ngiven: `None` when it is, or when the handler itself chooses the harness's tools from the\n[`AssistantMode`] (the default). A handler for an agent that offers its model tools of its\nown, which AI6 cannot see, says why it cannot tell, in a sentence."
         },
         {
           "name": "assistant_network",

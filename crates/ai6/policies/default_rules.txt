@@ -112,6 +112,7 @@ facts assistant.network_reach
 facts assistant.repositories_written_without_asking
 facts assistant.runs_elevated_by_allowance
 facts assistant.shell_interpreters
+facts assistant.without_tool_limit
 facts charge.keeper_clearance
 facts gateway.agent_link_sees_proxy_address
 facts gateway.public_pages_on_api_origin

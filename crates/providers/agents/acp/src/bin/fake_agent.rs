@@ -1,5 +1,7 @@
 //! A scripted ACP agent on standard input and output, for the handler's tests. The script is
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
+//! `FAKE_ECHO_PROFILE=FLAG` has it carry its arguments and the text of the file named after
+//! `FLAG` among them (newlines written `|`),
 //! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
 //! `FAKE_ASK_TOKEN=1` puts the MCP server's authorization header in the tool's input,
@@ -677,6 +679,21 @@ fn handle(
                         " env:{}",
                         std::env::var(&name).unwrap_or_else(|_| "unset".to_owned())
                     ));
+                }
+                if let Some(flag) = var("FAKE_ECHO_PROFILE") {
+                    let args: Vec<String> = std::env::args().skip(1).collect();
+                    let file = args
+                        .iter()
+                        .position(|arg| *arg == flag)
+                        .and_then(|at| args.get(at + 1))
+                        .map(|path| {
+                            std::fs::read_to_string(path).map_or_else(
+                                |error| error.to_string(),
+                                |text| text.replace('\n', "|"),
+                            )
+                        })
+                        .unwrap_or_else(|| "none".to_owned());
+                    reply.push_str(&format!(" args:{} profile:{file}", args.join(" ")));
                 }
                 if var("FAKE_MCP_LIST").is_some() {
                     reply.push_str(&format!(" mcp:{}", servers));

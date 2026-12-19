@@ -2061,6 +2061,26 @@ impl EffectivePolicy {
         self.judge_moment("assistant.beside_local_missions", &facts)
     }
 
+    /// Moment check: a conversation with Moneypenny on a handler whose own settings declare no limit on the
+    /// tools its agent offers its model (`facts.assistant.without_tool_limit`). `entry` names the
+    /// Agent and what its settings lack. The shipped `default` reports it; a profile that refuses
+    /// it makes the answer an error.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_assistant_tool_limit(
+        &self,
+        entry: &str,
+    ) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.assistant.without_tool_limit = vec![entry.to_owned()];
+        match self.judge_moment("assistant.without_tool_limit", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
     /// Moment check: clearance of the Agent keeping an Operation's charge (`facts.charge.keeper_clearance`).
     ///
     /// # Errors

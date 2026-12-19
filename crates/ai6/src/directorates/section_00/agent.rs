@@ -791,6 +791,14 @@ pub trait AgentHandler: Send + Sync {
         ))
     }
 
+    /// Why the harness is not held, by the handler's own settings, to the tools an assistant is
+    /// given: `None` when it is, or when the handler itself chooses the harness's tools from the
+    /// [`AssistantMode`] (the default). A handler for an agent that offers its model tools of its
+    /// own, which AI6 cannot see, says why it cannot tell, in a sentence.
+    fn assistant_tool_limit(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
     /// Whether the harness can be kept to an assistant's MCP servers and the network its
     /// [`AssistantMode::network`] allows (nothing, for `denied`): `None` when it can, else why
     /// not, in a sentence. The Station starts an assistant on a handler that cannot only when the
@@ -930,7 +938,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3530023424);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3630239796);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

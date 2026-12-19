@@ -994,3 +994,113 @@ fn the_acp_handler_seeds_a_fake_agent_run_by_quoted_replay() {
     assert!(said.contains("continue from there"), "{said}");
     run.close().unwrap();
 }
+
+/// What an agent started with `--agent-profile` says of its arguments and the profile file, for an
+/// assistant of `mode`, started or resumed.
+fn profiled(mode: AssistantMode, resume: bool) -> (String, String) {
+    let settings = "args = [\"agent\", \"stdio\"]\n\
+                    tool_profile_flag = \"--agent-profile\"\n\
+                    tool_profile_mcp = [\"search_tool\", \"use_tool\"]\n\
+                    tool_profile_files = [\"write\", \"search_replace\"]\n\
+                    tool_profile_commands = [\"run_terminal_command\"]\n\
+                    tool_profile_web = [\"web_search\"]\n";
+    let vars = [
+        ("FAKE_ECHO_PROFILE", "--agent-profile"),
+        ("FAKE_RESUME", "1"),
+        (ASSISTANT_MCP_URL_ENV, "http://127.0.0.1:1/mcp"),
+        (ASSISTANT_MCP_TOKEN_ENV, "token"),
+    ];
+    let run = if resume {
+        let request = AgentResume {
+            clearance: "desk".to_owned(),
+            mission_id: MissionId::try_new("mission-acp").unwrap(),
+            run_id: RunId::try_new("fake-1").unwrap(),
+            message: Some("carry on".to_owned()),
+            working_directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            environment: environment(&vars),
+            model: None,
+            effort: None,
+            max_cost_micro_usd: None,
+            project_settings: false,
+            project_mcp: false,
+            answer_only: false,
+            assistant: Some(mode),
+            initial_context: Vec::new(),
+            overlays: Default::default(),
+            loadout: Default::default(),
+            web: Default::default(),
+            cache_lifetime: Default::default(),
+        };
+        handler(settings).resume(request, terminal())
+    } else {
+        let mut request = start(environment(&vars));
+        request.assistant = Some(mode);
+        handler(settings).start(request, terminal())
+    }
+    .expect("the agent starts");
+    let said = text(&until(&run, &["completed", "failed"]));
+    let path = said
+        .split("--agent-profile ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_default()
+        .to_owned();
+    run.close().unwrap();
+    // The Session's profile is not left behind.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::path::Path::new(&path).exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!std::path::Path::new(&path).exists(), "{path} is left");
+    (path, said)
+}
+
+#[test]
+fn a_tool_profile_flag_hands_the_agent_a_profile_of_only_the_allowed_tools() {
+    for resume in [false, true] {
+        // Her MCP tools alone: nothing that reads, writes, runs or fetches.
+        let (path, said) = profiled(AssistantMode::moneypenny(), resume);
+        assert!(!path.is_empty(), "{said}");
+        assert!(
+            said.contains("args:agent --agent-profile "),
+            "the flag follows the subcommand: {said}"
+        );
+        assert!(said.contains(" stdio profile:"), "{said}");
+        assert!(said.contains("|tools: search_tool, use_tool|"), "{said}");
+        for withheld in [
+            "write",
+            "search_replace",
+            "run_terminal_command",
+            "web_search",
+        ] {
+            assert!(!said.contains(withheld), "{withheld} in {said}");
+        }
+        // Each thing her loadout allows adds its own tools.
+        let mut wide = AssistantMode::moneypenny();
+        wide.interpreters = vec!["python3".to_owned()];
+        wide.files = vec!["personal".to_owned()];
+        wide.network.policy = "open".to_owned();
+        let (_, said) = profiled(wide, resume);
+        assert!(
+            said.contains(
+                "|tools: search_tool, use_tool, write, search_replace, run_terminal_command, web_search|"
+            ),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_with_no_tool_profile_flag_is_started_as_it_was() {
+    let mut request = start(environment(&[
+        ("FAKE_ECHO_PROFILE", "--agent-profile"),
+        (ASSISTANT_MCP_URL_ENV, "http://127.0.0.1:1/mcp"),
+        (ASSISTANT_MCP_TOKEN_ENV, "token"),
+    ]));
+    request.assistant = Some(AssistantMode::moneypenny());
+    let run = handler("args = [\"agent\", \"stdio\"]\n")
+        .start(request, terminal())
+        .unwrap();
+    let said = text(&until(&run, &["completed", "failed"]));
+    assert!(said.contains("args:agent stdio profile:none"), "{said}");
+}

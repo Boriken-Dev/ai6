@@ -136,6 +136,9 @@ pub struct AssistantFacts {
     pub repositories_written_without_asking: Vec<String>,
     /// Whether Moneypenny is placed beside local Missions on this Station's own host.
     pub beside_local_missions: bool,
+    /// The Agents of her conversations whose handler's own settings declare no limit on the tools the
+    /// agent offers its model, each with what is missing.
+    pub without_tool_limit: Vec<String>,
 }
 
 impl AssistantFacts {
@@ -162,6 +165,7 @@ impl AssistantFacts {
             runs_elevated_by_allowance: settings.allow_elevated() && elevated,
             repositories_written_without_asking: written,
             beside_local_missions: false,
+            without_tool_limit: Vec::new(),
         }
     }
 }

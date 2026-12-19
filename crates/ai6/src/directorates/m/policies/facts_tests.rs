@@ -627,3 +627,29 @@ pub(super) fn a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profil
         other => panic!("{other:?}"),
     }
 }
+#[test]
+pub(super) fn an_assistant_session_on_an_acp_agent_without_a_tool_limit_is_outside_the_default_profile()
+ {
+    let (default, open) = judges();
+    let entry = "Agent \"moneypenny\": its handler_settings set neither tools_limited nor \
+                 tool_profile_flag";
+    let found = default.judge_assistant_tool_limit(entry).unwrap().unwrap();
+    assert_eq!(
+        (found.key.as_str(), found.response),
+        ("assistant.without_tool_limit", OnUnmet::Report)
+    );
+    // It names the Agent and the setting that is missing.
+    assert!(
+        found.value.contains("moneypenny") && found.value.contains("tool_profile_flag"),
+        "{found:?}"
+    );
+    assert!(found.note.is_some(), "{found:?}");
+    // A profile the person chose that holds no rule on it reports nothing.
+    assert!(open.judge_assistant_tool_limit(entry).unwrap().is_none());
+    // And no fact, no finding: a Station whose Agents declare a limit has nothing to list.
+    assert_eq!(
+        keys(&StationFacts::default()),
+        Vec::<String>::new(),
+        "defaults give none"
+    );
+}

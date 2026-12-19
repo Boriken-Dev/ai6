@@ -482,6 +482,12 @@ pub(super) trait Harness: Send + Sync {
         let _ = handler;
         None
     }
+    /// Why `handler`, started with `settings`, is not held to the tools an assistant is given by
+    /// its own settings; `None` when it is, or chooses them itself.
+    fn tool_limit(&self, handler: &str, settings: &HandlerSettings) -> Option<String> {
+        let _ = (handler, settings);
+        None
+    }
     /// Why `handler`'s harness cannot be shown images; `None` when it reads a message in the
     /// content form.
     fn images(&self, handler: &str) -> Option<String> {
@@ -598,6 +604,17 @@ impl Harness for StationHarness {
                 .unwrap_or_else(|error| Some(error.to_string())),
             Err(error) => Some(error.to_string()),
         }
+    }
+
+    fn tool_limit(&self, handler: &str, settings: &HandlerSettings) -> Option<String> {
+        let handler = self
+            .0
+            .plugins
+            .handler_from_settings(handler, settings)
+            .ok()?;
+        handler
+            .assistant_tool_limit()
+            .unwrap_or_else(|error| Some(error.to_string()))
     }
 
     fn skills(&self, handler: &str) -> Option<String> {
@@ -1396,6 +1413,24 @@ impl Desk {
                 "Moneypenny does not start on handler {handler:?}: {reason}; an operator who \
                  accepts that sets assistant.network = \"open\" (a reported weakening)"
             ));
+        }
+        // An agent whose own settings do not hold it to her tools is reported against the
+        // profile the person chose, which may refuse it.
+        if let Some(reason) = self.harness.tool_limit(&handler, &handler_settings) {
+            let entry = format!("Agent {:?}: {reason}", agent.id);
+            match state
+                .config
+                .effective_policy()
+                .judge_assistant_tool_limit(&entry)
+            {
+                Ok(Some(finding)) => notices.push(format!("Risk status: {}", finding.line())),
+                Ok(None) => {}
+                Err(refusal) => {
+                    remove_area(&area, retry, false);
+                    *failing = on.as_ref().map(|on| on.route.reference());
+                    return Err(refusal);
+                }
+            }
         }
         let tools_url = match self.tools_url(&state) {
             Ok(url) => url,

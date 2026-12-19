@@ -117,6 +117,40 @@ pub struct AcpSettings {
     #[schema(section = "agent")]
     #[map(default)]
     pub client_tools: bool,
+    /// Says the agent's own settings hold it to the tools an assistant is given (an agent profile
+    /// its `args` name, or the like). An assistant Session on an agent that declares neither this
+    /// nor `tool_profile_flag` is reported as outside the profile the person chose, since AI6
+    /// cannot tell what tools the agent offers its model.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub tools_limited: bool,
+    /// The flag that hands the agent a profile of its tools (Grok: `--agent-profile`): for an
+    /// assistant Session, on a start and a resume alike, the handler writes a profile file listing
+    /// only the tools her loadout allows (the `tool_profile_*` lists below), and puts the flag
+    /// and the file's path after the agent's subcommand (its first argument that does not start
+    /// with `-`), or last. The file is markdown with a `tools:` front matter, the form Grok's
+    /// agent profile takes, and is removed when the Session ends.
+    #[schema(section = "agent")]
+    pub tool_profile_flag: Option<String>,
+    /// The agent's own names for the tools that reach her MCP servers (Grok: `search_tool`,
+    /// `use_tool`), listed in the profile whenever she has an MCP server.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub tool_profile_mcp: Vec<String>,
+    /// The agent's tools that read and write files, listed in the profile only when her loadout
+    /// lets her write files.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub tool_profile_files: Vec<String>,
+    /// The agent's tools that run commands, listed in the profile only when her loadout lets her
+    /// run an interpreter.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub tool_profile_commands: Vec<String>,
+    /// The agent's web tools, listed in the profile only when her loadout lets her reach a host.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub tool_profile_web: Vec<String>,
     /// What marks a failed turn as a provider's usage or rate limit, found in its error without
     /// regard to case: such a Run stops as limited rather than failed, so its route or account
     /// is passed over until the limit is likely over.
@@ -209,6 +243,8 @@ impl TryFrom<AcpSettings> for AcpHandler {
                 || !settings.meta.is_empty()
                 || settings.unconfined_desk
                 || settings.client_tools
+                || settings.tools_limited
+                || settings.tool_profile_flag.is_some()
             {
                 return Err(refuse("acp handler settings: `command` is required"));
             }
@@ -216,6 +252,13 @@ impl TryFrom<AcpSettings> for AcpHandler {
         };
         if command.trim().is_empty() {
             return Err(refuse("acp handler settings: `command` is empty"));
+        }
+        if settings
+            .tool_profile_flag
+            .as_deref()
+            .is_some_and(|flag| flag.trim().is_empty())
+        {
+            return Err(refuse("acp handler settings: `tool_profile_flag` is empty"));
         }
         if settings.protocol != "v1" {
             return Err(refuse(format!(
@@ -330,6 +373,93 @@ fn briefing(context: &[String], restricted: bool, prompt: &str) -> String {
     parts.join("\n\n")
 }
 
+/// A profile file written for one Session, removed when it is dropped.
+struct ProfileFile(std::path::PathBuf);
+
+impl Drop for ProfileFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The agent's tools an assistant's loadout allows: those that reach her MCP servers, and each
+/// further set only when `mode` gives her what it needs.
+fn allowed_tools(settings: &AcpSettings, mode: &AssistantMode) -> Vec<String> {
+    let reaches_hosts = match mode.network.policy.as_str() {
+        "open" => true,
+        "limited" => !mode.network.allowed_hosts.is_empty(),
+        _ => false,
+    };
+    let mut tools: Vec<String> = Vec::new();
+    for (given, named) in [
+        (!mode.mcp_servers.is_empty(), &settings.tool_profile_mcp),
+        (!mode.files.is_empty(), &settings.tool_profile_files),
+        (
+            !mode.interpreters.is_empty(),
+            &settings.tool_profile_commands,
+        ),
+        (reaches_hosts, &settings.tool_profile_web),
+    ] {
+        if given {
+            for tool in named {
+                if !tools.contains(tool) {
+                    tools.push(tool.clone());
+                }
+            }
+        }
+    }
+    tools
+}
+
+/// The text of a profile that offers the model `tools` and no other.
+fn profile_text(tools: &[String]) -> String {
+    format!(
+        "---\nname: ai6-assistant\ndescription: The tools an AI6 assistant is given\ntools: {}\n---\n\
+         Use only the tools you are offered.\n",
+        tools.join(", ")
+    )
+}
+
+/// Writes `tools`' profile to a file of its own in the temporary directory, readable by this user
+/// alone.
+fn write_profile(tools: &[String]) -> Result<ProfileFile, ProviderError> {
+    use std::io::Write;
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "ai6-acp-profile-{}-{}.md",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&path)
+        .and_then(|mut file| file.write_all(profile_text(tools).as_bytes()))
+        .map_err(|error| {
+            refuse(format!(
+                "the agent's tool profile {} was not written: {error}",
+                path.display()
+            ))
+        })?;
+    Ok(ProfileFile(path))
+}
+
+/// `args` with `flag` and `path` after the subcommand (the first argument that does not start
+/// with `-`), or last when there is none.
+fn with_profile_args(args: &[String], flag: &str, path: &str) -> Vec<String> {
+    let at = args
+        .iter()
+        .position(|arg| !arg.starts_with('-'))
+        .map_or(args.len(), |subcommand| subcommand + 1);
+    let mut merged = args[..at].to_vec();
+    merged.push(flag.to_owned());
+    merged.push(path.to_owned());
+    merged.extend(args[at..].iter().cloned());
+    merged
+}
+
 struct Launch<'a> {
     environment: &'a BTreeMap<String, String>,
     working_directory: &'a str,
@@ -392,7 +522,22 @@ impl AcpHandler {
         let mut environment = settings.env.clone();
         environment.extend(launch.environment.clone());
         let mut argv = vec![settings.command.clone().unwrap_or_default()];
-        argv.extend(settings.args.clone());
+        // The profile file lives as long as the Session, on a resume as on a start.
+        let profile = match (&settings.tool_profile_flag, launch.assistant) {
+            (Some(flag), Some(mode)) => {
+                let file = write_profile(&allowed_tools(settings, mode))?;
+                argv.extend(with_profile_args(
+                    &settings.args,
+                    flag,
+                    &file.0.to_string_lossy(),
+                ));
+                Some(file)
+            }
+            _ => {
+                argv.extend(settings.args.clone());
+                None
+            }
+        };
         let spec = Spec {
             argv,
             cwd: Some(launch.working_directory.to_owned()),
@@ -459,6 +604,7 @@ impl AcpHandler {
         let on_close: Box<dyn FnOnce() + Send> = Box::new(move || {
             let _ = ended.kill();
             stopper.stop();
+            drop(profile);
         });
         AcpRun::connect(lines, options, Some(on_close))
             .map(AcpRun::into_handle)
@@ -759,6 +905,20 @@ impl AgentHandler for AcpHandler {
         Ok(loadout_support())
     }
 
+    /// An ACP agent is held to an assistant's tools only by its own settings: `tools_limited`
+    /// says they do, and `tool_profile_flag` has the handler write the profile.
+    fn assistant_tool_limit(&self) -> Result<Option<String>, ProviderError> {
+        Ok(self
+            .settings
+            .as_ref()
+            .filter(|settings| !settings.tools_limited && settings.tool_profile_flag.is_none())
+            .map(|_| {
+                "its handler_settings set neither tools_limited nor tool_profile_flag, so the \
+                 tools the agent offers its model are its own"
+                    .to_owned()
+            }))
+    }
+
     /// `unconfined_desk`: a `desk` Run runs with the agent's own tools. `client_tools`: a Run on a
     /// remote Theater trusts the agent to work only through the client.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
@@ -881,6 +1041,49 @@ mod route_tests {
         let support = handler("command = \"x\"\n").usage_support().unwrap();
         assert_eq!(support.sources, [ai6::UsageSource::Inferred]);
         assert!(support.needs_turn, "a Station never asks it to read one");
+    }
+
+    #[test]
+    fn an_agent_is_held_to_an_assistants_tools_only_when_its_settings_say_so() {
+        assert!(
+            handler("command = \"x\"\n")
+                .assistant_tool_limit()
+                .unwrap()
+                .is_some()
+        );
+        for declared in [
+            "command = \"x\"\ntools_limited = true\n",
+            "command = \"x\"\ntool_profile_flag = \"--agent-profile\"\n",
+        ] {
+            assert_eq!(
+                handler(declared).assistant_tool_limit().unwrap(),
+                None,
+                "{declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_flag_and_the_file_go_after_the_subcommand() {
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            with_profile_args(
+                &args(&["--no-auto-update", "agent", "stdio"]),
+                "--agent-profile",
+                "/p"
+            ),
+            args(&[
+                "--no-auto-update",
+                "agent",
+                "--agent-profile",
+                "/p",
+                "stdio"
+            ])
+        );
+        assert_eq!(
+            with_profile_args(&args(&["--quiet"]), "--profile", "/p"),
+            args(&["--quiet", "--profile", "/p"])
+        );
     }
 
     #[test]

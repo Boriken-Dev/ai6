@@ -1348,6 +1348,7 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
     super::facts_tests::a_station_with_nothing_standing_out_has_no_facts_to_report();
     super::facts_tests::each_secret_fact_is_a_list_of_names();
     super::facts_tests::each_assistant_fact_is_one_the_old_list_told();
+    super::facts_tests::an_assistant_session_on_an_acp_agent_without_a_tool_limit_is_outside_the_default_profile();
     super::facts_tests::each_operation_fact_names_the_operations();
     super::facts_tests::each_plugin_fact_names_the_libraries();
     super::facts_tests::remaining_operation_agent_pool_unex_sealing_and_gateway_facts();
