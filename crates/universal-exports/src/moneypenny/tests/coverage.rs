@@ -426,6 +426,41 @@ const ROUTES: &[(&str, &str, Cover)] = &[
             "second-factor enrolment carries the factor secret; a sign-in credential never goes through the chat",
         ),
     ),
+    (
+        "GET",
+        "/v1/user/passkeys",
+        Cover::Exempt(
+            "a person's own passkeys are set up in the browser that holds the device; a sign-in credential never goes through the chat",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/passkeys/begin",
+        Cover::Exempt(
+            "a person's own passkeys are set up in the browser that holds the device; a sign-in credential never goes through the chat",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/passkeys/finish",
+        Cover::Exempt(
+            "a person's own passkeys are set up in the browser that holds the device; a sign-in credential never goes through the chat",
+        ),
+    ),
+    (
+        "PATCH",
+        "/v1/user/passkeys/{id}",
+        Cover::Exempt(
+            "a person's own passkeys are set up in the browser that holds the device; a sign-in credential never goes through the chat",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/passkeys/{id}",
+        Cover::Exempt(
+            "a person's own passkeys are set up in the browser that holds the device; a sign-in credential never goes through the chat",
+        ),
+    ),
     ("GET", "/v1/user/keys", Cover::Tool("keys")),
     (
         "POST",

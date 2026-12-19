@@ -321,6 +321,7 @@ impl AccessProviders {
             .iter()
             .chain(self.second.iter())
             .filter_map(|signer| signer.id.clone())
+            .chain(self.passkeys.as_ref().map(|(id, _)| id.clone()))
             .chain(self.page_authenticator_id.clone())
             .collect()
     }
@@ -333,7 +334,9 @@ impl AccessProviders {
     /// The methods a page's viewer may be named by when no policy says otherwise: those a sign-in
     /// may have used, and the page authenticator's own, whichever it uses.
     pub(crate) fn page_methods(&self) -> Vec<&'static str> {
+        // A page names its viewer by the request itself; a passkey needs a challenge answered.
         let mut methods = self.configured_methods();
+        methods.retain(|method| *method != ai6::directorates::m::access::methods::PASSKEY);
         if self.page_authenticator.is_some() {
             for method in ["certificate", "proxy"] {
                 if !methods.contains(&method) {
@@ -364,6 +367,9 @@ impl AccessProviders {
         }
         if self.proxy_identity.is_some() {
             methods.push("proxy");
+        }
+        if self.passkeys.is_some() {
+            methods.push(ai6::directorates::m::access::methods::PASSKEY);
         }
         methods
     }

@@ -17,6 +17,9 @@ use coqui_access_signin::vectors::FLOWS;
 use coqui_access_signin::{RuleDef, SignInRules};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+mod passkey_support;
+
+use passkey_support::Device;
 use universal_exports::{
     AccessProviders, Gateway, GatewayConfig, GatewayLimits, LiveAccess, LiveSignIn, LoginLimits,
     SignInLoader,
@@ -254,6 +257,19 @@ fn gateway_over(
     policy: Option<SignInRules>,
     second: Option<SecondFactor>,
 ) -> Gateway {
+    gateway_with(counts, with_ldap, registry, login, policy, second, None)
+}
+
+/// [`gateway_over`], with the passkey provider `passkeys` too.
+fn gateway_with(
+    counts: &Arc<Counts>,
+    with_ldap: bool,
+    registry: &FileRegistry,
+    login: LoginLimits,
+    policy: Option<SignInRules>,
+    second: Option<SecondFactor>,
+    passkeys: Option<Arc<coqui_access_passkey::Passkeys>>,
+) -> Gateway {
     let people = Arc::new(People(counts.clone()));
     let local = Arc::new(Stand {
         id: "local",
@@ -302,6 +318,9 @@ fn gateway_over(
     }
     if let Some(policy) = policy {
         access = access.sign_in_policy(Arc::new(policy));
+    }
+    if let Some(passkeys) = passkeys {
+        access = access.passkeys(universal_exports::PASSKEY_PROVIDER, passkeys);
     }
     access = access
         .proxy_identity(
@@ -2437,4 +2456,373 @@ async fn a_stored_credential_is_never_read_back_and_a_write_that_sends_the_redac
         kept["config"]["rule"],
         json!([{"allow": [["certificate"]]}])
     );
+}
+
+// Passkeys: a software device signs in and registers through the gateway's own routes.
+
+/// The key every passkey test seals with.
+const SEALING_KEY: &str = "a sealing key of enough bytes.....";
+
+/// A gateway under `policy` whose people may use passkeys, over one file Registry.
+async fn serve_passkeys(policy: Value) -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(dir.path());
+    let shared: Arc<dyn ai6::RegistryBackend> = Arc::new(registry.clone());
+    let sealer = Arc::new(universal_exports::FactorSealer::new(Some(SEALING_KEY), 32).unwrap());
+    let passkeys =
+        universal_exports::passkey_provider(&shared, &ai6::UnexPasskey::default(), ORIGIN, &sealer)
+            .unwrap();
+    let counts = Arc::new(Counts::default());
+    let second: SecondFactor = (
+        Arc::new(Second {
+            counts: counts.clone(),
+            recovered: Default::default(),
+        }),
+        None,
+        Some(sealer),
+        None,
+    );
+    let gateway = gateway_with(
+        &counts,
+        false,
+        &registry,
+        limits(50),
+        Some(rules(&policy).unwrap()),
+        Some(second),
+        Some(passkeys),
+    );
+    listen(gateway, counts, registry, dir).await
+}
+
+/// A POST of `body` as a browser from `address`, with `token` as the bearer when there is one.
+async fn post_json(
+    h: &Served,
+    path: &str,
+    address: Option<&str>,
+    token: Option<&str>,
+    body: &Value,
+) -> (StatusCode, Value) {
+    send_json(h, Method::POST, path, address, token, Some(body)).await
+}
+
+async fn send_json(
+    h: &Served,
+    method: Method,
+    path: &str,
+    address: Option<&str>,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> (StatusCode, Value) {
+    let mut request = reqwest::Client::new().request(method, format!("{}{path}", h.base));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = browser(request, address).send().await.unwrap();
+    let status = response.status();
+    (status, response.json().await.unwrap_or_default())
+}
+
+/// Alice's or Bob's token, signed in by password from `address`.
+async fn signed_in_by_password(h: &Served, address: &str, name: &str) -> String {
+    let (status, issued) = password(h, Some(address), name, "pw", true).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    issued["token"].as_str().unwrap().to_owned()
+}
+
+/// Registers `device` as a passkey of the person `token` is the bearer of.
+async fn register_passkey(
+    h: &Served,
+    address: &str,
+    token: &str,
+    device: &mut Device,
+    label: &str,
+) -> Value {
+    let (status, begun) = post_json(
+        h,
+        "/v1/user/passkeys/begin",
+        Some(address),
+        Some(token),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{begun}");
+    let answer = device
+        .register(ORIGIN, begun["options"].as_str().unwrap())
+        .await
+        .unwrap();
+    let (status, list) = post_json(
+        h,
+        "/v1/user/passkeys/finish",
+        Some(address),
+        Some(token),
+        &json!({"answer": answer, "label": label}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    list
+}
+
+/// The login body a passkey sign-in presents: a challenge asked for (of the person `pending`
+/// names, when it does) and the device's answer to it.
+async fn passkey_body(
+    h: &Served,
+    address: &str,
+    device: &mut Device,
+    pending: Option<&str>,
+) -> Value {
+    let asked = match pending {
+        Some(pending) => json!({"pending": pending}),
+        None => json!({}),
+    };
+    let (status, challenge) =
+        post_json(h, "/v1/auth/passkey/challenge", Some(address), None, &asked).await;
+    assert_eq!(status, StatusCode::OK, "{challenge}");
+    assert!(challenge["expires_in"].as_f64().unwrap() > 0.0);
+    let answer = device
+        .authenticate(ORIGIN, challenge["options"].as_str().unwrap())
+        .await
+        .unwrap();
+    let mut body = json!({
+        "method": "passkey",
+        "challenge": challenge["challenge"],
+        "secret": answer,
+    });
+    if let Some(pending) = pending {
+        body["pending"] = json!(pending);
+    }
+    body
+}
+
+/// Who the token's sign-in is for.
+async fn person_of(h: &Served, token: &str) -> String {
+    let (status, session) =
+        send_json(h, Method::GET, "/v1/auth/session", None, Some(token), None).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    session["person_id"].as_str().unwrap().to_owned()
+}
+
+/// The office network signs in by password or passkey; from anywhere else a passkey alone does.
+fn passkey_rule() -> Value {
+    json!({"rule": [
+        {"networks": ["10.0.0.0/8"], "allow": [["password"], ["passkey"]]},
+        {"allow": [["passkey"]]}
+    ]})
+}
+
+#[tokio::test]
+async fn a_passkey_alone_signs_in_from_outside_ten_slash_eight() {
+    let h = serve_passkeys(passkey_rule()).await;
+    let mut device = Device::new();
+    let token = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    let list = register_passkey(&h, "10.1.2.3", &token, &mut device, "laptop").await;
+    assert_eq!(list["passkeys"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["passkeys"][0]["label"], "laptop");
+
+    // From outside the office the page is offered the passkey and nothing else; a password is
+    // refused before anything is asked.
+    assert_eq!(methods(&h, Some("203.0.113.7"), true).await, ["passkey"]);
+    let (status, _) = password(&h, Some("203.0.113.7"), "alice", "pw", true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let body = passkey_body(&h, "203.0.113.7", &mut device, None).await;
+    let (status, issued) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    assert_eq!(
+        person_of(&h, issued["token"].as_str().unwrap()).await,
+        "id-alice"
+    );
+    // An answer with no challenge, and an answer to a challenge nobody made, sign nobody in.
+    let (status, _) = login_as_browser(
+        &h,
+        Some("203.0.113.7"),
+        &[],
+        &json!({"method": "passkey", "secret": body["secret"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = login_as_browser(
+        &h,
+        Some("203.0.113.7"),
+        &[],
+        &json!({"method": "passkey", "challenge": "never-issued", "secret": body["secret"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_passkey_after_a_password_completes_the_sign_in() {
+    let policy = json!({"rule": [
+        {"networks": ["10.0.0.0/8"], "allow": [["password"]]},
+        {"allow": [["password", "passkey"]]}
+    ]});
+    let h = serve_passkeys(policy).await;
+    let mut alice = Device::new();
+    let mut bob = Device::new();
+    let token = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    register_passkey(&h, "10.1.2.3", &token, &mut alice, "laptop").await;
+    let token = signed_in_by_password(&h, "10.1.2.3", "bob").await;
+    register_passkey(&h, "10.1.2.3", &token, &mut bob, "phone").await;
+
+    // From outside the password is a first step, and the passkey the next.
+    let (status, waiting) = password(&h, Some("203.0.113.7"), "alice", "pw", true).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{waiting}");
+    assert_eq!(waiting["methods"], json!(["passkey"]));
+    let pending = waiting["pending"].as_str().unwrap().to_owned();
+    assert_eq!(
+        methods_pending(&h, Some("203.0.113.7"), &pending).await["methods"],
+        json!(["passkey"])
+    );
+
+    // Another person's passkey does not finish alice's sign-in.
+    let theirs = passkey_body(&h, "203.0.113.7", &mut bob, None).await;
+    let mut wrong = theirs.clone();
+    wrong["pending"] = json!(pending);
+    let (status, _) = login_as_browser(&h, Some("203.0.113.7"), &[], &wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Her own does, the challenge asked for her.
+    let (status, waiting) = password(&h, Some("203.0.113.7"), "alice", "pw", true).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{waiting}");
+    let pending = waiting["pending"].as_str().unwrap().to_owned();
+    let body = passkey_body(&h, "203.0.113.7", &mut alice, Some(&pending)).await;
+    let (status, issued) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    assert_eq!(
+        person_of(&h, issued["token"].as_str().unwrap()).await,
+        "id-alice"
+    );
+    // The sign-in is spent: the same answer finishes nothing twice.
+    let (status, _) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_replayed_passkey_answer_is_refused() {
+    let h = serve_passkeys(passkey_rule()).await;
+    let mut device = Device::new();
+    let token = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    register_passkey(&h, "10.1.2.3", &token, &mut device, "laptop").await;
+
+    let body = passkey_body(&h, "203.0.113.7", &mut device, None).await;
+    let (status, issued) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    // The challenge was taken with the first answer, at any address.
+    for address in ["203.0.113.7", "198.51.100.9"] {
+        let (status, _) = login_as_browser(&h, Some(address), &[], &body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{address}");
+    }
+    // A challenge asked for from one address is spent by one answer, and a fresh one works.
+    let body = passkey_body(&h, "203.0.113.7", &mut device, None).await;
+    let (status, _) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn registering_a_passkey_needs_a_signed_in_person() {
+    let h = serve_passkeys(passkey_rule()).await;
+    let mut device = Device::new();
+
+    // Nobody signed in: nothing is begun, finished, listed, renamed or removed.
+    for (method, path) in [
+        (Method::GET, "/v1/user/passkeys"),
+        (Method::POST, "/v1/user/passkeys/begin"),
+        (Method::POST, "/v1/user/passkeys/finish"),
+        (Method::PATCH, "/v1/user/passkeys/anyone"),
+        (Method::DELETE, "/v1/user/passkeys/anyone"),
+    ] {
+        let body = if method == Method::PATCH {
+            json!({"label": "x"})
+        } else {
+            json!({"answer": "{}", "label": "x"})
+        };
+        for token in [None, Some("not-a-token")] {
+            let (status, _) = send_json(
+                &h,
+                method.clone(),
+                path,
+                Some("10.1.2.3"),
+                token,
+                Some(&body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+    }
+    assert!(h.registry.factor_documents("passkey").unwrap().is_empty());
+
+    // Signed in from the office, alice registers one; it is audited, and she alone lists it.
+    let alice = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    let list = register_passkey(&h, "10.1.2.3", &alice, &mut device, "laptop").await;
+    assert_eq!(list["may_register"], true);
+    let id = list["passkeys"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(audited(&h, "passkey.registered").len(), 1);
+    assert_eq!(audited(&h, "passkey.registered")[0].actor, "id-alice");
+    let bob = signed_in_by_password(&h, "10.1.2.3", "bob").await;
+    let (status, theirs) = send_json(
+        &h,
+        Method::GET,
+        "/v1/user/passkeys",
+        Some("10.1.2.3"),
+        Some(&bob),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(theirs["passkeys"], json!([]));
+    // Bob cannot rename or remove hers.
+    let (status, _) = send_json(
+        &h,
+        Method::DELETE,
+        &format!("/v1/user/passkeys/{id}"),
+        Some("10.1.2.3"),
+        Some(&bob),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(audited(&h, "passkey.removed").is_empty());
+
+    // A sign-in the policy does not allow from here, a password from outside the office, does
+    // not manage passkeys either.
+    let (status, _) = post_json(
+        &h,
+        "/v1/user/passkeys/begin",
+        Some("203.0.113.7"),
+        Some(&alice),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // She renames hers and removes it; the removal is audited, and the passkey signs nobody in.
+    let (status, renamed) = send_json(
+        &h,
+        Method::PATCH,
+        &format!("/v1/user/passkeys/{id}"),
+        Some("10.1.2.3"),
+        Some(&alice),
+        Some(&json!({"label": "work laptop"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["passkeys"][0]["label"], "work laptop");
+    let (status, removed) = send_json(
+        &h,
+        Method::DELETE,
+        &format!("/v1/user/passkeys/{id}"),
+        Some("10.1.2.3"),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["passkeys"], json!([]));
+    assert_eq!(audited(&h, "passkey.removed").len(), 1);
+    let body = passkey_body(&h, "203.0.113.7", &mut device, None).await;
+    let (status, _) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

@@ -14,9 +14,14 @@ pub struct LoginRequest {
     /// The pending sign-in a next step belongs to, as `202` gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
-    /// The method a next step is presented as: `totp`, `recovery_code`, `proxy` or `password`.
+    /// The method a next step is presented as: `totp`, `recovery_code`, `proxy`, `password` or
+    /// `passkey`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
+    /// The challenge a passkey answer is for, as `POST /v1/auth/passkey/challenge` gave it; the
+    /// answer itself goes in `secret`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<String>,
     /// How long the token is to last, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
@@ -94,4 +99,80 @@ pub struct FactorCode {
 pub struct FactorConfirmed {
     /// Always `true`: a refused code answers an error instead.
     pub enrolled: bool,
+}
+
+/// What `POST /v1/auth/passkey/challenge` may carry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyChallengeRequest {
+    /// The pending sign-in the passkey is the next step of; none asks for a first factor, which
+    /// any passkey of the gateway answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
+}
+
+/// What a passkey challenge answers: the key to return with the answer, and the options for
+/// `navigator.credentials.get`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PasskeyChallenge {
+    /// The key to give back as `challenge` with the signed answer.
+    pub challenge: String,
+    /// The WebAuthn options as JSON text, for `navigator.credentials.get` and passed on unread.
+    pub options: String,
+    /// Seconds the challenge lasts.
+    pub expires_in: f64,
+}
+
+/// What beginning a registration answers: the options for `navigator.credentials.create`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyBegun {
+    /// The WebAuthn options as JSON text, passed on unread.
+    pub options: String,
+}
+
+/// What `POST /v1/user/passkeys/finish` carries: the browser's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyFinish {
+    /// What `navigator.credentials.create` answered, as JSON text.
+    pub answer: String,
+    /// What the person calls this passkey.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// What `PATCH /v1/user/passkeys/{id}` carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyLabel {
+    /// What the person calls this passkey.
+    pub label: String,
+}
+
+/// One passkey of the signed-in person, without anything that proves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyView {
+    /// The passkey's ID.
+    pub id: String,
+    /// What the person calls it.
+    pub label: Option<String>,
+    /// When it was registered, Unix seconds.
+    pub made_unix: Option<i64>,
+    /// When it last signed in, Unix seconds.
+    pub used_unix: Option<i64>,
+    /// Whether it signs nobody in now.
+    pub disabled: bool,
+    /// Whether the platform syncs it between devices, when known.
+    pub synced: Option<bool>,
+}
+
+/// What `GET /v1/user/passkeys` says of the signed-in person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyList {
+    /// Whether the gateway offers passkeys.
+    pub configured: bool,
+    /// The person's passkeys.
+    pub passkeys: Vec<PasskeyView>,
+    /// Whether the sign-in policy lets this sign-in register one.
+    pub may_register: bool,
 }

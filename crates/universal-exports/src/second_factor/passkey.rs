@@ -1,0 +1,703 @@
+//! Passkeys (WebAuthn) at the gateway: the provider over the Registry's tables, the challenge a
+//! sign-in asks for, the passkey as a first step and as a step after another, and a person's
+//! own passkeys.
+//!
+//! A passkey names its own person, so it is offered before any step has named someone; after a
+//! password it is asked of the person that step named. The answer is checked by the provider
+//! (`coqui-access-passkey`), which takes a challenge once; the gateway counts every answer
+//! against the address, as it counts a password. The challenge, the registrations waiting and
+//! the passkeys are in the Registry, so a ceremony one gateway begins another finishes.
+//!
+//! A passkey provider account is named by the person's ID, so what the provider's directory
+//! answers (`name`) is the ID the gateway's own directory is asked for.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ai6::directorates::m::access::{SignInContext, methods, purposes};
+use ai6::guatiao::Status;
+use ai6::guatiao::library::ProviderError;
+use ai6::wire::login::{
+    LoginRequest, PasskeyBegun, PasskeyChallenge, PasskeyChallengeRequest, PasskeyFinish,
+    PasskeyLabel, PasskeyList, PasskeyView,
+};
+use ai6::{
+    AccountPut, Accounts, Attempt, CONFIG_ACCOUNTS, Directory, Person, RegistryBackend,
+    SignInFactor, UnexPasskey, Verdict,
+};
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::HeaderMap;
+use axum::http::header::ORIGIN;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use coqui_access::{Authenticator, ChallengeRequest, Challenger, Limit};
+use coqui_access_passkey::{
+    Algorithm, Attestation, OnRegression, Passkeys, ResidentKey, UserVerification,
+    default_ceremony_limits,
+};
+
+use super::{
+    Signed, address_of, bearer_steps, decided_for, find_pending, no_store, person_by_id, registry,
+};
+use crate::access_admin::{AdminError, audit};
+use crate::factor_seal::FactorSealer;
+use crate::{
+    AccessProviders, ApiError, Gateway, access_token_digest, access_token_ttl, complete_login,
+    require_login_origin, sign_in, sign_in_ttl, unix_timestamp,
+};
+
+/// The ID the passkey provider is listed under in a sign-in policy.
+pub const PASSKEY: &str = "coqui_access_passkey";
+
+/// The longest passkey ID a route takes: an authenticator's credential ID, base64url.
+const ID_BYTES: usize = 1_024;
+
+fn word<T>(setting: &str, value: &str, choices: &[(&str, T)], words: &str) -> Result<T, String>
+where
+    T: Copy,
+{
+    choices
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|(_, choice)| *choice)
+        .ok_or_else(|| format!("passkey.{setting} {value:?} is not {words}"))
+}
+
+/// The passkey provider over the Registry's tables, configured by `settings`, ready to use.
+///
+/// `rp_id` and `origins` default from `public_origin`, the gateway's own.
+///
+/// # Errors
+///
+/// Why the settings are refused.
+pub fn passkey_provider(
+    registry: &Arc<dyn RegistryBackend>,
+    settings: &UnexPasskey,
+    public_origin: &str,
+    sealer: &Arc<FactorSealer>,
+) -> Result<Arc<Passkeys>, String> {
+    let origin = url::Url::parse(public_origin)
+        .map_err(|_| "[unex] public_origin is not a URL".to_owned())?;
+    let rp_id = match &settings.rp_id {
+        Some(id) => id.clone(),
+        None => origin
+            .host_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "[unex] public_origin names no host".to_owned())?,
+    };
+    let mut builder = Passkeys::builder()
+        .rp_id(rp_id)
+        .table(crate::passkey_store::accounts(registry, sealer))
+        .pending(crate::passkey_store::registrations(registry, sealer))
+        .ceremonies(crate::passkey_store::ceremonies(registry, sealer));
+    if let Some(name) = &settings.rp_name {
+        builder = builder.rp_name(name.clone());
+    }
+    if settings.origins.is_empty() {
+        builder = builder.origin(origin.origin().ascii_serialization());
+    }
+    for origin in &settings.origins {
+        builder = builder.origin(origin.clone());
+    }
+    if let Some(value) = &settings.user_verification {
+        builder = builder.user_verification(word(
+            "user_verification",
+            value,
+            &[
+                ("required", UserVerification::Required),
+                ("preferred", UserVerification::Preferred),
+                ("discouraged", UserVerification::Discouraged),
+            ],
+            "required, preferred or discouraged",
+        )?);
+    }
+    if let Some(value) = &settings.resident_key {
+        builder = builder.resident_key(word(
+            "resident_key",
+            value,
+            &[
+                ("required", ResidentKey::Required),
+                ("discouraged", ResidentKey::Discouraged),
+            ],
+            "required or discouraged",
+        )?);
+    }
+    if let Some(value) = &settings.attestation {
+        builder = builder.attestation(word(
+            "attestation",
+            value,
+            &[
+                ("none", Attestation::None),
+                ("indirect", Attestation::Indirect),
+                ("direct", Attestation::Direct),
+            ],
+            "none, indirect or direct",
+        )?);
+    }
+    if !settings.algorithms.is_empty() {
+        let mut algorithms = Vec::new();
+        for value in &settings.algorithms {
+            algorithms.push(word(
+                "algorithms",
+                value,
+                &[
+                    ("es256", Algorithm::Es256),
+                    ("es384", Algorithm::Es384),
+                    ("rs256", Algorithm::Rs256),
+                    ("eddsa", Algorithm::Eddsa),
+                ],
+                "es256, es384, rs256 or eddsa",
+            )?);
+        }
+        builder = builder.algorithms(algorithms);
+    }
+    builder = builder.reject_synced(settings.reject_synced);
+    if let Some(seconds) = settings.enrol_seconds {
+        builder = builder.enrol_seconds(seconds);
+    }
+    if let Some(seconds) = settings.ceremony_seconds {
+        builder = builder.ceremony_seconds(seconds);
+    }
+    if let Some(count) = settings.max_credentials {
+        builder = builder.max_credentials(Limit::at(count));
+    }
+    if settings.ceremonies_per_source.is_some() || settings.ceremonies_total.is_some() {
+        let mut limits = default_ceremony_limits();
+        if let Some(count) = settings.ceremonies_per_source {
+            limits.per_source = usize::try_from(count).unwrap_or(usize::MAX);
+        }
+        if let Some(count) = settings.ceremonies_total {
+            limits.total = usize::try_from(count).unwrap_or(usize::MAX);
+        }
+        builder = builder.ceremony_limits(limits);
+    }
+    if let Some(value) = &settings.counter_regression {
+        builder = builder.counter_regression(word(
+            "counter_regression",
+            value,
+            &[
+                ("disable", OnRegression::Disable),
+                ("refuse", OnRegression::Refuse),
+            ],
+            "disable or refuse",
+        )?);
+    }
+    builder
+        .build()
+        .map(Arc::new)
+        .map_err(|error| error.to_string())
+}
+
+/// The passkey provider this gateway loads.
+fn passkeys_of(providers: &AccessProviders) -> Result<(String, Arc<Passkeys>), ApiError> {
+    providers.passkeys.clone().ok_or_else(ApiError::not_found)
+}
+
+/// A provider call that failed, as a person sees it: a refusal the person caused, or no answer.
+fn failed(error: &ProviderError) -> ApiError {
+    if coqui_access::error::is_busy(error) {
+        return ApiError::too_many_attempts(Duration::from_secs(1));
+    }
+    if error.status == Status::GUATIAO_ERR_NOT_FOUND {
+        return ApiError::unauthorized();
+    }
+    ApiError::unavailable()
+}
+
+/// Whether the policy offers a passkey for `context`, and the providers it names for it.
+async fn offered(
+    gateway: &Gateway,
+    providers: &AccessProviders,
+    context: SignInContext,
+) -> Result<Vec<String>, ApiError> {
+    gateway
+        .decide_sign_in(providers, context)
+        .await
+        .and_then(|decision| {
+            decision
+                .methods
+                .into_iter()
+                .find(|offer| offer.method == methods::PASSKEY)
+        })
+        .map(|offer| offer.providers)
+        .ok_or_else(sign_in::not_accepted)
+}
+
+/// Refuses a passkey the offer does not list the provider for.
+fn listed(id: &str, providers: &[String]) -> Result<(), ApiError> {
+    if providers.is_empty() || providers.iter().any(|listed| listed == id) {
+        Ok(())
+    } else {
+        Err(sign_in::not_accepted())
+    }
+}
+
+/// `POST /v1/auth/passkey/challenge`: the challenge a sign-in's passkey answers, as the options
+/// for `navigator.credentials.get` in the provider's own text.
+///
+/// With a `pending` sign-in the challenge is the named person's; without, any passkey of the
+/// gateway answers it. The policy must offer a passkey for the request, and the address pays one
+/// try for each challenge.
+pub(crate) async fn challenge(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Option<Json<PasskeyChallengeRequest>>,
+) -> Result<Response, ApiError> {
+    let address = address_of(connection);
+    let from_browser = headers.contains_key(ORIGIN);
+    if from_browser {
+        require_login_origin(&gateway, &headers)?;
+    }
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    let (id, passkeys) = passkeys_of(&providers)?;
+    let request = body.map(|Json(request)| request).unwrap_or_default();
+    let context = gateway.sign_in_context(purposes::SIGN_IN, &headers, address, sign_in::SERVICE);
+    let source = gateway.login_guard().source(&headers, address);
+    let name = match request.pending.as_deref() {
+        None => {
+            // A method the policy does not offer from here costs the address nothing.
+            listed(&id, &offered(&gateway, &providers, context).await?)?;
+            if let Some(wait) = gateway.login_guard().counted_address(source).await {
+                return Err(ApiError::too_many_attempts(wait));
+            }
+            None
+        }
+        Some(token) => {
+            if let Some(wait) = gateway.login_guard().counted_address(source).await {
+                return Err(ApiError::too_many_attempts(wait));
+            }
+            let now = unix_timestamp()?;
+            let pending = find_pending(registry(&gateway)?, access_token_digest(token), now)
+                .await?
+                .ok_or_else(ApiError::unauthorized)?;
+            if pending.browser != from_browser {
+                return Err(ApiError::unauthorized());
+            }
+            let person = person_by_id(&providers, pending.person.clone())
+                .await?
+                .ok_or_else(ApiError::unauthorized)?;
+            let context = SignInContext {
+                done: Gateway::passed(&pending.factors),
+                person: Some(person.clone()),
+                ..context
+            };
+            listed(&id, &offered(&gateway, &providers, context).await?)?;
+            Some(person.id)
+        }
+    };
+    let asked = ChallengeRequest {
+        method: Some(methods::PASSKEY.to_owned()),
+        name,
+        peer: Some(source.to_string()),
+    };
+    let made = tokio::task::spawn_blocking(move || passkeys.challenge(asked))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|error| failed(&error))?;
+    let left = made.expires_unix as f64 - unix_timestamp()?;
+    Ok(no_store(
+        Json(PasskeyChallenge {
+            challenge: made.challenge,
+            options: made.options,
+            expires_in: left.max(0.0),
+        })
+        .into_response(),
+    ))
+}
+
+/// The person a passkey answer names, when it is right for `challenge`, the gateway's own
+/// directory having the last word. The caller counts the try.
+async fn named_by(
+    providers: &AccessProviders,
+    passkeys: &Arc<Passkeys>,
+    challenge: Option<String>,
+    answer: String,
+    source: IpAddr,
+) -> Result<Person, ApiError> {
+    let challenge = challenge
+        .filter(|challenge| !challenge.is_empty())
+        .ok_or_else(ApiError::bad_request)?;
+    if answer.is_empty() {
+        return Err(ApiError::bad_request());
+    }
+    let attempt = Attempt {
+        secret: Some(answer),
+        challenge: Some(challenge),
+        peer: Some(source.to_string()),
+        secure: Some(true),
+        method: Some(methods::PASSKEY.to_owned()),
+        ..Attempt::default()
+    };
+    let provider = passkeys.clone();
+    let kept = tokio::task::spawn_blocking(move || -> Result<Option<Person>, ProviderError> {
+        let Verdict::Valid(lookup) = provider.authenticate(attempt)? else {
+            return Ok(None);
+        };
+        provider.lookup(lookup)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|error: ProviderError| failed(&error))?
+    .ok_or_else(ApiError::unauthorized)?;
+    // The provider's account is named by the person's ID.
+    person_by_id(providers, kept.name)
+        .await?
+        .ok_or_else(ApiError::unauthorized)
+}
+
+/// The step a passkey makes after an earlier step named `person`: the answer must be theirs.
+pub(super) async fn step(
+    providers: &AccessProviders,
+    person: &Person,
+    allowed: &[String],
+    challenge: Option<String>,
+    answer: String,
+    source: IpAddr,
+) -> Result<SignInFactor, ApiError> {
+    let (id, passkeys) = passkeys_of(providers)?;
+    listed(&id, allowed)?;
+    let named = named_by(providers, &passkeys, challenge, answer, source).await?;
+    if named.id != person.id {
+        return Err(ApiError::unauthorized());
+    }
+    sign_in::step(methods::PASSKEY, Some(&id), &named)
+}
+
+/// `POST /v1/auth/login` with `method: "passkey"` and no sign-in under way: the passkey is the
+/// first step, and names the person.
+pub(crate) async fn first_step(
+    gateway: &Gateway,
+    connection: Option<SocketAddr>,
+    headers: &HeaderMap,
+    request: LoginRequest,
+) -> Result<Response, ApiError> {
+    let from_browser = headers.contains_key(ORIGIN);
+    if from_browser {
+        require_login_origin(gateway, headers)?;
+    }
+    let ttl = sign_in_ttl(
+        &gateway.config.unex().gateway,
+        access_token_ttl(gateway, request.ttl_seconds)?,
+    );
+    let wants_cookie = from_browser && request.session_cookie != Some(false);
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    let (id, passkeys) = passkeys_of(&providers)?;
+    // Decided before the provider is asked or a try is counted: a refusal costs the address
+    // nothing.
+    let context = gateway.sign_in_context(purposes::SIGN_IN, headers, connection, sign_in::SERVICE);
+    listed(&id, &offered(gateway, &providers, context.clone()).await?)?;
+    let source = gateway.login_guard().source(headers, connection);
+    if let Some(wait) = gateway.login_guard().counted_address(source).await {
+        return Err(ApiError::too_many_attempts(wait));
+    }
+    let person = named_by(
+        &providers,
+        &passkeys,
+        request.challenge.clone(),
+        request.secret.clone(),
+        source,
+    )
+    .await?;
+    let factors = vec![sign_in::step(methods::PASSKEY, Some(&id), &person)?];
+    let decision = gateway
+        .decide_sign_in(
+            &providers,
+            SignInContext {
+                done: Gateway::passed(&factors),
+                person: Some(person.clone()),
+                ..context
+            },
+        )
+        .await;
+    match decision {
+        Some(decision) if decision.complete => {
+            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+        }
+        Some(decision) if !decision.methods.is_empty() => {
+            gateway
+                .wait_for_next_step(
+                    &person,
+                    factors,
+                    super::method_names(&decision),
+                    from_browser,
+                    &request,
+                )
+                .await
+        }
+        _ => Err(ApiError::unauthorized()),
+    }
+}
+
+/// The signed-in person whom the policy still lets sign in as they did, with the provider, and
+/// the address that pays one try for this request.
+async fn registering(
+    gateway: &Gateway,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+) -> Result<(Signed, Arc<Passkeys>), AdminError> {
+    let address = address_of(connection);
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    let (_, passkeys) = passkeys_of(&providers)?;
+    let signed = bearer_steps(gateway, headers).await?;
+    // Signed in by a method the policy still allows from here, as a renewal asks.
+    if !decided_for(
+        gateway,
+        headers,
+        address,
+        purposes::RESUME,
+        &signed.person,
+        &signed.factors,
+    )
+    .await?
+    {
+        return Err(super::refused_because(
+            "passkeys are not managed from this sign-in",
+        ));
+    }
+    let refusal = providers.factor_sealer.as_ref().map_or_else(
+        || Some("no [unex] factor_key is configured".to_owned()),
+        |sealer| sealer.refusal(),
+    );
+    if let Some(why) = refusal {
+        return Err(AdminError::Conflict(format!(
+            "passkeys cannot be kept: {why}"
+        )));
+    }
+    let source = gateway.login_guard().source(headers, address);
+    if let Some(wait) = gateway
+        .login_guard()
+        .counted(source, &signed.person.id)
+        .await
+    {
+        return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
+    }
+    Ok((signed, passkeys))
+}
+
+async fn put(passkeys: Arc<Passkeys>, put: AccountPut) -> Result<Option<String>, ProviderError> {
+    tokio::task::spawn_blocking(move || passkeys.put(put).map(|outcome| outcome.secret))
+        .await
+        .map_err(|_| coqui_access::error::internal("a passkey call did not finish"))?
+}
+
+fn view(passkeys: &Passkeys, person: &Person) -> Result<Vec<PasskeyView>, ApiError> {
+    let accounts = passkeys.accounts().map_err(|_| ApiError::unavailable())?;
+    Ok(accounts
+        .into_iter()
+        .find(|account| account.name == person.id)
+        .and_then(|account| account.credentials)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|credential| PasskeyView {
+            id: credential.id,
+            label: credential.label,
+            made_unix: credential.made_unix,
+            used_unix: credential.used_unix,
+            disabled: credential.disabled.unwrap_or(false),
+            synced: credential.synced,
+        })
+        .collect())
+}
+
+async fn listing(
+    passkeys: Arc<Passkeys>,
+    person: Person,
+    may_register: bool,
+) -> Result<Response, ApiError> {
+    let list = tokio::task::spawn_blocking(move || view(&passkeys, &person))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(no_store(
+        Json(PasskeyList {
+            configured: true,
+            passkeys: list,
+            may_register,
+        })
+        .into_response(),
+    ))
+}
+
+/// What a person's passkey ID may be: the characters of base64url, bounded.
+fn passkey_id(id: &str) -> Result<(), AdminError> {
+    let fits = !id.is_empty()
+        && id.len() <= ID_BYTES
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if fits {
+        Ok(())
+    } else {
+        Err(AdminError::Api(ApiError::not_found()))
+    }
+}
+
+/// Whether `id` is one of `person`'s own passkeys: another person's, or none, is not found.
+async fn owned(passkeys: Arc<Passkeys>, person: Person, id: &str) -> Result<(), AdminError> {
+    let own = tokio::task::spawn_blocking(move || view(&passkeys, &person))
+        .await
+        .map_err(|_| AdminError::Api(ApiError::internal()))??;
+    if own.iter().any(|passkey| passkey.id == id) {
+        Ok(())
+    } else {
+        Err(AdminError::Api(ApiError::not_found()))
+    }
+}
+
+/// What a provider's refusal of a registration or a change says to the person.
+fn refusal(error: &ProviderError) -> AdminError {
+    match error.status {
+        Status::GUATIAO_ERR_BAD_VALUE => AdminError::Refused(
+            "that passkey is refused, or the registration ran out; begin again".to_owned(),
+        ),
+        Status::GUATIAO_ERR_NOT_FOUND => {
+            AdminError::Conflict("no such passkey, or no registration is waiting".to_owned())
+        }
+        _ => AdminError::Api(ApiError::unavailable()),
+    }
+}
+
+/// `GET /v1/user/passkeys`: the signed-in person's own passkeys.
+pub(crate) async fn list(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let address = address_of(connection);
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    let Ok((_, passkeys)) = passkeys_of(&providers) else {
+        return Ok(no_store(
+            Json(PasskeyList {
+                configured: false,
+                passkeys: Vec::new(),
+                may_register: false,
+            })
+            .into_response(),
+        ));
+    };
+    let signed = bearer_steps(&gateway, &headers).await?;
+    let may_register = decided_for(
+        &gateway,
+        &headers,
+        address,
+        purposes::RESUME,
+        &signed.person,
+        &signed.factors,
+    )
+    .await?;
+    listing(passkeys, signed.person, may_register).await
+}
+
+/// `POST /v1/user/passkeys/begin`: the options for `navigator.credentials.create`. The person
+/// must be signed in by a method the policy still allows.
+pub(crate) async fn begin(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Result<Response, AdminError> {
+    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let person = signed.person;
+    let begun = AccountPut {
+        name: person.id.clone(),
+        display_name: Some(
+            person
+                .display_name
+                .clone()
+                .unwrap_or_else(|| person.name.clone()),
+        ),
+        ..AccountPut::default()
+    };
+    let options = put(passkeys, begun)
+        .await
+        .map_err(|error| refusal(&error))?
+        .ok_or(AdminError::Api(ApiError::internal()))?;
+    Ok(no_store(Json(PasskeyBegun { options }).into_response()))
+}
+
+/// `POST /v1/user/passkeys/finish`: the browser's answer to what `begin` gave. Audited
+/// `passkey.registered` before it is kept.
+pub(crate) async fn finish(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(finish): Json<PasskeyFinish>,
+) -> Result<Response, AdminError> {
+    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let person = signed.person;
+    audit(
+        &gateway,
+        &person,
+        "passkey.registered",
+        None,
+        CONFIG_ACCOUNTS,
+        &person.id,
+    )
+    .await?;
+    let confirmed = AccountPut {
+        name: person.id.clone(),
+        secret: Some(finish.answer),
+        display_name: finish.label,
+        ..AccountPut::default()
+    };
+    put(passkeys.clone(), confirmed)
+        .await
+        .map_err(|error| refusal(&error))?;
+    Ok(listing(passkeys, person, true).await?)
+}
+
+/// `PATCH /v1/user/passkeys/{id}`: what the person calls one of their passkeys.
+pub(crate) async fn relabel(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(change): Json<PasskeyLabel>,
+) -> Result<Response, AdminError> {
+    passkey_id(&id)?;
+    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let person = signed.person;
+    owned(passkeys.clone(), person.clone(), &id).await?;
+    let changed = AccountPut {
+        name: person.id.clone(),
+        secret: Some(format!("label:{id}")),
+        display_name: Some(change.label),
+        ..AccountPut::default()
+    };
+    put(passkeys.clone(), changed)
+        .await
+        .map_err(|error| refusal(&error))?;
+    Ok(listing(passkeys, person, true).await?)
+}
+
+/// `DELETE /v1/user/passkeys/{id}`: takes one of the person's passkeys away. Audited
+/// `passkey.removed` before it goes.
+pub(crate) async fn remove(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AdminError> {
+    passkey_id(&id)?;
+    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let person = signed.person;
+    owned(passkeys.clone(), person.clone(), &id).await?;
+    audit(
+        &gateway,
+        &person,
+        "passkey.removed",
+        None,
+        CONFIG_ACCOUNTS,
+        &person.id,
+    )
+    .await?;
+    let removed = AccountPut {
+        name: person.id.clone(),
+        secret: Some(format!("remove:{id}")),
+        ..AccountPut::default()
+    };
+    put(passkeys.clone(), removed)
+        .await
+        .map_err(|error| refusal(&error))?;
+    Ok(listing(passkeys, person, true).await?)
+}

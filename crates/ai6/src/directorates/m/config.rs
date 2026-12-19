@@ -1239,6 +1239,87 @@ pub struct UnexRecord {
     #[schema(title = "Moved credentials")]
     #[map(default)]
     pub moved_credentials: super::unex_limits::UnexMovedCredentialLimits,
+    /// `[passkey]`: signing in with a passkey (WebAuthn) and registering one.
+    #[schema(title = "Passkeys")]
+    #[map(default)]
+    pub passkey: UnexPasskey,
+}
+
+/// `[passkey]` of the `unex` record: the gateway's passkey provider. Everything is optional; a
+/// word or number left out stands for the provider's own default, and the record applies at
+/// restart. Passkeys are kept in the Registry and sealed with `[unex] factor_key`.
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
+)]
+#[map(deny_unknown_fields)]
+pub struct UnexPasskey {
+    /// Whether people sign in with a passkey and register one. Default: false.
+    #[schema(title = "Sign in with passkeys")]
+    #[map(default)]
+    pub enabled: bool,
+    /// The relying party ID: the registrable domain a passkey is bound to. Default: the host of
+    /// `[unex] public_origin`.
+    #[schema(title = "Relying party ID")]
+    pub rp_id: Option<String>,
+    /// What the browser shows of the relying party. Default: the relying party ID.
+    #[schema(title = "Relying party name")]
+    pub rp_name: Option<String>,
+    /// The origins a passkey may be used from, each a scheme, a host and optionally a port, the
+    /// host being the relying party ID or under it. Default: `[unex] public_origin`.
+    #[schema(title = "Origins")]
+    #[map(default)]
+    pub origins: Vec<String>,
+    /// Whether the person must be verified (a PIN, a fingerprint, a face): `required`,
+    /// `preferred` or `discouraged`. Default: `required`.
+    #[schema(title = "User verification")]
+    pub user_verification: Option<String>,
+    /// Whether a registration asks for a discoverable credential, so a person signs in with no
+    /// name typed: `required` or `discouraged`. Default: `required`.
+    #[schema(title = "Discoverable credentials")]
+    pub resident_key: Option<String>,
+    /// What a registration asks the authenticator to say about itself: `none`, `indirect` or
+    /// `direct`. Default: `none`.
+    #[schema(title = "Attestation")]
+    pub attestation: Option<String>,
+    /// The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`.
+    /// Default: those three.
+    #[schema(title = "Algorithms")]
+    #[map(default)]
+    pub algorithms: Vec<String>,
+    /// Whether a passkey the platform syncs between devices is refused, at registration and at
+    /// sign-in. Default: false; synced passkeys are accepted.
+    #[schema(title = "Refuse synced passkeys")]
+    #[map(default)]
+    pub reject_synced: bool,
+    /// Seconds a registration waits for the browser's answer. Default: 600.
+    #[schema(title = "A registration waits", format = "seconds")]
+    pub enrol_seconds: Option<u32>,
+    /// Seconds a sign-in challenge lives, and the timeout the browser is told. Default: 300.
+    #[schema(title = "A sign-in challenge lives", format = "seconds")]
+    pub ceremony_seconds: Option<u32>,
+    /// The most passkeys one person may hold. Default: 16.
+    #[schema(title = "Passkeys per person")]
+    pub max_credentials: Option<u32>,
+    /// Challenges one source (an IPv4 address, or an IPv6 /64) may have waiting for an answer.
+    /// Default: 8.
+    #[schema(title = "Waiting challenges per source")]
+    pub ceremonies_per_source: Option<u32>,
+    /// Challenges waiting for an answer in all. Default: 1024.
+    #[schema(title = "Waiting challenges in all")]
+    pub ceremonies_total: Option<u32>,
+    /// What an answer whose signature counter did not rise does: `disable` the passkey, or only
+    /// `refuse` the answer. Default: `disable`.
+    #[schema(title = "A counter that does not rise")]
+    pub counter_regression: Option<String>,
 }
 
 impl Default for UnexRecord {
@@ -1279,6 +1360,7 @@ impl Default for UnexRecord {
             secret_prompts: Default::default(),
             relay: Default::default(),
             moved_credentials: Default::default(),
+            passkey: Default::default(),
         }
     }
 }

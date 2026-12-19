@@ -1343,6 +1343,7 @@ fn configured_access(
     let sealer = Arc::new(factor_sealer(settings)?);
     let (people, keys, first_accounts, second) =
         sign_in_providers(&plugins, record, &config, registry, &sealer)?;
+    let passkeys = passkey_provider(settings, record, registry, &sealer)?;
     let cache = access_cache(record)?;
     let directory: Arc<dyn Directory> = plugins
         .cached_directory(directory_id, directory_config.as_ref(), cache)
@@ -1390,7 +1391,9 @@ fn configured_access(
             record.proxy_lookup_by.clone(),
         )
         .proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
-        (None, None) if keys.is_some() => AccessProviders::keys_only(directory, authorizer),
+        (None, None) if keys.is_some() || passkeys.is_some() => {
+            AccessProviders::keys_only(directory, authorizer)
+        }
         (None, None) => {
             return Err("configure unex.authenticators or unex.proxy_user_header".to_owned());
         }
@@ -1404,6 +1407,10 @@ fn configured_access(
     });
     let access = match keys {
         Some(keys) => access.keys(keys),
+        None => access,
+    };
+    let access = match passkeys {
+        Some(passkeys) => access.passkeys(universal_exports::PASSKEY_PROVIDER, passkeys),
         None => access,
     };
     let access = match record.page_authenticator.as_deref() {
@@ -1527,6 +1534,34 @@ fn sign_in_providers(
         }
     }
     Ok((people, keys, accounts, second))
+}
+
+/// The passkey provider `[unex.passkey]` configures, over the Registry's tables; none unless it is
+/// enabled. Passkeys are sealed with `[unex] factor_key`, so none without a usable one.
+fn passkey_provider(
+    settings: &Settings,
+    record: &UnexRecord,
+    registry: &Arc<dyn ai6::RegistryBackend>,
+    sealer: &Arc<universal_exports::FactorSealer>,
+) -> Result<Option<Arc<coqui_access_passkey::Passkeys>>, String> {
+    if !record.passkey.enabled {
+        return Ok(None);
+    }
+    if let Some(why) = sealer.refusal() {
+        return Err(format!(
+            "unex.passkey is enabled and passkeys cannot be kept: {why}"
+        ));
+    }
+    let origin = settings
+        .located
+        .value
+        .unex
+        .public_origin
+        .as_deref()
+        .ok_or("[unex] public_origin is required for unex.passkey")?;
+    universal_exports::passkey_provider(registry, &record.passkey, origin, sealer)
+        .map(Some)
+        .map_err(|reason| format!("unex.passkey: {reason}"))
 }
 
 /// The key `[unex] factor_key` names, which seals one-time code secrets; none seals nothing, and

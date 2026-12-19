@@ -62,6 +62,9 @@ mod oo_preferences;
 mod oo_preferences_tests;
 mod orders;
 mod page_access;
+mod passkey_store;
+#[cfg(test)]
+mod passkey_tests;
 mod policy;
 mod pools;
 mod principals;
@@ -173,6 +176,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use coqui_access_passkey::Passkeys;
 use coqui_peer::PeerId;
 use futures_util::{SinkExt, StreamExt};
 use guatiao::{Map, TryAsRef};
@@ -212,6 +216,7 @@ pub use inline_seal::{SealedCredential, SweepReport};
 pub use roster::{
     EffectiveBound, EffectiveCeiling, EffectiveOperation, RosterChange, RosterRecord, RosterRecords,
 };
+pub use second_factor::passkey::{PASSKEY as PASSKEY_PROVIDER, passkey_provider};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
 use station_auth::StationCaller;
@@ -291,6 +296,9 @@ pub struct AccessProviders {
     factors: Option<Arc<dyn ai6::Accounts>>,
     /// The key one-time code secrets are sealed with; without it no factor is set up.
     factor_sealer: Option<Arc<FactorSealer>>,
+    /// The passkey provider and the ID a sign-in policy lists it by: a first step that names its
+    /// own person, or a step after another, and where people keep their own passkeys.
+    passkeys: Option<(String, Arc<Passkeys>)>,
 }
 
 /// A sign-in provider and the ID a sign-in policy lists it by, when it has one.
@@ -339,6 +347,7 @@ impl AccessProviders {
             second: Vec::new(),
             factors: None,
             factor_sealer: None,
+            passkeys: None,
         }
     }
 
@@ -392,6 +401,16 @@ impl AccessProviders {
         self
     }
 
+    /// Adds the passkey provider, listed in a sign-in policy by `id`. A passkey names its own
+    /// person, so it is offered as a first step; after another step it is asked of the person
+    /// that step named. Its challenges are issued at `POST /v1/auth/passkey/challenge`, and
+    /// people keep their own passkeys at `/v1/user/passkeys`.
+    #[must_use]
+    pub fn passkeys(mut self, id: impl Into<String>, passkeys: Arc<Passkeys>) -> Self {
+        self.passkeys = Some((id.into(), passkeys));
+        self
+    }
+
     /// Lets `sign_in` decide which methods a sign-in may use. Without it each configured method
     /// alone is enough, from anywhere. Bearer keys are outside it.
     #[must_use]
@@ -432,6 +451,7 @@ impl AccessProviders {
             second: Vec::new(),
             factors: None,
             factor_sealer: None,
+            passkeys: None,
         }
     }
 
@@ -463,6 +483,7 @@ impl AccessProviders {
             second: Vec::new(),
             factors: None,
             factor_sealer: None,
+            passkeys: None,
         }
     }
 
@@ -3280,6 +3301,24 @@ impl Gateway {
             )
             .route("/v1/auth/methods", get(auth_methods))
             .route("/v1/auth/login", post(login))
+            .route(
+                "/v1/auth/passkey/challenge",
+                post(second_factor::passkey::challenge),
+            )
+            .route("/v1/user/passkeys", get(second_factor::passkey::list))
+            .route(
+                "/v1/user/passkeys/begin",
+                post(second_factor::passkey::begin),
+            )
+            .route(
+                "/v1/user/passkeys/finish",
+                post(second_factor::passkey::finish),
+            )
+            .route(
+                "/v1/user/passkeys/{id}",
+                axum::routing::patch(second_factor::passkey::relabel)
+                    .delete(second_factor::passkey::remove),
+            )
             .route("/v1/auth/enrol", post(second_factor::begin_first))
             .route("/v1/auth/enrol/confirm", post(second_factor::confirm_first))
             .route("/v1/user/factors", get(second_factor::state))
@@ -5386,6 +5425,12 @@ async fn login(
     Json(request): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
     let address = connection.map(|Extension(ConnectInfo(address))| address);
+    // A passkey names its own person: with no sign-in under way it is the first step.
+    if request.pending.is_none()
+        && request.method.as_deref() == Some(ai6::directorates::m::access::methods::PASSKEY)
+    {
+        return second_factor::passkey::first_step(&gateway, address, &headers, request).await;
+    }
     // A next step of a sign-in that is under way, or a code with none under way.
     if request.pending.is_some()
         || request.method.as_deref().is_some_and(|method| {

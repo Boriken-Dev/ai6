@@ -37,6 +37,8 @@ use crate::{
     unix_timestamp,
 };
 
+pub(crate) mod passkey;
+
 /// The ID the one-time code provider is listed under in `authenticators` and in a policy.
 pub const TOTP: &str = "coqui_access_totp";
 
@@ -424,6 +426,17 @@ pub(crate) async fn continue_login(
                 &person,
                 &method,
                 &offer.providers,
+                request.secret.clone(),
+                source,
+            )
+            .await?
+        }
+        method_words::PASSKEY => {
+            passkey::step(
+                &providers,
+                &person,
+                &offer.providers,
+                request.challenge.clone(),
                 request.secret.clone(),
                 source,
             )

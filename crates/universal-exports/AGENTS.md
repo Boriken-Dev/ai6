@@ -337,6 +337,10 @@ impl AccessProviders {
     // through the `/v1/user/factors` routes.
     pub fn second_factor(self, id: impl Into<String>, authenticator: Arc<dyn ai6::Authenticator>,
                               accounts: Option<Arc<dyn ai6::Accounts>>) -> Self;
+    // The passkey provider, listed in a policy by `id` (`PASSKEY_PROVIDER`, "coqui_access_passkey"): a first
+    // step that names its own person, or a step after another; with it, `/v1/auth/passkey/challenge` and
+    // `/v1/user/passkeys` answer. Without a policy it makes `passkey` a method alone enough from anywhere.
+    pub fn passkeys(self, id: impl Into<String>, passkeys: Arc<coqui_access_passkey::Passkeys>) -> Self;
     // Bearer keys alone: nobody signs in with a password.
     pub fn keys_only(directory: Arc<dyn ai6::Directory>, authorizer: Arc<dyn ai6::Authorizer>) -> Self;
     // Another people's sign-in provider, asked after those added: `Unknown` passes the
@@ -1606,9 +1610,29 @@ step is `{pending, method, secret}` (`totp`, `recovery_code`, `proxy`, `password
 Registry document keyed by the digest of `pending`, with a try cap (`[login] pending_tries`), a time
 (`pending_seconds`) and the steps passed (read without a write; the address is counted before it is read); a try is counted in the login guard under the person's ID first, and one
 request takes the sign-in. `GET /v1/auth/methods` with `X-AI6-Pending` answers `{step: "next", methods}`.
+`method: "passkey"` is a first step (see Passkeys) or, with `pending`, the next one.
 `GET /v1/user/factors`, `POST /v1/user/factors/totp[/confirm]` (decided under `enrol`), `POST /v1/auth/enrol[/confirm]`
 (`enrol_first`, on a pending sign-in) and `DELETE /v1/user/access/factors/{person}` (`account.manage` at
 `config:accounts`) set up and reset factors, audited first as `account.factor.enrol`, `.confirm`, `.reset`.
+
+### Passkeys (`second_factor/passkey.rs`, `passkey_store.rs`)
+
+`pub const PASSKEY_PROVIDER` (`coqui_access_passkey`) and `passkey_provider(registry, &UnexPasskey, public_origin,
+&FactorSealer) -> Result<Arc<Passkeys>, String>` build coqui-access's passkey provider over three Registry families
+(`passkey` accounts, `passkey_registering`, `passkey_ceremony`; `RegistryTable`, the one-time code provider's), so a
+ceremony begun at one gateway is finished at another; the credential keys and the waiting states are sealed under
+`[unex] factor_key` (a record opens only for its own family, name and credential). `rp_id` and `origins` default
+from `public_origin`; a word a setting does not know is refused with its key. The provider's accounts are named by the
+person's ID, and its own `Directory` turns the account it verified into that ID, which the gateway's directory
+resolves. Routes: `POST /v1/auth/passkey/challenge` (body `{pending?}`; the policy must offer `passkey` for the
+request, then the address pays one try; `{challenge, options, expires_in}`, `options` the provider's JSON text passed
+on unread), `POST /v1/auth/login` with `{method: "passkey", challenge, secret}` (first step, or the next step of a
+`pending` sign-in, which must be that person's), and, for the signed-in person under a policy that still allows their
+sign-in (`resume`), `GET /v1/user/passkeys`, `POST .../begin` (`{options}`), `POST .../finish` (`{answer, label?}`,
+audited `passkey.registered` first), `PATCH`/`DELETE .../{id}` (`DELETE` audited `passkey.removed` first; another
+person's id is `404`). `ai6::wire::login` holds the bodies (`PasskeyChallenge`, `PasskeyBegun`, `PasskeyFinish`,
+`PasskeyLabel`, `PasskeyList`, `PasskeyView`; `LoginRequest::challenge`). `[unex.passkey]` (`ai6::UnexPasskey`) with
+`enabled = false` loads nothing; enabled without a usable `factor_key` stops the start.
 
 ### Certificate pins (`account_pins.rs`)
 

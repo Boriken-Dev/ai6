@@ -10609,6 +10609,150 @@
             "sweep_every": 30.0,
             "remove_attempts": 5
           }
+        },
+        "passkey": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Sign in with passkeys",
+              "description": "Whether people sign in with a passkey and register one. Default: false.",
+              "default": false
+            },
+            "rp_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Relying party ID",
+              "description": "The relying party ID: the registrable domain a passkey is bound to. Default: the host of `[unex] public_origin`."
+            },
+            "rp_name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Relying party name",
+              "description": "What the browser shows of the relying party. Default: the relying party ID."
+            },
+            "origins": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Origins",
+              "description": "The origins a passkey may be used from, each a scheme, a host and optionally a port, the host being the relying party ID or under it. Default: `[unex] public_origin`.",
+              "default": []
+            },
+            "user_verification": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "User verification",
+              "description": "Whether the person must be verified (a PIN, a fingerprint, a face): `required`, `preferred` or `discouraged`. Default: `required`."
+            },
+            "resident_key": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Discoverable credentials",
+              "description": "Whether a registration asks for a discoverable credential, so a person signs in with no name typed: `required` or `discouraged`. Default: `required`."
+            },
+            "attestation": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Attestation",
+              "description": "What a registration asks the authenticator to say about itself: `none`, `indirect` or `direct`. Default: `none`."
+            },
+            "algorithms": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Algorithms",
+              "description": "The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`. Default: those three.",
+              "default": []
+            },
+            "reject_synced": {
+              "type": "boolean",
+              "title": "Refuse synced passkeys",
+              "description": "Whether a passkey the platform syncs between devices is refused, at registration and at sign-in. Default: false; synced passkeys are accepted.",
+              "default": false
+            },
+            "enrol_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "format": "seconds",
+              "title": "A registration waits",
+              "description": "Seconds a registration waits for the browser's answer. Default: 600."
+            },
+            "ceremony_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "format": "seconds",
+              "title": "A sign-in challenge lives",
+              "description": "Seconds a sign-in challenge lives, and the timeout the browser is told. Default: 300."
+            },
+            "max_credentials": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Passkeys per person",
+              "description": "The most passkeys one person may hold. Default: 16."
+            },
+            "ceremonies_per_source": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Waiting challenges per source",
+              "description": "Challenges one source (an IPv4 address, or an IPv6 /64) may have waiting for an answer. Default: 8."
+            },
+            "ceremonies_total": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Waiting challenges in all",
+              "description": "Challenges waiting for an answer in all. Default: 1024."
+            },
+            "counter_regression": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "A counter that does not rise",
+              "description": "What an answer whose signature counter did not rise does: `disable` the passkey, or only `refuse` the answer. Default: `disable`."
+            }
+          },
+          "additionalProperties": false,
+          "title": "Passkeys",
+          "description": "`[passkey]`: signing in with a passkey (WebAuthn) and registering one.",
+          "default": {
+            "enabled": false,
+            "origins": [],
+            "algorithms": [],
+            "reject_synced": false
+          }
         }
       },
       "additionalProperties": false

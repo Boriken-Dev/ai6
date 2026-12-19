@@ -27,18 +27,24 @@ pub(crate) const ACCOUNTS: &str = "totp";
 /// The family of enrolments waiting for a first code.
 pub(crate) const ENROLMENTS: &str = "totp_enrolling";
 
-/// A record that keeps a secret under a name.
+/// A record that keeps secrets under a name.
 pub(crate) trait Sealable {
     fn name(&self) -> &str;
-    fn secret_mut(&mut self) -> &mut String;
+    /// What a log says of the record: its name, unless the name is itself something to keep.
+    fn described(&self) -> String {
+        self.name().to_owned()
+    }
+    /// Every secret of the record, each with the part of its sealing context that tells it from
+    /// the record's others: empty for a record that keeps one.
+    fn secrets_mut(&mut self) -> Vec<(String, &mut String)>;
 }
 
 impl Sealable for TotpRecord {
     fn name(&self) -> &str {
         &self.name
     }
-    fn secret_mut(&mut self) -> &mut String {
-        &mut self.secret
+    fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
+        vec![(String::new(), &mut self.secret)]
     }
 }
 
@@ -46,8 +52,8 @@ impl Sealable for PendingTotp {
     fn name(&self) -> &str {
         &self.name
     }
-    fn secret_mut(&mut self) -> &mut String {
-        &mut self.secret
+    fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
+        vec![(String::new(), &mut self.secret)]
     }
 }
 
@@ -73,9 +79,14 @@ impl<T> RegistryTable<T> {
         }
     }
 
-    /// What a secret is sealed to: the family and the account's name.
-    fn context(&self, name: &str) -> String {
-        format!("{}\0{name}", self.family)
+    /// What a secret is sealed to: the family, the account's name and, for a record that keeps
+    /// several secrets, which one.
+    fn context(&self, name: &str, part: &str) -> String {
+        if part.is_empty() {
+            format!("{}\0{name}", self.family)
+        } else {
+            format!("{}\0{name}\0{part}", self.family)
+        }
     }
 }
 
@@ -113,31 +124,29 @@ impl<T: Walk + FromWalk + Sealable + Clone> RegistryTable<T> {
             Presentation::new(),
         )
         .map_err(|_| Unread::Record(SourceError::invalid("a stored record cannot be read")))?;
-        let context = self.context(record.name());
-        match self.sealer.open(&context, record.secret_mut()) {
-            Ok(opened) => {
-                *record.secret_mut() = opened;
-                Ok(record)
-            }
-            Err(SealError::NoKey) => Err(Unread::Table(sealing(SealError::NoKey))),
-            Err(error) => {
-                tracing::warn!(
-                    "the one-time code record of {} cannot be opened: {error}",
-                    record.name()
-                );
-                Err(Unread::Record(sealing(error)))
+        let name = record.name().to_owned();
+        let described = record.described();
+        for (part, secret) in record.secrets_mut() {
+            let context = self.context(&name, &part);
+            match self.sealer.open(&context, secret) {
+                Ok(opened) => *secret = opened,
+                Err(SealError::NoKey) => return Err(Unread::Table(sealing(SealError::NoKey))),
+                Err(error) => {
+                    tracing::warn!("the sealed record of {described} cannot be opened: {error}");
+                    return Err(Unread::Record(sealing(error)));
+                }
             }
         }
+        Ok(record)
     }
 
     fn encode(&self, record: &T) -> Result<String, SourceError> {
         let mut sealed = record.clone();
-        let context = self.context(sealed.name());
-        let text = self
-            .sealer
-            .seal(&context, sealed.secret_mut())
-            .map_err(sealing)?;
-        *sealed.secret_mut() = text;
+        let name = sealed.name().to_owned();
+        for (part, secret) in sealed.secrets_mut() {
+            let context = self.context(&name, &part);
+            *secret = self.sealer.seal(&context, secret).map_err(sealing)?;
+        }
         serde_json::to_string(&Walked::new(&sealed, Presentation::new()))
             .map_err(|_| SourceError::invalid("a record cannot be encoded"))
     }
