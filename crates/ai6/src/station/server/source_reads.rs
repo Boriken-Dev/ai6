@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::DaemonState;
 use crate::directorates::registry::tracker::{SourceRead, SourceReadAnswer};
-use crate::station::publisher::gateway_agent;
+use crate::station::publisher::Agents;
 use crate::station::source_reads::answer;
 use crate::station::sources::{build_source, build_tracker};
 
@@ -16,6 +16,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
         return Ok(());
     };
     let (origin, token, tls) = publisher.link();
+    let agents = Agents::new(tls);
     let base = state.clone();
     std::thread::Builder::new()
         .name("ai6-source-reads".to_owned())
@@ -28,7 +29,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
                     continue;
                 }
                 let wait = limits.sources.read_wait.0;
-                let agent = gateway_agent(&tls, wait + wait);
+                let agent = agents.get(wait + wait);
                 let Some(read) = next(&agent, &origin, &token, &state, wait) else {
                     continue;
                 };

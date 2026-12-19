@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use super::DaemonState;
 use crate::station::node::host::{HostAnswer, HostRequest, HostService, Outcome};
-use crate::station::publisher::gateway_agent;
+use crate::station::publisher::Agents;
 
 /// Spawns the long-poll worker taking host requests queued at Universal Exports.
 pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
@@ -16,6 +16,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
         return Ok(());
     };
     let (origin, token, tls) = publisher.link();
+    let agents = Agents::new(tls);
     let base = state.clone();
     std::thread::Builder::new()
         .name("ai6-host-poll".to_owned())
@@ -23,7 +24,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
             while !base.stopping.load(Ordering::Acquire) {
                 let state = base.current();
                 let wait = state.station.limits().sources.read_wait.0;
-                let agent = gateway_agent(&tls, wait + wait);
+                let agent = agents.get(wait + wait);
                 let Some(request) = next(&agent, &origin, &token, &state, wait) else {
                     continue;
                 };

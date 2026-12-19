@@ -79,7 +79,7 @@ use crate::directorates::section_00::assistant::{
 };
 use crate::directorates::section_00::content::{CONTENT_PREFIX, MessageContent, MessageImage};
 use crate::guatiao::library::Object;
-use crate::station::publisher::{GatewayTrust, gateway_agent};
+use crate::station::publisher::Agents;
 use coqui_acp_provider::{
     AgentEvent, AgentMessage, AgentSession, CANCELLED_EVENT, DENIED_EVENT, LIMIT_EVENT,
     TURN_CANCELLED,
@@ -3364,7 +3364,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
     let link = Link {
         origin,
         token,
-        tls,
+        agents: Arc::new(Agents::new(tls)),
         station: state.station_id.clone(),
         tables: tables.clone(),
     };
@@ -3469,7 +3469,7 @@ impl Dispatch {
 struct Link {
     origin: Url,
     token: String,
-    tls: GatewayTrust,
+    agents: Arc<Agents>,
     station: String,
     /// `[assistant.desk]` paces its polls and retries.
     tables: Tables,
@@ -3676,7 +3676,7 @@ impl Link {
 
     /// An agent whose requests may take `wait` and `[assistant.desk] call_margin` more.
     fn agent(&self, wait: Duration) -> ureq::Agent {
-        gateway_agent(&self.tls, (self.tables)().1.call_margin.0 + wait)
+        self.agents.get((self.tables)().1.call_margin.0 + wait)
     }
 
     fn take_jobs(&self, stopping: &AtomicBool, jobs: &mpsc::Sender<AssistantJob>) {
@@ -6334,7 +6334,7 @@ auth_token = { secret = "gateway-key" }
             origin,
             token: "station-token".to_owned(),
             station: "hq".to_owned(),
-            tls: TlsConfig::default().into(),
+            agents: Arc::new(Agents::new(TlsConfig::default())),
             tables: Arc::new(|| (AssistantLimits::default(), AssistantDeskLimits::default())),
         };
         let listed = |status, body| {
@@ -6480,7 +6480,7 @@ event_bytes = 7
             origin,
             token: "station-token".to_owned(),
             station: "hq".to_owned(),
-            tls: TlsConfig::default().into(),
+            agents: Arc::new(Agents::new(TlsConfig::default())),
             tables: Arc::new(|| {
                 let mut desk = AssistantDeskLimits::default();
                 // Past the server's deadline: pacing by this would lose the second poll.
@@ -6549,7 +6549,7 @@ event_bytes = 7
         let link = |tls: TlsConfig| Link {
             origin: Url::parse(&gateway.origin).unwrap(),
             token: "station-token".to_owned(),
-            tls: tls.into(),
+            agents: Arc::new(Agents::new(tls)),
             station: "hq".to_owned(),
             tables: Arc::new(Default::default),
         };
@@ -6584,7 +6584,7 @@ event_bytes = 7
             let link = Link {
                 origin,
                 token: "station-token".to_owned(),
-                tls: TlsConfig::default().into(),
+                agents: Arc::new(Agents::new(TlsConfig::default())),
                 station: "hq".to_owned(),
                 tables: Arc::new(Default::default),
             };

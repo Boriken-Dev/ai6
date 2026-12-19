@@ -483,12 +483,13 @@ fn list_here(
 pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
     use std::sync::atomic::Ordering;
 
-    use crate::station::publisher::gateway_agent;
+    use crate::station::publisher::Agents;
 
     let Some(publisher) = &state.publisher else {
         return Ok(());
     };
     let (origin, token, tls) = publisher.link();
+    let agents = Agents::new(tls);
     let base = state.clone();
     std::thread::Builder::new()
         .name("ai6-mcp-tools-poll".to_owned())
@@ -497,7 +498,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
                 let state = base.current();
                 let limits = state.station.limits();
                 let wait = limits.sources.read_wait.0;
-                let agent = gateway_agent(&tls, wait + wait);
+                let agent = agents.get(wait + wait);
                 let Some(request) = next(&agent, &origin, &token, &state, wait) else {
                     continue;
                 };

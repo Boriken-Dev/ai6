@@ -14,7 +14,7 @@ use crate::station::pairing_wire::{
     PairingAction, PairingAnswer, PairingInvitation, PairingOptionsSummary, PairingRequest,
     PairingStatus, parse_pairing_duration,
 };
-use crate::station::publisher::gateway_agent;
+use crate::station::publisher::Agents;
 use crate::wire::OpaqueJson;
 
 fn remote_approver(actor: Option<&str>) -> String {
@@ -30,6 +30,7 @@ pub(super) fn spawn(state: &DaemonState, peers: Peers) -> std::io::Result<()> {
         return Ok(());
     };
     let (origin, token, tls) = publisher.link();
+    let agents = Agents::new(tls);
     let base = state.clone();
     std::thread::Builder::new()
         .name("ai6-pairing-poll".to_owned())
@@ -37,7 +38,7 @@ pub(super) fn spawn(state: &DaemonState, peers: Peers) -> std::io::Result<()> {
             while !base.stopping.load(Ordering::Acquire) {
                 let state = base.current();
                 let wait = state.station.limits().sources.read_wait.0;
-                let agent = gateway_agent(&tls, wait + wait);
+                let agent = agents.get(wait + wait);
                 let Some(request) = next(&agent, &origin, &token, &state, wait) else {
                     continue;
                 };
