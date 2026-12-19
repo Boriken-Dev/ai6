@@ -17,6 +17,7 @@ use super::pool_pick;
 use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::assistant::host_pattern;
 use crate::provider_settings::ChosenSettings;
+use guatiao::{FromValue, Schema, ToValue};
 
 /// How a harness reads an account's credential: one of the harness's own kinds, or a kind an account
 /// provider defines ([`AccountKind::Provided`], described by [`Account::provided`]).
@@ -195,16 +196,6 @@ impl AccountKind {
         KINDS.into_iter().find(|kind| kind.as_str() == name)
     }
 
-    /// What an error says of a kind that is no longer spelled `name`: the OpenAI API key is `openai-api-key`, the id its
-    /// provider gives it, and `codex-api-key` is not read. Empty for any other name.
-    pub(crate) fn renamed(name: &str) -> &'static str {
-        if name == "codex-api-key" {
-            ": an OpenAI API key is \"openai-api-key\""
-        } else {
-            ""
-        }
-    }
-
     /// Whether the value is a loadout secret (every kind but `config-dir` and `harness-login`).
     pub fn reads_secret(self) -> bool {
         !matches!(self, Self::ConfigDir | Self::HarnessLogin)
@@ -219,38 +210,18 @@ impl fmt::Display for AccountKind {
 
 /// Where an account of a provided kind gets its credentials.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, ToValue, FromValue, Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum CredentialsSource {
     /// Loadout secrets, named in the record and leased for each Run: the default.
     #[default]
+    #[schema(label = "Secrets named in the record")]
     Secret,
     /// What the provider's own sign-in made (LiteLLM's SSO, an Open WebUI password): a credentials map sealed in the
     /// Registry to the Stations that may hold it, and renewed by the provider on the Station that holds its renewal
     /// lease.
+    #[schema(label = "The provider's sign-in, sealed in the Registry")]
     SignIn,
-}
-
-impl CredentialsSource {
-    /// The configuration spelling: `secret` or `sign-in`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Secret => "secret",
-            Self::SignIn => "sign-in",
-        }
-    }
-
-    /// The source spelled `name`, or `None`.
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Secret, Self::SignIn]
-            .into_iter()
-            .find(|source| source.as_str() == name)
-    }
-}
-
-impl fmt::Display for CredentialsSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
 }
 
 /// The file the credentials a provider's sign-in made are sealed as: the one file of such an account's login.
@@ -372,34 +343,20 @@ pub const CODEX_LOGIN_FILE: &str = ".codex/auth.json";
 
 /// How a pool picks among accounts with room.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(rename_all = "snake_case")]
 pub enum PoolStrategy {
     /// The account with the most quota left (lowest reported window use, unknown counting
     /// as half), then fewest active Runs, then least recently used, then priority.
     #[default]
+    #[schema(label = "Headroom: the most quota left")]
     Headroom,
     /// The least recently used account.
+    #[schema(label = "Round robin")]
     RoundRobin,
     /// The highest-priority account with room.
+    #[schema(label = "Priority")]
     Priority,
-}
-
-impl PoolStrategy {
-    /// The configuration spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Headroom => "headroom",
-            Self::RoundRobin => "round_robin",
-            Self::Priority => "priority",
-        }
-    }
-
-    /// The strategy spelled `name`, or `None`.
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Headroom, Self::RoundRobin, Self::Priority]
-            .into_iter()
-            .find(|strategy| strategy.as_str() == name)
-    }
 }
 
 /// One provider account of a pool: `[pool.<id>.account.<name>]`.
@@ -1622,6 +1579,39 @@ mod tests {
             panic!("refused");
         };
         assert!(reason.contains("outside any Operation"), "{reason}");
+    }
+
+    #[test]
+    fn the_pool_vocabularies_round_trip_their_spellings_and_refuse_others() {
+        use coqui_acp_pool::Strategy;
+        let spelled = |text: &str| guatiao::Value::from(text);
+        for (text, strategy) in [
+            ("headroom", PoolStrategy::Headroom),
+            ("round_robin", PoolStrategy::RoundRobin),
+            ("priority", PoolStrategy::Priority),
+        ] {
+            assert_eq!(PoolStrategy::from_value(&spelled(text)).unwrap(), strategy);
+            assert_eq!(
+                guatiao::ToValue::to_value(&strategy).unwrap(),
+                spelled(text)
+            );
+        }
+        assert!(PoolStrategy::from_value(&spelled("random")).is_err());
+        assert_eq!(
+            Strategy::from(PoolStrategy::RoundRobin),
+            Strategy::LeastRecent
+        );
+        for (text, source) in [
+            ("secret", CredentialsSource::Secret),
+            ("sign-in", CredentialsSource::SignIn),
+        ] {
+            assert_eq!(
+                CredentialsSource::from_value(&spelled(text)).unwrap(),
+                source
+            );
+            assert_eq!(guatiao::ToValue::to_value(&source).unwrap(), spelled(text));
+        }
+        assert!(CredentialsSource::from_value(&spelled("sign_in")).is_err());
     }
 
     fn standing(

@@ -7,9 +7,9 @@ pub mod station;
 
 use core::fmt;
 use guatiao::schema::{FieldBuilder, KindBuilder, SchemaBuilder};
-use guatiao::value::convert::{FromValue, ToValue, TryAsRef};
+use guatiao::value::convert::TryAsRef;
 use guatiao::value::wire::channel::{self, Received, Receiver};
-use guatiao::{Alloc, Bytes, Map, Value};
+use guatiao::{Alloc, Bytes, FromValue, Map, Schema, ToValue, Value};
 
 // The sizes below are widths of the wire contract, shared with the Dart client and checked by
 // `tests/vectors`: they are not settings.
@@ -91,8 +91,10 @@ identity!(MissionId);
 identity!(RunId);
 identity!(ControlId);
 
-/// The lifecycle state shown for an agent Run: the state of the Mission it serves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The lifecycle state shown for an agent Run: the state of the Mission it serves. Its wire
+/// spelling is the variant's name in snake case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum RunState {
     /// The Mission is queued for another run; this Run will not run again.
@@ -122,45 +124,10 @@ pub enum RunState {
     Abandoned,
 }
 
-impl RunState {
-    /// The wire spelling of the state.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Working => "working",
-            Self::Blocked => "blocked",
-            Self::Stalled => "stalled",
-            Self::Parked => "parked",
-            Self::Quarantined => "quarantined",
-            Self::Held => "held",
-            Self::Verifying => "verifying",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Abandoned => "abandoned",
-        }
-    }
-
-    /// Parses a wire spelling; `None` for an unknown state.
-    pub fn parse(state: &str) -> Option<Self> {
-        Some(match state {
-            "queued" => Self::Queued,
-            "working" => Self::Working,
-            "blocked" => Self::Blocked,
-            "stalled" => Self::Stalled,
-            "parked" => Self::Parked,
-            "quarantined" => Self::Quarantined,
-            "held" => Self::Held,
-            "verifying" => Self::Verifying,
-            "done" => Self::Done,
-            "failed" => Self::Failed,
-            "abandoned" => Self::Abandoned,
-            _ => return None,
-        })
-    }
-}
-
-/// What an operator asks of a Mission or of its live Run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// What an operator asks of a Mission or of its live Run. Its wire spelling is the variant's name
+/// in snake case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, ToValue, FromValue, Schema)]
+#[map(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ControlAction {
     /// Stop the live Run, if any, and abandon the Mission; its safe house is finished
@@ -190,25 +157,6 @@ impl ControlAction {
         Self::Drop,
         Self::Reload,
     ];
-
-    /// The wire spelling of the action.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Cancel => "cancel",
-            Self::Retry => "retry",
-            Self::Resume => "resume",
-            Self::Interrupt => "interrupt",
-            Self::Drop => "drop",
-            Self::Reload => "reload",
-        }
-    }
-
-    /// Parses a wire spelling; `None` for an unknown action.
-    pub fn parse(action: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|candidate| candidate.as_str() == action)
-    }
 }
 
 /// A control field was empty, too long or held control characters.
@@ -482,22 +430,14 @@ impl TerminalData {
 }
 
 /// Direction of terminal bytes at the gateway boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum TerminalDirection {
     /// Bytes emitted by the agent terminal for viewers.
     Output,
     /// Input bytes authorized for the agent terminal.
     Input,
-}
-
-impl TerminalDirection {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Output => "output",
-            Self::Input => "input",
-        }
-    }
 }
 
 /// Events of a Run that a viewer cannot have: those after `after` and before `before`.
@@ -585,7 +525,7 @@ pub fn lifecycle_frames(
     value.set("operation_id", event.operation_id.as_str());
     value.set("mission_id", event.mission_id.as_str());
     value.set("run_id", event.run_id.as_str());
-    value.set("state", event.state.as_str());
+    value.set("state", event.state.to_value()?);
     if let Some(reason) = &event.reason {
         value.set("reason", reason.as_str());
     }
@@ -606,7 +546,7 @@ pub fn terminal_frames(
     let mut value = Map::new();
     value.set("run_id", event.run_id.as_str());
     value.set("sequence", event.sequence);
-    value.set("direction", event.direction.as_str());
+    value.set("direction", event.direction.to_value()?);
     value.set(
         "bytes",
         Bytes::from(event.bytes.clone()).to_value_in(Alloc::rust())?,
@@ -652,7 +592,7 @@ pub fn control_frames(
     if let Some(run_id) = &control.run_id {
         value.set("run_id", run_id.as_str());
     }
-    value.set("action", control.action.as_str());
+    value.set("action", control.action.to_value()?);
     if let Some(agent) = &control.agent {
         value.set("agent", agent.as_str());
     }
@@ -716,8 +656,7 @@ impl FrameReceiver {
             Received::Value { channel, value } if channel == LIFECYCLE_CHANNEL => {
                 let map = Map::try_from(value)
                     .map_err(|_| FrameDecodeError("lifecycle frame must be a map".into()))?;
-                let state = RunState::parse(&text(&map, "state")?)
-                    .ok_or_else(|| FrameDecodeError("unknown lifecycle state".into()))?;
+                let state = named(&map, "state", "unknown lifecycle state")?;
                 let event = LifecycleEvent {
                     operation_id: OperationId::new(text(&map, "operation_id")?)
                         .map_err(|error| FrameDecodeError(error.to_string()))?,
@@ -742,11 +681,7 @@ impl FrameReceiver {
                     .map_err(|_| FrameDecodeError("terminal frame must be a map".into()))?;
                 let run_id = RunId::new(text(&map, "run_id")?)
                     .map_err(|error| FrameDecodeError(error.to_string()))?;
-                let direction = match text(&map, "direction")?.as_str() {
-                    "input" => TerminalDirection::Input,
-                    "output" => TerminalDirection::Output,
-                    _ => return Err(FrameDecodeError("unknown terminal direction".into())),
-                };
+                let direction = named(&map, "direction", "unknown terminal direction")?;
                 let value = map
                     .get("bytes")
                     .ok_or_else(|| FrameDecodeError("missing terminal bytes".into()))?;
@@ -820,6 +755,27 @@ fn number(map: &Map, key: &str) -> Result<u64, FrameDecodeError> {
     u64::from_value(value).map_err(|_| FrameDecodeError(format!("{key} must be a number")))
 }
 
+/// The vocabulary word `text` spells, or `None` when `T` has no such word.
+pub fn from_word<T: FromValue>(text: &str) -> Option<T> {
+    T::from_value(&Value::from(text)).ok()
+}
+
+/// The word that spells `value` on the wire: a vocabulary's name for the variant.
+pub fn word_of<T: ToValue>(value: &T) -> String {
+    value
+        .to_value()
+        .ok()
+        .and_then(|word| TryAsRef::<str>::try_as_ref(&word).map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The value of `key`, read as the vocabulary `T`: a missing key and a value that is not text are
+/// refused as [`text`] refuses them, and `unknown` is the error for a word `T` does not have.
+fn named<T: FromValue>(map: &Map, key: &str, unknown: &str) -> Result<T, FrameDecodeError> {
+    let word = text(map, key)?;
+    from_word(&word).ok_or_else(|| FrameDecodeError(unknown.into()))
+}
+
 fn optional_text(map: &Map, key: &str) -> Result<Option<String>, FrameDecodeError> {
     map.get(key)
         .map(|value| {
@@ -830,8 +786,7 @@ fn optional_text(map: &Map, key: &str) -> Result<Option<String>, FrameDecodeErro
 
 fn decode_control(map: &Map) -> Result<MissionControl, FrameDecodeError> {
     let invalid = |error: InvalidIdentity| FrameDecodeError(error.to_string());
-    let action = ControlAction::parse(&text(map, "action")?)
-        .ok_or_else(|| FrameDecodeError("unknown control action".into()))?;
+    let action = named(map, "action", "unknown control action")?;
     let mut control = MissionControl::builder(
         ControlId::new(text(map, "control_id")?).map_err(invalid)?,
         OperationId::new(text(map, "operation_id")?).map_err(invalid)?,
@@ -1256,9 +1211,10 @@ mod tests {
                 .message("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1))
                 .is_err()
         );
-        assert_eq!(ControlAction::parse("pause"), None);
+        assert!(ControlAction::from_value(&Value::from("pause")).is_err());
         for action in ControlAction::ALL {
-            assert_eq!(ControlAction::parse(action.as_str()), Some(action));
+            let word = action.to_value().unwrap();
+            assert_eq!(ControlAction::from_value(&word).unwrap(), action);
         }
     }
 
@@ -1275,9 +1231,10 @@ mod tests {
             RunState::Failed,
             RunState::Abandoned,
         ] {
-            assert_eq!(RunState::parse(state.as_str()), Some(state));
+            let word = state.to_value().unwrap();
+            assert_eq!(RunState::from_value(&word).unwrap(), state);
         }
-        assert_eq!(RunState::parse("paused"), None);
+        assert!(RunState::from_value(&Value::from("paused")).is_err());
     }
 
     #[test]

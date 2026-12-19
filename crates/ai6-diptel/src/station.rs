@@ -518,7 +518,7 @@ pub struct LifecycleReport {
     pub operation_id: String,
     /// The Mission.
     pub mission_id: String,
-    /// The Mission's state, in the spelling of [`RunState::as_str`](crate::RunState::as_str).
+    /// The Mission's state, as a [`RunState`](crate::RunState) word.
     pub state: String,
     /// Why AI6 holds it in that state, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

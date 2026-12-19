@@ -909,6 +909,11 @@ struct Document {
     pool: BTreeMap<String, RawPool>,
 }
 
+/// The vocabulary word `text` spells, or `None`.
+fn word<T: FromValue>(text: &str) -> Option<T> {
+    T::from_value(&guatiao::Value::from(text)).ok()
+}
+
 #[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
@@ -1131,7 +1136,11 @@ impl RawAccount {
             return Ok(Account::new(name, kind));
         }
         let provider = pools::provider_for(self.provider.as_deref(), &self.kind).ok_or_else(|| {
-                let renamed = AccountKind::renamed(&self.kind);
+                let renamed = if self.kind == "codex-api-key" {
+                    ": an OpenAI API key is \"openai-api-key\""
+                } else {
+                    ""
+                };
                 at(if renamed.is_empty() {
                     format!(
                         "kind {:?} is unknown: name the account provider that offers it in `provider`",
@@ -1148,7 +1157,7 @@ impl RawAccount {
         let mut provided = ProvidedAccount::new(provider, kind);
         if let Some(named) = &self.credentials {
             provided = provided
-                .credentials_from(CredentialsSource::parse(named).ok_or_else(|| {
+                .credentials_from(word::<CredentialsSource>(named).ok_or_else(|| {
                     at(format!("credentials {named:?} is not secret or sign-in"))
                 })?);
         }
@@ -1191,7 +1200,7 @@ impl RawPool {
             pool = pool.seal_credentials_in(scope);
         }
         if let Some(strategy) = self.strategy {
-            pool = pool.strategy(PoolStrategy::parse(&strategy).ok_or_else(|| {
+            pool = pool.strategy(word::<PoolStrategy>(&strategy).ok_or_else(|| {
                 format!(
                     "pool {id:?}: strategy {strategy:?} is not headroom, round_robin or priority"
                 )

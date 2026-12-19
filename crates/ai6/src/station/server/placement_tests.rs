@@ -1395,7 +1395,7 @@ async fn a_restart_settles_a_mission_whose_run_is_gone() {
 
 fn queue_control(key: &str, action: ai6_diptel::ControlAction) -> ai6_diptel::MissionControl {
     ai6_diptel::MissionControl::new(
-        ai6_diptel::ControlId::new(format!("c-{}", action.as_str())).unwrap(),
+        ai6_diptel::ControlId::new(format!("c-{}", ai6_diptel::word_of(&action))).unwrap(),
         ai6_diptel::OperationId::new("G").unwrap(),
         ai6_diptel::MissionId::new(key.to_owned()).unwrap(),
         action,

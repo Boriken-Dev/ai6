@@ -796,7 +796,7 @@ fn control_id_of(key: &IdempotencyKey) -> String {
 /// What a control's record says was asked of it.
 fn asked_of(record: &ControlRecord) -> Option<Asked> {
     Some(Asked {
-        action: ControlAction::parse(&record.action)?,
+        action: ai6_diptel::from_word::<ControlAction>(&record.action)?,
         agent: record.agent.clone(),
         message: record.message.clone(),
         run: record.asked_run.clone(),
@@ -1127,7 +1127,7 @@ pub(crate) async fn request_control(
     // A Run's UID or handle acts on its Mission, with that Run the one expected.
     // An entry of a Station's own queue (`drop`, `reload`) is named as that Station knows it,
     // which the Registry may not.
-    let acted = match ControlAction::parse(&request.action) {
+    let acted = match ai6_diptel::from_word::<ControlAction>(&request.action) {
         Some(ControlAction::Drop | ControlAction::Reload) => crate::Acted {
             mission: crate::mission_key(&gateway, &mission_id).await?,
             run: None,
@@ -1137,7 +1137,8 @@ pub(crate) async fn request_control(
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     let mission = MissionId::new(acted.mission).map_err(|_| ApiError::bad_request())?;
-    let action = ControlAction::parse(&request.action).ok_or_else(ApiError::bad_request)?;
+    let action = ai6_diptel::from_word::<ControlAction>(&request.action)
+        .ok_or_else(ApiError::bad_request)?;
     if !valid_key(
         &request.idempotency_key,
         gateway.config.unex().controls.idempotency_key_bytes,
@@ -1202,7 +1203,7 @@ pub(crate) async fn request_control(
             operation_id: operation.to_string(),
             mission_id: mission.to_string(),
             run_id: None,
-            action: action.as_str().to_owned(),
+            action: ai6_diptel::word_of(&action),
             agent: None,
             station_id: String::new(),
             status: "applied".to_owned(),
@@ -1308,7 +1309,7 @@ pub(crate) async fn request_control(
                 operation_id: operation.to_string(),
                 mission_id: mission.to_string(),
                 run_id: None,
-                action: action.as_str().to_owned(),
+                action: ai6_diptel::word_of(&action),
                 agent: None,
                 station_id: String::new(),
                 status: "applied".to_owned(),
@@ -1412,7 +1413,7 @@ pub(crate) async fn request_control(
         operation_id: operation.to_string(),
         mission_id: mission.to_string(),
         run_id: run.map(|run| run.to_string()),
-        action: action.as_str().to_owned(),
+        action: ai6_diptel::word_of(&action),
         agent: request.agent,
         station_id: target.station,
         status: "queued".to_owned(),
@@ -1720,7 +1721,7 @@ fn status_of(record: ControlRecord, ttl: Duration) -> ControlStatus {
 
 /// A control read back from the Registry, with the time it has already waited.
 fn entry_of(record: ControlRecord, wall: f64, ttl: Duration) -> Result<Entry, String> {
-    let action = ControlAction::parse(&record.action)
+    let action = ai6_diptel::from_word::<ControlAction>(&record.action)
         .ok_or_else(|| format!("control {} names an unknown action", record.control_id))?;
     let bad = |what: &str| format!("control {} has an invalid {what}", record.control_id);
     let mut control = MissionControl::builder(

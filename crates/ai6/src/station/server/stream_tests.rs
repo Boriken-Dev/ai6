@@ -722,7 +722,7 @@ mod controls_on_a_stream {
 
     fn control(action: ControlAction) -> MissionControl {
         MissionControl::new(
-            ControlId::new(format!("control-{}", action.as_str())).unwrap(),
+            ControlId::new(format!("control-{}", ai6_diptel::word_of(&action))).unwrap(),
             OperationId::new("G").unwrap(),
             MissionId::new("mission-1").unwrap(),
             action,

@@ -895,7 +895,11 @@ mod tests {
 
     fn control(mission: &str, action: ControlAction) -> MissionControl {
         MissionControl::new(
-            ControlId::new(format!("control-{mission}-{}", action.as_str())).unwrap(),
+            ControlId::new(format!(
+                "control-{mission}-{}",
+                ai6_diptel::word_of(&action)
+            ))
+            .unwrap(),
             OperationId::new("G").unwrap(),
             MissionId::new(mission).unwrap(),
             action,

@@ -7588,7 +7588,8 @@ pub(crate) async fn lifecycle_for_station(
             "POST /v1/station/runs/{run_id}/lifecycle/{sequence}",
         )
         .await?;
-    let state = RunState::parse(&request.state).ok_or_else(ApiError::bad_request)?;
+    let state =
+        ai6_diptel::from_word::<RunState>(&request.state).ok_or_else(ApiError::bad_request)?;
     if request
         .reason
         .as_deref()
@@ -8259,7 +8260,7 @@ fn validate_lifecycle_value(
     if station != operation_id.as_str()
         || mission != mission_id.as_str()
         || run != run_id.as_str()
-        || RunState::parse(state).is_none()
+        || ai6_diptel::from_word::<RunState>(state).is_none()
         || sequence != expected_sequence
     {
         return Err(GatewayError::Forbidden);

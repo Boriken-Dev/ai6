@@ -39,11 +39,13 @@ pub(crate) struct Entry {
 
 /// The crate's strategy for AI6's: `round_robin` is the least recently used member, which is the
 /// state AI6 shares between Stations, and not a cursor held in one process.
-const fn strategy_of(strategy: PoolStrategy) -> Strategy {
-    match strategy {
-        PoolStrategy::Priority => Strategy::Priority,
-        PoolStrategy::Headroom => Strategy::Headroom,
-        PoolStrategy::RoundRobin => Strategy::LeastRecent,
+impl From<PoolStrategy> for Strategy {
+    fn from(strategy: PoolStrategy) -> Self {
+        match strategy {
+            PoolStrategy::Priority => Self::Priority,
+            PoolStrategy::Headroom => Self::Headroom,
+            PoolStrategy::RoundRobin => Self::LeastRecent,
+        }
     }
 }
 
@@ -83,7 +85,7 @@ fn decide_among(
         _ => i32::try_from(priorities.binary_search(&entry.priority).unwrap_or(0)).unwrap_or(0),
     };
     let mut pool = Pool::<()>::new("pool")
-        .strategy(strategy_of(strategy))
+        .strategy(Strategy::from(strategy))
         .settings(
             Settings::new()
                 .unknown_permille(unknown_use)
