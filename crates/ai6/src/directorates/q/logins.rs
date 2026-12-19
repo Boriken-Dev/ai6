@@ -372,15 +372,10 @@ fn collect_identities(node: LoginNode<'_>, path: &str, found: &mut LoginIdentiti
     }
 }
 
-/// The claims are unverified hints for identity and renewal. The provider verifies the token.
+/// The claims are unverified hints for identity and renewal. The provider verifies the token. Read by the
+/// harness crates' own reader, so a token has one way of being read.
 fn jwt_claims(token: &str) -> Option<HarnessLoginDocument> {
-    let claims = token.split('.').nth(1)?;
-    let bytes = Zeroizing::new(
-        base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(claims.trim_end_matches('='))
-            .ok()?,
-    );
-    HarnessLoginDocument::read(&bytes)
+    coqui_acp_harness::account::jwt_claims(token).map(HarnessLoginDocument)
 }
 
 fn names_another_account(old: LoginNode<'_>, new: LoginNode<'_>) -> bool {

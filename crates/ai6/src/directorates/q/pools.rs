@@ -1290,6 +1290,18 @@ mod tests {
     }
 
     #[test]
+    fn the_login_files_are_the_harness_crates_files_in_their_home_directories() {
+        assert_eq!(
+            CLAUDE_LOGIN_FILE,
+            format!(".claude/{}", coqui_acp_claude::accounts::CREDENTIALS_FILE)
+        );
+        assert_eq!(
+            CODEX_LOGIN_FILE,
+            format!(".codex/{}", coqui_acp_codex::accounts::AUTH_FILE)
+        );
+    }
+
+    #[test]
     fn each_kind_names_its_variable_and_whether_a_run_can_move() {
         for (kind, handler, variable, moves) in [
             (

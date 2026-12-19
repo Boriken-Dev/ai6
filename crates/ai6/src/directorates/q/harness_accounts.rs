@@ -461,6 +461,18 @@ pub static CREDENTIAL_VARIABLES: LazyLock<Vec<String>> = LazyLock::new(|| {
     names
 });
 
+/// The variables each harness's account provider says hold a secret (a key, a token, a password), sorted and
+/// without repeats: what a Theater's own login environment may carry that AI6 did not lease.
+pub(crate) static SECRET_VARIABLES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut names: Vec<String> = [Harness::Claude, Harness::Codex]
+        .into_iter()
+        .flat_map(|harness| harness.facts().secret.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+});
+
 /// What a start on an account clears that is not a secret: endpoints, cloud-provider switches, regions, profiles. A
 /// person's own choice of these is theirs, so it is put back after the provider cleared it.
 fn kept_variables() -> Vec<&'static String> {

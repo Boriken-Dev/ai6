@@ -1537,6 +1537,40 @@ fn an_end_is_read_from_each_harness_s_shape() {
 }
 
 #[test]
+fn a_token_s_end_and_claims_are_what_the_harness_crates_read() {
+    use coqui_acp_harness::account::{jwt_claims, jwt_expiry};
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"exp":1793875871,"email":"a@example.test"}"#);
+    let token = format!("x.{claims}.y");
+    let login = format!(r#"{{"tokens":{{"access_token":"{token}"}}}}"#);
+    let files = LoginFiles::from_file(coqui_acp_codex::accounts::AUTH_FILE, login.into_bytes());
+
+    let ends = jwt_expiry(&token).expect("an expiry");
+    let ends = time::OffsetDateTime::parse(&ends, &time::format_description::well_known::Rfc3339)
+        .expect("an RFC 3339 time");
+    assert_eq!(files.expires_at(), Some(ends.unix_timestamp() as f64));
+
+    // The identity AI6 compares for a renewed copy comes from the same claims.
+    let own = jwt_claims(&token).expect("claims");
+    let seen = identities(
+        HarnessLoginDocument::read(login_bytes(&files).as_slice())
+            .expect("a document")
+            .root(),
+    );
+    assert!(
+        seen.values().any(|name| name.as_str() == own["email"]),
+        "{seen:?}"
+    );
+}
+
+fn login_bytes(files: &LoginFiles) -> Vec<u8> {
+    files
+        .get(coqui_acp_codex::accounts::AUTH_FILE)
+        .expect("the file")
+        .to_vec()
+}
+
+#[test]
 fn a_real_command_runs_in_its_home_with_nothing_of_the_station_s_environment_but_what_it_needs() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();

@@ -24,6 +24,8 @@ use coqui_peer::PeerId;
 use guatiao::Bytes;
 use serde::{Deserialize, Serialize};
 
+use super::harness_accounts;
+use super::{CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE};
 use crate::directorates::m::placement::Resources;
 use crate::directorates::m::theaters::Theater;
 use crate::directorates::q::transport::{
@@ -478,13 +480,36 @@ for ai6_key in id_ed25519 id_ecdsa id_rsa; do
   [ -f "$HOME/.ssh/$ai6_key" ] && ai6_ambient "an SSH private key (~/.ssh/$ai6_key)"
 done
 [ -s "$HOME/.config/gh/hosts.yml" ] && ai6_ambient 'a GitHub CLI login (~/.config/gh/hosts.yml)'
-[ -s "$HOME/.claude/.credentials.json" ] && ai6_ambient 'a Claude Code login (~/.claude/.credentials.json)'
-[ -s "$HOME/.codex/auth.json" ] && ai6_ambient 'a Codex login (~/.codex/auth.json)'
-for ai6_var in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY GH_TOKEN GITHUB_TOKEN; do
-  eval "ai6_set=\${$ai6_var:+1}"
-  [ -n "$ai6_set" ] && ai6_ambient "$ai6_var in the login environment"
-done
 "#;
+
+/// The ambient logins and credential variables of the harnesses: the login files in a home, and the variables the
+/// harnesses' account providers say carry a secret, then the git host's own two.
+fn probe_harness_lines() -> String {
+    let mut lines = String::new();
+    for (harness, file) in [
+        ("Claude Code", CLAUDE_LOGIN_FILE),
+        ("Codex", CODEX_LOGIN_FILE),
+    ] {
+        lines.push_str(&format!(
+            "[ -s \"$HOME/{file}\" ] && ai6_ambient 'a {harness} login (~/{file})'\n"
+        ));
+    }
+    let variables = harness_accounts::SECRET_VARIABLES
+        .iter()
+        .map(String::as_str)
+        .chain(["GH_TOKEN", "GITHUB_TOKEN"])
+        .collect::<Vec<_>>()
+        .join(" ");
+    lines.push_str(&format!(
+        "for ai6_var in {variables}; do\n  eval \"ai6_set=\\${{$ai6_var:+1}}\"\n  [ -n \"$ai6_set\" ] && ai6_ambient \"$ai6_var in the login environment\"\ndone\n"
+    ));
+    lines
+}
+
+/// The probe: [`PROBE`] and the harnesses' lines.
+fn probe_script() -> String {
+    [PROBE, &probe_harness_lines()].concat()
+}
 
 /// Prints the CPUs, load average and memory, then a cgroup v2 container's own CPU and memory
 /// limits, which a container's `/proc` does not show. macOS has no `/proc`: `sysctl` gives
@@ -572,7 +597,7 @@ fn probe_programs(
     let mut argv = vec![
         "sh".to_owned(),
         "-c".to_owned(),
-        [PROBE, RESOURCES].concat(),
+        [probe_script().as_str(), RESOURCES].concat(),
         "sh".to_owned(),
         dir.unwrap_or(".").to_owned(),
     ];
@@ -1304,6 +1329,82 @@ mod tests {
 
         assert_eq!(parse_resources(""), None);
         assert_eq!(parse_resources("nproc\tmany\nloadavg\tnan\n"), None);
+    }
+
+    #[test]
+    fn the_probe_names_the_logins_and_variables_the_harness_crates_name() {
+        let script = probe_script();
+        for file in [
+            coqui_acp_claude::accounts::CREDENTIALS_FILE,
+            coqui_acp_codex::accounts::AUTH_FILE,
+        ] {
+            assert!(script.contains(file), "{file}");
+        }
+        // Every variable the harnesses' providers call a secret is looked for, beyond the three that were spelled out.
+        for variable in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "GH_TOKEN",
+        ] {
+            assert!(script.contains(variable), "{variable}");
+        }
+        assert!(
+            harness_accounts::SECRET_VARIABLES
+                .iter()
+                .all(|variable| script.contains(variable.as_str()))
+        );
+    }
+
+    /// The lines the probe ran before it took its logins and variables from the harness crates.
+    #[cfg(unix)]
+    const SPELLED_OUT_PROBE: &str = r#"ai6_ambient() { printf 'ambient\t%s\n' "$1"; }
+[ -s "$HOME/.claude/.credentials.json" ] && ai6_ambient 'a Claude Code login (~/.claude/.credentials.json)'
+[ -s "$HOME/.codex/auth.json" ] && ai6_ambient 'a Codex login (~/.codex/auth.json)'
+for ai6_var in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY GH_TOKEN GITHUB_TOKEN; do
+  eval "ai6_set=\${$ai6_var:+1}"
+  [ -n "$ai6_set" ] && ai6_ambient "$ai6_var in the login environment"
+done
+"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_still_finds_every_claude_and_codex_credential_it_found_before() {
+        let home = tempfile::tempdir().unwrap();
+        for file in [CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE] {
+            let path = home.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{}").unwrap();
+        }
+        let variables = [
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+        ];
+        let ambient = |script: &str| -> std::collections::BTreeSet<String> {
+            let output = std::process::Command::new("sh")
+                .args(["-c", script, "sh", "."])
+                .env_clear()
+                .env("HOME", home.path())
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .envs(variables.map(|variable| (variable, "set")))
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .filter_map(|line| line.strip_prefix("ambient\t"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let before = ambient(SPELLED_OUT_PROBE);
+        assert_eq!(before.len(), 2 + variables.len(), "{before:?}");
+        let now = ambient(&probe_script());
+        assert!(before.is_subset(&now), "before {before:?}, now {now:?}");
     }
 
     #[test]
