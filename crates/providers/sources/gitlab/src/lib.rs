@@ -76,6 +76,11 @@ pub struct Settings {
     #[schema(title = "A request may take", format = "seconds")]
     #[map(default = 30)]
     request_timeout_secs: u64,
+    /// Seconds to wait before the next poll when a rate-limit refusal names no `Retry-After`. 0
+    /// is refused.
+    #[schema(title = "A refusal that names no wait waits", format = "seconds")]
+    #[map(default = 60)]
+    rate_limit_wait_secs: u64,
     /// Issues, comments or labels asked for per page. 0 is refused.
     #[schema(title = "Items per page")]
     #[map(default = 100)]
@@ -174,6 +179,7 @@ impl Gitlab {
         }
         for (name, zero) in [
             ("request_timeout_secs", settings.request_timeout_secs == 0),
+            ("rate_limit_wait_secs", settings.rate_limit_wait_secs == 0),
             ("page_size", settings.page_size == 0),
             ("max_pages", settings.max_pages == 0),
             ("landed_reads", settings.landed_reads == 0),
@@ -312,7 +318,7 @@ impl Gitlab {
             429 => {
                 let wait = header("retry-after")
                     .and_then(|value| value.trim().parse::<u64>().ok())
-                    .unwrap_or(60)
+                    .unwrap_or(self.settings.rate_limit_wait_secs)
                     .max(1);
                 self.rate_limited.store(wait, Ordering::Relaxed);
                 Err(failure(&format!(

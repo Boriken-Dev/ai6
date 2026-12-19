@@ -53,6 +53,7 @@ as the value of `Settings` (the provider's `config`).
 | `email_env` | none | environment variable holding the email; required for `basic` |
 | `token_env` | `JIRA_API_TOKEN` | environment variable holding the token |
 | `request_timeout_secs` | 30 | seconds one request may take; 0 is refused |
+| `rate_limit_wait_secs` | 60 | seconds a poll waits when a 429 names no `Retry-After`; 0 is refused |
 | `page_size` | 50 | issues asked for per page; 0 is refused |
 | `max_pages` | 5 | pages one poll reads at most; 0 is refused |
 | `settling_secs` | 60 | seconds a poll searches behind the cursor; 0 searches from the cursor's minute |
@@ -137,6 +138,6 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
 - **Wrong `deployment`**: Cloud has removed REST v2 search and answers 410; the error says
   to check `deployment`.
 - **Rate limits**: a poll answered 429 returns an empty `SourceBatch` with `retry_after_secs` (the
-  `Retry-After` seconds, 60 when unreadable, at least 1) and no cursor, so the stored one stays;
+  `Retry-After` seconds, `rate_limit_wait_secs` when unreadable, at least 1) and no cursor, so the stored one stays;
   the Station leaves the instance alone for that wait, within its own bound.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.

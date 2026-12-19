@@ -53,6 +53,7 @@ as the value of `Settings` (the provider's `config`).
 | `api_url` | `https://api.github.com` | REST root; `https`, or `http` on loopback only |
 | `ca_file` | none | absolute path of a PEM file of certificate authorities trusted besides the public roots; a file that cannot be read or holds no certificate is refused, and a set one is reported as a weakening |
 | `request_timeout_secs` | 30 | seconds one request may take; 0 is refused |
+| `rate_limit_wait_secs` | 60 | seconds a poll waits when a 429 names no `Retry-After`; 0 is refused |
 | `page_size` | 100 | issues asked for per page; 0 is refused |
 | `max_pages` | 5 | pages one poll reads at most; 0 is refused |
 | `settling_secs` | 60 | seconds a poll searches behind the cursor; 0 searches from the cursor |
@@ -132,6 +133,6 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
   answers `Deprecation`, with a sunset of 2028-03-10.
 - **Rate limits**: a 403 with `x-ratelimit-remaining: 0` is an error naming the reset time; the
   cursor does not move and the Station polls again at its next interval. A poll answered 429 returns
-  an empty `SourceBatch` with `retry_after_secs` (the `Retry-After` seconds, 60 when unreadable, at
+  an empty `SourceBatch` with `retry_after_secs` (the `Retry-After` seconds, `rate_limit_wait_secs` when unreadable, at
   least 1), and the Station leaves the instance alone for that wait, within its own bound.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.

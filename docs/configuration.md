@@ -1526,7 +1526,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `local` (transport) | `reader_grace_ms` |
 | `adb`, `container` (transport settings) | `reader_grace_ms` |
 | `ssh` (transport settings) | `connect_timeout_secs`, `exit_grace_ms`, `keepalive_secs`, `keepalive_max` |
-| `github`, `gitlab`, `jira` (Source settings) | `request_timeout_secs`, `page_size`, `max_pages`, `settling_secs`, and for `github` and `gitlab` `landed_reads` |
+| `github`, `gitlab`, `jira` (Source settings) | `request_timeout_secs`, `rate_limit_wait_secs`, `page_size`, `max_pages`, `settling_secs`, and for `github` and `gitlab` `landed_reads` |
 | `ephemeral-container` (Theater provider `config`) | `engine_timeout_ms`, `engine_output_bytes`, `reader_grace_ms` |
 
 `[scheduler]`

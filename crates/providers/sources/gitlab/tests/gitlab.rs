@@ -1246,3 +1246,21 @@ fn the_template_listing_asks_for_the_configured_page_size_and_pages_by_it() {
     }
     assert!(requests[1].target.contains("page=2"), "{}", requests[1].target);
 }
+
+#[test]
+fn a_rate_limit_that_names_no_wait_waits_the_configured_seconds() {
+    let fake = serve(|_| vec![canned(429, "")]);
+    let batch = provider(&fake.base, "rate_limit_wait_secs = 7\n")
+        .poll(SourcePoll { cursor: None })
+        .unwrap();
+    assert_eq!(batch.retry_after_secs, Some(7));
+}
+
+#[test]
+fn a_rate_limit_wait_of_zero_is_refused() {
+    init();
+    let refused = Gitlab::from_settings(&format!(
+        "project = \"o/r\"\ntoken_env = \"{TOKEN_VAR}\"\nrate_limit_wait_secs = 0\n"
+    ));
+    assert!(refused.is_err());
+}
