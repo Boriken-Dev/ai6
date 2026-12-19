@@ -82,6 +82,16 @@ browser pairing and WebSocket routes with a persistent Noise identity; `Gateway:
 listener and returns a `BrowserWebTransport` guard. Its `local_addr()` reports
 the bound address. Dropping it stops the listener.
 
+`GET /v1/links` answers, as a guatiao value in its wire form (`application/vnd.ai6.guatiao`, asking for no
+proof), how a Station's link can be dialled: `ai6::wire::link::LinkDocument`, the transports in the order to
+try them. The WebSocket (`GET /v1/links/station`) is always listed. `Gateway::start_station_webtransport(address,
+tls)` (the `universal-exports` command calls it for `[unex.link] webtransport`, which needs `[unex.tls]`) opens a UDP
+listener for Station links over WebTransport and returns a `StationWebTransport` guard whose `local_addr()` is
+the bound address; while it lives the document lists `WebTransport { port }` first, and dropping it stops the
+listener and takes it out of the document. The port is the one bound, so a deployment that forwards another
+UDP port to it does not state that here. Every message on the link is a guatiao value in guatiao's wire form
+(`ai6::wire::link`); the gateway opens `orders/1` streams to a Station, one message for each control or input.
+
 `POST /v1/station/link` records the Noise key a Station links with in the Registry
 (`ai6::StationLinkStore`: key, certificate serial or none for the shared token, revision, epoch), so
 the link may be enrolled at one gateway and dialled at another; a **Registry is required** for Station

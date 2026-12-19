@@ -848,10 +848,20 @@ recorded a different key reports a `gateway-link-key` degradation.
 **What goes over it.** The Station opens a `diptel/1` stream and publishes on it a Run's
 registration, lifecycle events and terminal output, numbered as over HTTP, and the gateway answers
 each as the HTTP route does (the same status: `404` for a Run it does not hold, `409` for a sequence
-it holds, `413` for too much). The gateway opens `a2a/1` streams to the Station's agent: each control
-and each terminal input is an A2A message to it, which becomes a task, and the task's end is the
-Station's answer (an applied control is `completed` and one it rejected is `rejected`, with its
-outcome and reason in the status message). Every message is typed (`ai6::wire::link`).
+it holds, `413` for too much). The gateway opens `orders/1` streams to the Station: each control
+and each terminal input is an order that carries its guatiao frame as it is, and the Station answers
+with what it did (an applied control, or one it rejected with its outcome and reason; whether a
+terminal took the input). Every message is a guatiao value in guatiao's wire form, typed in
+`ai6::wire::link`; a terminal frame or a control frame is a bytes field of its message, with no text
+form made from it.
+
+**Which transport.** The Station asks the gateway how its link can be dialled (`GET /v1/links`, a
+guatiao value) after it enrols. The WebSocket on the gateway's own listener is always offered.
+`[unex.link] webtransport` (a UDP address, default none) also makes the gateway listen for Station
+links over WebTransport, which needs `[unex.tls]` and UDP forwarded from the public origin's host to
+that address's port; the document then lists it first. The Station tries WebTransport and, when the
+path to it fails, the WebSocket, with the one proof on either: a certificate or key that is refused
+never falls back. With the setting unset no UDP port is opened.
 
 **When the link is lost.** A request that finds the link down, or loses it on the way, is made
 over HTTP at once. An event the gateway already held answers `409`, which the Station reads as it

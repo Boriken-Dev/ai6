@@ -7406,22 +7406,29 @@ pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::lim
 // UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
 // UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold), registry_wait 5 s (a login try, Station proof or Liaison claim waits this long for the Registry to count it)
-// ai6::wire::link: DIPTEL = "diptel/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", FRAME_MEDIA_TYPE
-pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }  pub struct Hello { station, fresh }  pub struct Welcome { max_message }
-pub enum Publish { Register(Box<RunRegistration>), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence } }  // bytes follow the header
+// ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE
+pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }   // serde JSON: the HTTP enrolment
+// everything below is a guatiao value (ToValue, FromValue, Schema), sent in guatiao's wire form with encode/decode
+pub struct Hello { station, fresh }  pub struct Welcome { max_message }
+pub enum Transport { WebSocket, WebTransport { port: u16 } }   // tag "kind"
+pub struct LinkDocument { transports: Vec<Transport> }          // what GET /v1/links answers, most preferred first
+pub enum Publish { Register(RunRegistration), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence, frame: Vec<u8> } }
 pub struct Reply { status: u16, registered: Option<RunRegistered> }   // the status the HTTP route answers
-pub enum Order { Control, Input { operation_id, mission_id, run_id } }   // data part of an A2A message; the guatiao frame is its raw part
-pub enum Done { Control(ControlReport), Input { taken: bool } }          // data part of the task's status message
-pub fn frame<T: Serialize>(header: &T, payload: &[u8]) -> Result<Vec<u8>, serde_json::Error>   // u32 length, JSON header, payload
-pub fn unframe<T: Deserialize>(message: &[u8]) -> Option<(T, &[u8])>
+pub enum Order { Control, Input { operation_id, mission_id, run_id } }
+pub struct Handed { order: Order, frame: Vec<u8> }                    // one message of an orders/1 stream: the guatiao frame as it is
+pub enum Done { Control(ControlReport), Input { taken: bool } }       // the answer to a Handed
+pub fn encode<T: Walk>(&T) -> Result<Vec<u8>, guatiao::ValueError>
+pub fn decode<T: FromWalk>(&[u8]) -> Option<T>
 ```
 
 With `publisher`, a Station that has a gateway enrols the key of its link (`gateway-link-identity` in its
-state directory, Noise) with `POST /v1/station/link`, pins the gateway key the answer names, dials the WebSocket
-the answer names, proves both keys and names itself in the first sealed message (`Hello`); the gateway serves
+state directory, Noise) with `POST /v1/station/link`, pins the gateway key the answer names, dials the link by the
+transports the gateway's link document offers (`GET /v1/links`: WebTransport first where `[unex.link] webtransport`
+has the gateway listen for it, then the WebSocket; `coqui_transport_web::connect`, which falls back only on a path
+failure), proves both keys and names itself in the first sealed message (`Hello`); the gateway serves
 the link only when that key is the one enrolled for that Station. The Station opens one `diptel/1` stream and
-publishes on it (`Publish`, answered by `Reply`), numbered as over HTTP; the gateway opens `a2a/1` streams to
-the Station's agent, which turns each `Order` into a task and answers with `Done`. A request that finds the link
+publishes on it (`Publish`, answered by `Reply`), numbered as over HTTP; the gateway opens `orders/1` streams, each
+message a `Handed` (an `Order` and its frame, as it is) that the Station answers with `Done`. A request that finds the link
 down or loses it goes over HTTP at once (a held sequence answers `409`, which the publisher already reads as held),
 and while the link is up the HTTP polls for controls and input rest. `[publisher] gateway_link = "on"` reports a
 Station that cannot hold the link, on standard error, in `link` of `GET /internal/publisher` and in its check-in
