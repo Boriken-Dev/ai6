@@ -52,7 +52,40 @@ pub struct ControlStatus {
     /// How many controls queued before this one wait for the same Station; 0 once delivered.
     #[serde(default)]
     pub queued_ahead: usize,
+    /// The stored records a cancel was routed past because they could not be read, each named
+    /// by its family and key and where it fails; never the values. They stay stored unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_over: Vec<PassedOver>,
 }
+
+/// A stored record a request went on without because it could not be decoded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassedOver {
+    /// What kind of record: `Run record`, `lease`, `Station record` or `Headquarters record`.
+    pub family: String,
+    /// The record's key, when the read names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Where decoding failed (a line and column, the field a shape fault names, or the kind of
+    /// failure), never a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+}
+
+impl std::fmt::Display for PassedOver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.family)?;
+        if let Some(key) = &self.key {
+            write!(formatter, " {key:?}")?;
+        }
+        if let Some(position) = &self.position {
+            write!(formatter, " ({position})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for PassedOver {}
 
 impl ControlStatus {
     /// Whether the Station still has to act.

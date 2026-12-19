@@ -2556,10 +2556,25 @@ pub(super) fn read_run(
     limits: &RunLimits,
 ) -> io::Result<Option<RunRecord>> {
     match fs::read(path) {
-        Ok(bytes) => parse_run(&bytes, limits).map(Some),
+        Ok(bytes) => parse_run(&bytes, limits).map(Some).map_err(|error| {
+            name_unreadable(error, path.file_stem().and_then(|stem| stem.to_str()))
+        }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Puts the record's key in a read error that says which family and where it failed.
+fn name_unreadable(error: io::Error, key: Option<&str>) -> io::Error {
+    let Some(mut passed) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<crate::wire::controls::PassedOver>())
+        .cloned()
+    else {
+        return error;
+    };
+    passed.key = key.map(str::to_owned);
+    io::Error::new(error.kind(), passed)
 }
 
 /// Reads a stored Run record, refusing one out of bounds.
@@ -2567,12 +2582,42 @@ pub(super) fn parse_run(bytes: &[u8], limits: &RunLimits) -> io::Result<RunRecor
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("Run record exceeds the size limit"));
     }
-    let record: RunRecord = serde_json::from_slice(bytes)
-        .map_err(|error| invalid_data(format!("invalid Run record: {error}")))?;
+    let record: RunRecord = serde_json::from_slice(bytes).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            crate::wire::controls::PassedOver {
+                family: "Run record".to_owned(),
+                key: None,
+                position: Some(decode_position(&error)),
+            },
+        )
+    })?;
     if !record.lease_expires.is_finite() || record.number == 0 {
         return Err(invalid_data("invalid Run record"));
     }
     Ok(record)
+}
+
+/// Where a stored record fails to decode: its line and column and, when the failure is the
+/// record's shape, the field it names (an old or unknown name), which is never a value.
+fn decode_position(error: &serde_json::Error) -> String {
+    let at = format!("line {} column {}", error.line(), error.column());
+    let text = error.to_string();
+    for fault in ["unknown field `", "missing field `", "duplicate field `"] {
+        let named = text
+            .strip_prefix(fault)
+            .and_then(|rest| rest.split('`').next())
+            .filter(|name| {
+                name.len() <= 64
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            });
+        if let Some(name) = named {
+            return format!("{fault}{name}` at {at}");
+        }
+    }
+    at
 }
 
 /// The stored form of a Run record, within the size limit.

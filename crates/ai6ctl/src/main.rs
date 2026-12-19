@@ -5974,12 +5974,25 @@ fn print_control(status: &ControlStatus) {
     if let Some(line) = timing_line(status) {
         println!("{line}");
     }
+    for line in passed_over_lines(status) {
+        println!("{line}");
+    }
     if matches!(status.status.as_str(), "queued" | "delivered") {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64());
         println!("{}", waiting_line(status, now));
     }
+}
+
+/// One line per stored record the control was routed past because it could not be read: the
+/// answer names each, and they stay stored unchanged.
+fn passed_over_lines(status: &ControlStatus) -> Vec<String> {
+    status
+        .passed_over
+        .iter()
+        .map(|record| format!("passed over, unreadable: {}", plain(&record.to_string())))
+        .collect()
 }
 
 /// When the Station took the control and when it applied it, as seconds after it was asked:
@@ -6589,6 +6602,21 @@ mod tests {
             "{said}"
         );
         assert!(control_verdict(&control("applied", None)).is_ok());
+    }
+
+    #[test]
+    fn a_control_line_names_the_records_it_was_routed_past() {
+        let mut status = control("queued", None);
+        assert!(passed_over_lines(&status).is_empty());
+        status.passed_over.push(ai6::wire::controls::PassedOver {
+            family: "Run record".to_owned(),
+            key: Some("record-g".to_owned()),
+            position: Some("line 1 column 5".to_owned()),
+        });
+        assert_eq!(
+            passed_over_lines(&status),
+            ["passed over, unreadable: Run record \"record-g\" (line 1 column 5)"]
+        );
     }
 
     #[test]

@@ -42,6 +42,7 @@ class ControlStatusSummary {
     this.reason,
     this.deliveredAt,
     this.appliedAt,
+    this.passedOver = const <String>[],
   });
 
   final String controlId;
@@ -65,6 +66,10 @@ class ControlStatusSummary {
   /// When the Station reported the control applied, in Unix seconds.
   final double? appliedAt;
 
+  /// The stored records a cancel was routed past because they could not be read, each
+  /// as `family "key" (where it failed)`; they stay stored unchanged.
+  final List<String> passedOver;
+
   bool get isOpen => status == 'queued' || status == 'delivered';
 
   factory ControlStatusSummary.fromJson(Map<String, dynamic> json) =>
@@ -79,10 +84,22 @@ class ControlStatusSummary {
         reason: json['reason'] as String?,
         deliveredAt: (json['delivered_at'] as num?)?.toDouble(),
         appliedAt: (json['applied_at'] as num?)?.toDouble(),
+        passedOver: [
+          for (final record
+              in (json['passed_over'] as List<dynamic>? ?? const []))
+            _passedOverText(record as Map<String, dynamic>),
+        ],
       );
 
   /// One line for the operator: what happened to the control.
   String describe() {
+    final line = _describeStatus();
+    return passedOver.isEmpty
+        ? line
+        : '$line · passed over unreadable: ${passedOver.join(', ')}';
+  }
+
+  String _describeStatus() {
     final label = _labels[action] ?? action;
     return switch (status) {
       'applied' => '$label applied · Mission is ${state ?? 'updated'}',
@@ -98,6 +115,14 @@ class ControlStatusSummary {
       _ => '$label sent to $stationId · waiting for its outcome',
     };
   }
+}
+
+String _passedOverText(Map<String, dynamic> record) {
+  final key = record['key'] as String?;
+  final position = record['position'] as String?;
+  return '${record['family']}'
+      '${key == null ? '' : ' "$key"'}'
+      '${position == null ? '' : ' ($position)'}';
 }
 
 /// Where a control the person asked for stands.

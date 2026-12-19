@@ -310,6 +310,34 @@ void main() {
     expect(applied.isOpen, isFalse);
   });
 
+  test('a cancel names the unreadable records it was routed past', () {
+    final queued = ControlStatusSummary.fromJson({
+      ...outcome('cancel', 'queued'),
+      'passed_over': [
+        {
+          'family': 'Run record',
+          'key': 'record-g',
+          'position': 'line 1 column 5',
+        },
+        {'family': 'leases'},
+      ],
+    });
+    expect(queued.passedOver, [
+      'Run record "record-g" (line 1 column 5)',
+      'leases',
+    ]);
+    expect(
+      queued.describe(),
+      'Cancel Mission sent to station-alpha · waiting for its outcome'
+      ' · passed over unreadable: Run record "record-g" (line 1 column 5), '
+      'leases',
+    );
+    expect(
+      ControlStatusSummary.fromJson(outcome('cancel', 'queued')).passedOver,
+      isEmpty,
+    );
+  });
+
   test('a control no Station took is told from one it took and left', () {
     ControlStatusSummary expired(String status, String reason) =>
         ControlStatusSummary.fromJson({

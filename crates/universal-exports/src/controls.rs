@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
 pub use ai6::wire::controls::ControlStatus;
-use ai6::wire::controls::{ControlRequest, ENDED_RUN};
+use ai6::wire::controls::{ControlRequest, ENDED_RUN, PassedOver};
 use ai6::{AuditRecord, ControlChange, ControlRecord, StationSettings};
 use ai6_diptel::{
     ControlAction, ControlId, MissionControl, MissionId, OperationId, RunId, control_frames,
@@ -889,11 +889,49 @@ fn control_target(
     mission_id: &str,
     on_board: bool,
     action: ControlAction,
+    passed: &mut Vec<PassedOver>,
+) -> Result<Routing, SourceFailed> {
+    let noted = std::cell::RefCell::new(Vec::new());
+    let routing = route_control(registry, operation, mission_id, on_board, action, &noted);
+    passed.extend(noted.into_inner());
+    routing
+}
+
+/// What a read that failed says of the record it failed on: its family, its key when the read
+/// names it, and where decoding stopped; never a value.
+fn passed_over(family: &str, error: &std::io::Error) -> PassedOver {
+    if let Some(named) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<PassedOver>())
+    {
+        return named.clone();
+    }
+    let position = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<serde_json::Error>())
+        .map(|error| format!("line {} column {}", error.line(), error.column()));
+    PassedOver {
+        family: family.to_owned(),
+        key: None,
+        position,
+    }
+}
+
+fn route_control(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    mission_id: &str,
+    on_board: bool,
+    action: ControlAction,
+    noted: &std::cell::RefCell<Vec<PassedOver>>,
 ) -> Result<Routing, SourceFailed> {
     let cancel = action == ControlAction::Cancel;
     // What a cancel does without: the read's error is logged and the source passed over.
     let optional = |failed: SourceFailed| -> Result<(), SourceFailed> {
         if cancel {
+            noted
+                .borrow_mut()
+                .push(passed_over(failed.source, &failed.error));
             tracing::warn!(
                 "cancel of Mission {mission_id:?}: the {} could not be read ({}); routed without it",
                 failed.source,
@@ -929,6 +967,7 @@ fn control_target(
         // A cancel ends work and starts none, so it must not depend on the record that wedged
         // the Mission; it goes by the brief's claim.
         Err(error) if action == ControlAction::Cancel => {
+            noted.borrow_mut().push(passed_over("Run record", &error));
             tracing::warn!(
                 "cancel of Mission {mission_id:?}: Run records unreadable ({error}); routed by its claim"
             );
@@ -1177,6 +1216,7 @@ pub(crate) async fn request_control(
             expires_at: withdrawn.at,
             station_seen: None,
             queued_ahead: 0,
+            passed_over: Vec::new(),
         };
         let entry = Entry {
             status: status.clone(),
@@ -1205,30 +1245,38 @@ pub(crate) async fn request_control(
     let lookup = registry.clone();
     let (wanted_operation, wanted) = (operation.to_string(), mission.to_string());
     let named = request.station.clone();
-    let routing = tokio::task::spawn_blocking(move || match named {
+    let (routing, skipped) = tokio::task::spawn_blocking(move || match named {
         Some(station) => {
             let known = lookup
                 .stations(std::time::Duration::MAX)
                 .map_err(SourceFailed::of("Station records"))?
                 .iter()
                 .any(|record| record.station() == station);
-            Ok(if known {
-                Routing::To(Target {
-                    station,
-                    run: None,
-                    current: None,
-                })
-            } else {
-                Routing::Unknown
-            })
+            Ok((
+                if known {
+                    Routing::To(Target {
+                        station,
+                        run: None,
+                        current: None,
+                    })
+                } else {
+                    Routing::Unknown
+                },
+                Vec::new(),
+            ))
         }
-        None => control_target(
-            lookup.as_ref(),
-            &wanted_operation,
-            &wanted,
-            on_board,
-            action,
-        ),
+        None => {
+            let mut skipped = Vec::new();
+            control_target(
+                lookup.as_ref(),
+                &wanted_operation,
+                &wanted,
+                on_board,
+                action,
+                &mut skipped,
+            )
+            .map(|routing| (routing, skipped))
+        }
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -1274,6 +1322,7 @@ pub(crate) async fn request_control(
                 expires_at: at,
                 station_seen: None,
                 queued_ahead: 0,
+                passed_over: skipped.clone(),
             };
             let entry = Entry {
                 status: status.clone(),
@@ -1377,6 +1426,7 @@ pub(crate) async fn request_control(
         expires_at: requested_at + gateway.config.unex().controls.ttl.0.as_secs_f64(),
         station_seen: None,
         queued_ahead: 0,
+        passed_over: skipped,
     };
     let entry = Entry {
         status,
@@ -1664,6 +1714,7 @@ fn status_of(record: ControlRecord, ttl: Duration) -> ControlStatus {
         expires_at: record.requested_at + ttl.as_secs_f64(),
         station_seen: None,
         queued_ahead: 0,
+        passed_over: Vec::new(),
     }
 }
 
@@ -2490,6 +2541,35 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_cancel_past_an_unreadable_run_names_it_in_the_answer() {
+        let served = served().await;
+        let record = served.directory.path().join("runs/record-g.json");
+        std::fs::write(&record, "{\"number\": \"secret-value\"").unwrap();
+        let cancel = ask(
+            &served,
+            &served.operator,
+            "G",
+            "mission-g",
+            serde_json::json!({"action": "cancel", "idempotency_key": "cancel-n"}),
+        )
+        .await;
+        assert_eq!(cancel.status(), StatusCode::ACCEPTED);
+        let text = cancel.text().await.unwrap();
+        let queued: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let passed = &queued["passed_over"];
+        assert_eq!(passed.as_array().map(Vec::len), Some(1), "{text}");
+        assert_eq!(passed[0]["family"], "Run record", "{text}");
+        assert_eq!(passed[0]["key"], "record-g", "{text}");
+        assert!(passed[0]["position"].as_str().is_some(), "{text}");
+        assert!(!text.contains("secret-value"), "never a value: {text}");
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            "{\"number\": \"secret-value\"",
+            "the record stays stored unchanged"
+        );
+    }
+
+    #[tokio::test]
     async fn an_unreadable_lease_is_named_in_the_refusal_and_does_not_stop_a_cancel() {
         let served = served().await;
         // A claim whose lease nothing can read.
@@ -2538,7 +2618,8 @@ pub(crate) mod tests {
     fn a_cancel_is_routed_without_the_stations_leases_or_headquarters_it_cannot_read() {
         let root = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(root.path());
-        let route = |action| control_target(&registry, "G", "mission-g", true, action);
+        let route =
+            |action| control_target(&registry, "G", "mission-g", true, action, &mut Vec::new());
         let failed = |action| route(action).err().map(|failed| failed.source);
 
         // The Headquarters record.
@@ -2827,11 +2908,27 @@ pub(crate) mod tests {
         );
         let registry = alone.registry.as_deref().unwrap();
         assert!(matches!(
-            control_target(registry, "G", "mission-g", true, ControlAction::Cancel).unwrap(),
+            control_target(
+                registry,
+                "G",
+                "mission-g",
+                true,
+                ControlAction::Cancel,
+                &mut Vec::new()
+            )
+            .unwrap(),
             Routing::NoStation
         ));
         assert!(matches!(
-            control_target(registry, "G", "mission-g", false, ControlAction::Cancel).unwrap(),
+            control_target(
+                registry,
+                "G",
+                "mission-g",
+                false,
+                ControlAction::Cancel,
+                &mut Vec::new()
+            )
+            .unwrap(),
             Routing::Unknown
         ));
     }
@@ -2939,6 +3036,7 @@ pub(crate) mod tests {
                 expires_at: 121.0,
                 station_seen: None,
                 queued_ahead: 0,
+                passed_over: Vec::new(),
             },
             control: MissionControl::new(
                 ControlId::new(format!("control-{id}")).unwrap(),
