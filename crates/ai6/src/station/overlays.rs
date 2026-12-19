@@ -267,6 +267,59 @@ impl Store {
         report
     }
 
+    /// What `record`'s overlay requires, read from what this host already holds and never
+    /// fetched: a pinned one's stored tree (read once, since its name is its digest), an
+    /// unpinned one's local directory. `None` when it is not held here, so what it requires is
+    /// not known until a Run fetches it.
+    pub(crate) fn held_requires(
+        &self,
+        identity: &str,
+        record: &OverlayRecord,
+    ) -> Option<Vec<String>> {
+        static READ: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Option<Vec<String>>>>> =
+            std::sync::OnceLock::new();
+        let requires = |read: &ReadOverlay| -> Vec<String> {
+            ManifestReads::of(&read.manifest)
+                .requires
+                .0
+                .iter()
+                .map(|name| normalize_name(name))
+                .collect()
+        };
+        if let Some(pin) = record.pin() {
+            let root = self.tree_path(&pin);
+            if !root.is_dir() {
+                return None;
+            }
+            let cache = READ.get_or_init(Mutex::default);
+            if let Some(known) = cache.lock().ok().and_then(|held| held.get(&root).cloned()) {
+                return known;
+            }
+            let found = read_overlay(&root, &self.limits)
+                .ok()
+                .filter(|read| read.digest.digest == pin)
+                .map(|read| requires(&read));
+            if let Ok(mut held) = cache.lock() {
+                held.insert(root, found.clone());
+            }
+            return found;
+        }
+        let directory = match record.from() {
+            OverlayFrom::Path(path) => self.local_path(identity, path, None),
+            OverlayFrom::Source(source) if matches!(source.kind, SourceKind::Directory) => self
+                .local_path(
+                    identity,
+                    Path::new(&source.location),
+                    source.path.as_deref(),
+                ),
+            OverlayFrom::Source(_) => return None,
+        }
+        .ok()?;
+        read_overlay(directory.root(), &self.limits)
+            .ok()
+            .map(|read| requires(&read))
+    }
+
     /// The copy of `digest` in the store, read again: anything else in its place refuses, since
     /// what was verified when it was fetched has been changed since.
     fn verified(&self, identity: &str, digest: &Digest) -> Result<Stored, String> {
@@ -930,6 +983,28 @@ pub(crate) struct Request<'a> {
     pub(crate) base: Option<&'a Path>,
 }
 
+/// Every overlay a Run is issued from `names`: each one once, with what it `requires`, and what
+/// those require. `requires_of` gives the identities one overlay requires, `None` for one it has
+/// no way to read; an error ends the walk. [`prepare`] fetches through it, and the route choice
+/// reads only what the store holds.
+pub(crate) fn required_closure<'a, E>(
+    names: impl IntoIterator<Item = &'a String>,
+    mut requires_of: impl FnMut(&str) -> Result<Option<Vec<String>>, E>,
+) -> Result<Vec<String>, E> {
+    let mut pending: Vec<String> = names.into_iter().map(|name| normalize_name(name)).collect();
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(identity) = pending.pop() {
+        if seen.contains(&identity) {
+            continue;
+        }
+        if let Some(requires) = requires_of(&identity)? {
+            pending.extend(requires);
+        }
+        seen.push(identity);
+    }
+    Ok(seen)
+}
+
 /// What `request` issues, each overlay fetched and verified and every skill checked, or why it
 /// cannot be issued. `None` when there is nothing to issue: the Run is as it was.
 pub(crate) fn prepare(
@@ -941,29 +1016,27 @@ pub(crate) fn prepare(
     }
     let store = Store::new(request.state_dir, request.base, request.limits);
     let mut stored: BTreeMap<String, Stored> = BTreeMap::new();
-    let mut pending: Vec<String> = request
-        .loadout
-        .iter()
-        .chain(request.operation)
-        .map(|name| normalize_name(name))
-        .collect();
-    while let Some(identity) = pending.pop() {
-        if stored.contains_key(&identity) {
-            continue;
-        }
-        // A name no record has is `issue_overlays`' to refuse, with who asked for it.
-        let Some(record) = request.records.get(&identity) else {
-            continue;
-        };
-        if record.pin().is_none() && !request.limits.unpinned {
-            continue;
-        }
-        let found = store.fetch(&identity, record, secret)?;
-        for name in ManifestReads::of(&found.read.manifest).requires.0 {
-            pending.push(normalize_name(&name));
-        }
-        stored.insert(identity, found);
-    }
+    required_closure(
+        request.loadout.iter().chain(request.operation),
+        |identity| {
+            // A name no record has is `issue_overlays`' to refuse, with who asked for it.
+            let Some(record) = request.records.get(identity) else {
+                return Ok(None);
+            };
+            if record.pin().is_none() && !request.limits.unpinned {
+                return Ok(None);
+            }
+            let found = store.fetch(identity, record, secret)?;
+            let requires = ManifestReads::of(&found.read.manifest)
+                .requires
+                .0
+                .iter()
+                .map(|name| normalize_name(name))
+                .collect();
+            stored.insert(identity.to_owned(), found);
+            Ok::<_, String>(Some(requires))
+        },
+    )?;
     let manifests: BTreeMap<String, Document> = request
         .records
         .keys()
@@ -1164,6 +1237,15 @@ impl Prepared {
             })
             .collect();
         RunKnowledge { overlays, settings }
+    }
+
+    /// The first overlay issued that is private, by identity: what a route that trains on its
+    /// input must not be sent.
+    pub(crate) fn private_overlay(&self) -> Option<&str> {
+        self.overlays
+            .iter()
+            .find(|ready| ready.issued.record.is_private())
+            .map(|ready| ready.issued.identity.as_str())
     }
 
     /// The digests issued, in composition order.

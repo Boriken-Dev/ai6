@@ -21,6 +21,7 @@ use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
 use crate::directorates::q::{Account, AccountKind, AccountPool, RouteStanding, choose_route};
 use crate::directorates::registry::accounts::AccountState;
 use crate::directorates::registry::timeline::TimelineEvent;
+use crate::station::overlays::{Store, required_closure};
 
 /// The timeline kind of a route event.
 const TIMELINE_KIND: &str = "route";
@@ -142,15 +143,46 @@ fn private_work(
         .map(|loadout| loadout.overlay_names().to_vec())
         .unwrap_or_default();
     let added = operation.map(|operation| operation.overlays.clone());
-    loadout
+    let named: Vec<String> = loadout
         .iter()
         .chain(added.iter().flatten())
+        .cloned()
+        .collect();
+    // Every overlay the Run is issued: what the named ones require comes with them, as far as
+    // this Station already holds them. Run start checks what it is actually issued.
+    let store = state.station.state_dir().ok().map(|dir| {
+        Store::new(
+            &dir,
+            state.station.overlay_base.as_deref(),
+            &state.station.limits().overlays,
+        )
+    });
+    let issued = required_closure(&named, |identity| {
+        Ok::<_, std::convert::Infallible>(catalog.overlay(identity).and_then(|record| {
+            store
+                .as_ref()
+                .and_then(|store| store.held_requires(identity, record))
+        }))
+    })
+    .unwrap_or(named);
+    issued
+        .iter()
         .find(|name| {
             catalog
                 .overlay(name)
                 .is_some_and(|record| record.is_private())
         })
         .map(|name| format!("overlay {name:?} is private"))
+}
+
+/// Why a Run on `route`, which trains on what it is sent, may not be issued `overlay`, which is
+/// private.
+pub(super) fn private_overlay_refusal(route: &AgentRoute, overlay: &str) -> String {
+    format!(
+        "route {} trains on what it is sent, and the Run is issued overlay {overlay:?}, which is \
+         private: unmark the route, or the overlay",
+        route.reference()
+    )
 }
 
 /// The standing of `route`: `Err` says why it does not count.

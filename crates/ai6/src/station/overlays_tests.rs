@@ -1595,3 +1595,37 @@ fn what_the_station_reads_of_a_manifest_is_recorded() {
     text.push_str(&format!("refusal {refusal}\n"));
     crate::golden::check("overlay_manifest_reads.txt", &text);
 }
+
+#[test]
+fn a_run_names_the_private_overlay_it_is_issued_though_another_required_it() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let base = overlay_dir(source.path(), "base", &[("kb/a.md", "a\n")]);
+    let top = overlay_dir(
+        source.path(),
+        "top",
+        &[("overlay.cfg", "requires = [\"base\"]\n")],
+    );
+    let private = |plain: OverlayRecord| plain.into_builder().private(true).build();
+    let held = records([private(record("base", &base)), record("top", &top)]);
+    let prepared = case.prepare(&["top"], &[], &held).unwrap().unwrap();
+    assert_eq!(prepared.private_overlay(), Some("base"));
+    let open = records([record("base", &base), record("top", &top)]);
+    let prepared = case.prepare(&["top"], &[], &open).unwrap().unwrap();
+    assert_eq!(prepared.private_overlay(), None);
+}
+
+#[test]
+fn the_closure_of_what_is_required_holds_each_overlay_once_and_follows_a_cycle_to_its_end() {
+    let requires = |name: &str| -> Result<Option<Vec<String>>, ()> {
+        Ok(match name {
+            "top" => Some(vec!["a".to_owned(), "b".to_owned()]),
+            "a" => Some(vec!["b".to_owned()]),
+            "b" => Some(vec!["top".to_owned()]),
+            _ => None,
+        })
+    };
+    let mut all = required_closure(&["TOP".to_owned()], requires).unwrap();
+    all.sort();
+    assert_eq!(all, ["a", "b", "top"]);
+}

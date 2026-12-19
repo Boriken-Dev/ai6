@@ -2841,6 +2841,43 @@ priority = 1
         );
     }
 
+    #[test]
+    fn a_private_overlay_required_by_another_keeps_a_training_route_out() {
+        let root = tempfile::tempdir().unwrap();
+        let free = Some("free".to_owned());
+        let source = root.path().join("overlays");
+        let notes =
+            crate::station::overlays::testing::overlay_dir(&source, "notes", &[("kb/a.md", "a\n")]);
+        let top = crate::station::overlays::testing::overlay_dir(
+            &source,
+            "top",
+            &[("overlay.cfg", "requires = [\"notes\"]\n")],
+        );
+        let loadouts = |notes_private: &str| {
+            format!(
+                "[overlay.notes]\npath = {:?}\n{notes_private}[overlay.top]\npath = {:?}\n[loadout.007]\noverlays = [\"top\"]\n",
+                notes.to_string_lossy(),
+                top.to_string_lossy()
+            )
+        };
+        // `top` is not private and only requires `notes`, which is: the Run is issued both.
+        assert_eq!(
+            chosen_model(
+                root.path(),
+                "",
+                &loadouts("private = true\n"),
+                TRAINING_ROUTES
+            )
+            .unwrap(),
+            Some("paid".to_owned())
+        );
+        // Neither is private: the free route stays.
+        assert_eq!(
+            chosen_model(root.path(), "", &loadouts(""), TRAINING_ROUTES).unwrap(),
+            free
+        );
+    }
+
     #[tokio::test]
     async fn a_limit_moves_a_resumable_run_to_a_route_of_the_same_handler_and_says_so() {
         let root = tempfile::tempdir().unwrap();

@@ -6367,6 +6367,16 @@ async fn start_mission(
         }
         None
     };
+    // What the Run is issued is known now: an overlay another one required may be private, which
+    // the route choice could not see before it was fetched.
+    if let Some(on) = on_route.as_ref().filter(|on| on.route.trains_on_input)
+        && let Some((prepared, _)) = &issued
+        && let Some(overlay) = prepared.private_overlay()
+    {
+        let reason = routes::private_overlay_refusal(&on.route, overlay);
+        agents::note_waiting(&state, &mission, Some(reason.clone()));
+        return Err(conflict(&reason));
+    }
     let agent = match &on_route {
         Some(on) => agent.on_route(&on.route),
         None => agent,
@@ -8006,6 +8016,11 @@ async fn resume_mission(
             working_directory.clone(),
             mission_id.clone(),
         );
+        // Only a route that trains on what it is sent needs the check.
+        let worker_route = resume_on
+            .as_ref()
+            .map(|on| on.route.clone())
+            .filter(|route| route.trains_on_input);
         let (worker_theater, here, harness_here) = (
             resume_theater.clone(),
             resume_mode == ExecutionMode::Field && resume_own_host,
@@ -8024,6 +8039,12 @@ async fn resume_mission(
                     commands,
                 },
             )?;
+            if let Some(route) = &worker_route
+                && let Some((prepared, _)) = &issued
+                && let Some(overlay) = prepared.private_overlay()
+            {
+                return Err(routes::private_overlay_refusal(route, overlay));
+            }
             issued
                 .map(|(issued, fit)| {
                     issued.deliver(
