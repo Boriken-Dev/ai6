@@ -3603,12 +3603,23 @@ impl ToolLister for Link {
         struct Named {
             name: String,
         }
+        /// MCP's `tools/list` request, the first of the JSON-RPC exchange.
+        #[derive(serde::Serialize)]
+        struct ListTools {
+            jsonrpc: &'static str,
+            id: u32,
+            method: &'static str,
+        }
         let asked = self
             .agent(Duration::ZERO)
             .post(url)
             .header("Authorization", &format!("Bearer {token}"))
             .header("Accept", "application/json, text/event-stream")
-            .send_json(serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+            .send_json(ListTools {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/list",
+            });
         let mut response = match asked {
             Ok(response) => response,
             Err(ureq::Error::StatusCode(status @ (401 | 403))) => {

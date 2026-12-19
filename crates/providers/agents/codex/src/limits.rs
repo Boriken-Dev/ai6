@@ -8,6 +8,10 @@
 
 use ai6::guatiao::{FromValue, Schema, ToValue};
 use ai6::{LimitHit, LimitKind as Reported};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use std::collections::BTreeMap;
+// typed-boundary: free-form the app server's message, as coqui_acp_codex reads it
 use serde_json::Value;
 
 /// A kind of allowance whose exhaustion limits the account.
@@ -76,35 +80,84 @@ pub struct Reading {
     pub failure: Option<String>,
 }
 
-/// The error object of an `error`, `turn/failed` or failed `turn/completed` notification, or the
-/// error itself when it is one with a `codexErrorInfo`.
-fn error_of(message: &Value) -> Option<&Value> {
-    let from_method = message.get("params").and_then(|params| {
-        match message.get("method")?.as_str()? {
-            "error" => params.get("error"),
-            "turn/failed" => params
-                .get("error")
-                .or_else(|| params.pointer("/turn/error")),
-            "turn/completed"
-                if params.pointer("/turn/status").and_then(Value::as_str) == Some("failed") =>
-            {
-                params.pointer("/turn/error")
-            }
-            _ => None,
-        }
-        .filter(|error| !error.is_null())
-    });
-    from_method.or_else(|| message.get("codexErrorInfo").map(|_| message))
+/// What an app-server notification says of an error, in Codex's own shape: an `error`,
+/// `turn/failed` or failed `turn/completed` notification, or an error with a `codexErrorInfo`.
+#[derive(Deserialize)]
+struct Notice {
+    method: Option<String>,
+    params: Option<NoticeParams>,
+    #[serde(rename = "codexErrorInfo")]
+    info: Option<ErrorInfo>,
 }
 
-/// The variant of `codexErrorInfo`, its case and underscores removed.
-fn variant(error: &Value) -> Option<String> {
-    let name = match error.get("codexErrorInfo")? {
-        Value::String(name) => name.clone(),
-        Value::Object(object) => object.keys().next()?.clone(),
-        _ => return None,
-    };
-    Some(name.to_lowercase().replace('_', ""))
+#[derive(Deserialize)]
+struct NoticeParams {
+    error: Option<CodexError>,
+    turn: Option<Turn>,
+}
+
+#[derive(Deserialize)]
+struct Turn {
+    status: Option<String>,
+    error: Option<CodexError>,
+}
+
+#[derive(Deserialize)]
+struct CodexError {
+    #[serde(rename = "codexErrorInfo")]
+    info: Option<ErrorInfo>,
+}
+
+/// `codexErrorInfo`: a unit variant's name, or an object keyed by its variant.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ErrorInfo {
+    Name(String),
+    Variant(BTreeMap<String, IgnoredAny>),
+}
+
+/// Whether Codex says it retries the request itself (`params.willRetry`).
+#[derive(Deserialize)]
+struct Retry {
+    params: Option<RetryParams>,
+}
+
+#[derive(Deserialize)]
+struct RetryParams {
+    #[serde(rename = "willRetry")]
+    will_retry: Option<bool>,
+}
+
+impl Notice {
+    /// The `codexErrorInfo` of the notification's error, or of the message itself.
+    fn info(self) -> Option<ErrorInfo> {
+        let error = self
+            .params
+            .and_then(|params| match self.method.as_deref()? {
+                "error" => params.error,
+                "turn/failed" => params.error.or(params.turn.and_then(|turn| turn.error)),
+                "turn/completed" => params
+                    .turn
+                    .filter(|turn| turn.status.as_deref() == Some("failed"))
+                    .and_then(|turn| turn.error),
+                _ => None,
+            });
+        match error {
+            Some(error) => error.info,
+            None => self.info,
+        }
+    }
+}
+
+impl ErrorInfo {
+    /// The variant, its case and underscores removed.
+    fn variant(self) -> Option<String> {
+        let name = match self {
+            Self::Name(name) => name,
+            Self::Variant(variants) => variants.into_keys().next()?,
+        };
+        Some(name.to_lowercase().replace('_', ""))
+    }
 }
 
 /// Reads `message`, with `exhausted` the window the account last reported used up, against
@@ -113,6 +166,7 @@ fn variant(error: &Value) -> Option<String> {
 /// longer retries it, and any other error is none of these (the turn goes on as the harness
 /// reports it).
 #[must_use]
+// typed-boundary: free-form the app server's message, as coqui_acp_codex reads it
 pub fn read(message: &Value, exhausted: Option<&LimitHit>, kinds: &[LimitKind]) -> Reading {
     let Some(hit) = coqui_acp_codex::limit_of_message(message, exhausted) else {
         return Reading::default();
@@ -130,7 +184,10 @@ pub fn read(message: &Value, exhausted: Option<&LimitHit>, kinds: &[LimitKind]) 
             failure: None,
         };
     }
-    let named = error_of(message).and_then(variant);
+    let named = Notice::deserialize(message)
+        .ok()
+        .and_then(Notice::info)
+        .and_then(ErrorInfo::variant);
     if named.as_deref() == Some("unauthorized") {
         return Reading {
             limit: Some(ai6::sign_in_needed_hit(hit.observed_at, hit.text)),
@@ -139,11 +196,10 @@ pub fn read(message: &Value, exhausted: Option<&LimitHit>, kinds: &[LimitKind]) 
     }
     // An `error` Codex says it will retry is left to Codex: only the overload it gives up on
     // (`willRetry` false, or the failed turn) ends the turn.
-    if message
-        .pointer("/params/willRetry")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
+    let retried = Retry::deserialize(message)
+        .ok()
+        .and_then(|retry| retry.params?.will_retry);
+    if retried == Some(true) {
         return Reading::default();
     }
     Reading {
