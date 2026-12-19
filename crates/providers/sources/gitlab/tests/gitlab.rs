@@ -1244,7 +1244,11 @@ fn the_template_listing_asks_for_the_configured_page_size_and_pages_by_it() {
             request.target
         );
     }
-    assert!(requests[1].target.contains("page=2"), "{}", requests[1].target);
+    assert!(
+        requests[1].target.contains("page=2"),
+        "{}",
+        requests[1].target
+    );
 }
 
 #[test]

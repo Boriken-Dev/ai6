@@ -5143,7 +5143,10 @@ sources = {{ jira = \"GUA\" }}\n",
             limited.denied,
             ["loopback", "link-local", "metadata", "private"]
         );
-        assert_eq!(roster.operation("O").unwrap().web_network().policy.as_str(), "open");
+        assert_eq!(
+            roster.operation("O").unwrap().web_network().policy.as_str(),
+            "open"
+        );
         assert_eq!(
             roster.operation("K").unwrap().web_network(),
             limited,

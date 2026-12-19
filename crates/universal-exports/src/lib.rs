@@ -8313,7 +8313,6 @@ fn read_sequence(map: &Map) -> Result<u64, GatewayError> {
 mod tests {
     use super::*;
 
-
     const PROXY_TEST_SECRET: &str = "proxy-secret-that-is-long-enough-for-tests";
     use ai6::{FileRegistry, RoleAuthorizer};
     use ai6_diptel::{

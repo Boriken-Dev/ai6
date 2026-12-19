@@ -147,7 +147,10 @@ async fn an_operation_that_sets_nothing_gives_its_runs_no_web() {
     let state = web_state(root.path(), "", &mission, None);
     start(&state, &mission).await;
     let web = recorded(&mission).web;
-    assert!(web.reaches_nothing() && web.policy.as_str() == "denied", "{web:?}");
+    assert!(
+        web.reaches_nothing() && web.policy.as_str() == "denied",
+        "{web:?}"
+    );
     assert!(noted(&state).is_empty());
 }
 

@@ -1363,10 +1363,7 @@ impl Assistant {
         };
         let (token, expires_at) = match reuse {
             Some((token, _, expires_at)) => (token, expires_at),
-            None => (
-                crate::new_secret(),
-                now + ttl.as_secs_f64(),
-            ),
+            None => (crate::new_secret(), now + ttl.as_secs_f64()),
         };
         conversation.token = Some((token.clone(), station.to_owned(), expires_at));
         let person_id = conversation.person_id.clone();

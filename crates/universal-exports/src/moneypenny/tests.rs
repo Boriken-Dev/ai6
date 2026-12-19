@@ -4531,7 +4531,8 @@ async fn each_job_carries_what_the_persons_groups_and_own_table_narrow_her_reach
     let (_viewer_app, viewer) = accepted(&served, &served.viewer, "Hello.").await;
     assert_eq!(viewer.reach.interpreters, ["python3", "node"]);
     assert_eq!(
-        viewer.reach.network.policy.as_str(), "denied",
+        viewer.reach.network.policy.as_str(),
+        "denied",
         "the viewer's own table"
     );
     assert!(viewer.reach.network.allowed_hosts.is_empty());

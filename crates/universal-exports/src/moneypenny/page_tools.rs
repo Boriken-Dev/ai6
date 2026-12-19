@@ -834,9 +834,9 @@ pub(crate) async fn open(
     let ends = (now() + limits.handoff_ttl.0.as_secs_f64()).min(expires);
     // A browser asking (it sends `Origin`) is given a cookie the hand-off needs back, so the
     // address works in that browser only, not in one a link was sent to.
-    let nonce = headers.contains_key(axum::http::header::ORIGIN).then(|| {
-        crate::new_secret()
-    });
+    let nonce = headers
+        .contains_key(axum::http::header::ORIGIN)
+        .then(crate::new_secret);
     let cookie = nonce.as_deref().and_then(|nonce| {
         crate::page_access::hand_cookie(&gateway, nonce, limits.handoff_ttl.0.as_secs_f64())
     });

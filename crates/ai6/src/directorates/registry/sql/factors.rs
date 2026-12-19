@@ -3,7 +3,6 @@
 use std::io;
 
 use super::SqlRegistry;
-use super::db::Tx;
 use crate::directorates::registry::factors::{
     FactorChange, FactorEdit, FactorKeep, FactorStore, FactorTimedEdit, validate_factor_key,
 };
@@ -108,11 +107,7 @@ fn update_factor(
     validate_registry_key(family)?;
     validate_factor_key(key)?;
     registry.write(|tx, revision| {
-        let now = if clock {
-            tx.now()?
-        } else {
-            0.0
-        };
+        let now = if clock { tx.now()? } else { 0.0 };
         let held = tx
             .query_opt(
                 "SELECT text FROM ai6_factors WHERE family = $1 AND doc_key = $2",
@@ -149,4 +144,3 @@ fn update_factor(
         }
     })
 }
-

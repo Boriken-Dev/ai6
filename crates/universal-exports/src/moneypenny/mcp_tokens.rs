@@ -14,7 +14,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
-use uuid::Uuid;
 
 use super::links::{filed, permitted, signed_in};
 use super::{Assistant, Grant, PAGE_STATION, digest, is_page_grant, now};

@@ -1221,7 +1221,11 @@ mod tests {
 
         rotate_token_at(&path).unwrap();
         let new = fs::read_to_string(&path).unwrap();
-        assert_eq!(new.trim().len(), 64, "256 bits, as a new token is");
+        assert_eq!(
+            new.trim().len(),
+            coqui_access_kit::secret::SECRET_CHARS,
+            "256 bits, as a new token is"
+        );
         assert_ne!(new.trim(), old, "a different token");
         assert!(!bearer.admits(&old), "the old token stops with the rename");
         assert!(bearer.admits(new.trim()));

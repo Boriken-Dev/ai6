@@ -1590,7 +1590,11 @@ mod tests {
         assert_eq!(analyst.network.allowed_hosts, ["pypi.org"]);
         assert!(analyst.unsandboxed_scripts);
         let both = settings.reach_for("q", &["analysts".to_owned(), "contractors".to_owned()]);
-        assert_eq!(both.network.policy.as_str(), "denied", "the strictest table wins");
+        assert_eq!(
+            both.network.policy.as_str(),
+            "denied",
+            "the strictest table wins"
+        );
         assert_eq!(both.interpreters, ["python3"]);
         let eve = settings.reach_for("eve@sis", &[]);
         assert_eq!(eve.interpreters, ["python3", "node"]);

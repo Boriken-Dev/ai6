@@ -585,7 +585,8 @@ fn authorized(head: &Head, token: &str) -> bool {
     let Some(at) = credentials.iter().position(|byte| *byte == b':') else {
         return false;
     };
-    std::str::from_utf8(&credentials[at + 1..]).is_ok_and(|presented| secret::same(presented, token))
+    std::str::from_utf8(&credentials[at + 1..])
+        .is_ok_and(|presented| secret::same(presented, token))
 }
 
 async fn serve(mut stream: TcpStream, shared: &Shared) {

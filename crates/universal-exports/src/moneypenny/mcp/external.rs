@@ -27,7 +27,6 @@ use ai6::wire::assistant_proposals::ProposalOriginKind;
 use ai6::wire::mcp_tokens::McpToken;
 use axum::extract::{FromRequest, Request as HttpRequest};
 use serde::Deserialize;
-use uuid::Uuid;
 
 use super::*;
 use crate::moneypenny::{Assistant, digest, links, now};
