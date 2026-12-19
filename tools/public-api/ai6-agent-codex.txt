@@ -1,4 +1,12 @@
 pub mod ai6_agent_codex
+#[non_exhaustive] pub enum ai6_agent_codex::CodexLimitKind
+pub ai6_agent_codex::CodexLimitKind::ContextWindow
+pub ai6_agent_codex::CodexLimitKind::Credit
+pub ai6_agent_codex::CodexLimitKind::RateLimit
+pub ai6_agent_codex::CodexLimitKind::UsageQuota
+impl ai6_agent_codex::CodexLimitKind
+pub const ai6_agent_codex::CodexLimitKind::DEFAULT: [Self; 4]
+pub const fn ai6_agent_codex::CodexLimitKind::name(self) -> &'static str
 #[non_exhaustive] pub enum ai6_agent_codex::EscalationUnderSandbox
 pub ai6_agent_codex::EscalationUnderSandbox::Allow
 pub ai6_agent_codex::EscalationUnderSandbox::Refuse
@@ -10,6 +18,7 @@ pub ai6_agent_codex::CodexConfig::escalation_under_sandbox: ai6_agent_codex::Esc
 pub ai6_agent_codex::CodexConfig::executable: alloc::string::String
 pub ai6_agent_codex::CodexConfig::exit_wait_ms: u64
 pub ai6_agent_codex::CodexConfig::json_line_bytes: u64
+pub ai6_agent_codex::CodexConfig::limit_kinds: alloc::vec::Vec<ai6_agent_codex::CodexLimitKind>
 pub ai6_agent_codex::CodexConfig::request_timeout_ms: u64
 pub ai6_agent_codex::CodexConfig::sandbox_error_chars: u64
 pub ai6_agent_codex::CodexConfig::sandbox_probe_lifetime_secs: u64

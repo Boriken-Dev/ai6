@@ -1,6 +1,7 @@
 pub mod ai6_agent_acp
 pub struct ai6_agent_acp::AcpHandler
 impl ai6::directorates::section_00::agent::AgentHandler for ai6_agent_acp::AcpHandler
+pub fn ai6_agent_acp::AcpHandler::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -43,6 +44,12 @@ pub ai6_agent_acp::AcpSettings::protocol: alloc::string::String
 pub ai6_agent_acp::AcpSettings::request_timeout_ms: u64
 pub ai6_agent_acp::AcpSettings::start_timeout_ms: u64
 pub ai6_agent_acp::AcpSettings::text_flush_bytes: usize
+pub ai6_agent_acp::AcpSettings::tool_profile_commands: alloc::vec::Vec<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::tool_profile_files: alloc::vec::Vec<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::tool_profile_flag: core::option::Option<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::tool_profile_mcp: alloc::vec::Vec<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::tool_profile_web: alloc::vec::Vec<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::tools_limited: bool
 pub ai6_agent_acp::AcpSettings::unconfined_desk: bool
 impl core::convert::TryFrom<ai6_agent_acp::AcpSettings> for ai6_agent_acp::AcpHandler
 pub type ai6_agent_acp::AcpHandler::Error = guatiao::library::kind::ProviderError

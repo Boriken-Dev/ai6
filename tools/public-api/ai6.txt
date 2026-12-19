@@ -941,6 +941,7 @@ impl ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::assistant::AssistantSettings::allow_elevated(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::allowed_hosts(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::changes_from(&self, &ai6::directorates::m::assistant::AssistantSettings) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::m::assistant::AssistantSettings::conversations_private(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::denied_networks(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::deployment_reach(&self) -> ai6::directorates::section_00::assistant::AssistantReach
 pub fn ai6::directorates::m::assistant::AssistantSettings::desk(&self) -> &ai6::AssistantDeskLimits
@@ -976,6 +977,7 @@ pub struct ai6::directorates::m::assistant::AssistantSettingsBuilder(_)
 impl ai6::directorates::m::assistant::AssistantSettingsBuilder
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::allow_elevated(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::build(self) -> ai6::directorates::m::assistant::AssistantSettings
+pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::conversations_private(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::denied_networks(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::desk(self, ai6::AssistantDeskLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::external(self, ai6::AssistantExternalLimits) -> Self
@@ -1463,6 +1465,7 @@ pub ai6::directorates::m::config::StationOps::base: core::option::Option<alloc::
 pub ai6::directorates::m::config::StationRuntime::accounts: ai6::station::limits::AccountLimits
 pub ai6::directorates::m::config::StationRuntime::api: ai6::station::limits::ApiLimits
 pub ai6::directorates::m::config::StationRuntime::approvals: ai6::station::limits::ApprovalLimits
+pub ai6::directorates::m::config::StationRuntime::assistant_tools_url: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::config::StationRuntime::attach: ai6::station::limits::AttachLimits
 pub ai6::directorates::m::config::StationRuntime::audit: ai6::station::limits::AuditLimits
 pub ai6::directorates::m::config::StationRuntime::blocked_after: core::option::Option<f64>
@@ -1549,6 +1552,22 @@ impl serde_core::ser::Serialize for ai6::StoredRecord
 pub fn ai6::StoredRecord::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::StoredRecord
 pub fn ai6::StoredRecord::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+#[non_exhaustive] pub struct ai6::directorates::m::config::UnexPasskey
+pub ai6::directorates::m::config::UnexPasskey::algorithms: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::attestation: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::ceremonies_per_source: core::option::Option<u32>
+pub ai6::directorates::m::config::UnexPasskey::ceremonies_total: core::option::Option<u32>
+pub ai6::directorates::m::config::UnexPasskey::ceremony_seconds: core::option::Option<u32>
+pub ai6::directorates::m::config::UnexPasskey::counter_regression: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::enabled: bool
+pub ai6::directorates::m::config::UnexPasskey::enrol_seconds: core::option::Option<u32>
+pub ai6::directorates::m::config::UnexPasskey::max_credentials: core::option::Option<u32>
+pub ai6::directorates::m::config::UnexPasskey::origins: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::reject_synced: bool
+pub ai6::directorates::m::config::UnexPasskey::resident_key: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::rp_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::rp_name: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::UnexPasskey::user_verification: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::config::UnexRecord
 pub ai6::directorates::m::config::UnexRecord::access_cache_entries: core::option::Option<u64>
 pub ai6::directorates::m::config::UnexRecord::access_cache_negative_ttl: core::option::Option<f64>
@@ -1574,6 +1593,7 @@ pub ai6::directorates::m::config::UnexRecord::moved_credentials: ai6::directorat
 pub ai6::directorates::m::config::UnexRecord::page_authenticator: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::config::UnexRecord::page_authenticator_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
 pub ai6::directorates::m::config::UnexRecord::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
+pub ai6::directorates::m::config::UnexRecord::passkey: ai6::directorates::m::config::UnexPasskey
 pub ai6::directorates::m::config::UnexRecord::provider_config_depth: ai6::bounds::Limit
 pub ai6::directorates::m::config::UnexRecord::proxy_lookup_by: alloc::string::String
 pub ai6::directorates::m::config::UnexRecord::proxy_user_header: core::option::Option<alloc::string::String>
@@ -1668,6 +1688,7 @@ pub trait ai6::directorates::m::config::StationRuntimeSetters: coqui_builder::bu
 pub fn ai6::directorates::m::config::StationRuntimeSetters::accounts(self, impl core::convert::Into<ai6::station::limits::AccountLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::api(self, impl core::convert::Into<ai6::station::limits::ApiLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::approvals(self, impl core::convert::Into<ai6::station::limits::ApprovalLimits>) -> Self
+pub fn ai6::directorates::m::config::StationRuntimeSetters::assistant_tools_url(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::attach(self, impl core::convert::Into<ai6::station::limits::AttachLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::audit(self, impl core::convert::Into<ai6::station::limits::AuditLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::blocked_after(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
@@ -1715,6 +1736,22 @@ pub fn ai6::directorates::m::config::StationRuntimeSetters::theaters(self, impl 
 pub fn ai6::directorates::m::config::StationRuntimeSetters::transports(self, impl core::convert::Into<ai6::station::limits::TransportLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::vetting(self, impl core::convert::Into<ai6::station::limits::VettingLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::web_proxy(self, impl core::convert::Into<ai6::station::limits::WebProxyLimits>) -> Self
+pub trait ai6::directorates::m::config::UnexPasskeySetters: coqui_builder::builder::Holds<ai6::directorates::m::config::UnexPasskey> + core::marker::Sized
+pub fn ai6::directorates::m::config::UnexPasskeySetters::algorithms(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::attestation(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::ceremonies_per_source(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::ceremonies_total(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::ceremony_seconds(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::counter_regression(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::enabled(self, bool) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::enrol_seconds(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::max_credentials(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::origins(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::reject_synced(self, bool) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::resident_key(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::rp_id(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::rp_name(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::UnexPasskeySetters::user_verification(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub trait ai6::directorates::m::config::UnexRecordSetters: coqui_builder::builder::Holds<ai6::directorates::m::config::UnexRecord> + core::marker::Sized
 pub fn ai6::directorates::m::config::UnexRecordSetters::access_cache_entries(self, impl core::convert::Into<core::option::Option<u64>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::access_cache_negative_ttl(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
@@ -1740,6 +1777,7 @@ pub fn ai6::directorates::m::config::UnexRecordSetters::moved_credentials(self, 
 pub fn ai6::directorates::m::config::UnexRecordSetters::page_authenticator(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::page_authenticator_config(self, impl core::convert::Into<core::option::Option<ai6::directorates::m::config::ProviderConfig>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::pairing(self, impl core::convert::Into<ai6::directorates::m::unex_limits::UnexPairingLimits>) -> Self
+pub fn ai6::directorates::m::config::UnexRecordSetters::passkey(self, impl core::convert::Into<ai6::directorates::m::config::UnexPasskey>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::provider_config_depth(self, impl core::convert::Into<ai6::bounds::Limit>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::proxy_lookup_by(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::proxy_user_header(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
@@ -2287,6 +2325,7 @@ pub ai6::directorates::m::mission::Mission::denials: alloc::vec::Vec<ai6::direct
 pub ai6::directorates::m::mission::Mission::exposure: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::mission::Mission::failure: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::mission::Mission::handle: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::mission::Mission::loadout: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::mission::Mission::minted_exposure: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::mission::Mission::mission_id: ai6::directorates::m::identity::MissionId
 pub ai6::directorates::m::mission::Mission::name: core::option::Option<alloc::string::String>
@@ -2336,6 +2375,7 @@ pub fn ai6::directorates::m::mission::MissionStore::quarantine_because(&mut self
 pub fn ai6::directorates::m::mission::MissionStore::reassign(&mut self, &str, alloc::string::String) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_brief_digest(&mut self, &str, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_handle(&mut self, &str, alloc::string::String) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
+pub fn ai6::directorates::m::mission::MissionStore::record_loadout(&mut self, &str, core::option::Option<&str>) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_name(&mut self, &str, alloc::string::String) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_provenance(&mut self, &str, ai6::directorates::registry::bona_fides::Provenance) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_review_naming(&mut self, &str, ai6::directorates::m::review::BriefNaming) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
@@ -2517,6 +2557,7 @@ pub ai6::directorates::m::policies::facts::AssistantFacts::network_reach: ai6::d
 pub ai6::directorates::m::policies::facts::AssistantFacts::repositories_written_without_asking: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::policies::facts::AssistantFacts::runs_elevated_by_allowance: bool
 pub ai6::directorates::m::policies::facts::AssistantFacts::shell_interpreters: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::policies::facts::AssistantFacts::without_tool_limit: alloc::vec::Vec<alloc::string::String>
 impl ai6::directorates::m::policies::facts::AssistantFacts
 pub fn ai6::directorates::m::policies::facts::AssistantFacts::of(&ai6::directorates::m::assistant::AssistantSettings, bool) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::policies::facts::ChargeFacts
@@ -2631,6 +2672,7 @@ pub fn ai6::directorates::m::policies::facts::AssistantFactsSetters::network_rea
 pub fn ai6::directorates::m::policies::facts::AssistantFactsSetters::repositories_written_without_asking(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::AssistantFactsSetters::runs_elevated_by_allowance(self, bool) -> Self
 pub fn ai6::directorates::m::policies::facts::AssistantFactsSetters::shell_interpreters(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::policies::facts::AssistantFactsSetters::without_tool_limit(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub trait ai6::directorates::m::policies::facts::ChargeFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::ChargeFacts> + core::marker::Sized
 pub fn ai6::directorates::m::policies::facts::ChargeFactsSetters::keeper_clearance(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub trait ai6::directorates::m::policies::facts::GatewayFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::GatewayFacts> + core::marker::Sized
@@ -2777,6 +2819,7 @@ pub struct ai6::directorates::m::policies::EffectivePolicy
 impl ai6::directorates::m::policies::EffectivePolicy
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_address_login(&self, &str) -> core::result::Result<core::option::Option<ai6::directorates::m::policies::SettingFinding>, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_assistant(&self, &ai6::directorates::m::assistant::AssistantSettings) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
+pub fn ai6::directorates::m::policies::EffectivePolicy::judge_assistant_tool_limit(&self, &str) -> core::result::Result<core::option::Option<ai6::directorates::m::policies::SettingFinding>, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_beside_local_missions(&self, bool) -> core::option::Option<ai6::directorates::m::policies::SettingFinding>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_bootstrap(&self, &ai6::directorates::m::policies::BootstrapKeys) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
 pub fn ai6::directorates::m::policies::EffectivePolicy::judge_certificate_dates(&self, bool) -> core::result::Result<core::option::Option<ai6::directorates::m::policies::SettingFinding>, alloc::string::String>
@@ -3488,6 +3531,7 @@ pub ai6::directorates::m::roster::Agent::handler: core::option::Option<alloc::st
 pub ai6::directorates::m::roster::Agent::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::m::roster::Agent::id: alloc::string::String
 pub ai6::directorates::m::roster::Agent::limits: ai6::directorates::medical::watchdog::WatchdogOverrides
+pub ai6::directorates::m::roster::Agent::loadout: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::Agent::max_concurrent: core::option::Option<usize>
 pub ai6::directorates::m::roster::Agent::model: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::Agent::on_retire: ai6::directorates::m::roster::OnRetire
@@ -3533,12 +3577,15 @@ pub fn ai6::directorates::m::roster::AgentQuery<'a>::tags(self, &'a [alloc::stri
 #[non_exhaustive] pub struct ai6::directorates::m::roster::AgentRole
 pub ai6::directorates::m::roster::AgentRole::deliverables: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::roster::AgentRole::id: alloc::string::String
+pub ai6::directorates::m::roster::AgentRole::loadouts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::directorates::m::roster::AgentRole::policy: alloc::string::String
 pub ai6::directorates::m::roster::AgentRole::purpose: alloc::string::String
 pub ai6::directorates::m::roster::AgentRole::require_approval_before_done: bool
 pub ai6::directorates::m::roster::AgentRole::review: ai6::directorates::m::review::ReviewChoice
 impl ai6::directorates::m::roster::AgentRole
+pub fn ai6::directorates::m::roster::AgentRole::accepts_loadout(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::AgentRole::deliverables(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::roster::AgentRole::loadouts(self, core::option::Option<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::requiring_approval_before_done(self, bool) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::review(self, ai6::directorates::m::review::ReviewChoice) -> Self
@@ -4993,6 +5040,9 @@ pub struct ai6::directorates::q::logins::LoginNotice
 pub ai6::directorates::q::logins::LoginNotice::account: ai6::directorates::registry::accounts::AccountRef
 pub ai6::directorates::q::logins::LoginNotice::kind: ai6::directorates::q::logins::NoticeKind
 pub ai6::directorates::q::logins::LoginNotice::text: alloc::string::String
+pub struct ai6::directorates::q::logins::NoAccountReader
+impl ai6::directorates::q::logins::AccountReader for ai6::directorates::q::logins::NoAccountReader
+pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub struct ai6::directorates::q::logins::RunLogin
 pub ai6::directorates::q::logins::RunLogin::account: ai6::directorates::registry::accounts::AccountRef
 pub ai6::directorates::q::logins::RunLogin::files: alloc::vec::Vec<alloc::string::String>
@@ -5002,9 +5052,15 @@ pub ai6::directorates::q::logins::RunLogin::started: u64
 impl ai6::directorates::q::logins::RunLogin
 pub fn ai6::directorates::q::logins::RunLogin::harness_starts(&mut self)
 pub fn ai6::directorates::q::logins::RunLogin::materialize(&ai6::directorates::q::sealing::Vault, &ai6::directorates::registry::accounts::AccountRef, &[alloc::string::String], &std::path::Path) -> core::result::Result<Self, ai6::directorates::q::logins::LoginError>
+pub fn ai6::directorates::q::logins::RunLogin::materialize_read(&ai6::directorates::q::sealing::Vault, &ai6::directorates::registry::accounts::AccountRef, &[alloc::string::String], &std::path::Path, &dyn ai6::directorates::q::logins::AccountReader) -> core::result::Result<Self, ai6::directorates::q::logins::LoginError>
 pub fn ai6::directorates::q::logins::RunLogin::recall(&std::path::Path) -> core::option::Option<Self>
 pub fn ai6::directorates::q::logins::RunLogin::remove(&self) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::logins::RunLogin::sync(&mut self, &ai6::directorates::q::sealing::Vault, core::option::Option<u64>, f64) -> core::result::Result<ai6::directorates::q::logins::Synced, ai6::directorates::q::logins::LoginError>
+pub fn ai6::directorates::q::logins::RunLogin::sync_read(&mut self, &ai6::directorates::q::sealing::Vault, core::option::Option<u64>, f64, &dyn ai6::directorates::q::logins::AccountReader) -> core::result::Result<ai6::directorates::q::logins::Synced, ai6::directorates::q::logins::LoginError>
+pub trait ai6::directorates::q::logins::AccountReader: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::q::logins::AccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+impl ai6::directorates::q::logins::AccountReader for ai6::directorates::q::logins::NoAccountReader
+pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub trait ai6::directorates::q::logins::LoginRenewer: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::q::logins::LoginRenewer::can_renew(&self, &ai6::Account) -> bool
 pub fn ai6::directorates::q::logins::LoginRenewer::renew(&self, &ai6::Account, &std::path::Path, core::time::Duration) -> ai6::directorates::q::logins::RenewEnd
@@ -6346,12 +6402,12 @@ pub fn ai6::CommandLogin::default() -> Self
 pub struct ai6::directorates::q::Loadout
 impl ai6::directorates::q::Loadout
 pub fn ai6::directorates::q::Loadout::accepted(&self) -> &[alloc::string::String]
-pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::q::Loadout::for_account(&ai6::AccountPool, &ai6::Account) -> core::option::Option<Self>
 pub fn ai6::directorates::q::Loadout::for_route(&str, &[alloc::string::String]) -> Self
 pub fn ai6::directorates::q::Loadout::for_secrets(&ai6::AccountPool, &ai6::Account, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::q::Loadout::id(&self) -> &str
 pub fn ai6::directorates::q::Loadout::mcp_names(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::overlay_names(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::sandbox_name(&self) -> core::option::Option<&str>
@@ -6362,7 +6418,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::builder() -> ai6::directorates::q::
 pub fn ai6::directorates::q::LoadoutCatalog::into_builder(self) -> ai6::directorates::q::LoadoutCatalogBuilder
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::check_run_env(&self, &ai6::directorates::q::RunEnv, ai6::bounds::Limit) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::directorates::q::LoadoutCatalog::for_agent(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::entry(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::knows_secret(&self, &str) -> bool
 pub fn ai6::directorates::q::LoadoutCatalog::load(impl core::convert::AsRef<std::path::Path>, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
@@ -6374,6 +6430,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::parse(ai6::bootstrap::format::Forma
 pub fn ai6::directorates::q::LoadoutCatalog::pool(&self, &str) -> core::option::Option<&ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::pools(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::provider_of<'a>(&'a self, &'a str) -> &'a str
+pub fn ai6::directorates::q::LoadoutCatalog::resolve(&self, core::option::Option<&str>, &str, core::option::Option<&str>) -> core::result::Result<core::option::Option<&ai6::directorates::q::Loadout>, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::sandbox_for(&self, &ai6::directorates::q::Loadout) -> core::option::Option<&ai6::directorates::q::SandboxProfile>
 pub fn ai6::directorates::q::LoadoutCatalog::sandboxes(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::SandboxProfile>
 pub fn ai6::directorates::q::LoadoutCatalog::secret(&self, &str) -> ai6::directorates::q::SecretDefinition
@@ -6381,6 +6438,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::secret_providers(&self) -> &alloc::
 pub fn ai6::directorates::q::LoadoutCatalog::secrets(&self) -> alloc::vec::Vec<ai6::directorates::q::SecretDefinition>
 pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::vec::Vec<&ai6::directorates::q::McpServer>, ai6::directorates::q::QError>
 impl ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::revision(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::string::String, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
 impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
@@ -6684,6 +6742,7 @@ pub ai6::directorates::registry::accounts::AccountState::last_used: core::option
 pub ai6::directorates::registry::accounts::AccountState::limited_until: core::option::Option<f64>
 pub ai6::directorates::registry::accounts::AccountState::login: core::option::Option<ai6::directorates::registry::accounts::LoginState>
 pub ai6::directorates::registry::accounts::AccountState::profiles: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountProfile>
+pub ai6::directorates::registry::accounts::AccountState::sign_in_needed: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::accounts::AccountState::usage_request: core::option::Option<ai6::directorates::registry::accounts::UsageRequest>
 pub ai6::directorates::registry::accounts::AccountState::windows: alloc::vec::Vec<ai6::directorates::registry::accounts::QuotaWindow>
 impl ai6::directorates::registry::accounts::AccountState
@@ -6746,8 +6805,10 @@ pub fn ai6::directorates::registry::accounts::AccountStore::change_login(&self, 
 pub fn ai6::directorates::registry::accounts::AccountStore::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::accounts::AccountStore::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::accounts::AccountStore::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::accounts::AccountStore::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::accounts::AccountStore::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::accounts::AccountStore::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::accounts::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::accounts::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::accounts::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::accounts::AccountStore::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -6759,8 +6820,10 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::change_login(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -6772,8 +6835,10 @@ pub fn ai6::directorates::registry::store::FileRegistry::change_login(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::store::FileRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -7487,8 +7552,10 @@ pub fn ai6::directorates::registry::backend::AccountStore::change_login(&self, &
 pub fn ai6::directorates::registry::backend::AccountStore::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::backend::AccountStore::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::backend::AccountStore::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::AccountStore::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::AccountStore::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AccountStore::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::AccountStore::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -7500,8 +7567,10 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::change_login(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -7513,8 +7582,10 @@ pub fn ai6::directorates::registry::store::FileRegistry::change_login(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::store::FileRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -7739,6 +7810,7 @@ pub fn ai6::directorates::registry::backend::BriefStore::expired(&self) -> core:
 pub fn ai6::directorates::registry::backend::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::backend::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::backend::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::BriefStore::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -7772,6 +7844,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -7805,6 +7878,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core:
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -8284,9 +8358,12 @@ pub fn ai6::directorates::registry::backend::RunStore::mission_exposure(&self, &
 pub fn ai6::directorates::registry::backend::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::backend::RunStore::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::backend::RunStore::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::backend::RunStore::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -8301,9 +8378,12 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -8318,9 +8398,12 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -8620,6 +8703,7 @@ pub ai6::directorates::registry::brief_data::BriefData::exposure: core::option::
 pub ai6::directorates::registry::brief_data::BriefData::extras: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::brief_data::Opaque>
 pub ai6::directorates::registry::brief_data::BriefData::follow_up: core::option::Option<ai6::directorates::registry::brief_data::FollowUp>
 pub ai6::directorates::registry::brief_data::BriefData::from_operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::BriefData::loadout: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::brief_data::BriefData::panel: core::option::Option<ai6::directorates::m::review::PanelTarget>
 pub ai6::directorates::registry::brief_data::BriefData::retakes: core::option::Option<u64>
 pub ai6::directorates::registry::brief_data::BriefData::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
@@ -9177,8 +9261,10 @@ pub struct ai6::directorates::registry::controls::ControlRecord
 pub ai6::directorates::registry::controls::ControlRecord::action: alloc::string::String
 pub ai6::directorates::registry::controls::ControlRecord::actor: alloc::string::String
 pub ai6::directorates::registry::controls::ControlRecord::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::controls::ControlRecord::applied_at: core::option::Option<f64>
 pub ai6::directorates::registry::controls::ControlRecord::asked_run: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::controls::ControlRecord::control_id: alloc::string::String
+pub ai6::directorates::registry::controls::ControlRecord::delivered_at: core::option::Option<f64>
 pub ai6::directorates::registry::controls::ControlRecord::finished_at: core::option::Option<f64>
 pub ai6::directorates::registry::controls::ControlRecord::idempotency_key: alloc::string::String
 pub ai6::directorates::registry::controls::ControlRecord::message: core::option::Option<alloc::string::String>
@@ -9192,6 +9278,7 @@ pub ai6::directorates::registry::controls::ControlRecord::state: core::option::O
 pub ai6::directorates::registry::controls::ControlRecord::station: alloc::string::String
 pub ai6::directorates::registry::controls::ControlRecord::status: alloc::string::String
 impl ai6::directorates::registry::controls::ControlRecord
+pub fn ai6::directorates::registry::controls::ControlRecord::expired(&self, f64, core::option::Option<f64>) -> core::option::Option<ai6::directorates::registry::controls::ControlRecord>
 pub fn ai6::directorates::registry::controls::ControlRecord::is_open(&self) -> bool
 pub fn ai6::directorates::registry::controls::ControlRecord::validate(&self) -> core::io::error::Result<()>
 pub trait ai6::directorates::registry::controls::ControlStore
@@ -9227,12 +9314,15 @@ pub ai6::directorates::registry::decisions::VerifyingDecision::by: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::mission: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::operation: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::reason: &'a str
+pub ai6::directorates::registry::decisions::VerifyingDecision::run: core::option::Option<&'a str>
 pub ai6::directorates::registry::decisions::VerifyingDecision::verdict: ai6::directorates::registry::runs::OutcomeVerdict
 impl<'a> ai6::directorates::registry::decisions::VerifyingDecision<'a>
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::amendment(self, core::option::Option<&'a str>) -> Self
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::new(&'a str, &'a str, ai6::directorates::registry::runs::OutcomeVerdict, &'a str, &'a str, f64) -> Self
+pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::run(self, core::option::Option<&'a str>) -> Self
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::verdict_named(&str) -> core::option::Option<ai6::directorates::registry::runs::OutcomeVerdict>
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::word(&self) -> &'static str
+pub fn ai6::directorates::registry::decisions::check_judged(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::check_verifying(&core::option::Option<ai6::directorates::registry::runs::RunRecord>, &str) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::decide(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::decisions::VerifyingDecision<'_>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::recommend(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::decisions::VerifyingDecision<'_>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -11255,6 +11345,9 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_mission_review(&sel
 pub fn ai6::directorates::registry::reviews::tally(&[ai6::directorates::registry::reviews::MissionReview]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::reviews::ReviewTally>
 pub fn ai6::directorates::registry::reviews::update_mission_review(&dyn ai6::directorates::registry::reviews::MissionReviewStore, (&str, ai6::directorates::m::review::ReviewGate), usize, impl core::ops::function::FnMut(&mut ai6::directorates::registry::reviews::MissionReview) -> bool) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::reviews::MissionReview>>
 pub mod ai6::directorates::registry::runs
+pub enum ai6::directorates::registry::runs::Judging
+pub ai6::directorates::registry::runs::Judging::Verdict
+pub ai6::directorates::registry::runs::Judging::Verifying
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::OutcomeVerdict
 pub ai6::directorates::registry::runs::OutcomeVerdict::Confirmed
 pub ai6::directorates::registry::runs::OutcomeVerdict::Disputed
@@ -11297,6 +11390,9 @@ pub ai6::directorates::registry::runs::RunError::Io(core::io::error::Error)
 pub ai6::directorates::registry::runs::RunError::NotFound
 pub ai6::directorates::registry::runs::RunError::Stale
 pub ai6::directorates::registry::runs::RunError::Unsettled(alloc::string::String)
+pub ai6::directorates::registry::runs::RunError::WrongRun
+pub ai6::directorates::registry::runs::RunError::WrongRun::named: alloc::string::String
+pub ai6::directorates::registry::runs::RunError::WrongRun::verifying: core::option::Option<alloc::string::String>
 impl core::convert::From<core::io::error::Error> for ai6::directorates::registry::runs::RunError
 pub fn ai6::directorates::registry::runs::RunError::from(core::io::error::Error) -> Self
 impl core::error::Error for ai6::directorates::registry::runs::RunError
@@ -11365,6 +11461,7 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core
 pub fn ai6::directorates::registry::runs::NewRunBuilder::exposure(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::handle(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::loadout(self, ai6::directorates::registry::runs::RanLoadout) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -11379,6 +11476,13 @@ pub ai6::directorates::registry::runs::PromptRecord::excerpt: alloc::string::Str
 pub ai6::directorates::registry::runs::PromptRecord::sha256: alloc::string::String
 impl ai6::directorates::registry::runs::PromptRecord
 pub fn ai6::directorates::registry::runs::PromptRecord::new(&str, usize) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::runs::RanLoadout
+pub ai6::directorates::registry::runs::RanLoadout::id: alloc::string::String
+pub ai6::directorates::registry::runs::RanLoadout::revision: alloc::string::String
+impl ai6::directorates::registry::runs::RanLoadout
+pub fn ai6::directorates::registry::runs::RanLoadout::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RanLoadout
+pub fn ai6::directorates::registry::runs::RanLoadout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RanOn
 pub ai6::directorates::registry::runs::RanOn::revision: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RanOn::route: ai6::directorates::m::roster::RouteRef
@@ -11436,6 +11540,7 @@ pub ai6::directorates::registry::runs::RunRecord::id: alloc::string::String
 pub ai6::directorates::registry::runs::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::directorates::registry::runs::RunRecord::lease_expires: f64
+pub ai6::directorates::registry::runs::RunRecord::loadout: core::option::Option<ai6::directorates::registry::runs::RanLoadout>
 pub ai6::directorates::registry::runs::RunRecord::lost: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::mission_id: alloc::string::String
 pub ai6::directorates::registry::runs::RunRecord::number: u32
@@ -11494,6 +11599,7 @@ pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorat
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::loadout(self, ai6::directorates::registry::runs::RanLoadout) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::parked_until(self, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::probed(self) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -11525,9 +11631,12 @@ pub fn ai6::directorates::registry::runs::RunStore::mission_exposure(&self, &str
 pub fn ai6::directorates::registry::runs::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::runs::RunStore::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::runs::RunStore::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::runs::RunStore::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -11542,9 +11651,12 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -11559,14 +11671,18 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::runs::judged_run(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::registry::runs::RunRecord>, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging, impl core::ops::function::FnOnce(&str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub mod ai6::directorates::registry::sealed
 pub enum ai6::directorates::registry::sealed::SealedExpect
 pub ai6::directorates::registry::sealed::SealedExpect::Absent
@@ -11867,8 +11983,10 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::change_login(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -12080,9 +12198,12 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -12147,6 +12268,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -12330,8 +12452,10 @@ pub fn ai6::directorates::registry::store::FileRegistry::change_login(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::store::FileRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -12543,9 +12667,12 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -12610,6 +12737,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core:
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -12807,6 +12935,7 @@ pub fn ai6::directorates::registry::store::BriefStore::expired(&self) -> core::i
 pub fn ai6::directorates::registry::store::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::BriefStore::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -12840,6 +12969,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -12873,6 +13003,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core:
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -13593,6 +13724,7 @@ pub trait ai6::directorates::section_00::agent::AgentHandler: core::marker::Send
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -13612,6 +13744,7 @@ impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::ki
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -13631,6 +13764,7 @@ impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::ki
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -16754,11 +16888,14 @@ pub ai6::wire::controls::ControlRequest::station: core::option::Option<alloc::st
 pub struct ai6::wire::controls::ControlStatus
 pub ai6::wire::controls::ControlStatus::action: alloc::string::String
 pub ai6::wire::controls::ControlStatus::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::controls::ControlStatus::applied_at: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::control_id: alloc::string::String
+pub ai6::wire::controls::ControlStatus::delivered_at: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::expires_at: f64
 pub ai6::wire::controls::ControlStatus::finished_at: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::mission_id: alloc::string::String
 pub ai6::wire::controls::ControlStatus::operation_id: alloc::string::String
+pub ai6::wire::controls::ControlStatus::passed_over: alloc::vec::Vec<ai6::wire::controls::PassedOver>
 pub ai6::wire::controls::ControlStatus::queued_ahead: usize
 pub ai6::wire::controls::ControlStatus::reason: core::option::Option<alloc::string::String>
 pub ai6::wire::controls::ControlStatus::requested_at: f64
@@ -16769,13 +16906,26 @@ pub ai6::wire::controls::ControlStatus::station_id: alloc::string::String
 pub ai6::wire::controls::ControlStatus::station_seen: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::status: alloc::string::String
 impl ai6::wire::controls::ControlStatus
+pub fn ai6::wire::controls::ControlStatus::is_expired(&self) -> bool
 pub fn ai6::wire::controls::ControlStatus::is_open(&self) -> bool
+pub struct ai6::wire::controls::PassedOver
+pub ai6::wire::controls::PassedOver::family: alloc::string::String
+pub ai6::wire::controls::PassedOver::key: core::option::Option<alloc::string::String>
+pub ai6::wire::controls::PassedOver::position: core::option::Option<alloc::string::String>
+impl core::error::Error for ai6::wire::controls::PassedOver
+impl core::fmt::Display for ai6::wire::controls::PassedOver
+pub fn ai6::wire::controls::PassedOver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::wire::controls::ProbeRequest
+pub ai6::wire::controls::ProbeRequest::run: core::option::Option<alloc::string::String>
 pub struct ai6::wire::controls::ProbeRequested
 pub ai6::wire::controls::ProbeRequested::mission_id: alloc::string::String
 pub ai6::wire::controls::ProbeRequested::number: u32
 pub ai6::wire::controls::ProbeRequested::operation_id: alloc::string::String
 pub ai6::wire::controls::ProbeRequested::requested_at: f64
 pub ai6::wire::controls::ProbeRequested::run_id: alloc::string::String
+pub const ai6::wire::controls::ENDED_RUN: &str
+pub const ai6::wire::controls::EXPIRED_UNANSWERED: &str
+pub const ai6::wire::controls::EXPIRED_UNDELIVERED: &str
 pub mod ai6::wire::credential
 pub struct ai6::wire::credential::CredentialAnswer
 pub ai6::wire::credential::CredentialAnswer::serial: u64
@@ -16953,12 +17103,37 @@ pub ai6::wire::login::IssuedAccessToken::idle_ends_at: core::option::Option<f64>
 pub ai6::wire::login::IssuedAccessToken::token: alloc::string::String
 pub ai6::wire::login::IssuedAccessToken::token_id: alloc::string::String
 pub struct ai6::wire::login::LoginRequest
+pub ai6::wire::login::LoginRequest::challenge: core::option::Option<alloc::string::String>
 pub ai6::wire::login::LoginRequest::method: core::option::Option<alloc::string::String>
 pub ai6::wire::login::LoginRequest::name: alloc::string::String
 pub ai6::wire::login::LoginRequest::pending: core::option::Option<alloc::string::String>
 pub ai6::wire::login::LoginRequest::secret: alloc::string::String
 pub ai6::wire::login::LoginRequest::session_cookie: core::option::Option<bool>
 pub ai6::wire::login::LoginRequest::ttl_seconds: core::option::Option<u64>
+pub struct ai6::wire::login::PasskeyBegun
+pub ai6::wire::login::PasskeyBegun::options: alloc::string::String
+pub struct ai6::wire::login::PasskeyChallenge
+pub ai6::wire::login::PasskeyChallenge::challenge: alloc::string::String
+pub ai6::wire::login::PasskeyChallenge::expires_in: f64
+pub ai6::wire::login::PasskeyChallenge::options: alloc::string::String
+pub struct ai6::wire::login::PasskeyChallengeRequest
+pub ai6::wire::login::PasskeyChallengeRequest::pending: core::option::Option<alloc::string::String>
+pub struct ai6::wire::login::PasskeyFinish
+pub ai6::wire::login::PasskeyFinish::answer: alloc::string::String
+pub ai6::wire::login::PasskeyFinish::label: core::option::Option<alloc::string::String>
+pub struct ai6::wire::login::PasskeyLabel
+pub ai6::wire::login::PasskeyLabel::label: alloc::string::String
+pub struct ai6::wire::login::PasskeyList
+pub ai6::wire::login::PasskeyList::configured: bool
+pub ai6::wire::login::PasskeyList::may_register: bool
+pub ai6::wire::login::PasskeyList::passkeys: alloc::vec::Vec<ai6::wire::login::PasskeyView>
+pub struct ai6::wire::login::PasskeyView
+pub ai6::wire::login::PasskeyView::disabled: bool
+pub ai6::wire::login::PasskeyView::id: alloc::string::String
+pub ai6::wire::login::PasskeyView::label: core::option::Option<alloc::string::String>
+pub ai6::wire::login::PasskeyView::made_unix: core::option::Option<i64>
+pub ai6::wire::login::PasskeyView::synced: core::option::Option<bool>
+pub ai6::wire::login::PasskeyView::used_unix: core::option::Option<i64>
 pub struct ai6::wire::login::SignInStep
 pub ai6::wire::login::SignInStep::expires_in: f64
 pub ai6::wire::login::SignInStep::methods: alloc::vec::Vec<alloc::string::String>
@@ -16993,6 +17168,7 @@ pub ai6::wire::missions::CreateMission::create_issue: core::option::Option<ai6::
 pub ai6::wire::missions::CreateMission::deliverables: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::missions::CreateMission::handle: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::CreateMission::issue: core::option::Option<ai6::wire::missions::FollowedIssue>
+pub ai6::wire::missions::CreateMission::loadout: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::CreateMission::prompt: alloc::string::String
 pub ai6::wire::missions::CreateMission::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
 pub ai6::wire::missions::CreateMission::role: core::option::Option<alloc::string::String>
@@ -17039,11 +17215,13 @@ pub ai6::wire::missions::SettledMission::state: alloc::string::String
 pub ai6::wire::missions::SettledMission::station_id: alloc::string::String
 pub struct ai6::wire::missions::VerdictRequest
 pub ai6::wire::missions::VerdictRequest::note: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::VerdictRequest::run: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerdictRequest::verdict: alloc::string::String
 pub struct ai6::wire::missions::VerifyRequest
 pub ai6::wire::missions::VerifyRequest::amendment: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerifyRequest::decision: alloc::string::String
 pub ai6::wire::missions::VerifyRequest::reason: alloc::string::String
+pub ai6::wire::missions::VerifyRequest::run: core::option::Option<alloc::string::String>
 pub mod ai6::wire::notes
 pub struct ai6::wire::notes::Note
 pub ai6::wire::notes::Note::note: alloc::string::String
@@ -17845,6 +18023,7 @@ pub ai6::wire::MissionRun::evidence: alloc::vec::Vec<ai6::directorates::registry
 pub ai6::wire::MissionRun::final_report: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::handle: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::last_activity_at: core::option::Option<f64>
+pub ai6::wire::MissionRun::loadout: core::option::Option<ai6::directorates::registry::runs::RanLoadout>
 pub ai6::wire::MissionRun::lost: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::number: u32
 pub ai6::wire::MissionRun::predecessor: core::option::Option<alloc::string::String>
@@ -18267,6 +18446,9 @@ pub ai6::Ingest::InFlight
 pub ai6::Ingest::Queued
 pub ai6::Ingest::Unchanged
 pub ai6::Ingest::Updated
+pub enum ai6::Judging
+pub ai6::Judging::Verdict
+pub ai6::Judging::Verifying
 #[non_exhaustive] pub enum ai6::Judgment
 pub ai6::Judgment::Blown
 pub ai6::Judgment::BudgetStop
@@ -18586,6 +18768,9 @@ pub ai6::RunError::Io(core::io::error::Error)
 pub ai6::RunError::NotFound
 pub ai6::RunError::Stale
 pub ai6::RunError::Unsettled(alloc::string::String)
+pub ai6::RunError::WrongRun
+pub ai6::RunError::WrongRun::named: alloc::string::String
+pub ai6::RunError::WrongRun::verifying: core::option::Option<alloc::string::String>
 impl core::convert::From<core::io::error::Error> for ai6::directorates::registry::runs::RunError
 pub fn ai6::directorates::registry::runs::RunError::from(core::io::error::Error) -> Self
 impl core::error::Error for ai6::directorates::registry::runs::RunError
@@ -18996,6 +19181,7 @@ pub ai6::AccountState::last_used: core::option::Option<f64>
 pub ai6::AccountState::limited_until: core::option::Option<f64>
 pub ai6::AccountState::login: core::option::Option<ai6::directorates::registry::accounts::LoginState>
 pub ai6::AccountState::profiles: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountProfile>
+pub ai6::AccountState::sign_in_needed: core::option::Option<alloc::string::String>
 pub ai6::AccountState::usage_request: core::option::Option<ai6::directorates::registry::accounts::UsageRequest>
 pub ai6::AccountState::windows: alloc::vec::Vec<ai6::directorates::registry::accounts::QuotaWindow>
 impl ai6::directorates::registry::accounts::AccountState
@@ -19032,6 +19218,7 @@ pub ai6::Agent::handler: core::option::Option<alloc::string::String>
 pub ai6::Agent::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::Agent::id: alloc::string::String
 pub ai6::Agent::limits: ai6::directorates::medical::watchdog::WatchdogOverrides
+pub ai6::Agent::loadout: core::option::Option<alloc::string::String>
 pub ai6::Agent::max_concurrent: core::option::Option<usize>
 pub ai6::Agent::model: core::option::Option<alloc::string::String>
 pub ai6::Agent::on_retire: ai6::directorates::m::roster::OnRetire
@@ -19166,12 +19353,15 @@ pub ai6::AgentResume::working_directory: alloc::string::String
 #[non_exhaustive] pub struct ai6::AgentRole
 pub ai6::AgentRole::deliverables: alloc::vec::Vec<alloc::string::String>
 pub ai6::AgentRole::id: alloc::string::String
+pub ai6::AgentRole::loadouts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::AgentRole::policy: alloc::string::String
 pub ai6::AgentRole::purpose: alloc::string::String
 pub ai6::AgentRole::require_approval_before_done: bool
 pub ai6::AgentRole::review: ai6::directorates::m::review::ReviewChoice
 impl ai6::directorates::m::roster::AgentRole
+pub fn ai6::directorates::m::roster::AgentRole::accepts_loadout(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::AgentRole::deliverables(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::roster::AgentRole::loadouts(self, core::option::Option<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::requiring_approval_before_done(self, bool) -> Self
 pub fn ai6::directorates::m::roster::AgentRole::review(self, ai6::directorates::m::review::ReviewChoice) -> Self
@@ -19714,6 +19904,7 @@ impl ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::assistant::AssistantSettings::allow_elevated(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::allowed_hosts(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::changes_from(&self, &ai6::directorates::m::assistant::AssistantSettings) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::m::assistant::AssistantSettings::conversations_private(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::denied_networks(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::deployment_reach(&self) -> ai6::directorates::section_00::assistant::AssistantReach
 pub fn ai6::directorates::m::assistant::AssistantSettings::desk(&self) -> &ai6::AssistantDeskLimits
@@ -19749,6 +19940,7 @@ pub struct ai6::AssistantSettingsBuilder(_)
 impl ai6::directorates::m::assistant::AssistantSettingsBuilder
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::allow_elevated(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::build(self) -> ai6::directorates::m::assistant::AssistantSettings
+pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::conversations_private(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::denied_networks(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::desk(self, ai6::AssistantDeskLimits) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettingsBuilder::external(self, ai6::AssistantExternalLimits) -> Self
@@ -19899,6 +20091,7 @@ pub ai6::BriefData::exposure: core::option::Option<alloc::vec::Vec<alloc::string
 pub ai6::BriefData::extras: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::brief_data::Opaque>
 pub ai6::BriefData::follow_up: core::option::Option<ai6::directorates::registry::brief_data::FollowUp>
 pub ai6::BriefData::from_operation: core::option::Option<alloc::string::String>
+pub ai6::BriefData::loadout: core::option::Option<alloc::string::String>
 pub ai6::BriefData::panel: core::option::Option<ai6::directorates::m::review::PanelTarget>
 pub ai6::BriefData::retakes: core::option::Option<u64>
 pub ai6::BriefData::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
@@ -20477,8 +20670,10 @@ pub struct ai6::ControlRecord
 pub ai6::ControlRecord::action: alloc::string::String
 pub ai6::ControlRecord::actor: alloc::string::String
 pub ai6::ControlRecord::agent: core::option::Option<alloc::string::String>
+pub ai6::ControlRecord::applied_at: core::option::Option<f64>
 pub ai6::ControlRecord::asked_run: core::option::Option<alloc::string::String>
 pub ai6::ControlRecord::control_id: alloc::string::String
+pub ai6::ControlRecord::delivered_at: core::option::Option<f64>
 pub ai6::ControlRecord::finished_at: core::option::Option<f64>
 pub ai6::ControlRecord::idempotency_key: alloc::string::String
 pub ai6::ControlRecord::message: core::option::Option<alloc::string::String>
@@ -20492,6 +20687,7 @@ pub ai6::ControlRecord::state: core::option::Option<alloc::string::String>
 pub ai6::ControlRecord::station: alloc::string::String
 pub ai6::ControlRecord::status: alloc::string::String
 impl ai6::directorates::registry::controls::ControlRecord
+pub fn ai6::directorates::registry::controls::ControlRecord::expired(&self, f64, core::option::Option<f64>) -> core::option::Option<ai6::directorates::registry::controls::ControlRecord>
 pub fn ai6::directorates::registry::controls::ControlRecord::is_open(&self) -> bool
 pub fn ai6::directorates::registry::controls::ControlRecord::validate(&self) -> core::io::error::Result<()>
 #[non_exhaustive] pub struct ai6::Cover
@@ -20681,8 +20877,10 @@ pub fn ai6::directorates::registry::store::FileRegistry::change_login(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::store::FileRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -20894,9 +21092,12 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -20961,6 +21162,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core:
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -21287,12 +21489,12 @@ pub fn ai6::Lineage::subtree(&self, &str) -> alloc::vec::Vec<&str>
 pub struct ai6::Loadout
 impl ai6::directorates::q::Loadout
 pub fn ai6::directorates::q::Loadout::accepted(&self) -> &[alloc::string::String]
-pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::q::Loadout::for_account(&ai6::AccountPool, &ai6::Account) -> core::option::Option<Self>
 pub fn ai6::directorates::q::Loadout::for_route(&str, &[alloc::string::String]) -> Self
 pub fn ai6::directorates::q::Loadout::for_secrets(&ai6::AccountPool, &ai6::Account, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::q::Loadout::id(&self) -> &str
 pub fn ai6::directorates::q::Loadout::mcp_names(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::overlay_names(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::sandbox_name(&self) -> core::option::Option<&str>
@@ -21303,7 +21505,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::builder() -> ai6::directorates::q::
 pub fn ai6::directorates::q::LoadoutCatalog::into_builder(self) -> ai6::directorates::q::LoadoutCatalogBuilder
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::check_run_env(&self, &ai6::directorates::q::RunEnv, ai6::bounds::Limit) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::directorates::q::LoadoutCatalog::for_agent(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::entry(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::knows_secret(&self, &str) -> bool
 pub fn ai6::directorates::q::LoadoutCatalog::load(impl core::convert::AsRef<std::path::Path>, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
@@ -21315,6 +21517,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::parse(ai6::bootstrap::format::Forma
 pub fn ai6::directorates::q::LoadoutCatalog::pool(&self, &str) -> core::option::Option<&ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::pools(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::provider_of<'a>(&'a self, &'a str) -> &'a str
+pub fn ai6::directorates::q::LoadoutCatalog::resolve(&self, core::option::Option<&str>, &str, core::option::Option<&str>) -> core::result::Result<core::option::Option<&ai6::directorates::q::Loadout>, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::sandbox_for(&self, &ai6::directorates::q::Loadout) -> core::option::Option<&ai6::directorates::q::SandboxProfile>
 pub fn ai6::directorates::q::LoadoutCatalog::sandboxes(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::SandboxProfile>
 pub fn ai6::directorates::q::LoadoutCatalog::secret(&self, &str) -> ai6::directorates::q::SecretDefinition
@@ -21322,6 +21525,7 @@ pub fn ai6::directorates::q::LoadoutCatalog::secret_providers(&self) -> &alloc::
 pub fn ai6::directorates::q::LoadoutCatalog::secrets(&self) -> alloc::vec::Vec<ai6::directorates::q::SecretDefinition>
 pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::vec::Vec<&ai6::directorates::q::McpServer>, ai6::directorates::q::QError>
 impl ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::revision(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::string::String, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
 impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
@@ -21586,6 +21790,7 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core
 pub fn ai6::directorates::registry::runs::NewRunBuilder::exposure(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::handle(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::loadout(self, ai6::directorates::registry::runs::RanLoadout) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::operation(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -22075,6 +22280,13 @@ pub fn ai6::directorates::registry::accounts::QuotaWindow::resets_at(self, f64) 
 pub fn ai6::directorates::registry::accounts::QuotaWindow::status(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::accounts::QuotaWindow::use_at(&self, f64, u16) -> u16
 pub fn ai6::directorates::registry::accounts::QuotaWindow::used_permille(self, u16) -> Self
+#[non_exhaustive] pub struct ai6::RanLoadout
+pub ai6::RanLoadout::id: alloc::string::String
+pub ai6::RanLoadout::revision: alloc::string::String
+impl ai6::directorates::registry::runs::RanLoadout
+pub fn ai6::directorates::registry::runs::RanLoadout::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::RanLoadout
+pub fn ai6::directorates::registry::runs::RanLoadout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::RanOn
 pub ai6::RanOn::revision: core::option::Option<alloc::string::String>
 pub ai6::RanOn::route: ai6::directorates::m::roster::RouteRef
@@ -22614,6 +22826,7 @@ pub ai6::RunRecord::id: alloc::string::String
 pub ai6::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::RunRecord::lease_expires: f64
+pub ai6::RunRecord::loadout: core::option::Option<ai6::directorates::registry::runs::RanLoadout>
 pub ai6::RunRecord::lost: core::option::Option<alloc::string::String>
 pub ai6::RunRecord::mission_id: alloc::string::String
 pub ai6::RunRecord::number: u32
@@ -22692,6 +22905,7 @@ pub fn ai6::directorates::registry::runs::RunUpdate::ended(self, ai6::directorat
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::loadout(self, ai6::directorates::registry::runs::RanLoadout) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::parked_until(self, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::probed(self) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::provider_id(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -23084,8 +23298,10 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::change_login(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -23297,9 +23513,12 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -23364,6 +23583,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -23575,6 +23795,7 @@ pub fn ai6::directorates::registry::logbook::StationReport::worst(&self) -> core
 pub ai6::StationRuntime::accounts: ai6::station::limits::AccountLimits
 pub ai6::StationRuntime::api: ai6::station::limits::ApiLimits
 pub ai6::StationRuntime::approvals: ai6::station::limits::ApprovalLimits
+pub ai6::StationRuntime::assistant_tools_url: core::option::Option<alloc::string::String>
 pub ai6::StationRuntime::attach: ai6::station::limits::AttachLimits
 pub ai6::StationRuntime::audit: ai6::station::limits::AuditLimits
 pub ai6::StationRuntime::blocked_after: core::option::Option<f64>
@@ -24005,6 +24226,22 @@ pub ai6::UnexPairingLimits::pending_per_station: ai6::bounds::Limit
 pub ai6::UnexPairingLimits::wait: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexPairingLimits
 pub fn ai6::directorates::m::unex_limits::UnexPairingLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::UnexPasskey
+pub ai6::UnexPasskey::algorithms: alloc::vec::Vec<alloc::string::String>
+pub ai6::UnexPasskey::attestation: core::option::Option<alloc::string::String>
+pub ai6::UnexPasskey::ceremonies_per_source: core::option::Option<u32>
+pub ai6::UnexPasskey::ceremonies_total: core::option::Option<u32>
+pub ai6::UnexPasskey::ceremony_seconds: core::option::Option<u32>
+pub ai6::UnexPasskey::counter_regression: core::option::Option<alloc::string::String>
+pub ai6::UnexPasskey::enabled: bool
+pub ai6::UnexPasskey::enrol_seconds: core::option::Option<u32>
+pub ai6::UnexPasskey::max_credentials: core::option::Option<u32>
+pub ai6::UnexPasskey::origins: alloc::vec::Vec<alloc::string::String>
+pub ai6::UnexPasskey::reject_synced: bool
+pub ai6::UnexPasskey::resident_key: core::option::Option<alloc::string::String>
+pub ai6::UnexPasskey::rp_id: core::option::Option<alloc::string::String>
+pub ai6::UnexPasskey::rp_name: core::option::Option<alloc::string::String>
+pub ai6::UnexPasskey::user_verification: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::UnexRecord
 pub ai6::UnexRecord::access_cache_entries: core::option::Option<u64>
 pub ai6::UnexRecord::access_cache_negative_ttl: core::option::Option<f64>
@@ -24030,6 +24267,7 @@ pub ai6::UnexRecord::moved_credentials: ai6::directorates::m::unex_limits::UnexM
 pub ai6::UnexRecord::page_authenticator: core::option::Option<alloc::string::String>
 pub ai6::UnexRecord::page_authenticator_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
 pub ai6::UnexRecord::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
+pub ai6::UnexRecord::passkey: ai6::directorates::m::config::UnexPasskey
 pub ai6::UnexRecord::provider_config_depth: ai6::bounds::Limit
 pub ai6::UnexRecord::proxy_lookup_by: alloc::string::String
 pub ai6::UnexRecord::proxy_user_header: core::option::Option<alloc::string::String>
@@ -24374,6 +24612,7 @@ pub const ai6::SERVER_MISSING: &str
 pub const ai6::SERVER_OPTIONAL_MISSING: &str
 pub const ai6::SESSION_COMMAND_PREFIX: &str
 pub const ai6::SIGN_IN_FILE: &str
+pub const ai6::SIGN_IN_NEEDED_KIND: &str
 pub const ai6::SLEEPER_BRIEF_SOURCE: &str
 pub const ai6::SOURCE_BRIEF_PREFIX: &str
 pub const ai6::STATION_ACTIONS: &[&str]
@@ -24416,8 +24655,10 @@ pub fn ai6::AccountStore::change_login(&self, &ai6::directorates::registry::acco
 pub fn ai6::AccountStore::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::AccountStore::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::AccountStore::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::AccountStore::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::AccountStore::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::AccountStore::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::AccountStore::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -24429,8 +24670,10 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::change_login(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -24442,8 +24685,10 @@ pub fn ai6::directorates::registry::store::FileRegistry::change_login(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::change_usage_request(&self, &ai6::directorates::registry::accounts::AccountRef, &mut dyn core::ops::function::FnMut(&mut core::option::Option<ai6::directorates::registry::accounts::UsageRequest>)) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::UsageRequest>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_account(&self, &ai6::directorates::registry::accounts::AccountClaimRequest, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::accounts::AccountState>>
 pub fn ai6::directorates::registry::store::FileRegistry::clear_account_limit(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::clear_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::declare_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str, &ai6::directorates::registry::accounts::AccountProfile) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &ai6::directorates::registry::accounts::AccountRef, f64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
@@ -24453,6 +24698,7 @@ pub trait ai6::AgentHandler: core::marker::Send + core::marker::Sync
 pub fn ai6::AgentHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandler::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -24472,6 +24718,7 @@ impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::ki
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -24491,6 +24738,7 @@ impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::ki
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_tool_limit(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::check_model(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -24741,6 +24989,7 @@ pub fn ai6::BriefStore::expired(&self) -> core::io::error::Result<alloc::vec::Ve
 pub fn ai6::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::BriefStore::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -24774,6 +25023,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -24807,6 +25057,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core:
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::finish_run(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
@@ -25106,9 +25357,12 @@ pub fn ai6::RunStore::mission_exposure(&self, &str) -> core::io::error::Result<a
 pub fn ai6::RunStore::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::RunStore::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::RunStore::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::RunStore::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -25123,9 +25377,12 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::mission_exposure(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -25140,9 +25397,12 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_exposure(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_runs(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::open_run(&self, ai6::directorates::registry::runs::NewRun, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_recommendation_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::record_verdict(&self, &str, &str, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::record_verdict_on(&self, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::MissionVerdict) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_run(&self, &str, &str, u64, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_probe(&self, &str, &str, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
+pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self, &str, &str, core::option::Option<&str>, f64) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
@@ -25502,6 +25762,7 @@ pub fn ai6::is_uid(&str) -> bool
 pub fn ai6::is_unsupported(&guatiao::library::kind::ProviderError) -> bool
 pub fn ai6::is_untrusted(&ai6::directorates::registry::store::Brief) -> bool
 pub fn ai6::judge(&ai6::directorates::registry::runs::RunRecord) -> ai6::directorates::m::scorecard::Judgment
+pub fn ai6::judged_run(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::registry::runs::RunRecord>, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging, impl core::ops::function::FnOnce(&str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::key_id(&coqui_access::model::Person) -> core::option::Option<alloc::string::String>
 pub fn ai6::key_permits(&coqui_access::model::AuthorizationRequest) -> bool
 pub fn ai6::library_pin(&[u8]) -> coqui_peer::id::PeerId
@@ -25509,6 +25770,7 @@ pub fn ai6::manual_label(i64) -> alloc::string::String
 pub fn ai6::micro_usd(f64) -> u64
 pub fn ai6::models_of(&ai6::directorates::m::roster::Agent) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn ai6::narrow_to_key(&mut coqui_access::model::Person, &str, &[ai6::KeyScope])
+pub fn ai6::needs_sign_in(&coqui_acp_api::usage::LimitHit) -> bool
 pub fn ai6::new_uid() -> alloc::string::String
 pub fn ai6::open_existing_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str, &ai6::directorates::m::policies::PolicyHandle) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
@@ -25544,6 +25806,7 @@ pub async fn ai6::serve_with_plugins<F>(core::net::socket_addr::SocketAddr, &[st
 pub async fn ai6::serve_with_plugins_and_capacity<F>(core::net::socket_addr::SocketAddr, &[std::path::PathBuf], usize, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 pub fn ai6::settings_from_table<T: guatiao::value::convert::FromValue>(toml::table::Table) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::settled_cursor(&str, u64) -> core::option::Option<alloc::string::String>
+pub fn ai6::sign_in_needed_hit(i64, core::option::Option<alloc::string::String>) -> coqui_acp_api::usage::LimitHit
 pub fn ai6::source_brief(&str, &str, &ai6_api::source::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
 pub fn ai6::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
 pub fn ai6::sweep_cursor<R: ai6::directorates::registry::backend::RegistryBackend + ?core::marker::Sized>(&R, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::brief_data::SweepMark>>
