@@ -1,5 +1,5 @@
 //! What she takes after `/` in the app's composer: the skills the person is given, and the
-//! commands her harness announced for the conversation (`EVENT_COMMANDS`).
+//! commands her harness announced for the conversation (`AssistantEventKind::Commands`).
 
 use ai6::AssistantCommand;
 use ai6::directorates::m::assistant::{skill_ref, skill_short};

@@ -66,8 +66,7 @@ use crate::directorates::registry::cables::{
 use crate::directorates::registry::store::{Brief, MissionProposal};
 use crate::directorates::section_00::assistant::{
     ASSISTANT_CABLE_MCP_TOKEN_ENV, ASSISTANT_CABLE_MCP_URL_ENV, AssistantCable,
-    AssistantCableDecision, AssistantCableGrant, AssistantEvent, EVENT_CABLE_PROPOSAL,
-    EVENT_CABLE_SENT,
+    AssistantCableDecision, AssistantCableGrant, AssistantEvent, AssistantEventKind,
 };
 
 /// The Cable tool groups of a Run that its instructions explain: a group it lacks is left out of
@@ -1575,7 +1574,7 @@ mod tests {
         }
     }
 
-    fn events_of(assistant: &Assistant, kind: &str) -> Vec<AssistantEvent> {
+    fn events_of(assistant: &Assistant, kind: AssistantEventKind) -> Vec<AssistantEvent> {
         assistant
             .events
             .lock()
@@ -1589,7 +1588,7 @@ mod tests {
     /// Confirms the Cable held as the `index`th proposal, as the person's confirmation reaches
     /// the Station; the relay's Cable ID.
     fn confirm(assistant: &Assistant, index: usize) -> String {
-        let proposals = events_of(assistant, EVENT_CABLE_PROPOSAL);
+        let proposals = events_of(assistant, AssistantEventKind::CableProposal);
         let held = proposals[index].cable.as_ref().unwrap();
         assistant
             .endpoint
@@ -1714,7 +1713,7 @@ mod tests {
             "{}",
             audited[0].target
         );
-        let reported = events_of(&moneypenny, EVENT_CABLE_SENT);
+        let reported = events_of(&moneypenny, AssistantEventKind::CableSent);
         assert_eq!(
             reported[0].cable.as_ref().unwrap().cable_id.as_deref(),
             Some(cable_id.as_str())
@@ -1783,7 +1782,7 @@ mod tests {
         assert!(first.starts_with("Held"), "{first}");
         assert!(inbox(&theirs).await.is_empty(), "nothing was sent");
         assert!(registry.find_cable("moneypenny", "k1").unwrap().is_none());
-        assert!(events_of(&moneypenny, EVENT_CABLE_SENT).is_empty());
+        assert!(events_of(&moneypenny, AssistantEventKind::CableSent).is_empty());
         let cable_id = confirm(&moneypenny, 0);
         assert_eq!(inbox(&theirs).await.len(), 1, "sent once it was confirmed");
 
@@ -1818,8 +1817,14 @@ mod tests {
         )
         .await;
         assert!(reply.starts_with("Held"), "{reply}");
-        assert_eq!(events_of(&moneypenny, EVENT_CABLE_PROPOSAL).len(), 3);
-        assert_eq!(events_of(&moneypenny, EVENT_CABLE_SENT).len(), 1);
+        assert_eq!(
+            events_of(&moneypenny, AssistantEventKind::CableProposal).len(),
+            3
+        );
+        assert_eq!(
+            events_of(&moneypenny, AssistantEventKind::CableSent).len(),
+            1
+        );
         let delivered = inbox(&theirs).await;
         assert_eq!(delivered.len(), 1, "neither left: {delivered:?}");
         assert_eq!(delivered[0]["body"], "Is the build green?");
@@ -1901,7 +1906,7 @@ mod tests {
         )
         .await;
         assert!(second.starts_with("Held"), "{second}");
-        let proposals = events_of(&moneypenny, EVENT_CABLE_PROPOSAL);
+        let proposals = events_of(&moneypenny, AssistantEventKind::CableProposal);
         assert_eq!(proposals.len(), 2);
         let first = proposals[0].cable.clone().unwrap();
         assert_eq!(
@@ -1938,7 +1943,7 @@ mod tests {
         assert_eq!(delivered.len(), 1);
         assert_eq!(delivered[0]["body"], "Deploy now.");
         assert_eq!(delivered[0]["on_behalf_of"], "person-007");
-        let sent = events_of(&moneypenny, EVENT_CABLE_SENT);
+        let sent = events_of(&moneypenny, AssistantEventKind::CableSent);
         let sent = sent[0].cable.as_ref().unwrap();
         assert_eq!(
             (sent.id.as_str(), sent.cable_id.as_deref()),
@@ -2004,7 +2009,7 @@ mod tests {
                 "Cable inbox is unavailable"
             );
         }
-        assert!(events_of(&moneypenny, EVENT_CABLE_PROPOSAL).is_empty());
+        assert!(events_of(&moneypenny, AssistantEventKind::CableProposal).is_empty());
         moneypenny.gate.answer(Some(Standing {
             send: true,
             read: true,
@@ -2084,7 +2089,7 @@ held_cable_ttl = 0",
         }
         let refused = call(&her, "send_cable", send("last".to_owned())).await;
         assert!(refused.contains("already wait"), "{refused}");
-        let proposals = events_of(&moneypenny, EVENT_CABLE_PROPOSAL);
+        let proposals = events_of(&moneypenny, AssistantEventKind::CableProposal);
         assert_eq!(proposals.len(), held_cables);
         let first = proposals[0].cable.clone().unwrap();
         assert!(
@@ -3640,7 +3645,7 @@ impl AssistantCableDesk {
         drop(held);
         (self.report)(AssistantEvent {
             cable: Some(proposal),
-            ..AssistantEvent::new(EVENT_CABLE_PROPOSAL, None)
+            ..AssistantEvent::new(AssistantEventKind::CableProposal, None)
         });
         format!(
             "Held for the person's confirmation as {id}: nothing was sent. The person confirms \
@@ -3676,7 +3681,7 @@ impl AssistantCableDesk {
         described.cable_id = Some(cable.id().to_owned());
         (self.report)(AssistantEvent {
             cable: Some(described),
-            ..AssistantEvent::new(EVENT_CABLE_SENT, None)
+            ..AssistantEvent::new(AssistantEventKind::CableSent, None)
         });
         Ok(cable)
     }

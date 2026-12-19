@@ -774,7 +774,7 @@ async fn a_conversation_sends_each_job_the_route_its_run_ran_on() {
             "hq",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -783,7 +783,7 @@ async fn a_conversation_sends_each_job_the_route_its_run_ran_on() {
         Some(route.clone()),
         Some("provider-on-grok"),
         vec![AssistantEvent::new(
-            EVENT_COMPLETED,
+            AssistantEventKind::Completed,
             Some("Done.".to_owned()),
         )],
     ))
@@ -808,7 +808,7 @@ async fn a_conversation_sends_each_job_the_route_its_run_ran_on() {
             "hq",
             &second,
             Some(&second.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -817,7 +817,7 @@ async fn a_conversation_sends_each_job_the_route_its_run_ran_on() {
         Some(moved.clone()),
         Some("provider-on-gemini"),
         vec![AssistantEvent::new(
-            EVENT_COMPLETED,
+            AssistantEventKind::Completed,
             Some("Done.".to_owned()),
         )],
     ))
@@ -917,7 +917,7 @@ async fn which_stations_are_busy_is_answered_through_the_board_tool() {
             "hq",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -982,7 +982,7 @@ async fn which_stations_are_busy_is_answered_through_the_board_tool() {
 
     // What the harness says reaches the app.
     let answer = format!("{} is busy: 4 of 4 Missions running.", busy[0]);
-    let mut tool = AssistantEvent::new(EVENT_TOOL, None);
+    let mut tool = AssistantEvent::new(AssistantEventKind::Tool, None);
     tool.tools = vec!["mcp__moneypenny__board".to_owned()];
     assert_eq!(
         report(
@@ -992,8 +992,8 @@ async fn which_stations_are_busy_is_answered_through_the_board_tool() {
             None,
             vec![
                 tool,
-                AssistantEvent::new(EVENT_TEXT, Some(answer.clone())),
-                AssistantEvent::new(EVENT_COMPLETED, Some(answer.clone())),
+                AssistantEvent::new(AssistantEventKind::Text, Some(answer.clone())),
+                AssistantEvent::new(AssistantEventKind::Completed, Some(answer.clone())),
             ]
         )
         .await,
@@ -1254,7 +1254,7 @@ async fn a_refused_or_unanswered_job_goes_to_another_station_and_stations_are_ch
             &job,
             Some(&job.job_id),
             vec![AssistantEvent::new(
-                EVENT_REJECTED,
+                AssistantEventKind::Rejected,
                 Some("this Station has no \"claude\" handler".to_owned())
             )]
         )
@@ -1288,7 +1288,7 @@ async fn a_refused_or_unanswered_job_goes_to_another_station_and_stations_are_ch
             "worker",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::CONFLICT
@@ -1299,7 +1299,10 @@ async fn a_refused_or_unanswered_job_goes_to_another_station_and_stations_are_ch
             "worker",
             &job,
             None,
-            vec![AssistantEvent::new(EVENT_TEXT, Some("x".into()))]
+            vec![AssistantEvent::new(
+                AssistantEventKind::Text,
+                Some("x".into())
+            )]
         )
         .await,
         StatusCode::FORBIDDEN
@@ -1329,7 +1332,7 @@ async fn a_conversation_on_another_station_continues_without_replaying_the_old_s
             "hq",
             &first,
             Some(&first.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -1341,7 +1344,7 @@ async fn a_conversation_on_another_station_continues_without_replaying_the_old_s
             &first,
             None,
             vec![AssistantEvent::new(
-                EVENT_COMPLETED,
+                AssistantEventKind::Completed,
                 Some("Hello.".to_owned())
             )]
         )
@@ -1366,7 +1369,10 @@ async fn a_conversation_on_another_station_continues_without_replaying_the_old_s
             "hq",
             &second,
             Some(&second.job_id),
-            vec![AssistantEvent::new(EVENT_REJECTED, Some("busy".to_owned()))]
+            vec![AssistantEvent::new(
+                AssistantEventKind::Rejected,
+                Some("busy".to_owned())
+            )]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -1379,7 +1385,7 @@ async fn a_conversation_on_another_station_continues_without_replaying_the_old_s
 
     // The worker starts a new Run that continues the old one; the old one stays on record.
     let mut continued = AssistantEvent::new(
-        EVENT_CONTINUED,
+        AssistantEventKind::Continued,
         Some("its native context is on another Station".to_owned()),
     );
     continued.continues = moved.continues.clone();
@@ -1396,13 +1402,13 @@ async fn a_conversation_on_another_station_continues_without_replaying_the_old_s
     for sent in [
         from_worker(
             Some(&moved.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
         ),
         from_worker(
             None,
             vec![
                 continued,
-                AssistantEvent::new(EVENT_COMPLETED, Some("Again.".to_owned())),
+                AssistantEvent::new(AssistantEventKind::Completed, Some("Again.".to_owned())),
             ],
         ),
     ] {
@@ -1487,7 +1493,7 @@ async fn accepted(served: &Served, token: &str, text: &str) -> (Socket, Assistan
             "hq",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -1503,7 +1509,7 @@ async fn finish(served: &Served, app: &mut Socket, job: &AssistantJob) -> Vec<Va
         job,
         None,
         vec![AssistantEvent::new(
-            EVENT_COMPLETED,
+            AssistantEventKind::Completed,
             Some("Done.".to_owned()),
         )],
     )
@@ -1856,7 +1862,7 @@ async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_aud
         "hq",
         &told,
         Some(&told.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     finish(&served, &mut app, &told).await;
@@ -2519,7 +2525,7 @@ async fn the_harness_token_outlives_many_messages_to_its_station() {
             "hq",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
         )
         .await;
         finish(&served, &mut app, &job).await;
@@ -2542,7 +2548,7 @@ async fn a_token_is_withdrawn_when_its_conversation_moves_to_another_station() {
         &refused_here,
         Some(&refused_here.job_id),
         vec![AssistantEvent::new(
-            EVENT_REJECTED,
+            AssistantEventKind::Rejected,
             Some("as many as it may".to_owned()),
         )],
     )
@@ -2569,7 +2575,7 @@ async fn a_token_is_withdrawn_when_its_conversation_moves_to_another_station() {
             "hq",
             &refused_here,
             Some(&refused_here.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::CONFLICT
@@ -2603,7 +2609,7 @@ async fn one_person_holds_at_most_two_live_conversations() {
             "hq",
             &close,
             Some(&close.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -2615,7 +2621,7 @@ async fn one_person_holds_at_most_two_live_conversations() {
         "hq",
         &third_job,
         Some(&third_job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
 
@@ -2649,8 +2655,11 @@ async fn a_harness_that_fails_releases_its_conversation_at_once() {
             &first_job,
             None,
             vec![
-                AssistantEvent::new(EVENT_FAILED, Some(reason.to_owned())),
-                AssistantEvent::new(EVENT_CLOSED, Some("the harness stopped".to_owned())),
+                AssistantEvent::new(AssistantEventKind::Failed, Some(reason.to_owned())),
+                AssistantEvent::new(
+                    AssistantEventKind::Closed,
+                    Some("the harness stopped".to_owned())
+                ),
             ],
         )
         .await,
@@ -2726,7 +2735,7 @@ async fn an_interrupt_goes_to_the_station_answering_and_only_its_owner_can_send_
         &refused,
         Some(&refused.job_id),
         vec![AssistantEvent::new(
-            EVENT_REJECTED,
+            AssistantEventKind::Rejected,
             Some("as many as it may".to_owned()),
         )],
     )
@@ -2738,7 +2747,7 @@ async fn an_interrupt_goes_to_the_station_answering_and_only_its_owner_can_send_
             "worker",
             &answering,
             Some(&answering.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -2790,7 +2799,7 @@ async fn an_interrupt_goes_to_the_station_answering_and_only_its_owner_can_send_
             "worker",
             &control,
             Some(&control.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -2800,7 +2809,7 @@ async fn an_interrupt_goes_to_the_station_answering_and_only_its_owner_can_send_
         "worker",
         &answering,
         None,
-        vec![AssistantEvent::new(EVENT_INTERRUPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Interrupted, None)],
     )
     .await;
     let frames = receive_until(&mut app, |frame| {
@@ -2851,7 +2860,7 @@ async fn an_interrupt_withdraws_a_message_no_harness_has_and_shows_a_refusal() {
             "hq",
             &taken,
             Some(&taken.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::CONFLICT,
@@ -2868,7 +2877,7 @@ async fn an_interrupt_withdraws_a_message_no_harness_has_and_shows_a_refusal() {
         &control,
         Some(&control.job_id),
         vec![AssistantEvent::new(
-            EVENT_REJECTED,
+            AssistantEventKind::Rejected,
             Some("the harness could not be interrupted: broken pipe".to_owned()),
         )],
     )
@@ -2917,7 +2926,7 @@ async fn a_stopped_message_a_station_took_cuts_its_harness_off() {
             cable_id: Some("cable-1".to_owned()),
             ..held_cable("held-1", "Deploy now.")
         }),
-        ..AssistantEvent::new(ai6::EVENT_CABLE_SENT, None)
+        ..AssistantEvent::new(ai6::AssistantEventKind::CableSent, None)
     };
     assert_eq!(
         report(
@@ -2926,7 +2935,7 @@ async fn a_stopped_message_a_station_took_cuts_its_harness_off() {
             &taken,
             None,
             vec![
-                AssistantEvent::new(EVENT_TEXT, Some("Too late.".to_owned())),
+                AssistantEvent::new(AssistantEventKind::Text, Some("Too late.".to_owned())),
                 sent
             ],
         )
@@ -2940,7 +2949,7 @@ async fn a_stopped_message_a_station_took_cuts_its_harness_off() {
             "hq",
             &taken,
             Some(&taken.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::CONFLICT,
@@ -2957,7 +2966,7 @@ async fn a_stopped_message_a_station_took_cuts_its_harness_off() {
             "hq",
             &next,
             Some(&next.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -3146,7 +3155,7 @@ async fn a_token_past_its_time_works_while_her_answer_runs_and_not_after() {
         "hq",
         &job,
         None,
-        vec![AssistantEvent::new(EVENT_INTERRUPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Interrupted, None)],
     )
     .await;
     receive_until(&mut app, |frame| {
@@ -3165,7 +3174,7 @@ async fn a_token_past_its_time_works_while_her_answer_runs_and_not_after() {
             "hq",
             &next,
             Some(&next.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
         )
         .await,
         StatusCode::NO_CONTENT
@@ -3393,7 +3402,7 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
                 input_hint: None,
             },
         ],
-        ..AssistantEvent::new(ai6::EVENT_COMMANDS, None)
+        ..AssistantEvent::new(ai6::AssistantEventKind::Commands, None)
     };
     assert_eq!(
         report(&served, "hq", &job, None, vec![announce]).await,
@@ -3521,7 +3530,7 @@ async fn called_shared(
     content: &str,
     base: Option<&str>,
 ) -> StatusCode {
-    let mut called = AssistantEvent::new(EVENT_TOOL, None);
+    let mut called = AssistantEvent::new(AssistantEventKind::Tool, None);
     called.tools = vec!["mcp__moneypenny__propose_shared_change".to_owned()];
     called.shared = vec![ai6::AssistantSharedBase {
         group: group.to_owned(),
@@ -3614,7 +3623,7 @@ async fn a_shared_change_is_a_proposal_direct_when_allowed_and_refused_to_a_non_
         "hq",
         &second,
         Some(&second.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     called_shared(
@@ -4693,7 +4702,7 @@ async fn a_confirmed_cable_no_station_sends_in_time_fails() {
 fn held(id: &str, body: &str) -> AssistantEvent {
     AssistantEvent {
         cable: Some(held_cable(id, body)),
-        ..AssistantEvent::new(ai6::EVENT_CABLE_PROPOSAL, None)
+        ..AssistantEvent::new(ai6::AssistantEventKind::CableProposal, None)
     }
 }
 
@@ -4791,7 +4800,7 @@ async fn a_held_cable_is_shown_whole_and_only_when_its_digest_is_what_is_shown()
         vec![
             AssistantEvent {
                 cable: Some(swapped),
-                ..AssistantEvent::new(ai6::EVENT_CABLE_PROPOSAL, None)
+                ..AssistantEvent::new(ai6::AssistantEventKind::CableProposal, None)
             },
             held("held-2", "Deploy now."),
         ],
@@ -4921,7 +4930,7 @@ async fn a_held_cable_is_sent_only_when_the_person_confirms_it() {
             &control,
             Some(&control.job_id),
             vec![AssistantEvent::new(
-                EVENT_REJECTED,
+                AssistantEventKind::Rejected,
                 Some("not sent".to_owned())
             )]
         )
@@ -4935,7 +4944,7 @@ async fn a_held_cable_is_sent_only_when_the_person_confirms_it() {
             cable_id: Some("cable-9".to_owned()),
             ..held_cable("held-1", "Deploy now.")
         }),
-        ..AssistantEvent::new(ai6::EVENT_CABLE_SENT, None)
+        ..AssistantEvent::new(ai6::AssistantEventKind::CableSent, None)
     };
     assert_eq!(
         report(&served, "hq", &job, None, vec![sent]).await,
@@ -4947,7 +4956,7 @@ async fn a_held_cable_is_sent_only_when_the_person_confirms_it() {
             "hq",
             &control,
             Some(&control.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -4981,7 +4990,7 @@ async fn a_held_cable_is_sent_only_when_the_person_confirms_it() {
         "hq",
         &told,
         Some(&told.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     finish(&served, &mut app, &told).await;
@@ -5015,7 +5024,7 @@ async fn a_held_cable_is_sent_only_when_the_person_confirms_it() {
             "hq",
             &discard,
             Some(&discard.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT,
@@ -7170,15 +7179,28 @@ fn the_deltas_of_one_answer_are_one_entry_until_a_tool_comes_between() {
         bytes: usize::MAX,
     };
     let mut conversation = Conversation::new("c".into(), "p".into(), "t".into(), 1.0, 256);
-    let said = |kind: &str, text: &str| AssistantEvent::new(kind, Some(text.to_owned()));
+    let said =
+        |kind: AssistantEventKind, text: &str| AssistantEvent::new(kind, Some(text.to_owned()));
     for delta in ["Hel", "lo ", "there"] {
-        apply_event(&mut conversation, &said(EVENT_TEXT, delta), bounds);
+        apply_event(
+            &mut conversation,
+            &said(AssistantEventKind::Text, delta),
+            bounds,
+        );
     }
     assert_eq!(conversation.entries.len(), 1, "{:?}", conversation.entries);
     assert_eq!(conversation.entries[0].text, "Hello there");
 
-    apply_event(&mut conversation, &said(EVENT_TOOL, ""), bounds);
-    apply_event(&mut conversation, &said(EVENT_TEXT, "Done."), bounds);
+    apply_event(
+        &mut conversation,
+        &said(AssistantEventKind::Tool, ""),
+        bounds,
+    );
+    apply_event(
+        &mut conversation,
+        &said(AssistantEventKind::Text, "Done."),
+        bounds,
+    );
     let roles: Vec<_> = conversation.entries.iter().map(|e| e.role).collect();
     assert_eq!(roles, [Role::Moneypenny, Role::Tools, Role::Moneypenny]);
 }

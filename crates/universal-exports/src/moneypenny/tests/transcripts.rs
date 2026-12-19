@@ -116,7 +116,7 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
             "hq",
             &job,
             Some(&job.job_id),
-            vec![AssistantEvent::new(EVENT_ACCEPTED, None)]
+            vec![AssistantEvent::new(AssistantEventKind::Accepted, None)]
         )
         .await,
         StatusCode::NO_CONTENT
@@ -130,7 +130,7 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
     )
     .await;
     let route = RouteRef::new("claude", Some("sonnet".to_owned()), Some("team".to_owned()));
-    let text = AssistantEvent::new(EVENT_TEXT, Some("Two are busy.".to_owned()));
+    let text = AssistantEvent::new(AssistantEventKind::Text, Some("Two are busy.".to_owned()));
     let pooled = AssistantReport {
         route: Some(route.clone()),
         run: Some(AssistantRun {
@@ -143,7 +143,10 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
         conversation_id: conversation.clone(),
         job_id: None,
         run_id: Some("provider-pooled".to_owned()),
-        events: vec![text, AssistantEvent::new(EVENT_COMPLETED, None)],
+        events: vec![
+            text,
+            AssistantEvent::new(AssistantEventKind::Completed, None),
+        ],
     };
     let posted = reqwest::Client::new()
         .post(format!("{}/v1/station/assistant/reports", served.base))
@@ -209,7 +212,7 @@ async fn a_conversation_comes_back_after_a_restart_and_resumes_its_run() {
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     report(
@@ -218,8 +221,8 @@ async fn a_conversation_comes_back_after_a_restart_and_resumes_its_run() {
         &job,
         None,
         vec![
-            AssistantEvent::new(EVENT_TEXT, Some("Noted.".to_owned())),
-            AssistantEvent::new(EVENT_COMPLETED, None),
+            AssistantEvent::new(AssistantEventKind::Text, Some("Noted.".to_owned())),
+            AssistantEvent::new(AssistantEventKind::Completed, None),
         ],
     )
     .await;
@@ -422,7 +425,7 @@ async fn a_person_reads_their_own_log_and_another_s_only_with_both_actions_on_th
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     logged(&served, &conversation, |rows| !rows.is_empty()).await;
@@ -520,7 +523,7 @@ async fn a_conversation_past_its_budget_refuses_the_next_message_with_the_reason
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     let spent = AssistantReport {
@@ -536,8 +539,8 @@ async fn a_conversation_past_its_budget_refuses_the_next_message_with_the_reason
         job_id: None,
         run_id: Some("provider-spent".to_owned()),
         events: vec![
-            AssistantEvent::new(EVENT_TEXT, Some("Done.".to_owned())),
-            AssistantEvent::new(EVENT_COMPLETED, None),
+            AssistantEvent::new(AssistantEventKind::Text, Some("Done.".to_owned())),
+            AssistantEvent::new(AssistantEventKind::Completed, None),
         ],
     };
     let posted = reqwest::Client::new()
@@ -576,7 +579,7 @@ async fn a_conversation_over_its_budget_is_still_refused_after_the_gateway_resta
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     let spent = AssistantReport {
@@ -592,8 +595,8 @@ async fn a_conversation_over_its_budget_is_still_refused_after_the_gateway_resta
         job_id: None,
         run_id: Some("provider-spent".to_owned()),
         events: vec![
-            AssistantEvent::new(EVENT_TEXT, Some("Done.".to_owned())),
-            AssistantEvent::new(EVENT_COMPLETED, None),
+            AssistantEvent::new(AssistantEventKind::Text, Some("Done.".to_owned())),
+            AssistantEvent::new(AssistantEventKind::Completed, None),
         ],
     };
     reqwest::Client::new()
@@ -736,7 +739,7 @@ async fn spent_turn(
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     let spent = AssistantReport {
@@ -752,8 +755,8 @@ async fn spent_turn(
         job_id: None,
         run_id: Some("provider-spent".to_owned()),
         events: vec![
-            AssistantEvent::new(EVENT_TEXT, Some("Done.".to_owned())),
-            AssistantEvent::new(EVENT_COMPLETED, None),
+            AssistantEvent::new(AssistantEventKind::Text, Some("Done.".to_owned())),
+            AssistantEvent::new(AssistantEventKind::Completed, None),
         ],
     };
     let posted = reqwest::Client::new()

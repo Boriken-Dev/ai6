@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use ai6::Authorizer;
 use ai6::{
-    AssistantCable, AssistantCableDecision, AssistantCableGrant, AssistantEvent, AuditRecord,
-    EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, Limit,
+    AssistantCable, AssistantCableDecision, AssistantCableGrant, AssistantEvent,
+    AssistantEventKind, AuditRecord, Limit,
 };
 use axum::http::Method;
 use uuid::Uuid;
@@ -104,13 +104,13 @@ pub(super) fn apply(
     config: &AssistantConfig,
     after: &mut After,
 ) {
-    match event.kind.as_str() {
-        EVENT_CABLE_PROPOSAL => {
+    match event.kind {
+        AssistantEventKind::CableProposal => {
             if let Some(cable) = &event.cable {
                 propose(conversation, cable, station, bounds, config, after);
             }
         }
-        EVENT_CABLE_SENT => {
+        AssistantEventKind::CableSent => {
             if let Some(cable) = &event.cable {
                 sent(conversation, cable, config, after);
             }

@@ -72,10 +72,8 @@ use crate::directorates::section_00::agent::{
 };
 use crate::directorates::section_00::assistant::{
     ASSISTANT_MCP_PATH, ASSISTANT_MCP_TOKEN_ENV, ASSISTANT_MCP_URL_ENV, AssistantEvent,
-    AssistantJob, AssistantPageFile, AssistantReach, AssistantReport, AssistantRun,
-    AssistantSharedBase, EVENT_ACCEPTED, EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, EVENT_CLOSED,
-    EVENT_COMPLETED, EVENT_CONTINUED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT, EVENT_NOTICE,
-    EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, page_call_digest,
+    AssistantEventKind, AssistantJob, AssistantPageFile, AssistantReach, AssistantReport,
+    AssistantRun, AssistantSharedBase, page_call_digest,
 };
 use crate::directorates::section_00::content::{CONTENT_PREFIX, MessageContent, MessageImage};
 use crate::guatiao::library::Object;
@@ -145,8 +143,11 @@ fn account_is_out(event: &AgentEvent) -> bool {
 fn must_deliver(report: &AssistantReport) -> bool {
     report.events.iter().any(|event| {
         matches!(
-            event.kind.as_str(),
-            EVENT_ACCEPTED | EVENT_REJECTED | EVENT_CABLE_PROPOSAL | EVENT_CABLE_SENT
+            event.kind,
+            AssistantEventKind::Accepted
+                | AssistantEventKind::Rejected
+                | AssistantEventKind::CableProposal
+                | AssistantEventKind::CableSent
         )
     })
 }
@@ -177,7 +178,7 @@ enum Held {
 }
 
 /// `report` with only its events of `kind`, when it has any.
-fn only(report: &AssistantReport, kind: &str) -> Option<AssistantReport> {
+fn only(report: &AssistantReport, kind: AssistantEventKind) -> Option<AssistantReport> {
     let events: Vec<AssistantEvent> = report
         .events
         .iter()
@@ -244,7 +245,7 @@ impl Outbox {
     /// What is sent of a report of a harness whose `accepted` was refused: a Cable it sent, for
     /// the audit log.
     fn refused(&self, report: &AssistantReport) {
-        if let Some(sent) = only(report, EVENT_CABLE_SENT) {
+        if let Some(sent) = only(report, AssistantEventKind::CableSent) {
             self.deliver(sent);
         }
     }
@@ -267,7 +268,10 @@ impl Outbox {
     fn release_closed(&self, conversation: &str) {
         let closed = |report: &AssistantReport| {
             !report.events.is_empty()
-                && report.events.iter().all(|event| event.kind == EVENT_CLOSED)
+                && report
+                    .events
+                    .iter()
+                    .all(|event| event.kind == AssistantEventKind::Closed)
         };
         let released: Vec<AssistantReport> = match self.held.lock() {
             Ok(mut held) => match held.get_mut(conversation) {
@@ -295,7 +299,7 @@ impl Outbox {
         let accepted = report
             .events
             .first()
-            .is_some_and(|event| event.kind == EVENT_ACCEPTED);
+            .is_some_and(|event| event.kind == AssistantEventKind::Accepted);
         let (answered, delivery) = tokio::sync::oneshot::channel();
         self.emit(report, Some(answered));
         // An answer that never reached Universal Exports is not a refusal.
@@ -1008,8 +1012,8 @@ impl Desk {
         let outcome = self.take(&job).await;
         let accepted = outcome.is_ok();
         let event = match outcome {
-            Ok(text) => AssistantEvent::new(EVENT_ACCEPTED, text),
-            Err(reason) => AssistantEvent::new(EVENT_REJECTED, Some(reason)),
+            Ok(text) => AssistantEvent::new(AssistantEventKind::Accepted, text),
+            Err(reason) => AssistantEvent::new(AssistantEventKind::Rejected, Some(reason)),
         };
         let run_id = self.known_run(&job.conversation_id);
         let route = self.known_route(&job.conversation_id);
@@ -2416,7 +2420,10 @@ impl Pump {
                         continue;
                     }
                     Err(error) => {
-                        self.send(None, vec![AssistantEvent::new(EVENT_FAILED, Some(error))]);
+                        self.send(
+                            None,
+                            vec![AssistantEvent::new(AssistantEventKind::Failed, Some(error))],
+                        );
                         break Some("the harness failed".to_owned());
                     }
                 }
@@ -2433,7 +2440,10 @@ impl Pump {
                 heard = Instant::now();
                 self.send(
                     run_id.as_ref(),
-                    vec![AssistantEvent::new(EVENT_NOTICE, Some(notice))],
+                    vec![AssistantEvent::new(
+                        AssistantEventKind::Notice,
+                        Some(notice),
+                    )],
                 );
                 continue;
             }
@@ -2448,7 +2458,10 @@ impl Pump {
                         continue;
                     }
                     Err(error) => {
-                        self.send(None, vec![AssistantEvent::new(EVENT_FAILED, Some(error))]);
+                        self.send(
+                            None,
+                            vec![AssistantEvent::new(AssistantEventKind::Failed, Some(error))],
+                        );
                         break Some("the harness failed".to_owned());
                     }
                 }
@@ -2484,7 +2497,7 @@ impl Pump {
                     let mut events: Vec<AssistantEvent> = std::mem::take(&mut self.notices)
                         .into_iter()
                         .chain(limited)
-                        .map(|notice| AssistantEvent::new(EVENT_NOTICE, Some(notice)))
+                        .map(|notice| AssistantEvent::new(AssistantEventKind::Notice, Some(notice)))
                         .collect();
                     // The Antigravity CLI ends a turn at a refused tool, and says success: without
                     // this the person sees an empty answer, and nobody sees why.
@@ -2495,7 +2508,7 @@ impl Pump {
                             conversation_digest(&self.conversation_id)
                         );
                         events.push(AssistantEvent::new(
-                            EVENT_NOTICE,
+                            AssistantEventKind::Notice,
                             Some(format!(
                                 "Moneypenny's agent was refused {tools}, which may have ended \
                                  this answer early."
@@ -2517,22 +2530,22 @@ impl Pump {
                         stopped = self.flags.interrupting.swap(false, Ordering::AcqRel);
                     }
                     let shown = if stopped {
-                        Some(AssistantEvent::new(EVENT_INTERRUPTED, None))
+                        Some(AssistantEvent::new(AssistantEventKind::Interrupted, None))
                     } else if cancelled {
                         events.push(AssistantEvent::new(
-                            EVENT_NOTICE,
+                            AssistantEventKind::Notice,
                             Some(
                                 "Moneypenny's agent ended this answer early, as some agents do \
                                  when a tool they asked for is refused."
                                     .to_owned(),
                             ),
                         ));
-                        Some(AssistantEvent::new(EVENT_COMPLETED, None))
+                        Some(AssistantEvent::new(AssistantEventKind::Completed, None))
                     } else {
                         translate(&event)
                     };
                     events.extend(shown.map(|mut shown| {
-                        if shown.kind == EVENT_TOOL {
+                        if shown.kind == AssistantEventKind::Tool {
                             shown.shared = shared;
                         }
                         shown
@@ -2569,7 +2582,10 @@ impl Pump {
                         );
                         self.send(
                             run_id.as_ref(),
-                            vec![AssistantEvent::new(EVENT_FAILED, Some(reason))],
+                            vec![AssistantEvent::new(
+                                AssistantEventKind::Failed,
+                                Some(reason),
+                            )],
                         );
                         break Some("the harness stopped answering".to_owned());
                     }
@@ -2577,7 +2593,10 @@ impl Pump {
                 Err(error) => {
                     self.send(
                         run_id.as_ref(),
-                        vec![AssistantEvent::new(EVENT_FAILED, Some(error.to_string()))],
+                        vec![AssistantEvent::new(
+                            AssistantEventKind::Failed,
+                            Some(error.to_string()),
+                        )],
                     );
                     break Some("the harness failed".to_owned());
                 }
@@ -2609,7 +2628,7 @@ impl Pump {
         if self.moving.is_none() {
             self.send(
                 run_id.as_ref(),
-                vec![AssistantEvent::new(EVENT_CLOSED, reason)],
+                vec![AssistantEvent::new(AssistantEventKind::Closed, reason)],
             );
         }
         if let Ok(mut live) = self.live.lock()
@@ -2901,7 +2920,7 @@ impl Pump {
         };
         let Ok(mut workspace) = workspace.lock() else {
             return vec![AssistantEvent::new(
-                EVENT_NOTICE,
+                AssistantEventKind::Notice,
                 Some("Moneypenny's workspace could not be saved: its lock failed.".to_owned()),
             )];
         };
@@ -2912,7 +2931,7 @@ impl Pump {
         };
         notices
             .into_iter()
-            .map(|notice| AssistantEvent::new(EVENT_NOTICE, Some(notice)))
+            .map(|notice| AssistantEvent::new(AssistantEventKind::Notice, Some(notice)))
             .collect()
     }
 
@@ -2956,7 +2975,7 @@ impl Pump {
         }
     }
 
-    /// What each shared change `event` calls was made from, for its [`EVENT_TOOL`] event to
+    /// What each shared change `event` calls was made from, for its [`AssistantEventKind::Tool`] event to
     /// carry; none without a workspace.
     fn shared_bases(&self, event: &AgentEvent) -> Vec<AssistantSharedBase> {
         self.workspace
@@ -2996,7 +3015,7 @@ impl Pump {
     fn send(&self, run_id: Option<&RunId>, mut events: Vec<AssistantEvent>) {
         // First of the events: the earlier Run stays on record beside the new one.
         if let Some(continued) = self.continued.borrow_mut().take() {
-            let mut event = AssistantEvent::new(EVENT_CONTINUED, Some(continued.why));
+            let mut event = AssistantEvent::new(AssistantEventKind::Continued, Some(continued.why));
             event.continues = Some(continued.earlier);
             events.insert(0, event);
         }
@@ -3034,15 +3053,15 @@ fn shows_the_person(event: &AgentEvent) -> bool {
 /// does not show (a harness's own bookkeeping).
 fn translate(event: &AgentEvent) -> Option<AssistantEvent> {
     let kind = match event.kind.as_str() {
-        "text" => EVENT_TEXT,
-        "tool" => EVENT_TOOL,
-        "completed" => EVENT_COMPLETED,
-        "failed" => EVENT_FAILED,
-        LIMIT_EVENT => EVENT_LIMIT,
+        "text" => AssistantEventKind::Text,
+        "tool" => AssistantEventKind::Tool,
+        "completed" => AssistantEventKind::Completed,
+        "failed" => AssistantEventKind::Failed,
+        LIMIT_EVENT => AssistantEventKind::Limit,
         _ => return None,
     };
     let text = event.text.clone().filter(|text| !text.trim().is_empty());
-    if kind == EVENT_TEXT && text.is_none() {
+    if kind == AssistantEventKind::Text && text.is_none() {
         return None;
     }
     let mut translated = AssistantEvent::new(kind, text);
@@ -3892,7 +3911,7 @@ mod tests {
             .desk
             .handle(with_image("c-image", "What is wrong here?"))
             .await;
-        assert!(kinds(&fixture, "c-image").contains(&EVENT_ACCEPTED.to_owned()));
+        assert!(kinds(&fixture, "c-image").contains(&AssistantEventKind::Accepted));
         let prompt = fixture.asked.lock().unwrap().starts[0].prompt.clone();
         let content = MessageContent::decode(&prompt).expect("the content form");
         assert_eq!(content.text, "What is wrong here?");
@@ -3932,7 +3951,7 @@ mod tests {
             .desk
             .handle(with_image("c-no-image", "What is wrong here?"))
             .await;
-        let reason = text_of(&fixture, "c-no-image", EVENT_REJECTED).unwrap();
+        let reason = text_of(&fixture, "c-no-image", AssistantEventKind::Rejected).unwrap();
         assert!(reason.contains("it is shown no image"), "{reason}");
         assert!(fixture.asked.lock().unwrap().starts.is_empty());
         // A person's own text that looks like the form stays text for such a harness.
@@ -4033,7 +4052,7 @@ mod tests {
             match self.script {
                 Script::Answers | Script::ReadsLong | Script::Gone => {
                     events.push_back(event("system", Some("init")));
-                    events.push_back(event(EVENT_TEXT, Some(&format!("answer: {message}"))));
+                    events.push_back(event("text", Some(&format!("answer: {message}"))));
                     events.push_back(event("completed", Some(&format!("answer: {message}"))));
                 }
                 Script::CancelsTurn => {
@@ -4048,7 +4067,7 @@ mod tests {
                     if self.asked.lock().unwrap().messages.is_empty() {
                         events.push_back(full_window());
                     } else {
-                        events.push_back(event(EVENT_TEXT, Some(&format!("answer: {message}"))));
+                        events.push_back(event("text", Some(&format!("answer: {message}"))));
                         events.push_back(event("completed", Some(&format!("answer: {message}"))));
                     }
                 }
@@ -4058,7 +4077,7 @@ mod tests {
                 }
                 Script::Hangs => {}
                 Script::Costly => {
-                    events.push_back(event(EVENT_TEXT, Some("Reading every board.")));
+                    events.push_back(event("text", Some("Reading every board.")));
                     let mut spent = event("system", None);
                     let mut report = coqui_acp_api::UsageReport::new();
                     let mut spend = coqui_acp_api::Spend::new("provider-costly");
@@ -4069,13 +4088,13 @@ mod tests {
                     events.push_back(spent);
                 }
                 Script::Works => {
-                    events.push_back(event(EVENT_TEXT, Some(&format!("working on: {message}"))));
+                    events.push_back(event("text", Some(&format!("working on: {message}"))));
                 }
                 Script::Writes => {
                     let personal = self.dir.join(PERSONAL);
                     std::fs::create_dir_all(personal.join("notes")).unwrap();
                     std::fs::write(personal.join("notes").join("a.md"), message).unwrap();
-                    events.push_back(event(EVENT_TEXT, Some("Noted.")));
+                    events.push_back(event("text", Some("Noted.")));
                     events.push_back(event("completed", Some("Noted.")));
                 }
                 Script::Reads => {
@@ -4124,7 +4143,7 @@ mod tests {
                     let mut ran = event("tool", None);
                     ran.tools = vec!["Bash".to_owned()];
                     events.push_back(ran);
-                    events.push_back(event(EVENT_TEXT, Some("It is 42.")));
+                    events.push_back(event("text", Some("It is 42.")));
                     events.push_back(event("completed", Some("It is 42.")));
                 }
             }
@@ -4584,7 +4603,7 @@ mod tests {
         }
     }
 
-    fn kinds(fixture: &Fixture, conversation: &str) -> Vec<String> {
+    fn kinds(fixture: &Fixture, conversation: &str) -> Vec<AssistantEventKind> {
         fixture
             .reports
             .lock()
@@ -4751,7 +4770,7 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
                 limit.limit = Some(coqui_acp_api::LimitHit::new(0));
                 events.push_back(limit);
             } else {
-                events.push_back(event(EVENT_TEXT, Some("an answer")));
+                events.push_back(event("text", Some("an answer")));
                 events.push_back(event("completed", Some("an answer")));
             }
             RoutedRun {
@@ -4896,7 +4915,7 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
     }
 
     impl RoutedFixture {
-        fn kinds(&self, conversation: &str) -> Vec<String> {
+        fn kinds(&self, conversation: &str) -> Vec<AssistantEventKind> {
             self.reports
                 .lock()
                 .unwrap()
@@ -4906,7 +4925,7 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
                 .collect()
         }
 
-        fn texts(&self, conversation: &str, kind: &str) -> Vec<String> {
+        fn texts(&self, conversation: &str, kind: AssistantEventKind) -> Vec<String> {
             self.reports
                 .lock()
                 .unwrap()
@@ -4931,7 +4950,11 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
         /// Waits until the conversation's harness has closed.
         async fn closed(&self, conversation: &str) {
             self.desk.close(conversation);
-            until(|| self.kinds(conversation).contains(&EVENT_CLOSED.to_owned())).await;
+            until(|| {
+                self.kinds(conversation)
+                    .contains(&AssistantEventKind::Closed)
+            })
+            .await;
         }
     }
 
@@ -4992,7 +5015,7 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-limit")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         let asked = fixture.harness.asked.lock().unwrap().clone();
@@ -5033,10 +5056,11 @@ priority = 1
         );
         let kinds = fixture.kinds("c-limit");
         assert!(
-            !kinds.contains(&EVENT_LIMIT.to_owned()) && !kinds.contains(&EVENT_CLOSED.to_owned()),
+            !kinds.contains(&AssistantEventKind::Limit)
+                && !kinds.contains(&AssistantEventKind::Closed),
             "the conversation neither ends nor shows an error: {kinds:?}"
         );
-        let told = fixture.texts("c-limit", EVENT_NOTICE);
+        let told = fixture.texts("c-limit", AssistantEventKind::Notice);
         assert!(
             told.iter()
                 .any(|text| text.contains("mock-grok grok-4.7") && text.contains("out of quota")),
@@ -5077,7 +5101,7 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-walk")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         assert_eq!(
@@ -5085,7 +5109,7 @@ priority = 1
             ["mock-grok", "mock-claude", "mock-codex"]
         );
         assert_eq!(fixture.last_route("c-walk").unwrap().handler, "mock-codex");
-        assert!(!fixture.kinds("c-walk").contains(&EVENT_LIMIT.to_owned()));
+        assert!(!fixture.kinds("c-walk").contains(&AssistantEventKind::Limit));
     }
 
     #[tokio::test]
@@ -5094,7 +5118,12 @@ priority = 1
         fixture.limit(ALL_THREE);
 
         fixture.desk.handle(job("c-spent", "first")).await;
-        until(|| fixture.kinds("c-spent").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| {
+            fixture
+                .kinds("c-spent")
+                .contains(&AssistantEventKind::Closed)
+        })
+        .await;
         assert_eq!(
             fixture.started(),
             ["mock-grok", "mock-claude", "mock-codex"],
@@ -5102,11 +5131,14 @@ priority = 1
         );
         let kinds = fixture.kinds("c-spent");
         assert_eq!(
-            kinds.iter().filter(|kind| *kind == EVENT_LIMIT).count(),
+            kinds
+                .iter()
+                .filter(|kind| **kind == AssistantEventKind::Limit)
+                .count(),
             1,
             "the last limit is shown: {kinds:?}"
         );
-        let told = fixture.texts("c-spent", EVENT_NOTICE);
+        let told = fixture.texts("c-spent", AssistantEventKind::Notice);
         assert!(
             told.iter()
                 .any(|text| text.contains("next message takes another route")),
@@ -5117,9 +5149,9 @@ priority = 1
     #[tokio::test]
     async fn a_limit_after_text_or_a_tool_call_is_never_sent_again() {
         for (conversation, shown) in [
-            ("c-text", event(EVENT_TEXT, Some("Here is the beginning"))),
+            ("c-text", event("text", Some("Here is the beginning"))),
             ("c-tool", {
-                let mut call = event(EVENT_TOOL, None);
+                let mut call = event("tool", None);
                 call.tools = vec!["publish_page".to_owned()];
                 call
             }),
@@ -5132,7 +5164,7 @@ priority = 1
             until(|| {
                 fixture
                     .kinds(conversation)
-                    .contains(&EVENT_CLOSED.to_owned())
+                    .contains(&AssistantEventKind::Closed)
             })
             .await;
             assert_eq!(
@@ -5141,10 +5173,10 @@ priority = 1
                 "{conversation}: nothing resent"
             );
             let kinds = fixture.kinds(conversation);
-            assert!(kinds.contains(&EVENT_LIMIT.to_owned()), "{kinds:?}");
+            assert!(kinds.contains(&AssistantEventKind::Limit), "{kinds:?}");
             assert!(
                 fixture
-                    .texts(conversation, EVENT_NOTICE)
+                    .texts(conversation, AssistantEventKind::Notice)
                     .iter()
                     .any(|text| text.contains("next message takes another route")),
                 "{conversation}: the notice, as before"
@@ -5190,9 +5222,17 @@ priority = 1
         until(|| fixture.harness.waiting.load(Ordering::SeqCst) == 1).await;
         fixture.desk.handle(interruption("c-stop", "1")).await;
         fixture.harness.release.store(true, Ordering::SeqCst);
-        until(|| fixture.kinds("c-stop").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| {
+            fixture
+                .kinds("c-stop")
+                .contains(&AssistantEventKind::Closed)
+        })
+        .await;
         let kinds = fixture.kinds("c-stop");
-        assert!(kinds.contains(&EVENT_INTERRUPTED.to_owned()), "{kinds:?}");
+        assert!(
+            kinds.contains(&AssistantEventKind::Interrupted),
+            "{kinds:?}"
+        );
         assert_eq!(
             fixture.started(),
             ["mock-grok"],
@@ -5213,7 +5253,7 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-late")
-                .contains(&EVENT_INTERRUPTED.to_owned())
+                .contains(&AssistantEventKind::Interrupted)
         })
         .await;
         assert_eq!(
@@ -5233,7 +5273,7 @@ priority = 1
         let outbox = Outbox::new(Arc::new(move |report, _answered: Option<Answered>| {
             sink.lock().unwrap().push(report);
         }));
-        let report = |kind: &str| AssistantReport {
+        let report = |kind: AssistantEventKind| AssistantReport {
             route: None,
             run: None,
             station_id: "hq".to_owned(),
@@ -5243,17 +5283,21 @@ priority = 1
             events: vec![AssistantEvent::new(kind, None)],
         };
         outbox.hold("c");
-        outbox.send(report(EVENT_CLOSED));
-        outbox.send(report(EVENT_TEXT));
+        outbox.send(report(AssistantEventKind::Closed));
+        outbox.send(report(AssistantEventKind::Text));
         assert!(sent.lock().unwrap().is_empty(), "held for the message");
         outbox.release_closed("c");
-        let kinds: Vec<String> = sent
+        let kinds: Vec<AssistantEventKind> = sent
             .lock()
             .unwrap()
             .iter()
             .flat_map(|report| report.events.iter().map(|event| event.kind.clone()))
             .collect();
-        assert_eq!(kinds, [EVENT_CLOSED], "the rest waits for its answer");
+        assert_eq!(
+            kinds,
+            [AssistantEventKind::Closed],
+            "the rest waits for its answer"
+        );
         outbox.release_closed("nothing-held");
     }
 
@@ -5263,10 +5307,17 @@ priority = 1
         let fixture = routed_fixture(HER_ROUTES, LITELLM, &["mock-grok", "mock-claude"]);
         *fixture.harness.logged_out.lock().unwrap() = vec!["mock-grok".to_owned()];
         fixture.desk.handle(job("c-out", "hello")).await;
-        until(|| fixture.kinds("c-out").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| {
+            fixture
+                .kinds("c-out")
+                .contains(&AssistantEventKind::Completed)
+        })
+        .await;
         assert_eq!(fixture.last_route("c-out").unwrap().handler, "mock-claude");
         assert!(
-            fixture.kinds("c-out").contains(&EVENT_ACCEPTED.to_owned()),
+            fixture
+                .kinds("c-out")
+                .contains(&AssistantEventKind::Accepted),
             "the person never sees the first route's trouble"
         );
 
@@ -5276,10 +5327,12 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-out-both")
-                .contains(&EVENT_REJECTED.to_owned())
+                .contains(&AssistantEventKind::Rejected)
         })
         .await;
-        let refused = fixture.texts("c-out-both", EVENT_REJECTED).remove(0);
+        let refused = fixture
+            .texts("c-out-both", AssistantEventKind::Rejected)
+            .remove(0);
         for expected in [
             "mock-grok grok-4.7",
             "mock-claude gemini-free",
@@ -5318,7 +5371,7 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-same")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         let asked = fixture.harness.asked.lock().unwrap().clone();
@@ -5340,7 +5393,9 @@ priority = 1
             "a resumed harness has the conversation"
         );
         assert!(
-            fixture.texts("c-same", EVENT_NOTICE).is_empty(),
+            fixture
+                .texts("c-same", AssistantEventKind::Notice)
+                .is_empty(),
             "nothing moved"
         );
     }
@@ -5349,8 +5404,15 @@ priority = 1
     async fn a_station_with_no_handler_of_hers_refuses_so_another_station_can_take_her() {
         let fixture = routed_fixture(HER_ROUTES, LITELLM, &[]);
         fixture.desk.handle(job("c-none", "hello")).await;
-        until(|| fixture.kinds("c-none").contains(&EVENT_REJECTED.to_owned())).await;
-        let refused = fixture.texts("c-none", EVENT_REJECTED).remove(0);
+        until(|| {
+            fixture
+                .kinds("c-none")
+                .contains(&AssistantEventKind::Rejected)
+        })
+        .await;
+        let refused = fixture
+            .texts("c-none", AssistantEventKind::Rejected)
+            .remove(0);
         for expected in [
             "mock-grok grok-4.7",
             "mock-claude gemini-free",
@@ -5366,7 +5428,7 @@ priority = 1
         until(|| {
             fixture
                 .kinds("c-second")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         assert_eq!(
@@ -5402,10 +5464,20 @@ max_concurrent = 1
 
         // Its one place taken, the next conversation goes to the next route.
         fixture.desk.handle(job("c-one", "hello")).await;
-        until(|| fixture.kinds("c-one").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| {
+            fixture
+                .kinds("c-one")
+                .contains(&AssistantEventKind::Completed)
+        })
+        .await;
         assert_eq!(fixture.last_route("c-one").unwrap().handler, "mock-grok");
         fixture.desk.handle(job("c-two", "hello")).await;
-        until(|| fixture.kinds("c-two").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| {
+            fixture
+                .kinds("c-two")
+                .contains(&AssistantEventKind::Completed)
+        })
+        .await;
         assert_eq!(fixture.last_route("c-two").unwrap().handler, "mock-claude");
 
         fixture.closed("c-one").await;
@@ -5423,7 +5495,7 @@ max_concurrent = 1
         until(|| {
             fixture
                 .kinds("c-three")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         assert_eq!(fixture.last_route("c-three").unwrap().handler, "mock-grok");
@@ -5453,8 +5525,15 @@ max_concurrent = 1
             )
             .unwrap();
         fixture.desk.handle(job("c-four", "hello")).await;
-        until(|| fixture.kinds("c-four").contains(&EVENT_REJECTED.to_owned())).await;
-        let refused = fixture.texts("c-four", EVENT_REJECTED).remove(0);
+        until(|| {
+            fixture
+                .kinds("c-four")
+                .contains(&AssistantEventKind::Rejected)
+        })
+        .await;
+        let refused = fixture
+            .texts("c-four", AssistantEventKind::Rejected)
+            .remove(0);
         assert!(refused.contains("grok-4.7 (pool grok-free)"), "{refused}");
         assert!(
             refused.contains("gemini-free: its limit resets"),
@@ -5481,7 +5560,7 @@ auth_token = { secret = "gateway-key" }
         until(|| {
             fixture
                 .kinds("c-plain")
-                .contains(&EVENT_COMPLETED.to_owned())
+                .contains(&AssistantEventKind::Completed)
         })
         .await;
         let RoutedAsk::Start(_, _, start) = fixture.harness.asked.lock().unwrap()[0].clone() else {
@@ -5531,8 +5610,8 @@ auth_token = { secret = "gateway-key" }
         fixture.desk.handle(named).await;
         until(|| {
             let kinds = fixture.kinds("c-net");
-            kinds.contains(&EVENT_COMPLETED.to_owned())
-                || kinds.contains(&EVENT_REJECTED.to_owned())
+            kinds.contains(&AssistantEventKind::Completed)
+                || kinds.contains(&AssistantEventKind::Rejected)
         })
         .await;
         let asked = fixture.harness.asked.lock().unwrap().clone();
@@ -5548,7 +5627,7 @@ auth_token = { secret = "gateway-key" }
                 allowed_hosts: vec!["none started".to_owned()],
                 ..NetOf::default()
             });
-        let rejected = fixture.texts("c-net", EVENT_REJECTED);
+        let rejected = fixture.texts("c-net", AssistantEventKind::Rejected);
         if !asked.is_empty() {
             fixture.closed("c-net").await;
         }
@@ -5604,7 +5683,7 @@ auth_token = { secret = "gateway-key" }
             .desk
             .handle(job("c-ctx", "Which Stations are busy?"))
             .await;
-        until(|| kinds(&fixture, "c-ctx").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-ctx").contains(&AssistantEventKind::Completed)).await;
         let registry = fixture.desk.state.intake.clone();
         let context = registry
             .run_context("provider-assistant-1")
@@ -5651,7 +5730,7 @@ auth_token = { secret = "gateway-key" }
             .desk
             .handle(job("c-acp", "Which Stations are busy?"))
             .await;
-        until(|| kinds(&fixture, "c-acp").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-acp").contains(&AssistantEventKind::Completed)).await;
         let context = fixture
             .desk
             .state
@@ -5678,10 +5757,14 @@ auth_token = { secret = "gateway-key" }
             .desk
             .handle(job("c-1", "Which Stations are busy?"))
             .await;
-        until(|| kinds(&fixture, "c-1").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Completed)).await;
         assert_eq!(
             kinds(&fixture, "c-1"),
-            [EVENT_ACCEPTED, EVENT_TEXT, EVENT_COMPLETED],
+            [
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Text,
+                AssistantEventKind::Completed
+            ],
             "the harness's own bookkeeping is not shown"
         );
         let start = fixture.asked.lock().unwrap().starts[0].clone();
@@ -5739,7 +5822,7 @@ auth_token = { secret = "gateway-key" }
         until(|| {
             kinds(&fixture, "c-1")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 == 2
         })
@@ -5758,7 +5841,7 @@ auth_token = { secret = "gateway-key" }
             .all(|report| report.run_id.as_deref() == Some("provider-assistant-1"));
         assert!(run_ids);
         fixture.desk.close_all();
-        until(|| kinds(&fixture, "c-1").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Closed)).await;
         until(|| !area.exists()).await;
     }
 
@@ -5849,7 +5932,7 @@ auth_token = { secret = "gateway-key" }
             .unwrap()
             .iter()
             .flat_map(|report| report.events.iter())
-            .find(|event| event.kind == EVENT_REJECTED)
+            .find(|event| event.kind == AssistantEventKind::Rejected)
             .and_then(|event| event.text.clone())
             .expect("the person is told");
         assert!(rejected.contains("read her tokens"), "{rejected}");
@@ -5919,13 +6002,13 @@ auth_token = { secret = "gateway-key" }
     async fn an_idle_harness_closes_and_the_next_message_resumes_its_provider_id() {
         let fixture = fixture(true, Duration::from_millis(50));
         fixture.desk.handle(job("c-2", "first")).await;
-        until(|| kinds(&fixture, "c-2").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-2").contains(&AssistantEventKind::Closed)).await;
         assert!(fixture.desk.live.lock().unwrap().is_empty());
         fixture.desk.handle(job("c-2", "second")).await;
         until(|| {
             kinds(&fixture, "c-2")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 == 2
         })
@@ -5953,7 +6036,7 @@ auth_token = { secret = "gateway-key" }
     async fn an_idle_close_keeps_the_configuration_directory_a_resume_reads() {
         let fixture = fixture(true, Duration::from_millis(50));
         fixture.desk.handle(job("c-k", "first")).await;
-        until(|| kinds(&fixture, "c-k").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-k").contains(&AssistantEventKind::Closed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let config = PathBuf::from(&start.environment["CLAUDE_CONFIG_DIR"]);
         assert!(config.is_dir(), "the transcript a resume reads is kept");
@@ -5991,10 +6074,14 @@ auth_token = { secret = "gateway-key" }
     async fn a_turn_the_agent_cancels_ends_and_the_next_message_reaches_it_warm() {
         let fixture = scripted(true, IDLE, Script::CancelsTurn, Script::CancelsTurn);
         fixture.desk.handle(job("c-1", "Run this")).await;
-        until(|| kinds(&fixture, "c-1").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Completed)).await;
         assert_eq!(
             kinds(&fixture, "c-1"),
-            [EVENT_ACCEPTED, EVENT_NOTICE, EVENT_COMPLETED]
+            [
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Notice,
+                AssistantEventKind::Completed
+            ]
         );
         fixture.desk.handle(job("c-1", "And now?")).await;
         assert_eq!(fixture.asked.lock().unwrap().messages, ["And now?"]);
@@ -6005,16 +6092,20 @@ auth_token = { secret = "gateway-key" }
     async fn a_refused_tool_is_told_to_the_person_since_the_answer_may_be_empty() {
         let fixture = scripted(true, IDLE, Script::Refused, Script::Refused);
         fixture.desk.handle(job("c-1", "Read that")).await;
-        until(|| kinds(&fixture, "c-1").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Completed)).await;
         assert_eq!(
             kinds(&fixture, "c-1"),
-            [EVENT_ACCEPTED, EVENT_NOTICE, EVENT_COMPLETED]
+            [
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Notice,
+                AssistantEventKind::Completed
+            ]
         );
         let reports = fixture.reports.lock().unwrap();
         let notice = reports
             .iter()
             .flat_map(|report| report.events.iter())
-            .find(|event| event.kind == EVENT_NOTICE)
+            .find(|event| event.kind == AssistantEventKind::Notice)
             .and_then(|event| event.text.clone())
             .unwrap();
         assert!(notice.contains("refused read_file"), "{notice}");
@@ -6027,7 +6118,7 @@ auth_token = { secret = "gateway-key" }
         let completed = |want: usize| {
             kinds(&fixture, "c-1")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 == want
         };
@@ -6097,7 +6188,7 @@ auth_token = { secret = "gateway-key" }
         let mut resumed = job("c-3", "hello again");
         resumed.run_id = Some("gone".to_owned());
         fixture.desk.handle(resumed).await;
-        until(|| kinds(&fixture, "c-3").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-3").contains(&AssistantEventKind::Completed)).await;
         assert_eq!(fixture.asked.lock().unwrap().starts.len(), 1);
 
         let mut stranger = job("c-4", "hi");
@@ -6117,7 +6208,7 @@ auth_token = { secret = "gateway-key" }
         for conversation in ["c-4", "c-5", "c-6", "c-8"] {
             assert_eq!(
                 kinds(&fixture, conversation),
-                [EVENT_REJECTED],
+                [AssistantEventKind::Rejected],
                 "{conversation}"
             );
         }
@@ -6145,7 +6236,7 @@ auth_token = { secret = "gateway-key" }
             .iter()
             .filter(|report| report.conversation_id == conversation)
             .flat_map(|report| report.events.iter())
-            .filter(|event| event.kind == EVENT_CONTINUED)
+            .filter(|event| event.kind == AssistantEventKind::Continued)
             .map(|event| {
                 (
                     event.continues.clone(),
@@ -6161,7 +6252,7 @@ auth_token = { secret = "gateway-key" }
         let mut resumed = job("c-kept", "hello again");
         resumed.run_id = Some("gone".to_owned());
         fixture.desk.handle(resumed).await;
-        until(|| kinds(&fixture, "c-kept").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-kept").contains(&AssistantEventKind::Completed)).await;
         let continued = continuations(&fixture, "c-kept");
         assert_eq!(continued.len(), 1, "the failed resume is its own entry");
         assert_eq!(continued[0].0.as_deref(), Some("gone"));
@@ -6177,18 +6268,18 @@ auth_token = { secret = "gateway-key" }
                 .all(|report| report.run_id.as_deref() != Some("gone")),
             "the new Run is reported under its own ID"
         );
-        let order: Vec<&str> = reports
+        let order: Vec<&AssistantEventKind> = reports
             .iter()
             .filter(|report| report.conversation_id == "c-kept")
-            .flat_map(|report| report.events.iter().map(|event| event.kind.as_str()))
+            .flat_map(|report| report.events.iter().map(|event| &event.kind))
             .collect();
         let said = order
             .iter()
-            .position(|kind| *kind == EVENT_CONTINUED)
+            .position(|kind| **kind == AssistantEventKind::Continued)
             .unwrap();
         let answered = order
             .iter()
-            .position(|kind| *kind == EVENT_COMPLETED)
+            .position(|kind| **kind == AssistantEventKind::Completed)
             .unwrap();
         assert!(said < answered, "{order:?}");
     }
@@ -6225,7 +6316,7 @@ auth_token = { secret = "gateway-key" }
             .iter()
             .filter(|report| report.conversation_id == conversation)
             .flat_map(|report| report.events.iter())
-            .find(|event| event.kind == EVENT_REJECTED)
+            .find(|event| event.kind == AssistantEventKind::Rejected)
             .and_then(|event| event.text.clone())
             .unwrap_or_default()
     }
@@ -6247,7 +6338,10 @@ auth_token = { secret = "gateway-key" }
             Arc::get_mut(&mut fixture.desk).unwrap().tools = Some(Lists::new(Err(fault)));
             let conversation = format!("c-tools-{index}");
             fixture.desk.handle(job(&conversation, "hello")).await;
-            assert_eq!(kinds(&fixture, &conversation), [EVENT_REJECTED]);
+            assert_eq!(
+                kinds(&fixture, &conversation),
+                [AssistantEventKind::Rejected]
+            );
             let reason = rejection(&fixture, &conversation);
             assert!(reason.starts_with(said), "{reason}");
             let asked = fixture.asked.lock().unwrap();
@@ -6280,7 +6374,7 @@ auth_token = { secret = "gateway-key" }
         let mut started = job("c-url", "hello");
         started.mcp_token = "token-of-c-url-".repeat(3);
         fixture.desk.handle(started).await;
-        until(|| kinds(&fixture, "c-url").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-url").contains(&AssistantEventKind::Completed)).await;
         let asked = lists.asked.lock().unwrap();
         assert_eq!(
             *asked,
@@ -6385,7 +6479,7 @@ auth_token = { secret = "gateway-key" }
         let mut elsewhere = job("c-moved", "hello again");
         elsewhere.continues = Some("provider-earlier".to_owned());
         fixture.desk.handle(elsewhere).await;
-        until(|| kinds(&fixture, "c-moved").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-moved").contains(&AssistantEventKind::Completed)).await;
         {
             let asked = fixture.asked.lock().unwrap();
             assert_eq!(asked.starts.len(), 1);
@@ -6414,9 +6508,9 @@ event_bytes = 7
             Script::Answers,
         );
         fixture.desk.handle(job("c-long", "123456789")).await;
-        assert_eq!(kinds(&fixture, "c-long"), [EVENT_REJECTED]);
+        assert_eq!(kinds(&fixture, "c-long"), [AssistantEventKind::Rejected]);
         fixture.desk.handle(job("c-short", "12345678")).await;
-        until(|| kinds(&fixture, "c-short").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-short").contains(&AssistantEventKind::Completed)).await;
         let reports = fixture.reports.lock().unwrap();
         let texts: Vec<&str> = reports
             .iter()
@@ -6590,7 +6684,7 @@ event_bytes = 7
                 tables: Arc::new(Default::default),
             };
             let (reports, queued) = std::sync::mpsc::sync_channel(4);
-            let report = |job: Option<&str>, kind: &str| AssistantReport {
+            let report = |job: Option<&str>, kind: AssistantEventKind| AssistantReport {
                 route: None,
                 run: None,
                 station_id: "hq".to_owned(),
@@ -6601,9 +6695,14 @@ event_bytes = 7
             };
             let (answered, mut told) = tokio::sync::oneshot::channel();
             reports
-                .send((report(Some("job-1"), EVENT_ACCEPTED), Some(answered)))
+                .send((
+                    report(Some("job-1"), AssistantEventKind::Accepted),
+                    Some(answered),
+                ))
                 .unwrap();
-            reports.send((report(None, EVENT_TEXT), None)).unwrap();
+            reports
+                .send((report(None, AssistantEventKind::Text), None))
+                .unwrap();
             drop(reports);
             let ordinary = AtomicUsize::new(1);
             link.send_reports(&queued, &ordinary);
@@ -6648,7 +6747,7 @@ event_bytes = 7
                     }
                     std::thread::sleep(Duration::from_millis(5));
                 };
-                let accepted = report.events[0].kind == EVENT_ACCEPTED;
+                let accepted = report.events[0].kind == AssistantEventKind::Accepted;
                 seen.lock().unwrap().push((report.clone(), held));
                 sink.lock().unwrap().push(report);
                 let _ = answered.send(if refuse && accepted {
@@ -6673,17 +6772,17 @@ event_bytes = 7
         let answers = slow_gateway(&mut fixture, 2, false);
         fixture.desk.handle(job("c-slow", "first")).await;
         assert_eq!(
-            kinds(&fixture, "c-slow").first().map(String::as_str),
-            Some(EVENT_ACCEPTED),
+            kinds(&fixture, "c-slow").first(),
+            Some(&AssistantEventKind::Accepted),
             "the desk waits for the gateway to take its answer"
         );
-        until(|| kinds(&fixture, "c-slow").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-slow").contains(&AssistantEventKind::Completed)).await;
         // The warm harness's turn too.
         fixture.desk.handle(job("c-slow", "second")).await;
         until(|| {
             kinds(&fixture, "c-slow")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 == 2
         })
@@ -6691,12 +6790,12 @@ event_bytes = 7
         assert_eq!(
             kinds(&fixture, "c-slow"),
             [
-                EVENT_ACCEPTED,
-                EVENT_TEXT,
-                EVENT_COMPLETED,
-                EVENT_ACCEPTED,
-                EVENT_TEXT,
-                EVENT_COMPLETED
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Text,
+                AssistantEventKind::Completed,
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Text,
+                AssistantEventKind::Completed
             ]
         );
         let held: Vec<usize> = answers.lock().unwrap().iter().map(|(_, n)| *n).collect();
@@ -6717,7 +6816,7 @@ event_bytes = 7
         until(|| fixture.desk.outbox.held.lock().unwrap().is_empty()).await;
         assert_eq!(
             kinds(&fixture, "c-moved"),
-            [EVENT_ACCEPTED],
+            [AssistantEventKind::Accepted],
             "neither the turn nor the harness's closing"
         );
         assert_eq!(answers.lock().unwrap()[0].1, 2, "the turn was held back");
@@ -6739,7 +6838,7 @@ event_bytes = 7
         (outbox, sent)
     }
 
-    fn reported(conversation: &str, kinds: &[&str]) -> AssistantReport {
+    fn reported(conversation: &str, kinds: &[AssistantEventKind]) -> AssistantReport {
         AssistantReport {
             route: None,
             run: None,
@@ -6749,7 +6848,7 @@ event_bytes = 7
             run_id: None,
             events: kinds
                 .iter()
-                .map(|kind| AssistantEvent::new(kind, None))
+                .map(|kind| AssistantEvent::new(kind.clone(), None))
                 .collect(),
         }
     }
@@ -6758,16 +6857,22 @@ event_bytes = 7
     async fn a_refused_accept_still_reports_the_cables_its_harness_sent() {
         let (outbox, sent) = refusing_outbox();
         outbox.hold("c-late");
-        outbox.send(reported("c-late", &[EVENT_TEXT, EVENT_CABLE_SENT]));
-        outbox.send(reported("c-late", &[EVENT_TEXT]));
+        outbox.send(reported(
+            "c-late",
+            &[AssistantEventKind::Text, AssistantEventKind::CableSent],
+        ));
+        outbox.send(reported("c-late", &[AssistantEventKind::Text]));
         let accepted = AssistantReport {
             job_id: Some("job-late".to_owned()),
-            ..reported("c-late", &[EVENT_ACCEPTED])
+            ..reported("c-late", &[AssistantEventKind::Accepted])
         };
         assert!(outbox.answer(accepted, true).await, "refused");
-        outbox.send(reported("c-late", &[EVENT_CABLE_SENT, EVENT_CLOSED]));
-        outbox.send(reported("c-late", &[EVENT_COMPLETED]));
-        let kinds: Vec<Vec<String>> = sent
+        outbox.send(reported(
+            "c-late",
+            &[AssistantEventKind::CableSent, AssistantEventKind::Closed],
+        ));
+        outbox.send(reported("c-late", &[AssistantEventKind::Completed]));
+        let kinds: Vec<Vec<AssistantEventKind>> = sent
             .lock()
             .unwrap()
             .iter()
@@ -6781,7 +6886,10 @@ event_bytes = 7
             .collect();
         assert_eq!(
             kinds,
-            [[EVENT_CABLE_SENT.to_owned()], [EVENT_CABLE_SENT.to_owned()]]
+            [
+                [AssistantEventKind::CableSent],
+                [AssistantEventKind::CableSent]
+            ]
         );
     }
 
@@ -6800,7 +6908,7 @@ event_bytes = 7
         (outbox, sent)
     }
 
-    fn kinds_sent(sent: &Mutex<Vec<AssistantReport>>, kind: &str) -> usize {
+    fn kinds_sent(sent: &Mutex<Vec<AssistantReport>>, kind: AssistantEventKind) -> usize {
         sent.lock()
             .unwrap()
             .iter()
@@ -6813,22 +6921,22 @@ event_bytes = 7
         let (outbox, sent) = taking_outbox();
         outbox.hold("c-full");
         for _ in 0..REPORT_QUEUE + 10 {
-            outbox.send(reported("c-full", &[EVENT_TEXT]));
+            outbox.send(reported("c-full", &[AssistantEventKind::Text]));
         }
-        outbox.send(reported("c-full", &[EVENT_CABLE_PROPOSAL]));
-        outbox.send(reported("c-full", &[EVENT_CABLE_SENT]));
+        outbox.send(reported("c-full", &[AssistantEventKind::CableProposal]));
+        outbox.send(reported("c-full", &[AssistantEventKind::CableSent]));
         let accepted = AssistantReport {
             job_id: Some("job-full".to_owned()),
-            ..reported("c-full", &[EVENT_ACCEPTED])
+            ..reported("c-full", &[AssistantEventKind::Accepted])
         };
         assert!(!outbox.answer(accepted, true).await);
         assert_eq!(
-            kinds_sent(&sent, EVENT_TEXT),
+            kinds_sent(&sent, AssistantEventKind::Text),
             REPORT_QUEUE,
             "ordinary ones are bounded"
         );
-        assert_eq!(kinds_sent(&sent, EVENT_CABLE_PROPOSAL), 1);
-        assert_eq!(kinds_sent(&sent, EVENT_CABLE_SENT), 1);
+        assert_eq!(kinds_sent(&sent, AssistantEventKind::CableProposal), 1);
+        assert_eq!(kinds_sent(&sent, AssistantEventKind::CableSent), 1);
     }
 
     #[tokio::test]
@@ -6836,7 +6944,7 @@ event_bytes = 7
         let fixture = fixture(true, IDLE);
         // A long way from the margin either way: only the token itself differs.
         fixture.desk.handle(job("c-t", "first")).await;
-        until(|| kinds(&fixture, "c-t").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-t").contains(&AssistantEventKind::Completed)).await;
         fixture.desk.handle(job("c-t", "second")).await;
         until(|| fixture.asked.lock().unwrap().messages.len() == 1).await;
         assert!(
@@ -6867,7 +6975,7 @@ event_bytes = 7
         let mut first = job("c-9", "first");
         first.token_expires_at = unix_now() + 30.0;
         fixture.desk.handle(first).await;
-        until(|| kinds(&fixture, "c-9").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-9").contains(&AssistantEventKind::Completed)).await;
         let mut second = job("c-9", "second");
         second.mcp_token = "fresh-conversation-token-".repeat(2);
         fixture.desk.handle(second).await;
@@ -6886,7 +6994,7 @@ event_bytes = 7
     }
 
     /// The text of the conversation's first event of `kind`.
-    fn text_of(fixture: &Fixture, conversation: &str, kind: &str) -> Option<String> {
+    fn text_of(fixture: &Fixture, conversation: &str, kind: AssistantEventKind) -> Option<String> {
         fixture
             .reports
             .lock()
@@ -6901,17 +7009,20 @@ event_bytes = 7
     /// `failed` comes before `closed`, and nothing else but `accepted` is reported.
     fn failed_then_closed(fixture: &Fixture, conversation: &str) {
         let mut kinds = kinds(fixture, conversation);
-        kinds.retain(|kind| kind != EVENT_ACCEPTED);
-        assert_eq!(kinds, [EVENT_FAILED, EVENT_CLOSED]);
+        kinds.retain(|kind| *kind != AssistantEventKind::Accepted);
+        assert_eq!(
+            kinds,
+            [AssistantEventKind::Failed, AssistantEventKind::Closed]
+        );
     }
 
     #[tokio::test]
     async fn a_harness_that_dies_is_reported_with_its_reason_and_frees_its_slot() {
         let fixture = scripted(true, IDLE, Script::Dies, Script::Answers);
         fixture.desk.handle(job("c-dead", "hello")).await;
-        until(|| kinds(&fixture, "c-dead").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-dead").contains(&AssistantEventKind::Closed)).await;
         failed_then_closed(&fixture, "c-dead");
-        let reason = text_of(&fixture, "c-dead", EVENT_FAILED).unwrap();
+        let reason = text_of(&fixture, "c-dead", AssistantEventKind::Failed).unwrap();
         assert!(reason.contains("the stored login has expired"), "{reason}");
         assert!(
             fixture.desk.live.lock().unwrap().is_empty(),
@@ -6927,21 +7038,22 @@ event_bytes = 7
     async fn a_harness_found_dead_between_turns_is_resumed_for_the_message() {
         let fixture = scripted(true, IDLE, Script::Gone, Script::Answers);
         fixture.desk.handle(job("c-gone", "first")).await;
-        until(|| kinds(&fixture, "c-gone").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-gone").contains(&AssistantEventKind::Completed)).await;
         fixture.desk.handle(job("c-gone", "second")).await;
         until(|| {
             kinds(&fixture, "c-gone")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 == 2
         })
         .await;
         assert!(
-            !kinds(&fixture, "c-gone").contains(&EVENT_REJECTED.to_owned()),
+            !kinds(&fixture, "c-gone").contains(&AssistantEventKind::Rejected),
             "the message is not lost to the dead connection"
         );
-        let notice = text_of(&fixture, "c-gone", EVENT_NOTICE).expect("the person is told");
+        let notice =
+            text_of(&fixture, "c-gone", AssistantEventKind::Notice).expect("the person is told");
         assert!(notice.contains("stopped between messages"), "{notice}");
         let asked = fixture.asked.lock().unwrap();
         assert_eq!(asked.resumes.len(), 1);
@@ -6967,9 +7079,9 @@ event_bytes = 7
             Script::Answers,
         );
         fixture.desk.handle(job("c-hung", "hello")).await;
-        until(|| kinds(&fixture, "c-hung").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-hung").contains(&AssistantEventKind::Closed)).await;
         failed_then_closed(&fixture, "c-hung");
-        let reason = text_of(&fixture, "c-hung", EVENT_FAILED).unwrap();
+        let reason = text_of(&fixture, "c-hung", AssistantEventKind::Failed).unwrap();
         assert!(reason.contains("wrote nothing"), "{reason}");
         assert!(fixture.desk.live.lock().unwrap().is_empty());
     }
@@ -6984,8 +7096,8 @@ event_bytes = 7
             .desk
             .handle(job("c-cost", "Summarize every board."))
             .await;
-        until(|| kinds(&fixture, "c-cost").contains(&EVENT_INTERRUPTED.to_owned())).await;
-        let notice = text_of(&fixture, "c-cost", EVENT_NOTICE).unwrap();
+        until(|| kinds(&fixture, "c-cost").contains(&AssistantEventKind::Interrupted)).await;
+        let notice = text_of(&fixture, "c-cost", AssistantEventKind::Notice).unwrap();
         assert!(notice.contains("$6.00 of $5.00"), "{notice}");
         assert_eq!(fixture.asked.lock().unwrap().interrupts, 1);
         let reported: u64 = fixture
@@ -7007,20 +7119,20 @@ event_bytes = 7
         fixture.desk.handle(interruption("c-stop", "early")).await;
         assert_eq!(
             kinds(&fixture, "c-stop"),
-            [EVENT_ACCEPTED],
+            [AssistantEventKind::Accepted],
             "with no harness running it is a no-op"
         );
 
         fixture.desk.handle(job("c-stop", "a long answer")).await;
-        until(|| kinds(&fixture, "c-stop").contains(&EVENT_TEXT.to_owned())).await;
+        until(|| kinds(&fixture, "c-stop").contains(&AssistantEventKind::Text)).await;
         fixture.desk.handle(interruption("c-stop", "now")).await;
-        until(|| kinds(&fixture, "c-stop").contains(&EVENT_INTERRUPTED.to_owned())).await;
+        until(|| kinds(&fixture, "c-stop").contains(&AssistantEventKind::Interrupted)).await;
         assert_eq!(fixture.asked.lock().unwrap().interrupts, 1);
         let mut reported = kinds(&fixture, "c-stop");
-        reported.retain(|kind| kind != EVENT_ACCEPTED);
+        reported.retain(|kind| *kind != AssistantEventKind::Accepted);
         assert_eq!(
             reported,
-            [EVENT_TEXT, EVENT_INTERRUPTED],
+            [AssistantEventKind::Text, AssistantEventKind::Interrupted],
             "the turn the handler ended is reported as interrupted, not completed"
         );
 
@@ -7033,7 +7145,7 @@ event_bytes = 7
         assert_eq!(asked.interrupts, 1, "an idle harness is not interrupted");
         assert_eq!(asked.starts.len(), 1, "the harness kept running");
         drop(asked);
-        assert!(!kinds(&fixture, "c-stop").contains(&EVENT_CLOSED.to_owned()));
+        assert!(!kinds(&fixture, "c-stop").contains(&AssistantEventKind::Closed));
         fixture.desk.close_all();
     }
 
@@ -7045,9 +7157,9 @@ event_bytes = 7
         let mut resumed = job("c-gone", "hello again");
         resumed.run_id = Some("gone".to_owned());
         fixture.desk.handle(resumed).await;
-        until(|| kinds(&fixture, "c-gone").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-gone").contains(&AssistantEventKind::Completed)).await;
         assert!(
-            !kinds(&fixture, "c-gone").contains(&EVENT_FAILED.to_owned()),
+            !kinds(&fixture, "c-gone").contains(&AssistantEventKind::Failed),
             "the failed resume is the Station's to report, not the conversation's"
         );
         let asked = fixture.asked.lock().unwrap();
@@ -7071,10 +7183,10 @@ event_bytes = 7
         let mut resumed = job("c-full", "hello again");
         resumed.run_id = Some("long".to_owned());
         fixture.desk.handle(resumed).await;
-        until(|| kinds(&fixture, "c-full").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-full").contains(&AssistantEventKind::Completed)).await;
         let shown = kinds(&fixture, "c-full");
-        assert!(!shown.contains(&EVENT_FAILED.to_owned()), "{shown:?}");
-        assert!(!shown.contains(&EVENT_LIMIT.to_owned()), "{shown:?}");
+        assert!(!shown.contains(&AssistantEventKind::Failed), "{shown:?}");
+        assert!(!shown.contains(&AssistantEventKind::Limit), "{shown:?}");
         let asked = fixture.asked.lock().unwrap();
         assert_eq!((asked.resumes.len(), asked.starts.len()), (1, 1));
         assert_eq!(asked.starts[0].prompt, "hello again");
@@ -7094,9 +7206,9 @@ event_bytes = 7
     async fn a_conversation_that_fills_the_context_window_compacts_in_its_harness_and_answers() {
         let fixture = scripted(true, IDLE, Script::FillsOnce, Script::FillsOnce);
         fixture.desk.handle(job("c-compact", "hello")).await;
-        until(|| kinds(&fixture, "c-compact").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-compact").contains(&AssistantEventKind::Completed)).await;
         let shown = kinds(&fixture, "c-compact");
-        assert!(!shown.contains(&EVENT_FAILED.to_owned()), "{shown:?}");
+        assert!(!shown.contains(&AssistantEventKind::Failed), "{shown:?}");
         let asked = fixture.asked.lock().unwrap();
         assert_eq!(
             (asked.resumes.len(), asked.starts.len()),
@@ -7112,7 +7224,7 @@ event_bytes = 7
             .unwrap()
             .iter()
             .flat_map(|report| report.events.iter())
-            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter(|event| event.kind == AssistantEventKind::Notice)
             .filter_map(|event| event.text.clone())
             .collect();
         assert!(
@@ -7129,7 +7241,7 @@ event_bytes = 7
     async fn a_conversation_whose_harness_cannot_compact_is_cleared_and_given_its_recap() {
         let fixture = scripted(true, IDLE, Script::FillsClears, Script::FillsClears);
         fixture.desk.handle(job("c-clear", "hello")).await;
-        until(|| kinds(&fixture, "c-clear").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-clear").contains(&AssistantEventKind::Completed)).await;
         let asked = fixture.asked.lock().unwrap();
         assert_eq!(asked.starts.len(), 1);
         assert_eq!(asked.commands, ["clear"]);
@@ -7150,7 +7262,7 @@ event_bytes = 7
     async fn a_fresh_conversation_that_fills_the_context_window_fails_with_the_reason() {
         let fixture = scripted(true, IDLE, Script::Fills, Script::Answers);
         fixture.desk.handle(job("c-full-2", "hello")).await;
-        until(|| kinds(&fixture, "c-full-2").contains(&EVENT_FAILED.to_owned())).await;
+        until(|| kinds(&fixture, "c-full-2").contains(&AssistantEventKind::Failed)).await;
         assert_eq!(fixture.asked.lock().unwrap().starts.len(), 1);
         fixture.desk.close_all();
     }
@@ -7259,7 +7371,7 @@ event_bytes = 7
                 .unwrap()
                 .iter()
                 .flat_map(|report| report.events.iter())
-                .filter(|event| event.kind == EVENT_CABLE_PROPOSAL)
+                .filter(|event| event.kind == AssistantEventKind::CableProposal)
                 .filter_map(|event| event.cable.clone())
                 .find(|cable| cable.body.as_deref().is_some_and(|body| body.contains(key)))
         };
@@ -7276,7 +7388,7 @@ event_bytes = 7
     }
 
     #[cfg(feature = "cables-mcp")]
-    fn job_answer(fixture: &Fixture, job_id: &str) -> Option<(String, Option<String>)> {
+    fn job_answer(fixture: &Fixture, job_id: &str) -> Option<(AssistantEventKind, Option<String>)> {
         fixture
             .reports
             .lock()
@@ -7291,17 +7403,17 @@ event_bytes = 7
     async fn what_she_held_goes_on_waiting_when_the_next_message_starts_her_again() {
         let fixture = cable_fixture(Duration::from_millis(100));
         let first = hold_a_cable(&fixture, "c-next", "k-first").await;
-        until(|| kinds(&fixture, "c-next").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-next").contains(&AssistantEventKind::Closed)).await;
         until(|| fixture.desk.live.lock().unwrap().is_empty()).await;
 
         // She resumes, holds a second, and both stay for the person, across the two harnesses.
         let second = hold_a_cable(&fixture, "c-next", "k-second").await;
         fixture.desk.handle(second).await;
         let answer = job_answer(&fixture, "confirm-k-second").unwrap();
-        assert_eq!(answer.0, EVENT_ACCEPTED, "{answer:?}");
+        assert_eq!(answer.0, AssistantEventKind::Accepted, "{answer:?}");
         fixture.desk.handle(first).await;
         let answer = job_answer(&fixture, "confirm-k-first").unwrap();
-        assert_eq!(answer.0, EVENT_ACCEPTED, "{answer:?}");
+        assert_eq!(answer.0, AssistantEventKind::Accepted, "{answer:?}");
         fixture.desk.close_all();
     }
 
@@ -7312,7 +7424,7 @@ event_bytes = 7
 
         let fixture = cable_fixture(Duration::from_millis(100));
         let confirm = hold_a_cable(&fixture, "c-gone", "k-gone").await;
-        until(|| kinds(&fixture, "c-gone").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-gone").contains(&AssistantEventKind::Closed)).await;
         until(|| !fixture.desk.left_held.lock().unwrap().is_empty()).await;
         let decision: &AssistantCableDecision = confirm.cable_confirm.as_ref().unwrap();
         let mut cancel = job("c-gone", "unused");
@@ -7326,9 +7438,9 @@ event_bytes = 7
         );
         fixture.desk.handle(confirm).await;
         let answer = job_answer(&fixture, "confirm-k-gone").unwrap();
-        assert_eq!(answer.0, EVENT_REJECTED);
+        assert_eq!(answer.0, AssistantEventKind::Rejected);
         assert!(answer.1.unwrap().contains("nothing was sent"));
-        assert!(!kinds(&fixture, "c-gone").contains(&EVENT_CABLE_SENT.to_owned()));
+        assert!(!kinds(&fixture, "c-gone").contains(&AssistantEventKind::CableSent));
     }
 
     #[cfg(feature = "cables-mcp")]
@@ -7336,7 +7448,7 @@ event_bytes = 7
     async fn a_person_confirms_a_cable_after_her_idle_harness_has_closed() {
         let fixture = cable_fixture(Duration::from_millis(100));
         let confirm = hold_a_cable(&fixture, "c-idle", "k-idle").await;
-        until(|| kinds(&fixture, "c-idle").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-idle").contains(&AssistantEventKind::Closed)).await;
         assert!(
             fixture.desk.live.lock().unwrap().is_empty(),
             "no harness runs"
@@ -7344,8 +7456,8 @@ event_bytes = 7
 
         fixture.desk.handle(confirm.clone()).await;
         let answer = job_answer(&fixture, "confirm-k-idle").unwrap();
-        assert_eq!(answer.0, EVENT_ACCEPTED, "{answer:?}");
-        assert!(kinds(&fixture, "c-idle").contains(&EVENT_CABLE_SENT.to_owned()));
+        assert_eq!(answer.0, AssistantEventKind::Accepted, "{answer:?}");
+        assert!(kinds(&fixture, "c-idle").contains(&AssistantEventKind::CableSent));
         assert_eq!(
             fixture
                 .desk
@@ -7364,7 +7476,7 @@ event_bytes = 7
         again.job_id = "confirm-again".to_owned();
         fixture.desk.handle(again).await;
         let answer = job_answer(&fixture, "confirm-again").unwrap();
-        assert_eq!(answer.0, EVENT_REJECTED);
+        assert_eq!(answer.0, AssistantEventKind::Rejected);
         assert!(
             answer.1.unwrap().contains("sent, dropped or expired"),
             "the person is told plainly"
@@ -7390,7 +7502,7 @@ event_bytes = 7
             read: true,
         }];
         fixture.desk.handle(granted.clone()).await;
-        until(|| kinds(&fixture, "c-cable").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-cable").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         assert_eq!(
             start.assistant,
@@ -7427,8 +7539,8 @@ event_bytes = 7
             held.starts_with("Held for the person's confirmation"),
             "{held}"
         );
-        until(|| kinds(&fixture, "c-cable").contains(&EVENT_CABLE_PROPOSAL.to_owned())).await;
-        assert!(!kinds(&fixture, "c-cable").contains(&EVENT_CABLE_SENT.to_owned()));
+        until(|| kinds(&fixture, "c-cable").contains(&AssistantEventKind::CableProposal)).await;
+        assert!(!kinds(&fixture, "c-cable").contains(&AssistantEventKind::CableSent));
         let proposal = fixture
             .reports
             .lock()
@@ -7439,7 +7551,7 @@ event_bytes = 7
                 event
                     .cable
                     .clone()
-                    .filter(|_| event.kind == EVENT_CABLE_PROPOSAL)
+                    .filter(|_| event.kind == AssistantEventKind::CableProposal)
             })
             .unwrap();
         let mut confirm = job("c-cable", "unused");
@@ -7463,16 +7575,16 @@ event_bytes = 7
         late.job_id = "confirm-late".to_owned();
         late.token_expires_at = unix_now() - 1.0;
         fixture.desk.handle(late).await;
-        assert_eq!(answer("confirm-late").as_deref(), Some(EVENT_REJECTED));
+        assert_eq!(answer("confirm-late"), Some(AssistantEventKind::Rejected));
         fixture.desk.handle(confirm.clone()).await;
-        assert_eq!(answer("confirm-1").as_deref(), Some(EVENT_ACCEPTED));
+        assert_eq!(answer("confirm-1"), Some(AssistantEventKind::Accepted));
         let confirmed_sends: Vec<_> = fixture
             .reports
             .lock()
             .unwrap()
             .iter()
             .flat_map(|report| report.events.iter())
-            .filter(|event| event.kind == EVENT_CABLE_SENT)
+            .filter(|event| event.kind == AssistantEventKind::CableSent)
             .filter_map(|event| event.cable.clone())
             .filter(|cable| cable.id == proposal.id)
             .collect();
@@ -7492,8 +7604,8 @@ event_bytes = 7
         confirm.job_id = "confirm-2".to_owned();
         fixture.desk.handle(confirm).await;
         assert_eq!(
-            answer("confirm-2").as_deref(),
-            Some(EVENT_REJECTED),
+            answer("confirm-2"),
+            Some(AssistantEventKind::Rejected),
             "a held Cable is sent once"
         );
         client.cancel().await.unwrap();
@@ -7640,11 +7752,15 @@ event_bytes = 7
             .desk
             .handle(working("c-w", "Note this.", workspace(&bare)))
             .await;
-        until(|| kinds(&fixture, "c-w").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-w").contains(&AssistantEventKind::Completed)).await;
         let shown = kinds(&fixture, "c-w");
         assert_eq!(
             shown,
-            [EVENT_ACCEPTED, EVENT_TEXT, EVENT_COMPLETED],
+            [
+                AssistantEventKind::Accepted,
+                AssistantEventKind::Text,
+                AssistantEventKind::Completed
+            ],
             "the work is saved before the turn is reported over"
         );
 
@@ -7694,7 +7810,7 @@ event_bytes = 7
 
         // Closed, its directory and context file go.
         fixture.desk.close_all();
-        until(|| kinds(&fixture, "c-w").contains(&EVENT_CLOSED.to_owned())).await;
+        until(|| kinds(&fixture, "c-w").contains(&AssistantEventKind::Closed)).await;
         until(|| !area.exists() && !context.exists() && !repos.exists()).await;
     }
 
@@ -7725,7 +7841,7 @@ event_bytes = 7
             .desk
             .handle(working("c-h", "Take notes.", workspace(&bare)))
             .await;
-        until(|| kinds(&fixture, "c-h").contains(&EVENT_TEXT.to_owned())).await;
+        until(|| kinds(&fixture, "c-h").contains(&AssistantEventKind::Text)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let area = PathBuf::from(&start.working_directory);
         let git_dir = repos_dir(&area).unwrap().join("personal");
@@ -7749,7 +7865,7 @@ event_bytes = 7
         set("core.fsmonitor", &hooks.join("monitor"));
         std::fs::write(area.join("personal").join("notes.md"), "notes\n").unwrap();
         fixture.desk.handle(interruption("c-h", "done")).await;
-        until(|| kinds(&fixture, "c-h").contains(&EVENT_INTERRUPTED.to_owned())).await;
+        until(|| kinds(&fixture, "c-h").contains(&AssistantEventKind::Interrupted)).await;
         assert_eq!(git(&bare, &["show", "main:notes.md"]), "notes\n");
         assert!(!marker.exists(), "nothing the repository names ran");
         fixture.desk.close_all();
@@ -7765,7 +7881,7 @@ event_bytes = 7
         let reason = |conversation: &str| {
             events(&fixture, conversation)
                 .first()
-                .filter(|event| event.kind == EVENT_REJECTED)
+                .filter(|event| event.kind == AssistantEventKind::Rejected)
                 .and_then(|event| event.text.clone())
                 .unwrap_or_default()
         };
@@ -7840,7 +7956,7 @@ event_bytes = 7
             .desk
             .handle(working("c-6", "hi", workspace(&mine)))
             .await;
-        until(|| kinds(&fixture, "c-6").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-6").contains(&AssistantEventKind::Completed)).await;
         fixture.desk.close_all();
     }
 
@@ -7862,7 +7978,7 @@ event_bytes = 7
         let completed = |conversation: &str| {
             kinds(&fixture, conversation)
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
         };
         let mut dispatch = Dispatch::new(fixture.desk.clone());
@@ -7896,7 +8012,7 @@ event_bytes = 7
             .desk
             .handle(working("c-d", "Take notes.", workspace(&bare)))
             .await;
-        until(|| kinds(&fixture, "c-d").contains(&EVENT_TEXT.to_owned())).await;
+        until(|| kinds(&fixture, "c-d").contains(&AssistantEventKind::Text)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let personal = PathBuf::from(&start.working_directory).join("personal");
         std::fs::write(personal.join(".gitattributes"), "* filter=lfs diff=lfs\n").unwrap();
@@ -7905,7 +8021,7 @@ event_bytes = 7
         std::fs::write(personal.join("notes").join(".hidden"), "hidden").unwrap();
         std::fs::write(personal.join("notes").join("a.md"), "a\n").unwrap();
         fixture.desk.handle(interruption("c-d", "done")).await;
-        until(|| kinds(&fixture, "c-d").contains(&EVENT_INTERRUPTED.to_owned())).await;
+        until(|| kinds(&fixture, "c-d").contains(&AssistantEventKind::Interrupted)).await;
         let files = git(&bare, &["ls-tree", "-r", "--name-only", "main"]);
         assert!(files.contains("notes/a.md"), "{files}");
         assert!(!files.contains("/.") && !files.starts_with('.'), "{files}");
@@ -7964,14 +8080,14 @@ event_bytes = 7
                 .into_owned(),
         );
         fixture.desk.handle(working("c-s", "hello", wanted)).await;
-        until(|| kinds(&fixture, "c-s").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-s").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let area = Path::new(&start.working_directory);
         assert!(area.join("shared").join("ops").join("handbook.md").exists());
         assert!(!area.join("shared").join("gone").exists());
         let notices: Vec<String> = events(&fixture, "c-s")
             .into_iter()
-            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter(|event| event.kind == AssistantEventKind::Notice)
             .filter_map(|event| event.text)
             .collect();
         assert!(
@@ -7990,7 +8106,7 @@ event_bytes = 7
         fixture.desk.handle(committing("c-s", &ops, change)).await;
         let landed = events(&fixture, "c-s")
             .into_iter()
-            .rfind(|event| event.kind == EVENT_ACCEPTED)
+            .rfind(|event| event.kind == AssistantEventKind::Accepted)
             .and_then(|event| event.text)
             .unwrap();
         assert!(landed.starts_with("committed "), "{landed}");
@@ -8037,7 +8153,7 @@ event_bytes = 7
             until(|| {
                 kinds(&fixture, "c-s")
                     .iter()
-                    .filter(|kind| *kind == EVENT_COMPLETED)
+                    .filter(|kind| **kind == AssistantEventKind::Completed)
                     .count()
                     > n
             })
@@ -8045,7 +8161,7 @@ event_bytes = 7
         }
         let reported: Vec<AssistantSharedBase> = events(&fixture, "c-s")
             .into_iter()
-            .filter(|event| event.kind == EVENT_TOOL)
+            .filter(|event| event.kind == AssistantEventKind::Tool)
             .flat_map(|event| event.shared)
             .collect();
         let content = workspace::sha256_hex(b"On call: Q.\n");
@@ -8089,7 +8205,7 @@ event_bytes = 7
             .await;
         let refused = events(&fixture, "c-s")
             .into_iter()
-            .rfind(|event| event.kind == EVENT_REJECTED)
+            .rfind(|event| event.kind == AssistantEventKind::Rejected)
             .and_then(|event| event.text)
             .unwrap_or_default();
         assert!(refused.contains("handbook.md changed on main"), "{refused}");
@@ -8105,7 +8221,7 @@ event_bytes = 7
             .await;
         let landed = events(&fixture, "c-s")
             .into_iter()
-            .rfind(|event| event.kind == EVENT_ACCEPTED)
+            .rfind(|event| event.kind == AssistantEventKind::Accepted)
             .and_then(|event| event.text)
             .unwrap_or_default();
         assert!(landed.starts_with("committed "), "{landed}");
@@ -8118,7 +8234,7 @@ event_bytes = 7
         for probe in [Ok(true), Err(std::io::Error::other("whoami did not run"))] {
             let fixture = on_station(AGENTS, probe, true, IDLE, Script::Answers, Script::Answers);
             fixture.desk.handle(job("c-e", "hello")).await;
-            assert_eq!(kinds(&fixture, "c-e"), [EVENT_REJECTED]);
+            assert_eq!(kinds(&fixture, "c-e"), [AssistantEventKind::Rejected]);
             let reason = events(&fixture, "c-e")[0].text.clone().unwrap();
             assert!(reason.contains("assistant.allow_elevated"), "{reason}");
             assert!(fixture.asked.lock().unwrap().starts.is_empty());
@@ -8134,10 +8250,10 @@ event_bytes = 7
             Script::Answers,
         );
         fixture.desk.handle(job("c-e", "hello")).await;
-        until(|| kinds(&fixture, "c-e").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-e").contains(&AssistantEventKind::Completed)).await;
         let risks: Vec<_> = events(&fixture, "c-e")
             .into_iter()
-            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter(|event| event.kind == AssistantEventKind::Notice)
             .filter_map(|event| event.text)
             .collect();
         assert!(
@@ -8170,7 +8286,7 @@ event_bytes = 7
             Script::Answers,
         );
         plain.desk.handle(job("c-e", "hello")).await;
-        until(|| kinds(&plain, "c-e").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&plain, "c-e").contains(&AssistantEventKind::Completed)).await;
         assert!(plain.logged.lock().unwrap().is_empty(), "nothing weakened");
         plain.desk.close_all();
     }
@@ -8223,7 +8339,7 @@ event_bytes = 7
             &[],
         );
         fixture.desk.handle(asked).await;
-        until(|| kinds(&fixture, "c-s").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-s").contains(&AssistantEventKind::Completed)).await;
 
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let mode = start.assistant.unwrap();
@@ -8262,7 +8378,7 @@ event_bytes = 7
         assert!(
             events(&fixture, "c-s")
                 .iter()
-                .any(|event| event.kind == EVENT_NOTICE
+                .any(|event| event.kind == AssistantEventKind::Notice
                     && event
                         .text
                         .as_deref()
@@ -8287,7 +8403,7 @@ event_bytes = 7
         *fixture.no_sandbox.lock().unwrap() = Some(windows.to_owned());
         let asked = reaching(job("c-n", "Run a script."), &["python3"], "denied", &[]);
         fixture.desk.handle(asked.clone()).await;
-        until(|| kinds(&fixture, "c-n").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-n").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let mode = start.assistant.unwrap();
         assert!(mode.interpreters.is_empty(), "no Bash: {mode:?}");
@@ -8333,7 +8449,7 @@ event_bytes = 7
                 &[],
             ))
             .await;
-        until(|| kinds(&loose, "c-u").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&loose, "c-u").contains(&AssistantEventKind::Completed)).await;
         let mode = loose.asked.lock().unwrap().starts[0]
             .assistant
             .clone()
@@ -8343,7 +8459,7 @@ event_bytes = 7
         assert_eq!(mode.network.policy.as_str(), "open");
         let risks: Vec<_> = events(&loose, "c-u")
             .into_iter()
-            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter(|event| event.kind == AssistantEventKind::Notice)
             .filter_map(|event| event.text)
             .collect();
         assert!(
@@ -8410,7 +8526,7 @@ event_bytes = 7
             ..job("c-g", "Hello.")
         };
         fixture.desk.handle(contractor).await;
-        until(|| kinds(&fixture, "c-g").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-g").contains(&AssistantEventKind::Completed)).await;
         let mode = fixture.asked.lock().unwrap().starts[0]
             .assistant
             .clone()
@@ -8435,8 +8551,8 @@ event_bytes = 7
             ..job("c-h", "Hello.")
         };
         fixture.desk.handle(no_groups).await;
-        until(|| kinds(&fixture, "c-h").contains(&EVENT_REJECTED.to_owned())).await;
-        let text = text_of(&fixture, "c-h", EVENT_REJECTED).unwrap();
+        until(|| kinds(&fixture, "c-h").contains(&AssistantEventKind::Rejected)).await;
+        let text = text_of(&fixture, "c-h", AssistantEventKind::Rejected).unwrap();
         assert!(text.contains("directory group"), "{text}");
     }
 
@@ -8470,7 +8586,7 @@ event_bytes = 7
             ..job("c-a", "Hello.")
         };
         fixture.desk.handle(anonymous).await;
-        until(|| kinds(&fixture, "c-a").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-a").contains(&AssistantEventKind::Completed)).await;
         let mode = fixture.asked.lock().unwrap().starts[0]
             .assistant
             .clone()
@@ -8508,7 +8624,7 @@ event_bytes = 7
             ..job(conversation, "first")
         };
         fixture.desk.handle(open("c-r")).await;
-        until(|| kinds(&fixture, "c-r").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-r").contains(&AssistantEventKind::Completed)).await;
         assert_eq!(fixture.asked.lock().unwrap().starts.len(), 1);
 
         // The next message carries a narrower reach: the harness restarts (a second start, or
@@ -8574,7 +8690,7 @@ event_bytes = 7
         let answered = |count: usize| {
             kinds(&fixture, "c-n")
                 .iter()
-                .filter(|kind| *kind == EVENT_COMPLETED)
+                .filter(|kind| **kind == AssistantEventKind::Completed)
                 .count()
                 >= count
         };
@@ -8683,7 +8799,7 @@ event_bytes = 7
             ..job("c-k", "Chart the week.")
         };
         fixture.desk.handle(given).await;
-        until(|| kinds(&fixture, "c-k").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-k").contains(&AssistantEventKind::Completed)).await;
 
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let mode = start.assistant.clone().unwrap();
@@ -8725,14 +8841,14 @@ event_bytes = 7
             ..job("c-u", "Open it.")
         };
         fixture.desk.handle(unknown).await;
-        assert_eq!(kinds(&fixture, "c-u"), [EVENT_REJECTED]);
+        assert_eq!(kinds(&fixture, "c-u"), [AssistantEventKind::Rejected]);
         let reason = events(&fixture, "c-u")[0].text.clone().unwrap();
         assert!(reason.contains("\"eng/lockpicking\""), "{reason}");
         assert_eq!(fixture.asked.lock().unwrap().starts.len(), 1);
 
         // Without skills she starts as before: no Skill tool, no plugin directory.
         fixture.desk.handle(job("c-n", "Hello.")).await;
-        until(|| kinds(&fixture, "c-n").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-n").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[1].clone();
         let mode = start.assistant.unwrap();
         assert!(mode.skills.is_empty() && mode.skills_dir.is_none());
@@ -8771,7 +8887,7 @@ event_bytes = 7
             ..job(conversation, "Chart the week.")
         };
         fixture.desk.handle(given("c-a")).await;
-        until(|| kinds(&fixture, "c-a").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-a").contains(&AssistantEventKind::Completed)).await;
         let mode = fixture.asked.lock().unwrap().starts[0]
             .assistant
             .clone()
@@ -8802,7 +8918,7 @@ event_bytes = 7
         // The store is emptied, so the next fetch reads the changed source.
         crate::station::overlays::testing::release_store(&fixture._root.path().join("state"));
         fixture.desk.handle(given("c-b")).await;
-        until(|| kinds(&fixture, "c-b").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-b").contains(&AssistantEventKind::Completed)).await;
         let mode = fixture.asked.lock().unwrap().starts[1]
             .assistant
             .clone()
@@ -8820,7 +8936,7 @@ event_bytes = 7
         assert_eq!(finding.kind, StationFindingKind::Provider);
         let notices: Vec<String> = events(&fixture, "c-b")
             .into_iter()
-            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter(|event| event.kind == AssistantEventKind::Notice)
             .filter_map(|event| event.text)
             .collect();
         assert!(
@@ -8853,7 +8969,7 @@ event_bytes = 7
             ..job("c-ns", "Chart the week.")
         };
         fixture.desk.handle(given).await;
-        until(|| kinds(&fixture, "c-ns").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-ns").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         let mode = start.assistant.clone().unwrap();
         assert!(
@@ -8907,7 +9023,7 @@ event_bytes = 7
             .desk
             .handle(given("c-w", "Write it up.", &["eng/report-writer"]))
             .await;
-        assert_eq!(kinds(&fixture, "c-w"), [EVENT_REJECTED]);
+        assert_eq!(kinds(&fixture, "c-w"), [AssistantEventKind::Rejected]);
         let reason = events(&fixture, "c-w")[0].text.clone().unwrap();
         assert!(reason.contains("\"eng/report-writer\""), "{reason}");
 
@@ -8918,7 +9034,7 @@ event_bytes = 7
             ..given("c-v", "Chart it.", &["eng/charts"])
         };
         fixture.desk.handle(unresolved).await;
-        assert_eq!(kinds(&fixture, "c-v"), [EVENT_REJECTED]);
+        assert_eq!(kinds(&fixture, "c-v"), [AssistantEventKind::Rejected]);
         let reason = events(&fixture, "c-v")[0].text.clone().unwrap();
         assert!(reason.contains("directory group"), "{reason}");
 
@@ -8930,7 +9046,7 @@ event_bytes = 7
             ..given("c-z", "Chart it.", &["eng/charts"])
         };
         fixture.desk.handle(anonymous).await;
-        assert_eq!(kinds(&fixture, "c-z"), [EVENT_REJECTED]);
+        assert_eq!(kinds(&fixture, "c-z"), [AssistantEventKind::Rejected]);
         assert!(fixture.asked.lock().unwrap().starts.is_empty());
 
         // A skill it gives starts her with it; the next message without it restarts her.
@@ -8938,7 +9054,7 @@ event_bytes = 7
             .desk
             .handle(given("c-c", "first", &["eng/charts"]))
             .await;
-        until(|| kinds(&fixture, "c-c").contains(&EVENT_COMPLETED.to_owned())).await;
+        until(|| kinds(&fixture, "c-c").contains(&AssistantEventKind::Completed)).await;
         let mode = fixture.asked.lock().unwrap().starts[0]
             .assistant
             .clone()

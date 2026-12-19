@@ -14,7 +14,7 @@ use std::time::Instant;
 use agent_client_protocol::{
     Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
 };
-use ai6::{AssistantEvent, EVENT_COMMANDS, EVENT_COMPLETED, EVENT_FAILED, EVENT_TEXT, EVENT_TOOL};
+use ai6::{AssistantEvent, AssistantEventKind};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -1114,7 +1114,8 @@ async fn drive_session(
                             if cancelled {
                                 stopped(conv, bounds);
                             } else {
-                                let done = AssistantEvent::new(EVENT_COMPLETED, answer.text);
+                                let done =
+                                    AssistantEvent::new(AssistantEventKind::Completed, answer.text);
                                 apply_event(conv, &done, bounds);
                             }
                         }
@@ -1147,7 +1148,7 @@ async fn drive_session(
                                     err.to_string()
                                 };
                                 let failed = AssistantEvent::new(
-                                    EVENT_FAILED,
+                                    AssistantEventKind::Failed,
                                     Some(or_unknown(&msg).to_owned()),
                                 );
                                 apply_event(conv, &failed, bounds);
@@ -1459,7 +1460,7 @@ fn handle_session_update(
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.heard_at = now();
-                    let event = AssistantEvent::new(EVENT_TEXT, Some(text));
+                    let event = AssistantEvent::new(AssistantEventKind::Text, Some(text));
                     apply_event(conv, &event, bounds);
                 }
             }
@@ -1480,7 +1481,7 @@ fn handle_session_update(
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.heard_at = now();
-                    let mut event = AssistantEvent::new(EVENT_TOOL, None);
+                    let mut event = AssistantEvent::new(AssistantEventKind::Tool, None);
                     event.tools = vec![cut(&title, cfg.own_agent.card_input_bytes.or_max())];
                     apply_event(conv, &event, bounds);
                 }
@@ -1515,7 +1516,7 @@ fn handle_session_update(
         "available_commands_update" => {
             let announced_commands: CommandsUpdate = wire::object(update).unwrap_or_default();
             if let Some(cmds) = announced_commands.available_commands {
-                let mut event = AssistantEvent::new(EVENT_COMMANDS, None);
+                let mut event = AssistantEvent::new(AssistantEventKind::Commands, None);
                 event.commands = cmds
                     .iter()
                     .take(COMMANDS_MOST)

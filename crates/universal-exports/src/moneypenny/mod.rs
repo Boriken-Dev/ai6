@@ -61,11 +61,9 @@ use std::time::{Duration, Instant};
 
 use ai6::wire::OpaqueJson;
 use ai6::{
-    AssistantChange, AssistantCommand, AssistantCommit, AssistantEvent, AssistantGatewayLimits,
-    AssistantJob, AssistantLimits, AssistantReach, AssistantReport, AssistantSettings,
-    AssistantWorkspace, EVENT_ACCEPTED, EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, EVENT_CLOSED,
-    EVENT_COMMANDS, EVENT_COMPLETED, EVENT_CONTINUED, EVENT_FAILED, EVENT_INTERRUPTED, EVENT_LIMIT,
-    EVENT_NOTICE, EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, Limit, Seconds,
+    AssistantChange, AssistantCommand, AssistantCommit, AssistantEvent, AssistantEventKind,
+    AssistantGatewayLimits, AssistantJob, AssistantLimits, AssistantReach, AssistantReport,
+    AssistantSettings, AssistantWorkspace, Limit, Seconds,
 };
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
@@ -1618,7 +1616,7 @@ impl Assistant {
                 let refused = report
                     .events
                     .first()
-                    .filter(|event| event.kind == EVENT_REJECTED);
+                    .filter(|event| event.kind == AssistantEventKind::Rejected);
                 if control == Control::Interrupt
                     && let Some(refused) = refused
                     && let Some(conversation) =
@@ -1670,7 +1668,7 @@ impl Assistant {
                 for event in report
                     .events
                     .iter()
-                    .filter(|event| event.kind == EVENT_CABLE_SENT)
+                    .filter(|event| event.kind == AssistantEventKind::CableSent)
                 {
                     cables::apply(
                         conversation,
@@ -1695,8 +1693,8 @@ impl Assistant {
                     })
                     .ok_or(StatusCode::CONFLICT)?;
                 let answer = report.events.first().ok_or(StatusCode::BAD_REQUEST)?;
-                match answer.kind.as_str() {
-                    EVENT_ACCEPTED => {
+                match answer.kind {
+                    AssistantEventKind::Accepted => {
                         conversation.pending = None;
                         conversation.live = true;
                         if conversation.cut_off.as_deref() == Some(report.station_id.as_str()) {
@@ -1706,7 +1704,7 @@ impl Assistant {
                             conversation.station = Some(report.station_id.clone());
                         }
                     }
-                    EVENT_REJECTED => {
+                    AssistantEventKind::Rejected => {
                         pending.refused_by.push(report.station_id.clone());
                         pending.reason = answer.text.clone();
                         pending.station = None;
@@ -1726,26 +1724,28 @@ impl Assistant {
                 conversation.run_station = Some(report.station_id.clone());
                 conversation.route = report.route.clone();
             }
-            for event in report
-                .events
-                .iter()
-                .filter(|event| report.job_id.is_none() || event.kind != EVENT_ACCEPTED)
-            {
+            for event in report.events.iter().filter(|event| {
+                report.job_id.is_none() || event.kind != AssistantEventKind::Accepted
+            }) {
                 if !event.shared.is_empty() {
                     conversation
                         .keep_shared_bases(&event.shared, self.config().limits.shared_bases);
                     based = true;
                 }
-                match event.kind.as_str() {
-                    EVENT_CABLE_PROPOSAL | EVENT_CABLE_SENT => cables::apply(
-                        conversation,
-                        event,
-                        &report.station_id,
-                        max_entries,
-                        &self.config(),
-                        &mut after,
-                    ),
-                    EVENT_COMMANDS => conversation.commands = announced(event, &self.config()),
+                match event.kind {
+                    AssistantEventKind::CableProposal | AssistantEventKind::CableSent => {
+                        cables::apply(
+                            conversation,
+                            event,
+                            &report.station_id,
+                            max_entries,
+                            &self.config(),
+                            &mut after,
+                        )
+                    }
+                    AssistantEventKind::Commands => {
+                        conversation.commands = announced(event, &self.config())
+                    }
                     _ => apply_event(conversation, event, max_entries),
                 }
             }
@@ -2918,8 +2918,8 @@ pub(crate) fn apply_event(
         at,
         data: None,
     };
-    match event.kind.as_str() {
-        EVENT_TEXT if !text.trim().is_empty() => {
+    match event.kind {
+        AssistantEventKind::Text if !text.trim().is_empty() => {
             // The pieces one answer arrives in are one entry, until a tool or another entry
             // comes between them.
             if !(conversation.answered && conversation.append_to_last(&text)) {
@@ -2927,19 +2927,19 @@ pub(crate) fn apply_event(
             }
             conversation.answered = true;
         }
-        EVENT_TOOL => {
+        AssistantEventKind::Tool => {
             let tools = event.tools.join(", ");
             conversation.push(entry(Role::Tools, tools), max_entries);
         }
-        EVENT_COMPLETED => {
+        AssistantEventKind::Completed => {
             if !conversation.answered && !text.trim().is_empty() {
                 conversation.push(entry(Role::Moneypenny, text), max_entries);
             }
             conversation.answered = false;
             conversation.set_busy(false);
         }
-        EVENT_FAILED | EVENT_LIMIT => {
-            let what = if event.kind == EVENT_LIMIT {
+        AssistantEventKind::Failed | AssistantEventKind::Limit => {
+            let what = if event.kind == AssistantEventKind::Limit {
                 "Moneypenny's model account is out of quota for now".to_owned()
             } else {
                 format!("Moneypenny stopped: {}", or_unknown(&text))
@@ -2949,13 +2949,13 @@ pub(crate) fn apply_event(
             conversation.set_busy(false);
         }
         // What she and the person should know about her workspace.
-        EVENT_NOTICE if !text.trim().is_empty() => {
+        AssistantEventKind::Notice if !text.trim().is_empty() => {
             conversation.notes.push(format!("[Station: {text}]"));
             conversation.push(entry(Role::Notice, text), max_entries);
         }
         // A new Run carries the conversation on from its recap; the Run it did not resume and
         // why stay on record apart from it.
-        EVENT_CONTINUED => {
+        AssistantEventKind::Continued => {
             if let Some(earlier) = event.continues.clone() {
                 let why = if text.trim().is_empty() {
                     "its context is not available here".to_owned()
@@ -2973,14 +2973,14 @@ pub(crate) fn apply_event(
             }
         }
         // Only the answer being given can be the one stopped; a later message is not.
-        EVENT_INTERRUPTED if conversation.busy && conversation.pending.is_none() => {
+        AssistantEventKind::Interrupted if conversation.busy && conversation.pending.is_none() => {
             stopped(conversation, max_entries);
         }
-        EVENT_CLOSED if !conversation.busy || conversation.pending.is_some() => {
+        AssistantEventKind::Closed if !conversation.busy || conversation.pending.is_some() => {
             // An idle harness closed, or the one a new job replaces.
             conversation.live = false;
         }
-        EVENT_CLOSED => {
+        AssistantEventKind::Closed => {
             conversation.live = false;
             conversation.push(
                 entry(
@@ -3008,7 +3008,7 @@ fn committed(
     bounds: Bounds,
 ) {
     let answer = report.events.first();
-    let done = answer.is_some_and(|event| event.kind == EVENT_ACCEPTED);
+    let done = answer.is_some_and(|event| event.kind == AssistantEventKind::Accepted);
     let text = answer
         .and_then(|event| event.text.clone())
         .unwrap_or_default();
@@ -3572,7 +3572,7 @@ pub(crate) async fn user_image(
     Ok(image_response(media_type, bytes))
 }
 
-/// The commands an [`EVENT_COMMANDS`] event announces, those with a name a person could type
+/// The commands an [`AssistantEventKind::Commands`] event announces, those with a name a person could type
 /// after `/`, their descriptions cut to `result_chars`.
 fn announced(event: &AssistantEvent, config: &AssistantConfig) -> Vec<AssistantCommand> {
     event

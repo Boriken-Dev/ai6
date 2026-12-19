@@ -363,45 +363,6 @@ pub enum AssistantEventKind {
     Other(String),
 }
 
-/// A Station took the job: the harness has the message. `text` is unset.
-pub const EVENT_ACCEPTED: &str = "accepted";
-/// A Station refused the job; `text` says why, in AI6's words. Universal Exports may offer
-/// the job to another Station.
-pub const EVENT_REJECTED: &str = "rejected";
-/// Text the assistant wrote.
-pub const EVENT_TEXT: &str = "text";
-/// The assistant called tools, named in [`AssistantEvent::tools`].
-pub const EVENT_TOOL: &str = "tool";
-/// The assistant finished answering the message; `text` is its final answer when the
-/// harness reports one.
-pub const EVENT_COMPLETED: &str = "completed";
-/// The harness stopped before finishing; `text` says why when it can.
-pub const EVENT_FAILED: &str = "failed";
-/// The model's provider refused more work until a quota resets.
-pub const EVENT_LIMIT: &str = "limit";
-/// The assistant stopped answering because the person interrupted it; the harness stays up
-/// for the next message.
-pub const EVENT_INTERRUPTED: &str = "interrupted";
-/// The Station closed the conversation's harness (idle, closed by request, or stopping). The
-/// Run can be resumed by a later job.
-pub const EVENT_CLOSED: &str = "closed";
-/// Something the person and the assistant should know about her workspace, in `text`: work
-/// saved to a branch of its own because `main` refused it, or a repository that could not be
-/// opened.
-pub const EVENT_NOTICE: &str = "notice";
-/// The assistant asked to send a Cable: nothing was sent, and [`AssistantEvent::cable`] is what
-/// waits for the person's confirmation.
-pub const EVENT_CABLE_PROPOSAL: &str = "cable_proposal";
-/// A Cable left on the person's behalf; [`AssistantEvent::cable`] says which.
-pub const EVENT_CABLE_SENT: &str = "cable_sent";
-/// The harness announced the commands it takes (an ACP agent's `available_commands_update`):
-/// [`AssistantEvent::commands`] is the whole list now, replacing any earlier one.
-pub const EVENT_COMMANDS: &str = "commands";
-/// The harness runs a new Run that continues an earlier one from the conversation's recap:
-/// [`AssistantEvent::continues`] is the earlier Run, kept as it was, and `text` says why it was
-/// not resumed (its native context is on another Station, or resuming it failed).
-pub const EVENT_CONTINUED: &str = "continued";
-
 /// Moneypenny's tool that changes one file of a shared repository, as Universal Exports
 /// serves it; Claude Code calls it `mcp__moneypenny__propose_shared_change`.
 pub const ASSISTANT_SHARED_CHANGE_TOOL: &str = "propose_shared_change";
@@ -684,7 +645,7 @@ pub struct AssistantJob {
     pub run_id: Option<String>,
     /// The Run whose native context is on another Station than the one this job is for. Set
     /// instead of `run_id`: the harness starts a new Run from `recap` and the Station reports
-    /// [`EVENT_CONTINUED`] naming this one, so the earlier Run and its context stay as they are.
+    /// [`AssistantEventKind::Continued`] naming this one, so the earlier Run and its context stay as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
     /// The route that Run ran on, when its Agent has routes: it resumes only there.
@@ -799,7 +760,7 @@ pub struct AssistantCableGrant {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantCableDecision {
-    /// The desk's ID for the held Cable, as its [`EVENT_CABLE_PROPOSAL`] reported it.
+    /// The desk's ID for the held Cable, as its [`AssistantEventKind::CableProposal`] reported it.
     pub id: String,
     /// The digest that event reported; the desk sends only the Cable it names.
     pub digest: String,
@@ -1107,27 +1068,26 @@ impl AssistantReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantEvent {
-    /// One of the `EVENT_*` kinds; a Station may report others, which Universal Exports
-    /// ignores.
-    pub kind: String,
+    /// The event kind; Universal Exports ignores kinds it does not know.
+    pub kind: AssistantEventKind,
     /// The event's text, at most [`AssistantLimits::event_bytes`] once the report is cut
     /// ([`AssistantReport::cut_texts`]).
     #[serde(default)]
     pub text: Option<String>,
-    /// The tools a [`EVENT_TOOL`] event called, as the harness names them.
+    /// The tools a [`AssistantEventKind::Tool`] event called, as the harness names them.
     #[serde(default)]
     pub tools: Vec<String>,
-    /// The Cable of an [`EVENT_CABLE_PROPOSAL`] or [`EVENT_CABLE_SENT`] event.
+    /// The Cable of an [`AssistantEventKind::CableProposal`] or [`AssistantEventKind::CableSent`] event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable: Option<AssistantCable>,
-    /// What each [`ASSISTANT_SHARED_CHANGE_TOOL`] call of an [`EVENT_TOOL`] event was made
+    /// What each [`ASSISTANT_SHARED_CHANGE_TOOL`] call of an [`AssistantEventKind::Tool`] event was made
     /// from, at most [`AssistantLimits::shared_bases`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<AssistantSharedBase>,
-    /// The commands an [`EVENT_COMMANDS`] event announces.
+    /// The commands an [`AssistantEventKind::Commands`] event announces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<AssistantCommand>,
-    /// The earlier Run an [`EVENT_CONTINUED`] event continues.
+    /// The earlier Run an [`AssistantEventKind::Continued`] event continues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
 }
@@ -1148,9 +1108,9 @@ pub struct AssistantCommand {
 
 impl AssistantEvent {
     /// An event of `kind` with `text`.
-    pub fn new(kind: &str, text: Option<String>) -> Self {
+    pub fn new(kind: AssistantEventKind, text: Option<String>) -> Self {
         Self {
-            kind: kind.to_owned(),
+            kind,
             text,
             tools: Vec::new(),
             cable: None,
@@ -1237,21 +1197,22 @@ mod tests {
     #[test]
     fn assistant_event_kinds_keep_their_wire_words() {
         let kinds = [
-            (EVENT_ACCEPTED, "accepted"),
-            (EVENT_REJECTED, "rejected"),
-            (EVENT_TEXT, "text"),
-            (EVENT_TOOL, "tool"),
-            (EVENT_COMPLETED, "completed"),
-            (EVENT_FAILED, "failed"),
-            (EVENT_LIMIT, "limit"),
-            (EVENT_INTERRUPTED, "interrupted"),
-            (EVENT_CLOSED, "closed"),
-            (EVENT_NOTICE, "notice"),
-            (EVENT_CABLE_PROPOSAL, "cable_proposal"),
-            (EVENT_CABLE_SENT, "cable_sent"),
-            (EVENT_COMMANDS, "commands"),
-            (EVENT_CONTINUED, "continued"),
+            (AssistantEventKind::Accepted, "accepted"),
+            (AssistantEventKind::Rejected, "rejected"),
+            (AssistantEventKind::Text, "text"),
+            (AssistantEventKind::Tool, "tool"),
+            (AssistantEventKind::Completed, "completed"),
+            (AssistantEventKind::Failed, "failed"),
+            (AssistantEventKind::Limit, "limit"),
+            (AssistantEventKind::Interrupted, "interrupted"),
+            (AssistantEventKind::Closed, "closed"),
+            (AssistantEventKind::Notice, "notice"),
+            (AssistantEventKind::CableProposal, "cable_proposal"),
+            (AssistantEventKind::CableSent, "cable_sent"),
+            (AssistantEventKind::Commands, "commands"),
+            (AssistantEventKind::Continued, "continued"),
         ];
+        let words: Vec<_> = kinds.iter().map(|(_, word)| *word).collect();
         for (kind, word) in kinds {
             let event = AssistantEvent::new(kind, None);
             let json = serde_json::to_value(&event).unwrap();
@@ -1262,15 +1223,6 @@ mod tests {
             );
             assert_eq!(ai6_diptel::word_of(&event.kind), word);
             assert_eq!(ai6_diptel::from_word(word), Some(event.kind));
-            let typed = ai6_diptel::from_word::<AssistantEventKind>(word).unwrap();
-            assert!(!matches!(typed, AssistantEventKind::Other(_)));
-            assert_eq!(ai6_diptel::word_of(&typed), word);
-            let json = serde_json::to_value(&typed).unwrap();
-            assert_eq!(json, word);
-            assert_eq!(
-                serde_json::from_value::<AssistantEventKind>(json).unwrap(),
-                typed
-            );
         }
         let event: AssistantEvent = serde_json::from_str(r#"{"kind":"future_event"}"#).unwrap();
         assert_eq!(
@@ -1282,14 +1234,13 @@ mod tests {
             T::schema().unwrap()
         }
         let kind = AssistantEventKind::Other("future_event".to_owned());
+        assert_eq!(event.kind, kind);
         assert_eq!(ai6_diptel::from_word("future_event"), Some(kind.clone()));
         assert_eq!(ai6_diptel::word_of(&kind), "future_event");
-        let schema = schema_of(&kind);
+        let schema = schema_of(&event.kind);
         let schema = <&guatiao::Map>::try_from(&schema).unwrap();
-        assert!(
-            schema.get("examples").is_some(),
-            "the known words are in the schema"
-        );
+        let examples = Vec::<String>::from_value(schema.get("examples").unwrap()).unwrap();
+        assert_eq!(examples, words);
     }
 
     fn limits() -> AssistantLimits {
@@ -1711,7 +1662,10 @@ mod tests {
             conversation_id: "c".to_owned(),
             job_id: None,
             run_id: None,
-            events: vec![AssistantEvent::new(EVENT_TEXT, Some("é".repeat(4)))],
+            events: vec![AssistantEvent::new(
+                AssistantEventKind::Text,
+                Some("é".repeat(4)),
+            )],
         };
         report.cut_texts(&limits);
         assert_eq!(report.events[0].text.as_deref(), Some("éé"));
@@ -1770,7 +1724,7 @@ mod tests {
             assert!(wrong.validate().is_err(), "{wrong:?}");
         }
         let event: AssistantEvent = serde_json::from_value(serde_json::json!({
-            "kind": EVENT_TOOL, "shared": [base]
+            "kind": AssistantEventKind::Tool, "shared": [base]
         }))
         .unwrap();
         assert_eq!(event.shared.len(), 1);

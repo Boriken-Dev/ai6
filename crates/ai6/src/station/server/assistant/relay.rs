@@ -186,11 +186,11 @@ impl Step {
             Err(reason) => {
                 let stops = walk.stops();
                 let events = if stops.closed {
-                    vec![AssistantEvent::new(EVENT_CLOSED, None)]
+                    vec![AssistantEvent::new(AssistantEventKind::Closed, None)]
                 } else if stops.interrupted {
                     vec![
-                        AssistantEvent::new(EVENT_INTERRUPTED, None),
-                        AssistantEvent::new(EVENT_CLOSED, None),
+                        AssistantEvent::new(AssistantEventKind::Interrupted, None),
+                        AssistantEvent::new(AssistantEventKind::Closed, None),
                     ]
                 } else {
                     (desk.log)(&format!(
@@ -199,7 +199,7 @@ impl Step {
                         conversation_digest(&conversation)
                     ));
                     let mut events = held;
-                    events.push(AssistantEvent::new(EVENT_CLOSED, None));
+                    events.push(AssistantEvent::new(AssistantEventKind::Closed, None));
                     events
                 };
                 desk.outbox.send(AssistantReport {

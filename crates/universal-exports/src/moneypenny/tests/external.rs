@@ -937,7 +937,7 @@ async fn a_key_reads_its_person_s_transcripts_only_with_run_context_on_her_recor
         "hq",
         &job,
         Some(&job.job_id),
-        vec![AssistantEvent::new(EVENT_ACCEPTED, None)],
+        vec![AssistantEvent::new(AssistantEventKind::Accepted, None)],
     )
     .await;
     for _ in 0..600 {
