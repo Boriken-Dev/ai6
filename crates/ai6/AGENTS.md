@@ -2430,8 +2430,8 @@ pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // `privat
 // StationConfig::key_file_weakenings(Vec<String>): reported at check-in under `secrets_weakened`.
 ```
 
-`ai6 serve` calls `keep_private` before it opens its identity, prints `ai6: info: made these private files
-readable by their owner alone: ...` once when it changed any, and keeps running when one cannot be
+`ai6 serve` calls `keep_private` before it opens its identity, prints `ai6: info: private files = ...: made
+readable by their owner alone` once when it changed any, and keeps running when one cannot be
 restricted. Write every secret through this module; `q::sealing::create_private_file` is the same
 file on Windows, and on Unix also matches the directory's owner when run as root.
 
@@ -6158,7 +6158,7 @@ build; a field runner logs them at each launch.
 ProviderError>`, a further appended slot: asks the model one short line with the account behind `environment` and
 answers `None` when it answered, else why not in a sentence that carries no credential and nothing the other end
 said. The default answers that the handler cannot, which a Station counts as the model being missing; Claude's runs
-one `--max-turns 1` turn. A Station calls it for a route whose `model_check` is `completion`. The slot moved the handler kind's floor hash to 3630239796 (pinned in a test).
+one `--max-turns 1` turn. A Station calls it for a route whose `model_check` is `completion`. The slot moved the handler kind's floor hash to 3630239796, and `weakenings` returning typed notices to 1059196264 (pinned in a test).
 `AgentStart`, `AgentResume`, `AgentMessage`,
 `AgentEvent` is also serde `Serialize` and `Deserialize`
 (field names as declared): a runner's API carries them as JSON.

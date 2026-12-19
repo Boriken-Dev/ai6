@@ -25,6 +25,7 @@ use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::station::settings_status::{SettingsNotice, allowed_tool};
 use ai6::wire::OpaqueJson;
 use ai6::{UsageReport, UsageSource, UsageSupport};
 use serde::{Deserialize, Serialize};
@@ -456,7 +457,7 @@ impl AgentHandler for AntigravityHandler {
     /// Each rule of `allowed_tools` no default list holds. A rule the settings deny as well allows
     /// nothing, so it is not one. A rule for a command is one however the Agent is configured,
     /// since any Agent can come to work at `desk`.
-    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
+    fn weakenings(&self) -> Result<Vec<SettingsNotice>, ProviderError> {
         let denied = &self.settings.denied_tools;
         Ok(self
             .settings
@@ -465,16 +466,12 @@ impl AgentHandler for AntigravityHandler {
             .filter(|rule| !denied.contains(rule))
             .filter_map(|rule| {
                 if rule_runs_commands(rule) {
-                    Some(format!(
-                        "allowed_tools adds {rule} to what its desk Runs may call"
-                    ))
+                    Some(allowed_tool(rule, "desk", None))
                 } else if READ_TOOLS.contains(&rule.as_str()) || EDIT_TOOLS.contains(&rule.as_str())
                 {
                     None
                 } else {
-                    Some(format!(
-                        "allowed_tools adds {rule} to what its field Runs may call"
-                    ))
+                    Some(allowed_tool(rule, "field", None))
                 }
             })
             .collect())

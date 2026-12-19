@@ -11,6 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::station::settings_status::SettingsNotice;
+
 /// Who decides what a Source's item becomes (Operation key `intake`).
 #[non_exhaustive]
 #[derive(
@@ -48,13 +50,14 @@ impl SourceIntake {
         }
     }
 
-    /// What `direct` changes from the default, worded for a log line and the check-in.
-    pub fn non_default(self) -> Option<&'static str> {
+    /// What `direct` changes from the default, as a notice for the log and the check-in.
+    pub fn non_default(self) -> Option<SettingsNotice> {
         match self {
             Self::Charge => None,
             Self::Direct => Some(
-                "intake = \"direct\" (default \"charge\"): each Source item is queued as a brief \
-                 with no charge or person deciding it first",
+                SettingsNotice::non_default("intake", "\"direct\"", "\"charge\"").detail(
+                    "each Source item is queued as a brief with no charge or person deciding it first",
+                ),
             ),
         }
     }

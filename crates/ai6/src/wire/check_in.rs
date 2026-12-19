@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::OpaqueJson;
 use crate::{OnRetire, ResourceLimits, Resources, Retirement, TheaterSummary};
+use ai6_diptel::station::SettingsNotice;
 
 use crate::directorates::q::mcp_listing::OverlayReport;
 use crate::directorates::section_00::agent::StartOptions;
@@ -445,7 +446,7 @@ check_in! {
     orphaned: BTreeSet<String> => string_set,
     /// Source intake settings that differ from their defaults.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    intake_non_default: Vec<String> => field,
+    intake_non_default: Vec<SettingsNotice> => field,
     /// The Bohío node, when the Station serves it itself: it stops with the Station.
     #[serde(skip_serializing_if = "Option::is_none")]
     node: Option<NodeReport> => field,

@@ -31,7 +31,13 @@ void main() {
           ),
         ),
       ],
-      notices: const ['a file could not be read'],
+      notices: const [
+        SettingNotice(
+          kind: 'unavailable',
+          path: 'a file',
+          detail: 'could not be read',
+        ),
+      ],
     );
     await _show(tester, SettingsFindings.status(status));
     expect(find.text('Outside policy lab'), findsOneWidget);
@@ -44,7 +50,7 @@ void main() {
     expect(find.text('issues are proposed first'), findsOneWidget);
     expect(find.widgetWithText(Chip, 'report'), findsOneWidget);
     expect(find.widgetWithText(Chip, 'refuse'), findsNothing);
-    expect(find.text('a file could not be read'), findsOneWidget);
+    expect(find.text('a file: could not be read'), findsOneWidget);
   });
 
   testWidgets('a refuse finding is marked', (tester) async {
@@ -70,7 +76,10 @@ void main() {
   ) async {
     await _show(
       tester,
-      const SettingsFindings(policy: 'default', notices: ['ambient login']),
+      const SettingsFindings(
+        policy: 'default',
+        notices: [SettingNotice(kind: 'unavailable', path: 'ambient login')],
+      ),
     );
     expect(find.text('ambient login'), findsOneWidget);
     expect(find.textContaining('Outside policy'), findsNothing);
@@ -80,13 +89,15 @@ void main() {
     final wire = WireStationBoardStationsSettings.fromJson({
       'policy': 'open',
       'findings': [peersPinFinding],
-      'notices': ['n'],
+      'notices': [
+        {'class': 'fallback', 'kind': 'unavailable', 'path': 'n'},
+      ],
     });
     final status = SettingsStatus.fromWire(wire);
     expect(status.policy, 'open');
     expect(status.findings.single.name, 'station peers.pin');
     expect(status.findings.single.rule.text, 'expects equal false');
-    expect(status.notices, ['n']);
+    expect(status.notices.single.line, 'n');
     expect(
       status.ofOperation('G').findings,
       isEmpty,

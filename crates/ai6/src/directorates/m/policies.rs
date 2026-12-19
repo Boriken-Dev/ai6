@@ -34,6 +34,7 @@ use crate::directorates::m::config::{
 };
 use crate::directorates::m::roster::RosterSettings;
 use crate::directorates::m::theaters::Theaters;
+use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
 /// The shipped policy a record uses until it says otherwise.
 pub const DEFAULT_POLICY: &str = "default";
@@ -307,6 +308,15 @@ impl LayerName {
             Self::Record => "record",
         }
     }
+
+    /// Who holds a key this layer's limits fix, as a sentence names it.
+    const fn holder(self) -> &'static str {
+        match self {
+            Self::Install => "the install's limits",
+            Self::System => "the system file's limits",
+            Self::Record => "the record",
+        }
+    }
 }
 
 impl fmt::Display for LayerName {
@@ -373,11 +383,7 @@ impl fmt::Display for PolicyError {
             Self::Section { at, section } => {
                 write!(formatter, "{at}: {section:?} names no section")
             }
-            Self::Held { at, layer } => match layer {
-                LayerName::Install => write!(formatter, "{at} is held by the install's limits"),
-                LayerName::System => write!(formatter, "{at} is held by the system file's limits"),
-                LayerName::Record => write!(formatter, "{at} is held by the record"),
-            },
+            Self::Held { at, layer } => write!(formatter, "{at} is held by {}", layer.holder()),
             Self::Document { what, reason } => write!(formatter, "{what}: {reason}"),
         }
     }
@@ -884,7 +890,7 @@ impl PolicyLayers {
 
     /// The layers for a program that judges what is stored (a Station, the gateway): as
     /// [`new`](Self::new), except that a rule of the record at a key the limits hold is not an
-    /// error. It is left out of the policy and told in the second answer, one line each, so a
+    /// error. It is left out of the policy and told in the second answer, one notice each, so a
     /// machine's administrator holding a key never stops a program that a person's record, written
     /// before the limit, would otherwise keep from starting. [`check_record`](Self::check_record)
     /// still refuses such a rule when a record is written.
@@ -896,7 +902,7 @@ impl PolicyLayers {
         install: Install,
         system: Option<LimitsFile>,
         record: PoliciesRecord,
-    ) -> Result<(Self, Vec<String>), PolicyError> {
+    ) -> Result<(Self, Vec<SettingsNotice>), PolicyError> {
         let base = Self {
             install,
             system,
@@ -917,11 +923,13 @@ impl PolicyLayers {
                         .or_else(|| base.held_by(section, &normal))
                     {
                         Some(layer) => {
-                            let held = PolicyError::Held {
-                                at: format!("policies.policy.{name}.rules.{section}.{key:?}"),
-                                layer,
-                            };
-                            notices.push(format!("{held} and is not applied"));
+                            notices.push(
+                                SettingsNotice::fallback(
+                                    NoticeKind::NotApplied,
+                                    format!("policies.policy.{name}.rules.{section}.{key:?}"),
+                                )
+                                .detail(format!("held by {} and is not applied", layer.holder())),
+                            );
                             false
                         }
                         None => true,
@@ -2425,7 +2433,7 @@ impl Findings {
     pub fn to_wire(
         &self,
         policy: &str,
-        notices: Vec<String>,
+        notices: Vec<SettingsNotice>,
     ) -> ai6_diptel::station::SettingsStatus {
         ai6_diptel::station::SettingsStatus {
             policy: policy.to_owned(),

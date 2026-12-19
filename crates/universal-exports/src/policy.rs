@@ -18,7 +18,7 @@ use ai6::directorates::m::policies::{
     EffectivePolicy, Findings, Install, LimitsFile, PoliciesRecord, PolicyError, PolicyLayers,
     SealingFacts, StationFacts, SystemFile, UnexBootstrapKeys,
 };
-use ai6_diptel::station::SettingsStatus;
+use ai6_diptel::station::{NoticeKind, SettingsNotice, SettingsStatus};
 
 /// What the gateway's settings are judged with besides its records: facts about how this
 /// process was started, fixed until it restarts.
@@ -59,7 +59,7 @@ struct State {
     /// and never applied, until a newer revision or a changed system file is judged.
     refused: Option<Refused>,
     /// The rules of the stored record that the system file's limits hold, set aside.
-    dropped: Vec<String>,
+    dropped: Vec<SettingsNotice>,
 }
 
 #[derive(Debug)]
@@ -487,12 +487,15 @@ impl GatewayPolicy {
     /// What the gateway's settings are against the policy in force: the policy's name, what is
     /// outside it, and why a newer revision or system file was not applied.
     #[must_use]
-    pub fn status(&self, notices: Vec<String>) -> SettingsStatus {
+    pub fn status(&self, notices: Vec<SettingsNotice>) -> SettingsStatus {
         let state = self.lock();
         let mut notices = notices;
         notices.extend(state.dropped.iter().cloned());
         if let Some(problem) = &state.problem {
-            notices.push(problem.clone());
+            notices.push(
+                SettingsNotice::fallback(NoticeKind::NotApplied, "policies")
+                    .detail(problem.clone()),
+            );
         }
         match &state.judged {
             Some(judged) => judged.findings.to_wire(&judged.policy, notices),
@@ -593,7 +596,8 @@ mod tests {
                 .status(Vec::new())
                 .notices
                 .iter()
-                .any(|notice| notice.contains("was not applied")),
+                .any(|notice| notice.kind == NoticeKind::NotApplied
+                    && notice.line().contains("was not applied")),
             "{:?}",
             policy.status(Vec::new())
         );

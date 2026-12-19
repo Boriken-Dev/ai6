@@ -7,7 +7,7 @@ use crate::directorates::m::policies::Findings;
 pub(super) use crate::directorates::m::policies::check::{
     Evaluation, StationEvalInput, evaluate_with_notices,
 };
-use crate::station::settings_status::{SettingsNotice, log};
+use crate::station::settings_status::{NoticeKind, SettingsNotice, log};
 
 #[cfg(test)]
 pub(super) fn evaluate_for_test(
@@ -16,23 +16,28 @@ pub(super) fn evaluate_for_test(
     evaluate_with_notices(&input).map(|evaluation| (evaluation.effective, evaluation.findings))
 }
 
-pub(super) fn runtime_notices(state: &DaemonState) -> Vec<String> {
+pub(super) fn runtime_notices(state: &DaemonState) -> Vec<SettingsNotice> {
     let mut notices = Vec::new();
     for item in &state.station.bootstrap_refused {
-        notices.push(format!("{}: {}", item.subject, item.reason));
+        notices.push(
+            SettingsNotice::fallback(NoticeKind::NotApplied, item.subject.clone())
+                .detail(item.reason.clone()),
+        );
     }
-    for line in &state.station.key_file_notices {
-        notices.push(line.clone());
-    }
+    notices.extend(state.station.key_file_notices.iter().cloned());
     notices.extend(state.config.policy_dropped());
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         let now = super::unix_now();
         if let Err(why) = vault.own_certificate(now)
             && !vault.trust().accepts_uncertified_stations()
         {
-            notices.push(format!(
-                "this Station is not certified ({why}): no Station wraps a scope key or seals a harness login for it"
-            ));
+            notices.push(
+                SettingsNotice::fallback(NoticeKind::Unavailable, "station certificate").detail(
+                    format!(
+                        "this Station is not certified ({why}): no Station wraps a scope key or seals a harness login for it"
+                    ),
+                ),
+            );
         }
     }
     notices
@@ -49,10 +54,7 @@ pub(super) fn log_finding_changes(previous: &Findings, current: &Findings) {
 }
 
 pub(super) fn refresh(state: &DaemonState) {
-    let notices: BTreeSet<SettingsNotice> = runtime_notices(state)
-        .into_iter()
-        .map(SettingsNotice::fallback)
-        .collect();
+    let notices: BTreeSet<SettingsNotice> = runtime_notices(state).into_iter().collect();
     state.config.update_settings_status(notices);
 }
 

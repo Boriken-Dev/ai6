@@ -707,7 +707,7 @@ impl Theater {
             workdir: self.workdir.clone(),
             runner: self.runner.is_some(),
             unavailable: None,
-            weakened: Vec::new(),
+            notices: Vec::new(),
             requires: self.requires.clone(),
             report: None,
             made_for: None,
@@ -945,10 +945,10 @@ pub struct TheaterSummary {
     /// contact failed. Absent when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// Settings looser than their defaults, and credentials found on the Theater outside
-    /// AI6's leases.
+    /// Settings the Station reports against their defaults, and credentials found on the Theater
+    /// outside AI6's leases.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub weakened: Vec<String>,
+    pub notices: Vec<crate::station::settings_status::SettingsNotice>,
     /// What the Theater must have before Runs run there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requirements>,

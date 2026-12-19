@@ -837,10 +837,10 @@ fn a_resume_at_desk_of_a_field_conversation_denies_commands_by_rule() {
 fn allowed_tools_can_lift_desk_as_a_reported_weakening() {
     let built = handler("allowed_tools = [\"command(git status)\", \"search_web\"]\n");
     assert_eq!(
-        built.weakenings().unwrap(),
+        ai6::station::settings_status::lines(&built.weakenings().unwrap()),
         [
-            "allowed_tools adds command(git status) to what its desk Runs may call",
-            "allowed_tools adds search_web to what its field Runs may call",
+            "allowed_tools = command(git status) (default: []): adds it to what its desk Runs may call",
+            "allowed_tools = search_web (default: []): adds it to what its field Runs may call",
         ]
     );
     let (_root, wd) = checkout();

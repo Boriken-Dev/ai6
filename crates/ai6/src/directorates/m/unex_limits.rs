@@ -9,6 +9,7 @@
 use guatiao::{FromValue, Schema, ToValue};
 
 use crate::bounds::{Limit, Seconds, TimeLimit};
+use crate::station::settings_status::SettingsNotice;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -1191,16 +1192,14 @@ impl UnexLimits {
 
     /// The line for `[gateway] mcp_requests_per_minute` when it is set and is not `effective`, the
     /// `[assistant.external] tool_calls_per_minute` it overrides: the request ceiling in force
-    /// differs from the one the assistant settings give. Neither is judged here; the line is data
+    /// differs from the one the assistant settings give. Neither is judged here; the notice is data
     /// for a settings report.
     #[must_use]
-    pub fn mcp_ceiling_differs(&self, effective: Limit) -> Option<String> {
+    pub fn mcp_ceiling_differs(&self, effective: Limit) -> Option<SettingsNotice> {
         let set = self.gateway.mcp_requests_per_minute?;
         (effective.get() != Some(set)).then(|| {
-            format!(
-                "unex.gateway.mcp_requests_per_minute is set to {set} (default {effective}: the \
-                 assistant.external.tool_calls_per_minute it overrides)"
-            )
+            SettingsNotice::non_default("unex.gateway.mcp_requests_per_minute", set, effective)
+                .detail("the assistant.external.tool_calls_per_minute it overrides")
         })
     }
 }
@@ -1237,11 +1236,11 @@ mod tests {
         limits.gateway.mcp_requests_per_minute = Some(120);
         assert_eq!(limits.mcp_ceiling_differs(Limit::at(120)), None);
         limits.gateway.mcp_requests_per_minute = Some(100_000);
-        let line = limits.mcp_ceiling_differs(Limit::at(120)).unwrap();
+        let notice = limits.mcp_ceiling_differs(Limit::at(120)).unwrap();
         assert_eq!(
-            line,
-            "unex.gateway.mcp_requests_per_minute is set to 100000 (default 120: the \
-             assistant.external.tool_calls_per_minute it overrides)"
+            notice.line(),
+            "unex.gateway.mcp_requests_per_minute = 100000 (default: 120): the \
+             assistant.external.tool_calls_per_minute it overrides"
         );
         // A smaller value differs as well.
         limits.gateway.mcp_requests_per_minute = Some(3);

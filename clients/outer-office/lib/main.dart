@@ -6666,7 +6666,7 @@ class TheaterSummary {
   final List<SettingFinding> findings;
 
   /// Credentials found on the Theater outside AI6's leases.
-  final List<String> notices;
+  final List<SettingNotice> notices;
 
   /// What the Theater must have before Runs run there.
   final TheaterRequirements? requires;
@@ -6702,7 +6702,7 @@ class TheaterSummary {
         harnesses: wire.harnesses,
         unavailable: wire.unavailable,
         findings: wire.findings.map(SettingFinding.fromWire).toList(),
-        notices: wire.notices,
+        notices: wire.notices.map(SettingNotice.fromWire).toList(),
         requires: switch (wire.requires) {
           final requires? => TheaterRequirements.fromWire(requires),
           _ => null,

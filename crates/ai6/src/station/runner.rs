@@ -1081,18 +1081,19 @@ impl Runner {
             .plugins
             .handler_from_settings(&handler.id, settings)
             .map_err(|error| error.to_string())?;
-        use super::settings_status::{SettingsNotice, log};
+        use super::settings_status::{NoticeKind, SettingsNotice, log};
         let scope = format!("Run {key:?}");
         match built.weakenings() {
-            Ok(lines) => {
-                for line in lines {
-                    log("ai6", SettingsNotice::handler(&line).in_context(&scope));
+            Ok(notices) => {
+                for notice in notices {
+                    log("ai6", notice.in_scope(&scope));
                 }
             }
             Err(error) => log(
                 "ai6",
-                SettingsNotice::fallback(format!("handler settings report unavailable: {error}"))
-                    .in_context(&scope),
+                SettingsNotice::fallback(NoticeKind::Unavailable, "handler settings report")
+                    .detail(error.to_string())
+                    .in_scope(&scope),
             ),
         }
         let stdio = built.stdio().map_err(|error| {

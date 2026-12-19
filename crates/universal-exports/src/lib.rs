@@ -1363,7 +1363,7 @@ impl Gateway {
     /// its own trust takes (`device_lifetime_max` of `sealing.trust`, and the clock skew): its own
     /// checks and those of any host with the default would refuse them.
     #[must_use]
-    pub fn secret_prompt_warnings(&self) -> Vec<String> {
+    pub fn secret_prompt_warnings(&self) -> Vec<ai6_diptel::station::SettingsNotice> {
         let lifetime = self
             .config
             .unex()
@@ -1375,11 +1375,18 @@ impl Gateway {
         if lifetime <= taken {
             return Vec::new();
         }
-        vec![format!(
-            "[unex.secret_prompts] device_certificate_lifetime {lifetime} seconds is longer than the \
-             {taken} seconds this gateway's trust takes of a device certificate (device_lifetime_max \
-             and the clock skew in sealing.trust): hosts refuse what it signs until they take more"
-        )]
+        vec![
+            ai6_diptel::station::SettingsNotice::risk(
+                ai6_diptel::station::NoticeKind::Other("device_certificate_lifetime".to_owned()),
+                "unex.secret_prompts.device_certificate_lifetime",
+            )
+            .value(format_args!("{lifetime} seconds"))
+            .detail(format!(
+                "longer than the {taken} seconds this gateway's trust takes of a device certificate \
+                 (device_lifetime_max and the clock skew in sealing.trust): hosts refuse what it \
+                 signs until they take more"
+            )),
+        ]
     }
 
     /// Creates a gateway backed by the shared Registry for user access tokens.
@@ -3503,7 +3510,7 @@ async fn board(
 /// it, and the ceiling of `/v1/mcp` when it differs from the assistant settings (data, not a
 /// judgement).
 fn gateway_settings(gateway: &Gateway) -> ai6_diptel::station::SettingsStatus {
-    let ceiling: Vec<String> = gateway
+    let ceiling: Vec<ai6_diptel::station::SettingsNotice> = gateway
         .assistant()
         .and_then(|assistant| {
             gateway
@@ -3733,7 +3740,7 @@ fn station_theaters(
             harnesses: theater.harnesses,
             workdir: theater.workdir,
             unavailable: theater.unavailable,
-            notices: theater.weakened,
+            notices: theater.notices,
             requires: theater.requires,
             report: theater.report,
             made_for: theater.made_for,

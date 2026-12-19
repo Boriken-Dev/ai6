@@ -41,6 +41,7 @@ use crate::provider_settings::ChosenSettings;
 use crate::providers::{
     ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, ProviderEntry,
 };
+use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
 use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, SignInPolicy,
@@ -91,10 +92,10 @@ pub struct PluginScanSummary {
     /// The libraries behind `refused` that a person could approve: each with its digest, the
     /// kinds it declares and who signed it, read without running it.
     pub found: Vec<FoundLibrary>,
-    /// Every way the scan was looser than `strict` with every library pinned to its digest: the
+    /// What the scan reports against `strict` with every library pinned to its digest: the
     /// profile, each library that loaded unpinned or unmatched, SHA-1 pins, a publisher whose
     /// signature alone is enough.
-    pub weakened: Vec<String>,
+    pub notices: Vec<SettingsNotice>,
     /// What a source file said about itself the first time it served (`isolation`, `home`), as
     /// `FILE: subject: words`: for example that the environment reaches an interpreter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -304,8 +305,8 @@ impl PluginPolicyBuilder {
     /// `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and reported,
     /// since they would name libraries no pin covers. Every other setting given at other than the
     /// file's declared default (Python's `paths`, `home` and `isolation`, a raised limit) is passed
-    /// to the source and reported in [`PluginScanSummary::weakened`] under every profile, as
-    /// `` `key` = value (default: d) ``.
+    /// to the source and reported in [`PluginScanSummary::notices`] under every profile, with the
+    /// key as its path, the value and the default.
     pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
         self.0.source_settings.insert(serves.into(), settings);
         self
@@ -436,9 +437,14 @@ impl Plugins {
             return Self::unloaded(registry, summary);
         }
         if policy.profile == PluginProfile::Off {
-            summary
-                .weakened
-                .push("plugin profile is off: provider libraries load unchecked".to_owned());
+            summary.notices.push(
+                SettingsNotice::risk(
+                    NoticeKind::Other("plugin_profile_off".to_owned()),
+                    "station.plugins.profile",
+                )
+                .value("off")
+                .detail("provider libraries load unchecked"),
+            );
         }
         let paths = &refuse_strays(paths, policy, &mut summary);
         let mut search = SearchPath::new();
@@ -1401,11 +1407,8 @@ pub fn log_scan(summary: &PluginScanSummary) {
     for refused in &summary.refused {
         tracing::info!("plugin not loaded: {refused}");
     }
-    for weakened in &summary.weakened {
-        super::settings_status::log(
-            "ai6",
-            super::settings_status::SettingsNotice::plugin(weakened),
-        );
+    for notice in &summary.notices {
+        super::settings_status::log("ai6", notice.clone());
     }
 }
 
@@ -1849,13 +1852,17 @@ impl PluginScanSummary {
         self.policy_keys.absorb(&judged.policy_keys);
         for (into, from) in [
             (&mut self.refused, judged.refused),
-            (&mut self.weakened, judged.weakened),
             (&mut self.failed, judged.failed),
         ] {
             for line in from {
                 if !into.contains(&line) {
                     into.push(line);
                 }
+            }
+        }
+        for notice in judged.notices {
+            if !self.notices.contains(&notice) {
+                self.notices.push(notice);
             }
         }
     }
@@ -1906,9 +1913,9 @@ fn judge_bytes(
     if !summary.checked.contains(&entry) {
         summary.checked.push(entry);
     }
-    let mut weakened = |line: String| {
-        if !summary.weakened.contains(&line) {
-            summary.weakened.push(line);
+    let mut notified = |notice: SettingsNotice| {
+        if !summary.notices.contains(&notice) {
+            summary.notices.push(notice);
         }
     };
     match (profile, check) {
@@ -1952,10 +1959,14 @@ fn judge_bytes(
                 return Err(why);
             }
             summary.policy_keys.absorb(&keys);
-            weakened(format!(
-                "library {file} is not pinned ({digest}) and loads because the plugin profile is {}",
-                profile.as_str()
-            ));
+            notified(
+                SettingsNotice::risk(NoticeKind::PluginUnpinned, format!("library {file}"))
+                    .value(digest)
+                    .detail(format!(
+                        "not pinned, and loads because the plugin profile is {}",
+                        profile.as_str()
+                    )),
+            );
             Ok(())
         }
         (_, PinCheck::Refused(why)) => {
@@ -1974,10 +1985,14 @@ fn judge_bytes(
                 return Err(refusal);
             }
             summary.policy_keys.absorb(&keys);
-            weakened(format!(
-                "library {file} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
-                profile.as_str()
-            ));
+            notified(
+                SettingsNotice::fallback(NoticeKind::PluginMismatch, format!("library {file}"))
+                    .value(digest)
+                    .detail(format!(
+                        "not accepted by its pin ({why}), and loads because the plugin profile is {}",
+                        profile.as_str()
+                    )),
+            );
             Ok(())
         }
         _ => Ok(()),
@@ -2173,7 +2188,7 @@ pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> std::io::Result<
 }
 
 /// What a `strict` scan would say about the libraries on `paths` under `pins`, with nothing loaded:
-/// `checked`, `refused`, `skipped`, `failed`, `unreadable` and `weakened`.
+/// `checked`, `refused`, `skipped`, `failed`, `unreadable` and `notices`.
 pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     let policy = PluginPolicy {
         profile: PluginProfile::Strict,
@@ -3042,7 +3057,7 @@ tty = false
         let summary = plugins.scan_summary();
         assert!(has_roles(&plugins), "{summary:?}");
         assert!(
-            summary.refused.is_empty() && summary.weakened.is_empty(),
+            summary.refused.is_empty() && summary.notices.is_empty(),
             "{summary:?}"
         );
         let check = &summary.checked[0];
@@ -3106,18 +3121,21 @@ tty = false
         assert_eq!(summary.profile, "report");
         assert!(has_roles(&plugins));
         let digest = library_pin(&bytes).to_string();
-        let unpinned =
-            crate::station::settings_status::SettingsNotice::plugin(&summary.weakened[0]);
+        let unpinned = &summary.notices[0];
         assert_eq!(
             unpinned.class,
             crate::station::settings_status::SettingsClass::RiskStatus
         );
-        assert!(unpinned.log_line("ai6").starts_with("ai6: info:"));
+        assert_eq!(unpinned.kind, NoticeKind::PluginUnpinned);
+        assert!(
+            crate::station::settings_status::log_line("ai6", unpinned).starts_with("ai6: info:")
+        );
         assert!(
             summary
-                .weakened
+                .notices
                 .iter()
-                .any(|line| line.contains("not pinned") && line.contains(&digest)),
+                .any(|notice| notice.line().contains("not pinned")
+                    && notice.value.as_deref() == Some(digest.as_str())),
             "{summary:?}"
         );
 
@@ -3141,10 +3159,9 @@ tty = false
             .build();
         let plugins = policy.scan(&[changed.path().to_path_buf()]);
         assert!(has_roles(&plugins), "report still loads it");
-        let unmatched = crate::station::settings_status::SettingsNotice::plugin(
-            &plugins.scan_summary().weakened[0],
-        );
-        let said = unmatched.log_line("ai6");
+        let unmatched = &plugins.scan_summary().notices[0];
+        assert_eq!(unmatched.kind, NoticeKind::PluginMismatch);
+        let said = crate::station::settings_status::log_line("ai6", unmatched);
         assert!(said.starts_with("ai6: warning:"), "{said}");
         assert!(
             said.contains("expected") && said.contains("found"),
@@ -3153,9 +3170,9 @@ tty = false
         assert!(
             plugins
                 .scan_summary()
-                .weakened
+                .notices
                 .iter()
-                .any(|line| line.contains("not accepted by its pin")),
+                .any(|notice| notice.line().contains("not accepted by its pin")),
             "{:?}",
             plugins.scan_summary()
         );
@@ -3172,7 +3189,10 @@ tty = false
         let off = strict.into_builder().profile(PluginProfile::Off).build();
         let plugins = off.scan(&[directory.path().to_path_buf()]);
         assert!(has_roles(&plugins));
-        assert!(plugins.scan_summary().weakened[0].contains("off"));
+        assert_eq!(
+            plugins.scan_summary().notices[0].path,
+            "station.plugins.profile"
+        );
     }
 
     fn publisher() -> (ring::signature::Ed25519KeyPair, PublisherKey) {
@@ -3407,7 +3427,7 @@ tty = false
             "{:?}",
             plugins.scan_summary()
         );
-        assert!(plugins.scan_summary().weakened.is_empty());
+        assert!(plugins.scan_summary().notices.is_empty());
         let plugins = scan(second.path(), both);
         assert!(!has_roles(&plugins));
         assert!(

@@ -23,6 +23,7 @@ use super::{
     FoundLibrary, Judge, LibraryCheck, PeerId, PinCheck, PinSet, PluginProfile, PluginScanSummary,
     is_script_kind, verify_ed25519,
 };
+use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
 use crate::wire::OpaqueJson;
 
 /// The directory an interpreter writes bytecode into next to the code it ran: never part of a
@@ -711,9 +712,9 @@ pub(super) fn check_scripts(
             ));
             continue;
         }
-        if let Some(why) = unsandboxed_accounts(&script, &shown) {
+        if let Some(notice) = unsandboxed_accounts(&script, &shown) {
             summary.policy_keys.unsandboxed_account_provider = true;
-            summary.weakened.push(why);
+            summary.notices.push(notice);
         }
         // A `child` runs a local program no pin covers. Nothing is read for it: not the program,
         // not the library.
@@ -811,11 +812,17 @@ pub(super) fn check_scripts(
                 } else {
                     summary.policy_keys.unpinned_with_pin_set = true;
                 }
-                summary.weakened.push(format!(
-                    "library {} is not pinned ({digest}) and loads because the plugin profile is {}",
-                    script.file,
-                    profile.as_str()
-                ));
+                summary.notices.push(
+                    SettingsNotice::risk(
+                        NoticeKind::PluginUnpinned,
+                        format!("library {}", script.file),
+                    )
+                    .value(digest)
+                    .detail(format!(
+                        "not pinned, and loads because the plugin profile is {}",
+                        profile.as_str()
+                    )),
+                );
                 accepted.push(Accepted {
                     manifest,
                     shown,
@@ -829,11 +836,17 @@ pub(super) fn check_scripts(
             }
             (_, PinCheck::Refused(why)) => {
                 summary.policy_keys.pin_mismatch = true;
-                summary.weakened.push(format!(
-                    "library {} is not accepted by its pin ({why}) and loads because the plugin profile is {}",
-                    script.file,
-                    profile.as_str()
-                ));
+                summary.notices.push(
+                    SettingsNotice::fallback(
+                        NoticeKind::PluginMismatch,
+                        format!("library {}", script.file),
+                    )
+                    .value(digest)
+                    .detail(format!(
+                        "not accepted by its pin ({why}), and loads because the plugin profile is {}",
+                        profile.as_str()
+                    )),
+                );
                 accepted.push(Accepted {
                     manifest,
                     shown,
@@ -906,15 +919,15 @@ fn found_script(
 const SHARED_INTERPRETER: &[&str] = &["python"];
 
 /// The libraries of the type `serves`, grouped by the provider kinds each group is served at, with the manifests of
-/// each, and the weakening that grouping carries.
+/// each, and the notice that grouping carries.
 ///
 /// A library is served at its own reach, except where its source runs all libraries in one interpreter
 /// ([`SHARED_INTERPRETER`]): there reach is no boundary between them, so each is served at the union of their reaches.
-/// The weakening names each library the union widens and the kinds it adds.
+/// The notice names each library the union widens and the kinds it adds.
 pub(super) fn reach_groups(
     serves: &str,
     scripts: &[Accepted],
-) -> (BTreeMap<Vec<String>, Vec<Value>>, Option<String>) {
+) -> (BTreeMap<Vec<String>, Vec<Value>>, Option<SettingsNotice>) {
     let mine: Vec<&Accepted> = scripts
         .iter()
         .filter(|script| script.serves == serves)
@@ -956,14 +969,18 @@ pub(super) fn reach_groups(
             .push(Value::from(path.to_owned()));
     }
     widened.sort();
-    let weakening = (!widened.is_empty()).then(|| {
-        format!(
-            "{serves} libraries share one interpreter, so none is kept from another's host: every one is served at the union of their reaches ({}); {}",
-            union.join(", "),
-            widened.join("; ")
+    let notice = (!widened.is_empty()).then(|| {
+        SettingsNotice::risk(
+            NoticeKind::Other("shared_interpreter_reach".to_owned()),
+            format!("{serves} libraries"),
         )
+        .value(union.join(", "))
+        .detail(format!(
+            "they share one interpreter, so none is kept from another's host: every one is served at the union of their reaches; {}",
+            widened.join("; ")
+        ))
     });
-    (groups, weakening)
+    (groups, notice)
 }
 
 /// How many operations a call of a script that serves `ai6_account_provider` may run, and for how many milliseconds,
@@ -1030,15 +1047,15 @@ pub(super) fn serve_with(
     for source in sources {
         // A source's libraries share one host scope, so the libraries are served by one source per set of
         // kinds their pins approve.
-        let (groups, weakening) = reach_groups(&source.serves, scripts);
+        let (groups, widening) = reach_groups(&source.serves, scripts);
         if groups.is_empty() {
             continue;
         }
-        if let Some(weakening) = weakening
-            && !summary.weakened.contains(&weakening)
+        if let Some(widening) = widening
+            && !summary.notices.contains(&widening)
         {
             summary.policy_keys.shared_interpreter_reach_widened = true;
-            summary.weakened.push(weakening);
+            summary.notices.push(widening);
         }
         let mut config = settings
             .get(&source.serves)
@@ -1118,18 +1135,19 @@ pub(super) fn serve_with(
                     .as_ref()
                     .map_or_else(|| "null".to_owned(), ToString::to_string)
             };
-            let default = match &difference.baseline {
-                Some(_) => format!("default: {}", shown(&difference.baseline)),
-                None => "no default".to_owned(),
-            };
-            let line = format!(
-                "source settings for `{}`: `{}` = {} ({default})",
-                source.serves,
-                difference.key(),
-                shown(&difference.value)
-            );
-            if !summary.weakened.contains(&line) {
-                summary.weakened.push(line);
+            let mut notice = SettingsNotice::new(
+                SettingsClass::Configured,
+                NoticeKind::NonDefault,
+                difference.key().to_string(),
+            )
+            .value(shown(&difference.value))
+            .in_scope(format!("source settings for `{}`", source.serves));
+            match &difference.baseline {
+                Some(_) => notice = notice.default_value(shown(&difference.baseline)),
+                None => notice = notice.detail("no default"),
+            }
+            if !summary.notices.contains(&notice) {
+                summary.notices.push(notice);
             }
         }
         // The libraries a source serves that take an account's credential run under limits on their time and work, each
@@ -1288,16 +1306,20 @@ fn account_provider_refusal(script: &Script) -> Option<String> {
 /// The weakening of a script that serves `ai6_account_provider` in an interpreter that is no sandbox: Python and Lua
 /// libraries run with the Station's privileges, while JavaScript, WebAssembly and Luau ones run in a sandbox that
 /// reaches nothing the host does not lend.
-fn unsandboxed_accounts(script: &Script, shown: &str) -> Option<String> {
+fn unsandboxed_accounts(script: &Script, shown: &str) -> Option<SettingsNotice> {
     (script
         .kinds
         .iter()
         .any(|kind| kind == "ai6_account_provider")
         && matches!(script.serves.as_str(), "python" | "lua"))
     .then(|| {
-        format!(
-            "{shown} ({}) serves ai6_account_provider and runs with the Station's privileges: that interpreter is no sandbox, so the library could read what the Station can, not only what its host lends",
-            script.serves
+        SettingsNotice::risk(
+            NoticeKind::Other("unsandboxed_account_provider".to_owned()),
+            shown,
+        )
+        .value(&script.serves)
+        .detail(
+            "serves ai6_account_provider and runs with the Station's privileges: that interpreter is no sandbox, so the library could read what the Station can, not only what its host lends",
         )
     })
 }
@@ -1321,9 +1343,9 @@ pub(super) fn unchecked(
         if let Some(why) = account_provider_refusal(&script) {
             summary.refused.push(format!("{shown}: {why}"));
         } else if script.kinds.iter().any(|kind| is_script_kind(kind)) {
-            if let Some(why) = unsandboxed_accounts(&script, &shown) {
+            if let Some(notice) = unsandboxed_accounts(&script, &shown) {
                 summary.policy_keys.unsandboxed_account_provider = true;
-                summary.weakened.push(why);
+                summary.notices.push(notice);
             }
             accepted.push(Accepted {
                 manifest,

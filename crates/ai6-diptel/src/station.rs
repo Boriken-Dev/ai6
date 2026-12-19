@@ -239,6 +239,206 @@ impl SettingFinding {
     }
 }
 
+/// How an operator should see a settings notice.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    ToValue,
+    FromValue,
+    Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum SettingsClass {
+    /// A value the person chose that differs from its default.
+    Configured,
+    /// A value that widens what can be reached.
+    RiskStatus,
+    /// A value the application could not apply, or an exposure it found unasked.
+    Fallback,
+}
+
+/// What a settings notice states about its setting.
+#[derive(
+    Clone,
+    Debug,
+    Deserialize,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    ToValue,
+    FromValue,
+    Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// The setting holds a value other than its default.
+    NonDefault,
+    /// A connection is not encrypted.
+    Unencrypted,
+    /// A file is readable by users other than its owner.
+    OpenToOthers,
+    /// Files that were open to others were made readable by their owner alone.
+    MadePrivate,
+    /// A library is pinned by a SHA-1 digest.
+    PinnedBySha1,
+    /// A provider library loaded although no pin accepts it.
+    PluginUnpinned,
+    /// A provider library loaded although its digest differs from its pin.
+    PluginMismatch,
+    /// The setting is held by another layer and is not applied.
+    NotApplied,
+    /// Something the application needs could not be used.
+    Unavailable,
+    /// A kind a newer sender names and this reader does not know.
+    #[serde(untagged)]
+    #[map(other)]
+    Other(String),
+}
+
+/// One fact about a setting, for a person to read: a producer states its class, setting, value and
+/// default, and the sentence is made from them by [`line`](Self::line) and never read back.
+#[derive(
+    Clone,
+    Debug,
+    Deserialize,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    ToValue,
+    FromValue,
+    Schema,
+)]
+pub struct SettingsNotice {
+    /// The reason this notice is shown.
+    pub class: SettingsClass,
+    /// What the notice states.
+    pub kind: NoticeKind,
+    /// The setting the notice is about, or the thing it names when it is not one setting.
+    pub path: String,
+    /// The effective value, as it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The default the value is compared with, as it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// Why it matters, or what went wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The Run, Theater or file the notice is scoped to, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+impl SettingsNotice {
+    /// A notice of `class` and `kind` about the setting `path`.
+    #[must_use]
+    pub fn new(class: SettingsClass, kind: NoticeKind, path: impl Into<String>) -> Self {
+        Self {
+            class,
+            kind,
+            path: path.into(),
+            value: None,
+            default: None,
+            detail: None,
+            scope: None,
+        }
+    }
+
+    /// A configured choice: `path` holds `value` where `default` is the default.
+    #[must_use]
+    pub fn non_default(
+        path: impl Into<String>,
+        value: impl std::fmt::Display,
+        default: impl std::fmt::Display,
+    ) -> Self {
+        Self::new(SettingsClass::Configured, NoticeKind::NonDefault, path)
+            .value(value)
+            .default_value(default)
+    }
+
+    /// A setting that widens what can be reached.
+    #[must_use]
+    pub fn risk(kind: NoticeKind, path: impl Into<String>) -> Self {
+        Self::new(SettingsClass::RiskStatus, kind, path)
+    }
+
+    /// A setting the application could not apply, or an exposure it found unasked.
+    #[must_use]
+    pub fn fallback(kind: NoticeKind, path: impl Into<String>) -> Self {
+        Self::new(SettingsClass::Fallback, kind, path)
+    }
+
+    /// Sets the effective value.
+    #[must_use]
+    pub fn value(mut self, value: impl std::fmt::Display) -> Self {
+        self.value = Some(value.to_string());
+        self
+    }
+
+    /// Sets the default the value is compared with.
+    #[must_use]
+    pub fn default_value(mut self, default: impl std::fmt::Display) -> Self {
+        self.default = Some(default.to_string());
+        self
+    }
+
+    /// Sets why it matters, or what went wrong.
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Names the Run, Theater or file the notice is scoped to.
+    #[must_use]
+    pub fn in_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    /// The notice as a sentence, made from its fields: `SCOPE: PATH = VALUE (default: DEFAULT):
+    /// DETAIL`, each part only when the notice has it.
+    #[must_use]
+    pub fn line(&self) -> String {
+        let mut line = String::new();
+        if let Some(scope) = &self.scope {
+            line.push_str(scope);
+            line.push_str(": ");
+        }
+        line.push_str(&self.path);
+        if let Some(value) = &self.value {
+            line.push_str(" = ");
+            line.push_str(value);
+        }
+        if let Some(default) = &self.default {
+            line.push_str(" (default: ");
+            line.push_str(default);
+            line.push(')');
+        }
+        if let Some(detail) = &self.detail {
+            line.push_str(": ");
+            line.push_str(detail);
+        }
+        line
+    }
+}
+
 /// What judging a Station's settings produced, plus runtime notices.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
@@ -253,7 +453,7 @@ pub struct SettingsStatus {
     /// Runtime notices (unreadable files, non-default runtime states, permission warnings).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default, skip_serializing_if = Vec::is_empty)]
-    pub notices: Vec<String>,
+    pub notices: Vec<SettingsNotice>,
 }
 
 fn read_key<'de, D, T>(deserializer: D) -> Result<T, D::Error>

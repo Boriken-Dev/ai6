@@ -15,6 +15,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
+
 #[cfg(windows)]
 mod windows;
 
@@ -330,9 +332,9 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// One line saying which files were tightened; `None` when there were none.
+    /// A notice saying which files were tightened; `None` when there were none.
     #[must_use]
-    pub fn report(&self) -> Option<String> {
+    pub fn report(&self) -> Option<SettingsNotice> {
         if self.tightened.is_empty() {
             return None;
         }
@@ -341,22 +343,27 @@ impl Kept {
             .iter()
             .map(|path| path.display().to_string())
             .collect();
-        Some(format!(
-            "made these private files readable by their owner alone: {}",
-            names.join(", ")
-        ))
+        Some(
+            SettingsNotice::new(
+                SettingsClass::Configured,
+                NoticeKind::MadePrivate,
+                "private files",
+            )
+            .value(names.join(", "))
+            .detail("made readable by their owner alone"),
+        )
     }
 
-    /// The files left open to others, as a program reports a weakening.
+    /// One notice for each file left open to others.
     #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
+    pub fn weakenings(&self) -> Vec<SettingsNotice> {
         self.refused
             .iter()
             .map(|(path, why)| {
-                format!(
-                    "{} is open to other users and could not be made private: {why}",
-                    path.display()
-                )
+                SettingsNotice::fallback(NoticeKind::OpenToOthers, path.display().to_string())
+                    .detail(format!(
+                        "open to other users and could not be made private: {why}"
+                    ))
             })
             .collect()
     }
@@ -492,7 +499,7 @@ mod tests {
         let kept = keep_private([path.clone()]);
         assert!(kept.tightened.is_empty());
         assert_eq!(kept.refused.len(), 1);
-        assert!(kept.weakenings()[0].contains("open to other users"));
+        assert_eq!(kept.weakenings()[0].kind, NoticeKind::OpenToOthers);
     }
 
     #[test]

@@ -37,8 +37,9 @@ pub(in super::super) struct StationState {
     /// instance takes writes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     source_writes: Vec<FailingWrite>,
-    /// Provider libraries loaded although no pin or publisher accepts them.
-    plugins_weakened: Vec<String>,
+    /// What the plugin scan reports: provider libraries loaded although no pin or publisher
+    /// accepts them, and the like.
+    plugin_notices: Vec<crate::station::settings_status::SettingsNotice>,
     /// What the charge may do here, as the Station enforces it.
     limits: Limits,
 }
@@ -209,7 +210,7 @@ pub(in super::super) fn station_state(
         theaters,
         safe_houses,
         source_writes: health::failing_writes(state),
-        plugins_weakened: state.plugins.scan_summary().weakened.clone(),
+        plugin_notices: state.plugins.scan_summary().notices.clone(),
         limits: limits(state),
     }
 }

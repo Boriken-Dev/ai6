@@ -9,6 +9,7 @@
 //! one stopped. Authorized sleepers queue their briefs from the same pass.
 
 use crate::TimelineDetailKey;
+use crate::station::settings_status::SettingsNotice;
 use crate::wire::{PollFailure, PollStep};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,9 +90,8 @@ impl StatusWords {
     }
 }
 
-/// What each Operation's `intake` changes from the default, worded for a log line and the
-/// check-in.
-pub(crate) fn intake_non_defaults(roster: &Roster) -> Vec<String> {
+/// What each Operation's `intake` changes from the default, as notices for the check-in.
+pub(crate) fn intake_non_defaults(roster: &Roster) -> Vec<SettingsNotice> {
     roster
         .operations()
         .filter(|operation| !operation.sources.is_empty())
@@ -99,7 +99,7 @@ pub(crate) fn intake_non_defaults(roster: &Roster) -> Vec<String> {
             operation
                 .intake
                 .non_default()
-                .map(|line| format!("Operation {:?}: {line}", operation.id))
+                .map(|notice| notice.in_scope(format!("Operation {:?}", operation.id)))
         })
         .collect()
 }

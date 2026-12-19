@@ -113,6 +113,77 @@ class SettingFinding {
   );
 }
 
+/// One fact about a setting a Station reports: its class and kind, the setting, its value and its
+/// default. A person reads [line], which is made from those fields and never read back.
+class SettingNotice {
+  const SettingNotice({
+    required this.kind,
+    required this.path,
+    this.settingClass = 'fallback',
+    this.value,
+    this.defaultValue,
+    this.detail,
+    this.scope,
+  });
+
+  /// `configured`, `risk_status` or `fallback`.
+  final String settingClass;
+
+  /// What the notice states: `non_default`, `not_applied`, `unavailable`, or a kind a newer
+  /// Station names.
+  final String kind;
+
+  /// The setting the notice is about, or the thing it names when it is not one setting.
+  final String path;
+  final String? value;
+  final String? defaultValue;
+
+  /// Why it matters, or what went wrong.
+  final String? detail;
+
+  /// The Run, Theater or file the notice is scoped to, when it is one.
+  final String? scope;
+
+  factory SettingNotice.fromWire(
+    WireStationBoardStationsTheatersNotices wire,
+  ) => SettingNotice(
+    settingClass: wire.classValue,
+    kind: wire.kind,
+    path: wire.path,
+    value: wire.value,
+    defaultValue: wire.defaultValue,
+    detail: wire.detail,
+    scope: wire.scope,
+  );
+
+  factory SettingNotice.fromJson(Map<String, dynamic> json) =>
+      SettingNotice.fromWire(
+        WireStationBoardStationsTheatersNotices.fromJson(json),
+      );
+
+  /// `SCOPE: PATH = VALUE (default: DEFAULT): DETAIL`, each part only when the notice has it.
+  String get line {
+    final text = StringBuffer();
+    if (scope != null) text.write('$scope: ');
+    text.write(path);
+    if (value != null) text.write(' = $value');
+    if (defaultValue != null) text.write(' (default: $defaultValue)');
+    if (detail != null) text.write(': $detail');
+    return text.toString();
+  }
+
+  /// The same notice for a Theater, its scope naming the Theater first.
+  SettingNotice inTheater(String theater) => SettingNotice(
+    settingClass: settingClass,
+    kind: kind,
+    path: path,
+    value: value,
+    defaultValue: defaultValue,
+    detail: detail,
+    scope: scope == null ? theater : '$theater: $scope',
+  );
+}
+
 /// The policy in force, the values outside it and the runtime notices.
 class SettingsStatus {
   const SettingsStatus({
@@ -124,8 +195,8 @@ class SettingsStatus {
   final String policy;
   final List<SettingFinding> findings;
 
-  /// Runtime notices in plain text; they are not judged against the policy.
-  final List<String> notices;
+  /// Runtime notices; they are not judged against the policy.
+  final List<SettingNotice> notices;
 
   bool get isEmpty => findings.isEmpty && notices.isEmpty;
 
@@ -133,7 +204,7 @@ class SettingsStatus {
       SettingsStatus(
         policy: wire.policy,
         findings: wire.findings.map(SettingFinding.fromWire).toList(),
-        notices: wire.notices,
+        notices: wire.notices.map(SettingNotice.fromWire).toList(),
       );
 
   /// The findings of one Operation: those of the section named `operation:` and its ID.
@@ -165,7 +236,7 @@ class SettingsFindings extends StatelessWidget {
 
   final String policy;
   final List<SettingFinding> findings;
-  final List<String> notices;
+  final List<SettingNotice> notices;
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +249,7 @@ class SettingsFindings extends StatelessWidget {
           Text('Outside policy $policy', style: theme.textTheme.titleSmall),
           for (final finding in findings) SettingFindingRow(finding),
         ],
-        for (final notice in notices) Text(notice),
+        for (final notice in notices) Text(notice.line),
       ],
     );
   }

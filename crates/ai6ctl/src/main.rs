@@ -6168,7 +6168,7 @@ fn print_stations(board: &StationBoard) {
                 println!(
                     "  notice: theater {}: {}",
                     plain(&theater.id),
-                    plain(notice)
+                    plain(&notice.line())
                 );
             }
         }
@@ -6183,7 +6183,7 @@ fn print_settings(settings: Option<&ai6::wire::SettingsStatus>, indent: &str) {
     };
     policy::print_findings(&settings.findings, indent);
     for notice in &settings.notices {
-        println!("{indent}notice\t{}", plain(notice));
+        println!("{indent}notice\t{}", plain(&notice.line()));
     }
 }
 

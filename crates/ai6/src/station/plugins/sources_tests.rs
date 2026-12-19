@@ -319,10 +319,15 @@ fn report_loads_an_unpinned_script_library_as_a_weakening_and_off_checks_nothing
         .scan_summary()
         .clone();
     assert!(
-        report.weakened.iter().any(|line| line.contains(&format!(
-            "library secret_echo.guatiao is not pinned ({}) and loads because the plugin profile is report",
-            digest_of(&manifest)
-        ))),
+        report
+            .notices
+            .iter()
+            .any(|notice| notice.path == "library secret_echo.guatiao"
+                && notice.kind == crate::station::settings_status::NoticeKind::PluginUnpinned
+                && notice.value.as_deref() == Some(digest_of(&manifest).to_string().as_str())
+                && notice
+                    .line()
+                    .contains("loads because the plugin profile is report")),
         "{report:?}"
     );
     assert!(report.refused.is_empty());
@@ -576,9 +581,9 @@ fn a_module_that_names_a_file_outside_the_bundle_is_refused_under_every_profile(
             assert!(summary.loaded.is_empty() && summary.checked.is_empty());
             assert!(
                 !summary
-                    .weakened
+                    .notices
                     .iter()
-                    .any(|line| line.contains("lib.guatiao")),
+                    .any(|notice| notice.line().contains("lib.guatiao")),
                 "{summary:?}"
             );
         }
@@ -1076,12 +1081,14 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
         "one interpreter holds every library's host: one scope, the union"
     );
     assert_eq!(manifests_of(&groups), [3]);
-    let weakening = weakening.expect("a library reaches more than its pin approves");
+    let weakening = weakening
+        .expect("a library reaches more than its pin approves")
+        .line();
     for needed in [
         "reader gains ai6_secret",
         "keeper gains ai6_source",
         "plain gains ai6_secret, ai6_source",
-        "union of their reaches (ai6_secret, ai6_source)",
+        "python libraries = ai6_secret, ai6_source",
     ] {
         assert!(weakening.contains(needed), "{needed}: {weakening}");
     }
@@ -1804,10 +1811,9 @@ fn a_setting_given_at_other_than_its_default_is_reported_under_every_profile() {
         ] {
             let served = source_serving(profile, key);
             assert!(
-                served
-                    .weakened
-                    .iter()
-                    .any(|line| line.contains(&format!("`{key}` = \"/elsewhere\" (no default)"))),
+                served.notices.iter().any(|notice| notice.path == key
+                    && notice.value.as_deref() == Some("\"/elsewhere\"")
+                    && notice.default.is_none()),
                 "{profile:?}: {served:?}"
             );
             assert!(served.failed.is_empty(), "{profile:?}: {served:?}");
@@ -1884,9 +1890,11 @@ fn a_nested_setting_is_reported_with_its_default_and_one_at_its_default_is_not()
         assert_eq!(seen.len(), 1, "{raised:?}");
         assert!(
             raised
-                .weakened
+                .notices
                 .iter()
-                .any(|line| line.contains("`limits.cap` = 50 (default: 10)")),
+                .any(|notice| notice.path == "limits.cap"
+                    && notice.value.as_deref() == Some("50")
+                    && notice.default.as_deref() == Some("10")),
             "{raised:?}"
         );
         assert!(raised.failed.is_empty(), "{raised:?}");
@@ -1896,7 +1904,7 @@ fn a_nested_setting_is_reported_with_its_default_and_one_at_its_default_is_not()
     });
     assert_eq!(seen.len(), 1, "{same:?}");
     assert!(
-        same.weakened.is_empty() && same.failed.is_empty(),
+        same.notices.is_empty() && same.failed.is_empty(),
         "{same:?}"
     );
 }
@@ -1968,7 +1976,11 @@ fn weakened_by(dir: &Path) -> Vec<String> {
     let accepted =
         super::sources::unchecked(&paths_of(dir), &BundleLimits::default(), &mut summary);
     assert_eq!(accepted.len(), 1, "{summary:?}");
-    summary.weakened
+    summary
+        .notices
+        .iter()
+        .map(crate::station::settings_status::SettingsNotice::line)
+        .collect()
 }
 
 #[test]
@@ -1990,7 +2002,7 @@ fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() 
         let weakened = weakened_by(scratch.path());
         assert_eq!(weakened.len(), 1, "{serves}: {weakened:?}");
         assert!(
-            weakened[0].contains(&format!("({serves})"))
+            weakened[0].contains(&format!("= {serves}:"))
                 && weakened[0].contains("runs with the Station's privileges"),
             "{weakened:?}"
         );

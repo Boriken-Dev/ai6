@@ -29,6 +29,7 @@ use ai6::directorates::section_00::ledger_seed::{SeedRequest, Seeding, new_sessi
 use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::station::settings_status::{NoticeKind, SettingsNotice};
 use ai6::{
     AgentSession, Answer, ChoiceInfo, ConfigInfo, HarnessStdio, ModelInfo, SessionInfo,
     SessionList, StartOptions,
@@ -921,27 +922,35 @@ impl AgentHandler for AcpHandler {
 
     /// `unconfined_desk`: a `desk` Run runs with the agent's own tools. `client_tools`: a Run on a
     /// remote Theater trusts the agent to work only through the client.
-    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
+    fn weakenings(&self) -> Result<Vec<SettingsNotice>, ProviderError> {
         let Some(settings) = &self.settings else {
             return Ok(Vec::new());
         };
-        let mut weakenings = Vec::new();
+        let mut notices = Vec::new();
         if settings.unconfined_desk {
-            weakenings.push(
-                "unconfined_desk starts its desk Runs with whatever tools the ACP agent has, \
-                 commands among them"
-                    .to_owned(),
+            notices.push(
+                SettingsNotice::risk(
+                    NoticeKind::Other("unconfined_desk".to_owned()),
+                    "unconfined_desk",
+                )
+                .value(true)
+                .default_value(false)
+                .detail(
+                    "desk Runs start with whatever tools the ACP agent has, commands among them",
+                ),
             );
         }
         if settings.client_tools {
-            weakenings.push(
-                "client_tools starts the ACP agent's Runs on a remote Theater on the word that it \
-                 does its file and shell work only through the client's fs and terminal requests; \
-                 one that does its own acts on the Station's machine"
-                    .to_owned(),
+            notices.push(
+                SettingsNotice::risk(NoticeKind::Other("client_tools".to_owned()), "client_tools")
+                    .value(true)
+                    .default_value(false)
+                    .detail(
+                        "the ACP agent's Runs on a remote Theater start on the word that it does its file and shell work only through the client's fs and terminal requests; one that does its own acts on the Station's machine",
+                    ),
             );
         }
-        Ok(weakenings)
+        Ok(notices)
     }
 
     fn start(

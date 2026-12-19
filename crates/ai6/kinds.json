@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "ai6_agent_handler",
-      "floor_hash": 3630239796,
+      "floor_hash": 1059196264,
       "object": false,
       "doc": "Starts or resumes the configured Agent implementation.",
       "slots": [
@@ -126,7 +126,7 @@
           "answer": {
             "type": "value"
           },
-          "doc": "Each way this handler's settings are looser than its default, one line each, for the\nStation to report. The default: none."
+          "doc": "Each setting of this handler that the Station reports, as a notice stating its class, value\nand default. The default: none."
         },
         {
           "name": "clearance_refusal",

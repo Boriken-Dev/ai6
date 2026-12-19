@@ -587,10 +587,14 @@ fn a_desk_run_starts_only_on_a_setting_reported_as_a_weakening() {
     }
     let weakenings = handler("unconfined_desk = true\n").weakenings().unwrap();
     assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-    assert!(weakenings[0].contains("unconfined_desk"), "{weakenings:?}");
-    assert_eq!(handler("").weakenings().unwrap(), Vec::<String>::new());
+    assert_eq!(weakenings[0].path, "unconfined_desk", "{weakenings:?}");
+    assert_eq!(
+        weakenings[0].class,
+        ai6::station::settings_status::SettingsClass::RiskStatus
+    );
+    assert!(handler("").weakenings().unwrap().is_empty());
     let unset = from_text("").unwrap();
-    assert_eq!(unset.weakenings().unwrap(), Vec::<String>::new());
+    assert!(unset.weakenings().unwrap().is_empty());
 }
 
 #[test]
@@ -867,7 +871,7 @@ fn an_agent_known_to_work_for_itself_is_refused_even_when_its_record_opts_in() {
 fn the_opt_in_is_a_weakening() {
     let weak = handler("client_tools = true\n").weakenings().unwrap();
     assert!(
-        weak.iter().any(|line| line.contains("client_tools")),
+        weak.iter().any(|notice| notice.path == "client_tools"),
         "{weak:?}"
     );
     assert!(handler("").weakenings().unwrap().is_empty());

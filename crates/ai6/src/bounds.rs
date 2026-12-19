@@ -1,6 +1,6 @@
 //! The value types of limits and durations in settings: [`Limit`] (a count or a size that may
 //! be unbounded), [`Seconds`] (a duration) and [`TimeLimit`] (a duration that may be
-//! unbounded), and [`looser`], which names the settings looser than their defaults.
+//! unbounded), and [`looser`], which states the settings looser than their defaults as notices.
 //!
 //! An unbounded value is written `null`, or the string `"none"` in a format with no null
 //! (TOML). A duration is a number of seconds, whole or fractional, finite and not negative.
@@ -14,6 +14,8 @@ use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
 use ai6_api::{NO_BOUND, NO_BOUND_LABEL, is_no_bound, unbounded_in};
+
+use crate::station::settings_status::SettingsNotice;
 
 /// A number of seconds, for a renderer to show as a length of time.
 const SECONDS_FORMAT: &str = "seconds";
@@ -284,9 +286,9 @@ impl<'de> Deserialize<'de> for TimeLimit {
     }
 }
 
-/// One line per setting in `current` looser than in `default`, both the serialized form of
-/// the same settings struct: `"PATH VALUE is looser than the default DEFAULT"`, `PATH` being
-/// `prefix` and the keys down to the setting, joined by dots.
+/// One notice per setting in `current` looser than in `default`, both the serialized form of
+/// the same settings struct: its path is `prefix` and the keys down to the setting, joined by
+/// dots, with the value and the default.
 ///
 /// A number is looser when it is larger, and no bound (`null`) is looser than any number;
 /// for a key named in `smaller_is_looser` (by its own name or its whole path) a smaller number
@@ -296,7 +298,7 @@ pub fn looser(
     current: &(impl Serialize + ?Sized),
     default: &(impl Serialize + ?Sized),
     smaller_is_looser: &[&str],
-) -> Vec<String> {
+) -> Vec<SettingsNotice> {
     let (Some(current), Some(default)) = (Setting::of(current), Setting::of(default)) else {
         return Vec::new();
     };
@@ -405,7 +407,7 @@ fn walk(
     current: &Setting,
     default: &Setting,
     smaller_is_looser: &[&str],
-    lines: &mut Vec<String>,
+    lines: &mut Vec<SettingsNotice>,
 ) {
     match (current, default) {
         (Setting::Table(current), default @ Setting::Table(_)) => {
@@ -421,10 +423,10 @@ fn walk(
             }
         }
         (Setting::NoBound, Setting::Number(default)) => {
-            lines.push(format!("{path} none is looser than the default {default}"));
+            lines.push(SettingsNotice::non_default(path, "none", default));
         }
         (Setting::Word(word), Setting::Number(default)) if word == NO_BOUND => {
-            lines.push(format!("{path} none is looser than the default {default}"));
+            lines.push(SettingsNotice::non_default(path, "none", default));
         }
         (Setting::Number(value), Setting::Number(bound)) => {
             let (Some(value_f), Some(bound_f)) = (value.as_f64(), bound.as_f64()) else {
@@ -439,7 +441,7 @@ fn walk(
                 value_f > bound_f
             };
             if is_looser {
-                lines.push(format!("{path} {value} is looser than the default {bound}"));
+                lines.push(SettingsNotice::non_default(path, value, bound));
             }
         }
         _ => {}
@@ -595,13 +597,13 @@ mod tests {
     fn looser_names_each_setting_past_its_default() {
         let default = serde_json::json!({"a": {"count": 5, "min": 4, "off": 1}, "b": 2});
         let current = serde_json::json!({"a": {"count": 6, "min": 3, "off": null}, "b": 1});
-        let lines = looser("x", &current, &default, &["min"]);
+        let notices = looser("x", &current, &default, &["min"]);
         assert_eq!(
-            lines,
+            crate::station::settings_status::lines(&notices),
             [
-                "x.a.count 6 is looser than the default 5",
-                "x.a.min 3 is looser than the default 4",
-                "x.a.off none is looser than the default 1",
+                "x.a.count = 6 (default: 5)",
+                "x.a.min = 3 (default: 4)",
+                "x.a.off = none (default: 1)",
             ]
         );
         assert!(looser("x", &default, &default, &[]).is_empty());

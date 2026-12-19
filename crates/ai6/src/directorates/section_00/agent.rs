@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio};
+use crate::station::settings_status::SettingsNotice;
 
 use super::loadout::{LoadoutSupport, RunLoadout};
 use super::session_command::SessionCommands;
@@ -823,9 +824,9 @@ pub trait AgentHandler: Send + Sync {
         ))
     }
 
-    /// Each way this handler's settings are looser than its default, one line each, for the
-    /// Station to report. The default: none.
-    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
+    /// Each setting of this handler that the Station reports, as a notice stating its class, value
+    /// and default. The default: none.
+    fn weakenings(&self) -> Result<Vec<SettingsNotice>, ProviderError> {
         Ok(Vec::new())
     }
 
@@ -940,7 +941,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3630239796);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 1059196264);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

@@ -104,7 +104,12 @@ String stationBoardResponse() => jsonEncode({
             ],
           },
           'notices': [
-            'ambient credential on the Theater: an SSH agent (SSH_AUTH_SOCK)',
+            {
+              'class': 'fallback',
+              'kind': 'ambient_credential',
+              'path': 'ambient credential on the Theater',
+              'value': 'an SSH agent (SSH_AUTH_SOCK)',
+            },
           ],
         },
         {

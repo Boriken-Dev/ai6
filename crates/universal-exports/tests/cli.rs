@@ -378,7 +378,10 @@ fn a_gateway_closes_its_key_files_that_are_open_to_other_users_and_says_which() 
     }
     let lines: Vec<_> = said
         .lines()
-        .filter(|line| line.contains("private files readable by their owner alone"))
+        .filter(|line| {
+            line.contains("private files = ")
+                && line.contains(": made readable by their owner alone")
+        })
         .collect();
     assert_eq!(lines.len(), 1, "{said}");
     assert!(lines[0].contains("INFO"), "{said}");

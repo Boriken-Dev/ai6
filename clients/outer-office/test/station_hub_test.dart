@@ -541,7 +541,14 @@ void main() {
                     layer: 'system',
                   ),
                 ],
-                'notices': ['ambient credential on the Theater: shell login'],
+                'notices': [
+                  {
+                    'class': 'fallback',
+                    'kind': 'ambient_credential',
+                    'path': 'ambient credential on the Theater',
+                    'value': 'shell login',
+                  },
+                ],
               },
             ],
           }),
@@ -563,7 +570,7 @@ void main() {
     expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
     expect(find.widgetWithText(Chip, 'report'), findsOneWidget);
     expect(
-      find.text('ambient credential on the Theater: shell login'),
+      find.text('ambient credential on the Theater = shell login'),
       findsOneWidget,
     );
   });
@@ -607,7 +614,14 @@ void main() {
                       response: 'refuse',
                     ),
                   ],
-                  'notices': ['Handler settings could not be applied'],
+                  'notices': [
+                    {
+                      'class': 'fallback',
+                      'kind': 'unavailable',
+                      'path': 'Handler settings',
+                      'detail': 'could not be applied',
+                    },
+                  ],
                 },
               }),
             ],
@@ -624,7 +638,7 @@ void main() {
       expect(find.text('pool:p inherit_credential'), findsOneWidget);
       expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
       expect(
-        find.text('Handler settings could not be applied'),
+        find.text('Handler settings: could not be applied'),
         findsOneWidget,
       );
     },

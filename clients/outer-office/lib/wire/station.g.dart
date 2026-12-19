@@ -187,7 +187,7 @@ class WireStationBoardStationsTheaters {
   final List<WireStationBoardStationsTheatersFindings> findings;
 
   /// Credentials found on the Theater outside AI6's leases, which no policy rule covers.
-  final List<String> notices;
+  final List<WireStationBoardStationsTheatersNotices> notices;
 
   /// What the Theater must have before Runs run there.
   final WireStationBoardStationsTheatersRequires? requires;
@@ -217,7 +217,7 @@ class WireStationBoardStationsTheaters {
     workdir: json['workdir'] == null ? null : json['workdir'] as String,
     unavailable: json['unavailable'] == null ? null : json['unavailable'] as String,
     findings: json['findings'] == null ? const [] : [for (final item0 in json['findings'] as List<dynamic>) WireStationBoardStationsTheatersFindings.fromJson(item0 as Map<String, dynamic>)],
-    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) item0 as String],
+    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) WireStationBoardStationsTheatersNotices.fromJson(item0 as Map<String, dynamic>)],
     requires: json['requires'] == null ? null : WireStationBoardStationsTheatersRequires.fromJson(json['requires'] as Map<String, dynamic>),
     report: json['report'] == null ? null : WireStationBoardStationsTheatersReport.fromJson(json['report'] as Map<String, dynamic>),
     madeFor: json['made_for'] == null ? null : json['made_for'] as String,
@@ -345,6 +345,50 @@ class WireStationBoardStationsTheatersFindingsRule {
     expect: json['expect'] as String,
     value: json['value'] == null ? null : json['value'] as String,
     values: json['values'] == null ? const [] : [for (final item0 in json['values'] as List<dynamic>) item0 as String],
+  );
+}
+
+/// The `WireStationBoardStationsTheatersNotices` shape.
+class WireStationBoardStationsTheatersNotices {
+  const WireStationBoardStationsTheatersNotices({
+    required this.classValue,
+    required this.kind,
+    required this.path,
+    this.value,
+    this.defaultValue,
+    this.detail,
+    this.scope,
+  });
+
+  /// The reason this notice is shown.
+  final String classValue;
+
+  /// What the notice states.
+  final String kind;
+
+  /// The setting the notice is about, or the thing it names when it is not one setting.
+  final String path;
+
+  /// The effective value, as it is shown.
+  final String? value;
+
+  /// The default the value is compared with, as it is shown.
+  final String? defaultValue;
+
+  /// Why it matters, or what went wrong.
+  final String? detail;
+
+  /// The Run, Theater or file the notice is scoped to, when it is one.
+  final String? scope;
+
+  factory WireStationBoardStationsTheatersNotices.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersNotices(
+    classValue: json['class'] as String,
+    kind: json['kind'] as String,
+    path: json['path'] as String,
+    value: json['value'] == null ? null : json['value'] as String,
+    defaultValue: json['default'] == null ? null : json['default'] as String,
+    detail: json['detail'] == null ? null : json['detail'] as String,
+    scope: json['scope'] == null ? null : json['scope'] as String,
   );
 }
 
@@ -595,16 +639,18 @@ class WireStationBoardStationsSettings {
   final List<WireStationBoardStationsSettingsFindings> findings;
 
   /// Runtime notices (unreadable files, non-default runtime states, permission warnings).
-  final List<String> notices;
+  final List<WireStationBoardStationsSettingsNotices> notices;
 
   factory WireStationBoardStationsSettings.fromJson(Map<String, dynamic> json) => WireStationBoardStationsSettings(
     policy: json['policy'] as String,
     findings: json['findings'] == null ? const [] : [for (final item0 in json['findings'] as List<dynamic>) WireStationBoardStationsSettingsFindings.fromJson(item0 as Map<String, dynamic>)],
-    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) item0 as String],
+    notices: json['notices'] == null ? const [] : [for (final item0 in json['notices'] as List<dynamic>) WireStationBoardStationsSettingsNotices.fromJson(item0 as Map<String, dynamic>)],
   );
 }
 
 typedef WireStationBoardStationsSettingsFindings = WireStationBoardStationsTheatersFindings;
+
+typedef WireStationBoardStationsSettingsNotices = WireStationBoardStationsTheatersNotices;
 
 /// The `WireStationBoardStationsDegraded` shape.
 class WireStationBoardStationsDegraded {

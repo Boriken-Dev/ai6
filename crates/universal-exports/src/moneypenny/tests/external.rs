@@ -1145,10 +1145,13 @@ async fn the_settings_report_names_a_gateway_ceiling_that_differs_from_the_assis
     limits.gateway.mcp_requests_per_minute = Some(100_000);
     let served = served_with_limits(limits).await;
     let report = gateway_settings_report(&served).await;
-    assert!(
-        report.contains("mcp_requests_per_minute is set to 100000 (default 120"),
-        "{report}"
-    );
+    for part in [
+        r#""path":"unex.gateway.mcp_requests_per_minute""#,
+        r#""value":"100000""#,
+        r#""default":"120""#,
+    ] {
+        assert!(report.contains(part), "{report}");
+    }
     for forbidden in ["weak", "loose"] {
         assert!(!report.contains(forbidden), "{report}");
     }

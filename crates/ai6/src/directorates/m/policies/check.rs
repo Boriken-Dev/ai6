@@ -10,6 +10,7 @@ use super::{EffectivePolicy, Findings, Install, LimitsFile, PolicyLayers};
 use crate::directorates::m::config::ConfigSnapshot;
 use crate::directorates::m::theaters::Theaters;
 use crate::directorates::q::LoadoutCatalog;
+use crate::station::settings_status::SettingsNotice;
 
 /// Everything a Station's configuration is judged with.
 pub struct StationEvalInput<'a> {
@@ -46,8 +47,8 @@ pub struct Evaluation {
     pub effective: EffectivePolicy,
     /// Every setting outside it.
     pub findings: Findings,
-    /// A line for each rule of the record that was not applied, and why.
-    pub dropped: Vec<String>,
+    /// A notice for each rule of the record that was not applied, and why.
+    pub dropped: Vec<SettingsNotice>,
 }
 
 /// Judges `input` against the three layers' effective policy.
@@ -123,7 +124,7 @@ pub struct PolicyCheck {
     /// The layers: `install`, `system FILE` or `no system file`, `record`.
     pub layers: Vec<String>,
     /// What was set aside without refusing (a rule of the record that a limit holds).
-    pub notices: Vec<String>,
+    pub notices: Vec<SettingsNotice>,
     /// Every setting outside the policy, each with its layer and whether it is refused.
     pub findings: Findings,
     /// Why the judging could not be done, or what it refused as a whole.
@@ -151,7 +152,11 @@ impl PolicyCheck {
             "policy {policy:?}: layers {}",
             self.layers.join(", ")
         ));
-        lines.extend(self.notices.iter().map(|notice| format!("note {notice}")));
+        lines.extend(
+            self.notices
+                .iter()
+                .map(|notice| format!("note {}", notice.line())),
+        );
         lines.extend(self.errors.iter().map(|error| format!("error {error}")));
         let mut refused = 0_usize;
         for finding in &self.findings {

@@ -117,11 +117,11 @@ mod tests {
             assert_eq!(mode(path), 0o600, "{}", path.display());
             assert_eq!(std::fs::read(path).unwrap(), b"key");
         }
-        let report = kept.report().unwrap();
+        let report = kept.report().unwrap().line();
         for path in &all {
             assert!(report.contains(&path.display().to_string()), "{report}");
         }
-        assert!(report.starts_with("made these private files readable by their owner alone: "));
+        assert!(report.starts_with("private files = "), "{report}");
         assert_eq!(
             files.keep_private(),
             Kept::default(),
@@ -160,11 +160,12 @@ mod tests {
         let weakenings = kept.weakenings();
         assert_eq!(weakenings.len(), 1, "{weakenings:?}");
         assert!(
-            weakenings[0].contains("agent-link-identity"),
+            weakenings[0].path.contains("agent-link-identity"),
             "{weakenings:?}"
         );
-        assert!(
-            weakenings[0].contains("open to other users"),
+        assert_eq!(
+            weakenings[0].kind,
+            ai6::station::settings_status::NoticeKind::OpenToOthers,
             "{weakenings:?}"
         );
     }

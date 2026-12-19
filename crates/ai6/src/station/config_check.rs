@@ -10,6 +10,7 @@ use crate::directorates::m::config::ConfigSnapshot;
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
 use crate::directorates::q::LoadoutCatalog;
+use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
 
 /// Judges `snapshot`, the stored configuration `located`'s Station would run as `station`.
 ///
@@ -48,7 +49,10 @@ pub fn check_station(
     };
     let scan = check_libraries_under(&located.value.station.plugins.paths, &plugins);
     for line in scan.failed.iter().chain(&scan.unreadable) {
-        check.notices.push(format!("provider libraries: {line}"));
+        check.notices.push(
+            SettingsNotice::fallback(NoticeKind::Unavailable, "provider libraries")
+                .detail(line.clone()),
+        );
     }
     check_charge_coverage(&mut check, snapshot, station, &scan.checked);
     let secrets_dir = located.secrets_dir().ok();
@@ -134,11 +138,13 @@ fn check_charge_coverage(
                 .iter()
                 .any(|handler| library_for(handler, libraries))
         {
-            check.notices.push(format!(
-                "charge: the Agent {} of {whose}'s charge needs the handler {} and no provider library found here is named for one (a running Station knows the handlers it has)",
-                charge.settings.agent,
-                handlers.join(" or "),
-            ));
+            check.notices.push(
+                SettingsNotice::fallback(NoticeKind::Unavailable, "charge").detail(format!(
+                    "the Agent {} of {whose}'s charge needs the handler {} and no provider library found here is named for one (a running Station knows the handlers it has)",
+                    charge.settings.agent,
+                    handlers.join(" or "),
+                )),
+            );
         }
     }
 }
@@ -233,7 +239,7 @@ fn endpoint_host(endpoint: &str) -> Option<&str> {
 pub fn ssh_theaters_on_station_hosts(
     theaters: &crate::directorates::m::theaters::Theaters,
     nodes: &[crate::directorates::registry::node_grants::StationNode],
-) -> Vec<String> {
+) -> Vec<SettingsNotice> {
     use crate::directorates::m::theaters::TheaterAccess;
     let mut notes = Vec::new();
     for theater in theaters.reachable() {
@@ -245,10 +251,18 @@ pub fn ssh_theaters_on_station_hosts(
                 endpoint_host(endpoint).is_some_and(|host| host.eq_ignore_ascii_case(&ssh.host))
             });
             if there {
-                notes.push(format!(
-                    "Theater {:?} reaches host {} over ssh, where Station {:?} serves a Bohio node: `access = {{ station = {:?} }}` reaches it through the node, with the grants and audit AI6 keeps",
-                    theater.id, ssh.host, node.station, node.station
-                ));
+                notes.push(
+                    SettingsNotice::new(
+                        SettingsClass::Configured,
+                        NoticeKind::Other("ssh_on_station_host".to_owned()),
+                        format!("Theater {:?}", theater.id),
+                    )
+                    .value(&ssh.host)
+                    .detail(format!(
+                        "reaches that host over ssh, where Station {:?} serves a Bohio node: `access = {{ station = {:?} }}` reaches it through the node, with the grants and audit AI6 keeps",
+                        node.station, node.station
+                    )),
+                );
             }
         }
     }
@@ -287,10 +301,10 @@ mod tests {
         let notes =
             ssh_theaters_on_station_hosts(&theaters(), &[node("b", "tcp://host-b.example:0")]);
         assert_eq!(notes.len(), 1, "{notes:?}");
+        let line = notes[0].line();
         assert!(
-            notes[0].contains("\"b-ssh\"") && notes[0].contains("station = \"b\""),
-            "{}",
-            notes[0]
+            line.contains("\"b-ssh\"") && line.contains("station = \"b\""),
+            "{line}"
         );
     }
 

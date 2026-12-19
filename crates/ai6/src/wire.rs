@@ -70,7 +70,9 @@ use crate::{
     MissionUsage, MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout,
     Requirements, Resources, Restriction, RouteRef, RunEnd, RunStart, StationReport,
 };
-pub use ai6_diptel::station::{RuleView, SettingFinding, SettingsStatus};
+pub use ai6_diptel::station::{
+    NoticeKind, RuleView, SettingFinding, SettingsClass, SettingsNotice, SettingsStatus,
+};
 
 /// One Run entry returned by the public board API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
@@ -406,7 +408,7 @@ pub struct BoardTheater {
     /// Credentials found on the Theater outside AI6's leases, which no policy rule covers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
-    pub notices: Vec<String>,
+    pub notices: Vec<SettingsNotice>,
     /// What the Theater must have before Runs run there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requirements>,

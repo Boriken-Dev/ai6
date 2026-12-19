@@ -772,7 +772,9 @@ async fn a_stations_findings_of_an_operation_show_only_to_those_who_read_it() {
                          "rule": {"expect": "equal", "value": "1.3"},
                          "reason": "differs", "response": "report"}
                     ],
-                    "notices": ["a runtime notice"]
+                    "notices": [
+                        {"class": "fallback", "kind": "unavailable", "path": "a runtime notice"}
+                    ]
                 }
             }))
             .unwrap(),
@@ -800,5 +802,8 @@ async fn a_stations_findings_of_an_operation_show_only_to_those_who_read_it() {
         .map(|finding| finding["section"].as_str().unwrap())
         .collect();
     assert_eq!(sections, ["operation:G", "tls"], "{worker}");
-    assert_eq!(worker["settings"]["notices"], json!(["a runtime notice"]));
+    assert_eq!(
+        worker["settings"]["notices"],
+        json!([{"class": "fallback", "kind": "unavailable", "path": "a runtime notice"}])
+    );
 }

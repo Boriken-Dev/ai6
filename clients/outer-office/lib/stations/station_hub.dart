@@ -265,9 +265,9 @@ class StationHub extends StatelessWidget {
       for (final theater in station.theaters) ...theater.findings,
     ];
     final notices = [
-      ...?station.settings?.notices,
+      ...?station.settings?.notices.map((notice) => notice.line),
       for (final theater in station.theaters)
-        for (final notice in theater.notices) '${theater.id}: $notice',
+        for (final notice in theater.notices) notice.inTheater(theater.id).line,
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,4 +1,4 @@
-use ai6::station::settings_status::{SettingsNotice, log};
+use ai6::station::settings_status::{log, log_line};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1250,10 +1250,10 @@ async fn serve(args: ServeArgs) -> ExitCode {
     // The Station owns its identity and keys: what is open to other users is closed before use.
     let kept = ai6::station::private_files::keep_private(&opened.state_dir, &opened.identity_dir);
     if let Some(report) = kept.report() {
-        eprintln!("ai6: info: {report}");
+        eprintln!("{}", log_line("ai6", &report));
     }
-    for warning in kept.weakenings() {
-        eprintln!("ai6: {warning}");
+    for notice in kept.weakenings() {
+        eprintln!("{}", log_line("ai6", &notice));
     }
     let system_policies = match located.system_policies() {
         Ok(system) => system,
@@ -1986,8 +1986,8 @@ fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCo
     for problem in summary.failed.iter().chain(&summary.unreadable) {
         eprintln!("ai6: {problem}");
     }
-    for weakening in &summary.weakened {
-        log("ai6", SettingsNotice::plugin(weakening));
+    for notice in &summary.notices {
+        log("ai6", notice.clone());
     }
     if summary.checked.is_empty() {
         eprintln!("ai6: no AI6 provider library to check");

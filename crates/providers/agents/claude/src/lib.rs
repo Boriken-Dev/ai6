@@ -39,6 +39,9 @@ use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::micro_usd;
+#[cfg(test)]
+use ai6::station::settings_status::lines;
+use ai6::station::settings_status::{SettingsNotice, allowed_tool};
 use ai6::{
     AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CacheLifetime, DENIED_EVENT,
     LIMIT_EVENT, LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend,
@@ -397,10 +400,12 @@ impl AgentHandler for ClaudeHandler {
     /// Each rule of `allowed_tools` that a default list does not hold. A rule the settings deny as
     /// well allows nothing, so it is not one. A rule for what only `desk` keeps out is one however
     /// the Agent is configured, since any Agent can come to work at `desk`.
-    fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
+    fn weakenings(&self) -> Result<Vec<SettingsNotice>, ProviderError> {
         let denied = &self.settings.denied_tools;
         let plugin = self.config.hook_plugin.then(|| {
-            "hook_plugin: each Run's Claude Code reports turn failures and subagent output to a loopback listener whose token the Run's commands can read, so a Run can claim a limit and move to another account".to_owned()
+            SettingsNotice::non_default("hook_plugin", true, false).detail(
+                "each Run's Claude Code reports turn failures and subagent output to a loopback listener whose token the Run's commands can read, so a Run can claim a limit and move to another account",
+            )
         });
         Ok(plugin
             .into_iter()
@@ -411,19 +416,17 @@ impl AgentHandler for ClaudeHandler {
                     .filter(|rule| !denied.contains(rule))
                     .filter_map(|rule| {
                         if DESK_DENIED.contains(&rule_tool(rule)) {
-                            Some(format!(
-                                "allowed_tools adds {rule} to what its desk Runs may call"
-                            ))
+                            Some(allowed_tool(rule, "desk", None))
                         } else if READ_TOOLS.contains(&rule.as_str()) {
-                            Some(format!(
-                                "allowed_tools adds {rule} to what its desk Runs may call: it lifts the working-directory rooting of their reads"
+                            Some(allowed_tool(
+                                rule,
+                                "desk",
+                                Some("it lifts the working-directory rooting of their reads"),
                             ))
                         } else if FIELD_ALLOWED.contains(&rule.as_str()) {
                             None
                         } else {
-                            Some(format!(
-                                "allowed_tools adds {rule} to what its field Runs may call"
-                            ))
+                            Some(allowed_tool(rule, "field", None))
                         }
                     }),
             )
@@ -5855,7 +5858,7 @@ mod tests {
         assert!(handler("").weakenings().unwrap().is_empty());
         let on = handler("hook_plugin = true").weakenings().unwrap();
         assert_eq!(on.len(), 1, "{on:?}");
-        assert!(on[0].starts_with("hook_plugin: "), "{on:?}");
+        assert_eq!(on[0].path, "hook_plugin", "{on:?}");
     }
 
     /// Claude Code reports each retry of a gateway's refusal as `system`/`api_retry`; a token-cap
@@ -6799,11 +6802,11 @@ denied_tools = [\"Bash(rm *)\"]
             format!("{DEFAULT_ALLOWED},WebFetch(domain:example.com),Skill,mcp__docs")
         );
         assert_eq!(
-            handler.weakenings().unwrap(),
+            lines(&handler.weakenings().unwrap()),
             [
-                "allowed_tools adds WebFetch(domain:example.com) to what its field Runs may call",
-                "allowed_tools adds Skill to what its field Runs may call",
-                "allowed_tools adds mcp__docs to what its field Runs may call",
+                "allowed_tools = WebFetch(domain:example.com) (default: []): adds it to what its field Runs may call",
+                "allowed_tools = Skill (default: []): adds it to what its field Runs may call",
+                "allowed_tools = mcp__docs (default: []): adds it to what its field Runs may call",
             ]
         );
     }
@@ -6811,17 +6814,19 @@ denied_tools = [\"Bash(rm *)\"]
     #[test]
     fn only_a_rule_beyond_the_default_list_weakens_a_run() {
         let weakenings = |text: &str| {
-            ClaudeHandler::try_from(config(text))
-                .unwrap()
-                .weakenings()
-                .unwrap()
+            lines(
+                &ClaudeHandler::try_from(config(text))
+                    .unwrap()
+                    .weakenings()
+                    .unwrap(),
+            )
         };
         assert!(weakenings("").is_empty());
         assert!(weakenings("denied_tools = [\"Bash\", \"Read\"]").is_empty());
         assert_eq!(
             weakenings("allowed_tools = [\"Read\", \"Edit(/**)\"]"),
             [
-                "allowed_tools adds Read to what its desk Runs may call: it lifts the working-directory rooting of their reads"
+                "allowed_tools = Read (default: []): adds it to what its desk Runs may call: it lifts the working-directory rooting of their reads"
             ],
             "a bare Read undoes the rooting a desk Run's reads have"
         );
@@ -6957,22 +6962,28 @@ denied_tools = [\"Bash(rm *)\"]
         );
         assert_eq!(flags[1], flags[0]);
         let weakenings = |text: &str| {
-            ClaudeHandler::try_from(config(text))
-                .unwrap()
-                .weakenings()
-                .unwrap()
+            lines(
+                &ClaudeHandler::try_from(config(text))
+                    .unwrap()
+                    .weakenings()
+                    .unwrap(),
+            )
         };
         assert_eq!(
             weakenings(settings),
-            ["allowed_tools adds Bash(git status) to what its desk Runs may call"]
+            [
+                "allowed_tools = Bash(git status) (default: []): adds it to what its desk Runs may call"
+            ]
         );
         assert_eq!(
             weakenings("allowed_tools = [\"PowerShell\"]"),
-            ["allowed_tools adds PowerShell to what its desk Runs may call"]
+            ["allowed_tools = PowerShell (default: []): adds it to what its desk Runs may call"]
         );
         assert_eq!(
             weakenings("allowed_tools = [\"mcp__ai6-theater__exec\"]"),
-            ["allowed_tools adds mcp__ai6-theater__exec to what its desk Runs may call"]
+            [
+                "allowed_tools = mcp__ai6-theater__exec (default: []): adds it to what its desk Runs may call"
+            ]
         );
         assert!(
             weakenings("allowed_tools = [\"Bash\"]\ndenied_tools = [\"Bash\"]").is_empty(),

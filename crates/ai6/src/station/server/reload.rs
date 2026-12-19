@@ -105,8 +105,8 @@ struct Live {
     system_policies: Option<SystemFile>,
     /// Latest policy findings for this Station's active configuration.
     policy_findings: Findings,
-    /// The rules of the `policies` record the system file's limits hold, set aside, one line each.
-    policy_dropped: Vec<String>,
+    /// The rules of the `policies` record the system file's limits hold, set aside, one notice each.
+    policy_dropped: Vec<crate::station::settings_status::SettingsNotice>,
     /// The system file the newest judgement refused, so that a file already refused is neither
     /// judged nor audited again until it changes once more.
     refused_system: Option<(std::time::SystemTime, u64)>,
@@ -116,7 +116,7 @@ struct Live {
 
 impl LiveConfig {
     /// The rules of the `policies` record that the system file's limits hold, set aside.
-    pub(super) fn policy_dropped(&self) -> Vec<String> {
+    pub(super) fn policy_dropped(&self) -> Vec<crate::station::settings_status::SettingsNotice> {
         self.lock().policy_dropped.clone()
     }
 
@@ -208,7 +208,7 @@ impl LiveConfig {
     /// Builds the DipTel `CheckIn.settings` report from the latest policy findings and `notices`.
     pub(super) fn wire_settings(
         &self,
-        notices: Vec<String>,
+        notices: Vec<crate::station::settings_status::SettingsNotice>,
     ) -> ai6_diptel::station::SettingsStatus {
         let live = self.lock();
         let policy = live
@@ -431,7 +431,7 @@ impl LiveConfigBuilder {
         self,
         effective: EffectivePolicy,
         findings: Findings,
-        dropped: Vec<String>,
+        dropped: Vec<crate::station::settings_status::SettingsNotice>,
     ) -> Self {
         {
             let mut live = self.0.lock();

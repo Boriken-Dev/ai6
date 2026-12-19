@@ -1,6 +1,6 @@
 //! Universal Exports gateway command.
 
-use ai6::station::settings_status::{SettingsNotice, log};
+use ai6::station::settings_status::{NoticeKind, SettingsNotice, log};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -466,7 +466,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
             gateway = gateway.secret_trust(trust);
             for warning in gateway.secret_prompt_warnings() {
-                log("universal-exports", SettingsNotice::sealing(&warning));
+                log("universal-exports", warning);
             }
         }
         None => eprintln!(
@@ -532,16 +532,12 @@ async fn run(cli: Cli) -> Result<(), String> {
     .relay_key(relay_key_path.clone());
     let kept = key_files.keep_private();
     if let Some(report) = kept.report() {
-        log("universal-exports", SettingsNotice::configured(report));
+        log("universal-exports", report);
+    }
+    for notice in kept.weakenings() {
+        log("universal-exports", notice);
     }
     for (path, why) in &kept.refused {
-        log(
-            "universal-exports",
-            SettingsNotice::fallback(format!(
-                "{} is open to other users and could not be made private: {why}",
-                path.display()
-            )),
-        );
         degraded.push(ai6::Degradation::new(
             "key-file",
             path.display().to_string(),
@@ -567,7 +563,15 @@ async fn run(cli: Cli) -> Result<(), String> {
                     "this gateway's relay key (fingerprint {fingerprint}) is not the one the other \
                      gateways of this Registry hold"
                 );
-                log("universal-exports", SettingsNotice::fallback(what.clone()));
+                log(
+                    "universal-exports",
+                    SettingsNotice::fallback(
+                        NoticeKind::Other("relay_key_mismatch".to_owned()),
+                        "unex.relay_key",
+                    )
+                    .value(&fingerprint)
+                    .detail("not the key the other gateways of this Registry hold"),
+                );
                 degraded.push(ai6::Degradation::new(
                     "gateway-relay-key",
                     relay_key_path.display().to_string(),
@@ -581,7 +585,8 @@ async fn run(cli: Cli) -> Result<(), String> {
             }
             Err(error) => log(
                 "universal-exports",
-                SettingsNotice::fallback(format!("the relay key is not checked yet: {error}")),
+                SettingsNotice::fallback(NoticeKind::Unavailable, "unex.relay_key")
+                    .detail(format!("not checked yet: {error}")),
             ),
         }
     }
@@ -678,7 +683,11 @@ async fn run(cli: Cli) -> Result<(), String> {
             );
             log(
                 "universal-exports",
-                SettingsNotice::fallback(reason.clone()),
+                SettingsNotice::fallback(
+                    NoticeKind::Other("gateway_link_key_differs".to_owned()),
+                    "the gateway link key",
+                )
+                .detail(reason.clone()),
             );
             degraded.push(ai6::Degradation::new(
                 "gateway-link-key",
@@ -691,9 +700,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         Ok(_) => {}
         Err(error) => log(
             "universal-exports",
-            SettingsNotice::fallback(format!(
-                "the gateway's link key could not be recorded in the Registry: {error}"
-            )),
+            SettingsNotice::fallback(NoticeKind::Unavailable, "the gateway link key")
+                .detail(format!("could not be recorded in the Registry: {error}")),
         ),
     }
     let _browser_webtransport = if browser.webtransport {
@@ -1246,7 +1254,7 @@ fn access_cache(record: &UnexRecord) -> Result<CacheOptions, String> {
         if value > default {
             log(
                 "universal-exports",
-                SettingsNotice::setting(
+                SettingsNotice::non_default(
                     key,
                     format_args!("{value:?}"),
                     format_args!("{default:?}"),

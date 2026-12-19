@@ -278,7 +278,13 @@ fn a_charge_kept_by_a_non_00_agent_is_refused_by_default() {
 fn judged_with_system_limits(
     root: &Path,
     system: &Path,
-) -> Result<(crate::directorates::m::policies::Findings, Vec<String>), String> {
+) -> Result<
+    (
+        crate::directorates::m::policies::Findings,
+        Vec<crate::station::settings_status::SettingsNotice>,
+    ),
+    String,
+> {
     let snapshot = FileProvider::new(root).load_degraded("test").unwrap();
     let system = crate::directorates::m::policies::SystemFile::read(system).unwrap();
     super::settings_report::evaluate_with_notices(&StationEvalInput {
@@ -314,9 +320,15 @@ fn a_record_rule_at_a_key_the_system_file_holds_is_dropped_at_the_station_not_a_
     let (findings, dropped) = judged_with_system_limits(root.path(), &path)
         .expect("the configuration is judged, with the rule set aside");
     assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(
+        dropped[0].kind,
+        crate::station::settings_status::NoticeKind::NotApplied
+    );
     assert!(
-        dropped[0].contains("policies.policy.lab.rules.station.\"peers.pin\"")
-            && dropped[0].contains("the system file's limits"),
+        dropped[0]
+            .path
+            .contains("policies.policy.lab.rules.station.\"peers.pin\"")
+            && dropped[0].line().contains("the system file's limits"),
         "{dropped:?}"
     );
     // The limit stands where the record tried to lift it: the PIN is refused by the system layer.

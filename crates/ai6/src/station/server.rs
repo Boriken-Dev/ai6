@@ -254,7 +254,7 @@ pub struct StationConfig {
     /// What overlays' deliveries keep between Runs.
     overlay_keeper: Arc<crate::station::overlays::Keeper>,
     /// The private files the Station could not make owner-only at start, reported at check-in.
-    key_file_notices: Vec<String>,
+    key_file_notices: Vec<crate::station::settings_status::SettingsNotice>,
     /// How this Station hosts its Bohío node when it serves it itself, reported at check-in; none
     /// when a service of its own does or nothing does.
     node_hosting: Option<&'static str>,
@@ -347,7 +347,10 @@ impl StationConfigBuilder {
 
     /// Reports `notices`, the private files the Station could not make owner-only at start
     /// (`station::private_files::Kept::weakenings`), at check-in.
-    pub fn key_file_notices(mut self, notices: Vec<String>) -> Self {
+    pub fn key_file_notices(
+        mut self,
+        notices: Vec<crate::station::settings_status::SettingsNotice>,
+    ) -> Self {
         self.0.key_file_notices = notices;
         self
     }
@@ -1206,8 +1209,8 @@ where
         ));
     }
     policy_handle.set(Arc::new(effective_policy.clone()));
-    for line in &initial_dropped {
-        tracing::info!("ai6: {line}");
+    for notice in &initial_dropped {
+        tracing::info!("ai6: {}", notice.line());
     }
     settings_report::log_finding_changes(&Default::default(), &initial_findings);
     for finding in initial_findings
@@ -11995,8 +11998,19 @@ queue = 1
             Ok(run.into_object())
         }
 
-        fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
-            Ok(self.notice.lines().map(str::to_owned).collect())
+        fn weakenings(
+            &self,
+        ) -> Result<Vec<crate::station::settings_status::SettingsNotice>, ProviderError> {
+            Ok(self
+                .notice
+                .lines()
+                .map(|line| {
+                    crate::station::settings_status::SettingsNotice::fallback(
+                        crate::station::settings_status::NoticeKind::Unavailable,
+                        line,
+                    )
+                })
+                .collect())
         }
     }
 

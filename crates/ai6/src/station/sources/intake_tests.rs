@@ -482,12 +482,11 @@ fn a_direct_intake_is_a_reported_non_default_and_a_charge_one_is_not() {
     .unwrap();
     let roster = Roster::read_dir(dir.path()).unwrap();
     assert_eq!(roster.operation("H").unwrap().intake, SourceIntake::Charge);
-    let lines = intake_non_defaults(&roster);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].contains("\"G\"") && lines[0].contains("intake = \"direct\""),
-        "{lines:?}"
-    );
+    let notices = intake_non_defaults(&roster);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].path, "intake");
+    assert_eq!(notices[0].scope.as_deref(), Some("Operation \"G\""));
+    assert_eq!(notices[0].value.as_deref(), Some("\"direct\""));
 }
 
 #[test]

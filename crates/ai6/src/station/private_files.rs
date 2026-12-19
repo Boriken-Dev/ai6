@@ -89,7 +89,7 @@ mod tests {
         for path in [&identity, &sealing, &link] {
             assert_eq!(mode(path), 0o600, "{}", path.display());
         }
-        let report = kept.report().unwrap();
+        let report = kept.report().unwrap().line();
         for name in [IDENTITY_FILE, SEALING_KEY_FILE, LINK_IDENTITY_FILE] {
             assert!(report.contains(name), "{report}");
         }
@@ -171,9 +171,10 @@ mod tests {
         );
         let weakenings = kept.weakenings();
         assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(weakenings[0].contains(IDENTITY_FILE), "{weakenings:?}");
-        assert!(
-            weakenings[0].contains("open to other users"),
+        assert!(weakenings[0].path.contains(IDENTITY_FILE), "{weakenings:?}");
+        assert_eq!(
+            weakenings[0].kind,
+            crate::station::settings_status::NoticeKind::OpenToOthers,
             "{weakenings:?}"
         );
     }

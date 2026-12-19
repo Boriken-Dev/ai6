@@ -397,9 +397,15 @@ impl Entry {
         };
         if let Some(report) = &summary.report {
             for ambient in &report.ambient {
-                summary
-                    .weakened
-                    .push(format!("ambient credential on the Theater: {ambient}"));
+                summary.notices.push(
+                    crate::station::settings_status::SettingsNotice::fallback(
+                        crate::station::settings_status::NoticeKind::Other(
+                            "ambient_credential".to_owned(),
+                        ),
+                        "ambient credential on the Theater",
+                    )
+                    .value(ambient),
+                );
             }
             // A harness the probe found and accepted is installed there, declared or not.
             for harness in self.theater.requires.iter().flat_map(|r| &r.harnesses) {
@@ -821,8 +827,8 @@ mod tests {
             ["claude>=2.1: not installed"]
         );
         assert_eq!(
-            summary.weakened,
-            ["ambient credential on the Theater: a git credential store (~/.git-credentials)"]
+            crate::station::settings_status::lines(&summary.notices),
+            ["ambient credential on the Theater = a git credential store (~/.git-credentials)"]
         );
         assert!(
             summary.harnesses.is_empty(),

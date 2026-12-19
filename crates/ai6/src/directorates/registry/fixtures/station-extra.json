@@ -88,7 +88,14 @@
   },
   "host": "h",
   "intake_non_default": [
-    "example"
+    {
+      "class": "configured",
+      "kind": "non_default",
+      "path": "intake",
+      "value": "\"direct\"",
+      "default": "\"charge\"",
+      "scope": "Operation \"G\""
+    }
   ],
   "labels": {},
   "models": [
@@ -243,7 +250,11 @@
       }
     ],
     "notices": [
-      "example"
+      {
+        "class": "fallback",
+        "kind": "unavailable",
+        "path": "example"
+      }
     ]
   },
   "source_facts": {
