@@ -677,6 +677,10 @@ pub struct StationRuntime {
     /// The terminal provider harnesses run in. Default: one that suits the handler.
     #[schema(title = "Terminal provider", format = "provider:ai6_terminal")]
     pub terminal: Option<String>,
+    /// The address Moneypenny's harness reaches her tools at, as a base URL; her tool path is
+    /// joined to it. Default: the Universal Exports address this Station publishes to.
+    #[schema(title = "Moneypenny's tools address")]
+    pub assistant_tools_url: Option<String>,
     /// Seconds between samples of each remote Theater's resources; 0 leaves only the
     /// requirements probe. Default: 60.
     #[schema(title = "Sample a Theater's resources every", format = "seconds")]

@@ -232,6 +232,8 @@ pub struct StationConfig {
     roles: BTreeSet<StationRole>,
     labels: BTreeMap<String, String>,
     terminal: Option<String>,
+    /// Where Moneypenny's harness reaches her tools; none is the address published to.
+    assistant_tools_url: Option<String>,
     /// Theaters declared in code; `serve` merges them over `theaters.toml` into `theaters`.
     extra_theaters: Vec<Theater>,
     theaters: Theaters,
@@ -504,6 +506,7 @@ impl Default for StationConfig {
                 .collect(),
             labels: BTreeMap::new(),
             terminal: None,
+            assistant_tools_url: None,
             extra_theaters: Vec::new(),
             theaters: Theaters::default(),
             credentials: credentials::CredentialDesk::default(),
@@ -866,6 +869,7 @@ fn apply_runtime_parts(
     for (key, value) in &runtime.labels {
         parts.station.labels.insert(key.clone(), value.clone());
     }
+    parts.station.assistant_tools_url = runtime.assistant_tools_url.clone();
     if let Some(terminal) = &runtime.terminal {
         parts.station.terminal = Some(terminal.clone());
     }

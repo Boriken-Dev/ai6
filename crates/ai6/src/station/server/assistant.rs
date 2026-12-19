@@ -383,6 +383,42 @@ pub(super) trait Exports: Send + Sync {
     }
 }
 
+/// The tools a conversation's harness is started with: her profile and the attention summary.
+/// A harness that is not given them cannot tell whom it answers or what needs them.
+const REQUIRED_TOOLS: [&str; 2] = ["profile", "attention"];
+
+/// Why her tool endpoint cannot be used by a harness, as the cause the person is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ToolsFault {
+    /// The endpoint did not answer or answered nothing usable.
+    Transport(String),
+    /// The endpoint refused the conversation's token.
+    Authorization(String),
+    /// The endpoint answered and does not list these tools, comma-separated.
+    Missing(String),
+}
+
+impl ToolsFault {
+    /// The refusal text: `tools-unavailable (CAUSE): DETAIL`.
+    fn reason(&self) -> String {
+        let (cause, detail) = match self {
+            Self::Transport(detail) => ("transport", detail.clone()),
+            Self::Authorization(detail) => ("authorization", detail.clone()),
+            Self::Missing(names) => ("missing tools", format!("the endpoint lists no {names}")),
+        };
+        format!("{TOOLS_UNAVAILABLE} ({cause}): {detail}")
+    }
+}
+
+/// How a refusal for her tools begins.
+pub(super) const TOOLS_UNAVAILABLE: &str = "tools-unavailable";
+
+/// Lists the tools her endpoint serves to a token.
+pub(super) trait ToolLister: Send + Sync {
+    /// The names of the tools `url` lists for `token`.
+    fn list(&self, url: &str, token: &str) -> Result<Vec<String>, ToolsFault>;
+}
+
 /// No Universal Exports to ask: every answer is an error, which refuses the Cable call.
 struct Unreachable;
 
@@ -693,6 +729,8 @@ pub(super) struct Desk {
     beside_missions: Arc<dyn Fn() -> bool + Send + Sync>,
     /// The probe's answer, asked once; an error counts as elevated.
     elevation: OnceLock<bool>,
+    /// Lists her tools before a harness starts; none checks nothing.
+    tools: Option<Arc<dyn ToolLister>>,
     log: Logger,
     /// The conversation's standing at Universal Exports, and where pages are uploaded.
     exports: Arc<dyn Exports>,
@@ -731,6 +769,7 @@ impl Desk {
             elevated: Arc::new(crate::station::elevation::is_elevated),
             beside_missions,
             elevation: OnceLock::new(),
+            tools: None,
             log: Arc::new(|line| tracing::info!("{line}")),
             exports: Arc::new(Unreachable),
             moves: Arc::default(),
@@ -791,6 +830,52 @@ impl Desk {
     fn with_exports(mut self, exports: Arc<dyn Exports>) -> Self {
         self.exports = exports;
         self
+    }
+
+    /// Lists her tools through `tools` before each harness start or resume; without it none is
+    /// checked.
+    fn with_tools(mut self, tools: Arc<dyn ToolLister>) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    /// The address her tools are served at for a harness of this Station: the `station`
+    /// record's `assistant_tools_url`, else the address the Station publishes to.
+    fn tools_url(&self, state: &DaemonState) -> Result<String, String> {
+        let Some(base) = &state.station.assistant_tools_url else {
+            return Ok(self.mcp_url.clone());
+        };
+        Url::parse(base)
+            .and_then(|base| base.join(ASSISTANT_MCP_PATH))
+            .map(String::from)
+            .map_err(|error| format!("the station record's assistant_tools_url: {error}"))
+    }
+
+    /// Lists the tools served at `url` for `token` and refuses when the call fails or a tool
+    /// she is started with is not among them.
+    async fn check_tools(&self, url: &str, token: &str) -> Result<(), String> {
+        let Some(tools) = self.tools.clone() else {
+            return Ok(());
+        };
+        let (url, token) = (url.to_owned(), token.to_owned());
+        let listed = tokio::task::spawn_blocking(move || tools.list(&url, &token))
+            .await
+            .map_err(|error| error.to_string())?;
+        match listed {
+            Err(fault) => Err(fault.reason()),
+            Ok(names) => {
+                let missing: Vec<&str> = REQUIRED_TOOLS
+                    .iter()
+                    .copied()
+                    .filter(|tool| !names.iter().any(|name| name == tool))
+                    .collect();
+                if missing.is_empty() {
+                    Ok(())
+                } else {
+                    Err(ToolsFault::Missing(missing.join(", ")).reason())
+                }
+            }
+        }
     }
 
     /// Whether the Station runs elevated, asked once; an error counts as elevated.
@@ -1312,7 +1397,21 @@ impl Desk {
                  accepts that sets assistant.network = \"open\" (a reported weakening)"
             ));
         }
-        environment.insert(ASSISTANT_MCP_URL_ENV.to_owned(), self.mcp_url.clone());
+        let tools_url = match self.tools_url(&state) {
+            Ok(url) => url,
+            Err(reason) => {
+                remove_area(&area, retry, false);
+                return Err(reason);
+            }
+        };
+        // What the harness is given is tried before it starts or resumes, with the address and
+        // the token it would get: a chat whose tools cannot be reached is refused, not started
+        // with fewer.
+        if let Err(reason) = self.check_tools(&tools_url, &job.mcp_token).await {
+            remove_area(&area, retry, false);
+            return Err(reason);
+        }
+        environment.insert(ASSISTANT_MCP_URL_ENV.to_owned(), tools_url);
         environment.insert(ASSISTANT_MCP_TOKEN_ENV.to_owned(), job.mcp_token.clone());
         // Her own Claude Code configuration directory, beside the working directory: the
         // Agent's (a shared login's `.credentials.json`, every person's transcripts) stays out
@@ -3216,6 +3315,7 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
     let running = state.stopping.clone();
     let poll_link = link.clone();
     let exports: Arc<dyn Exports> = Arc::new(link.clone());
+    let poll_tools = link.clone();
     std::thread::Builder::new()
         .name("ai6-assistant-jobs".to_owned())
         .spawn(move || poll_link.take_jobs(&running, &jobs))?;
@@ -3248,7 +3348,8 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
         report,
         mcp_url,
     )
-    .with_exports(exports);
+    .with_exports(exports)
+    .with_tools(Arc::new(poll_tools));
     let stopping = state.stopping.clone();
     let mut dispatch = Dispatch::new(Arc::new(desk));
     Ok(Some(tokio::spawn(async move {
@@ -3429,6 +3530,52 @@ impl Exports for Link {
 enum PageDone {
     Files(Vec<AssistantPageFile>),
     Refused(String),
+}
+
+impl ToolLister for Link {
+    /// `tools/list` at her MCP endpoint, as the harness would ask it.
+    fn list(&self, url: &str, token: &str) -> Result<Vec<String>, ToolsFault> {
+        #[derive(serde::Deserialize)]
+        struct Listed {
+            result: Option<Tools>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Tools {
+            tools: Vec<Named>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Named {
+            name: String,
+        }
+        let asked = self
+            .agent(Duration::ZERO)
+            .post(url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("Accept", "application/json, text/event-stream")
+            .send_json(serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        let mut response = match asked {
+            Ok(response) => response,
+            Err(ureq::Error::StatusCode(status @ (401 | 403))) => {
+                return Err(ToolsFault::Authorization(format!(
+                    "the endpoint answered {status} to the conversation's token"
+                )));
+            }
+            Err(ureq::Error::StatusCode(status)) => {
+                return Err(ToolsFault::Transport(format!(
+                    "the endpoint answered {status}"
+                )));
+            }
+            Err(error) => return Err(ToolsFault::Transport(error.to_string())),
+        };
+        let listed: Listed = response
+            .body_mut()
+            .read_json()
+            .map_err(|error| ToolsFault::Transport(format!("its answer did not read: {error}")))?;
+        let tools = listed.result.ok_or_else(|| {
+            ToolsFault::Transport("its answer to tools/list holds no result".to_owned())
+        })?;
+        Ok(tools.tools.into_iter().map(|tool| tool.name).collect())
+    }
 }
 
 impl Link {
@@ -5976,6 +6123,192 @@ auth_token = { secret = "gateway-key" }
             .position(|kind| *kind == EVENT_COMPLETED)
             .unwrap();
         assert!(said < answered, "{order:?}");
+    }
+
+    /// A tool listing that answers `answer` and keeps what it was asked.
+    struct Lists {
+        answer: Result<Vec<String>, ToolsFault>,
+        asked: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Lists {
+        fn new(answer: Result<Vec<String>, ToolsFault>) -> Arc<Self> {
+            Arc::new(Self {
+                answer,
+                asked: Mutex::default(),
+            })
+        }
+    }
+
+    impl ToolLister for Lists {
+        fn list(&self, url: &str, token: &str) -> Result<Vec<String>, ToolsFault> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((url.to_owned(), token.to_owned()));
+            self.answer.clone()
+        }
+    }
+
+    /// The text of the one report of `conversation` that is a rejection.
+    fn rejection(fixture: &Fixture, conversation: &str) -> String {
+        let reports = fixture.reports.lock().unwrap();
+        reports
+            .iter()
+            .filter(|report| report.conversation_id == conversation)
+            .flat_map(|report| report.events.iter())
+            .find(|event| event.kind == EVENT_REJECTED)
+            .and_then(|event| event.text.clone())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_harness_that_cannot_reach_her_tools_ends_the_turn_naming_the_cause() {
+        let cases = [
+            (
+                ToolsFault::Transport("connection refused".to_owned()),
+                "tools-unavailable (transport)",
+            ),
+            (
+                ToolsFault::Authorization("the endpoint answered 401".to_owned()),
+                "tools-unavailable (authorization)",
+            ),
+        ];
+        for (index, (fault, said)) in cases.into_iter().enumerate() {
+            let mut fixture = fixture(false, IDLE);
+            Arc::get_mut(&mut fixture.desk).unwrap().tools = Some(Lists::new(Err(fault)));
+            let conversation = format!("c-tools-{index}");
+            fixture.desk.handle(job(&conversation, "hello")).await;
+            assert_eq!(kinds(&fixture, &conversation), [EVENT_REJECTED]);
+            let reason = rejection(&fixture, &conversation);
+            assert!(reason.starts_with(said), "{reason}");
+            let asked = fixture.asked.lock().unwrap();
+            assert!(asked.starts.is_empty() && asked.resumes.is_empty());
+        }
+        let mut fixture = fixture(false, IDLE);
+        let names = vec!["attention".to_owned(), "board".to_owned()];
+        Arc::get_mut(&mut fixture.desk).unwrap().tools = Some(Lists::new(Ok(names)));
+        fixture.desk.handle(job("c-short", "hello")).await;
+        let reason = rejection(&fixture, "c-short");
+        assert!(
+            reason.starts_with("tools-unavailable (missing tools)") && reason.contains("profile"),
+            "{reason}"
+        );
+        assert!(fixture.asked.lock().unwrap().starts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn her_tools_are_listed_at_the_station_records_address_before_a_harness_starts() {
+        let mut fixture = fixture(false, IDLE);
+        let lists = Lists::new(Ok(REQUIRED_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_owned())
+            .collect()));
+        {
+            let desk = Arc::get_mut(&mut fixture.desk).unwrap();
+            desk.tools = Some(lists.clone());
+            desk.state.station.assistant_tools_url = Some("https://tools.example/".to_owned());
+        }
+        let mut started = job("c-url", "hello");
+        started.mcp_token = "token-of-c-url-".repeat(3);
+        fixture.desk.handle(started).await;
+        until(|| kinds(&fixture, "c-url").contains(&EVENT_COMPLETED.to_owned())).await;
+        let asked = lists.asked.lock().unwrap();
+        assert_eq!(
+            *asked,
+            [(
+                "https://tools.example/v1/moneypenny/mcp".to_owned(),
+                "token-of-c-url-".repeat(3)
+            )]
+        );
+        let started = fixture.asked.lock().unwrap();
+        assert_eq!(
+            started.starts[0].environment[ASSISTANT_MCP_URL_ENV],
+            "https://tools.example/v1/moneypenny/mcp"
+        );
+    }
+
+    #[test]
+    fn her_tool_listing_tells_a_refusal_from_a_missing_answer_and_reads_the_names() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        /// A gateway that answers its one request with `status` and `body`.
+        fn serving(status: &'static str, body: &'static str) -> (Url, std::thread::JoinHandle<()>) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin =
+                Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+            let served = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut sent = vec![0; length];
+                reader.read_exact(&mut sent).unwrap();
+                assert!(String::from_utf8(sent).unwrap().contains("tools/list"));
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+            (origin, served)
+        }
+        let link = |origin: Url| Link {
+            origin,
+            token: "station-token".to_owned(),
+            station: "hq".to_owned(),
+            tls: TlsConfig::default().into(),
+            tables: Arc::new(|| (AssistantLimits::default(), AssistantDeskLimits::default())),
+        };
+        let listed = |status, body| {
+            let (origin, served) = serving(status, body);
+            let url = origin.join(ASSISTANT_MCP_PATH).unwrap().to_string();
+            let answer = link(origin).list(&url, "token");
+            served.join().unwrap();
+            answer
+        };
+        assert_eq!(
+            listed(
+                "200 OK",
+                r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"profile"},{"name":"attention"}]}}"#
+            ),
+            Ok(vec!["profile".to_owned(), "attention".to_owned()])
+        );
+        assert!(matches!(
+            listed("401 Unauthorized", "{}"),
+            Err(ToolsFault::Authorization(_))
+        ));
+        assert!(matches!(
+            listed("502 Bad Gateway", "{}"),
+            Err(ToolsFault::Transport(_))
+        ));
+        assert!(matches!(
+            listed(
+                "200 OK",
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"no"}}"#
+            ),
+            Err(ToolsFault::Transport(_))
+        ));
+        // Nothing listens: the endpoint is not reached.
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap()
+        };
+        let url = closed.join(ASSISTANT_MCP_PATH).unwrap().to_string();
+        assert!(matches!(
+            link(closed).list(&url, "token"),
+            Err(ToolsFault::Transport(_))
+        ));
     }
 
     #[tokio::test]

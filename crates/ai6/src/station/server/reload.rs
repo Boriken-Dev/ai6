@@ -461,6 +461,7 @@ impl DaemonState {
             state.station.roles = applied.station.roles.clone();
             state.station.labels = applied.station.labels.clone();
             state.station.terminal = applied.station.terminal.clone();
+            state.station.assistant_tools_url = applied.station.assistant_tools_url.clone();
             state.station.limits = applied.station.limits.clone();
             state.station.hygiene = applied.station.hygiene.clone();
             state.watchdog = applied.watchdog.clone();

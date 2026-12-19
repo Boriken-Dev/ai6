@@ -1161,6 +1161,7 @@ tables configure providers.
 | `roles` | both | **What this Station does.** `control` (elects Headquarters) and `execution` (runs assigned Missions). |
 | `labels` | none | Placement labels. |
 | `terminal` | see meaning | **Terminal provider.** The terminal provider harnesses run in. Default: one that suits the handler. |
+| `assistant_tools_url` | see meaning | **Moneypenny's tools address.** The address Moneypenny's harness reaches her tools at, as a base URL; her tool path is joined to it. Default: the Universal Exports address this Station publishes to. |
 | `resources_every` | 60 | **Sample a Theater's resources every.** Seconds between samples of each remote Theater's resources; 0 leaves only the requirements probe. |
 | `load_sample_every` | 5 | **Sample this host's load every.** Seconds between samples of this host's load on a Windows Station, which has no load average of its own and estimates one from the processor queue and the busy CPUs; 0 leaves the load unknown. Other hosts ignore it. |
 | `safe_house_caches` | see meaning | **Rebuildable cache directories.** Directory names the Station's charge may remove from a finished Mission's safe house. Default: `target`, `node_modules` and `.dart_tool`. |
