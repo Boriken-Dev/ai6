@@ -3,7 +3,7 @@
 use std::io;
 
 use super::SqlRegistry;
-use super::db::{Dialect, Tx};
+use super::db::Tx;
 use crate::directorates::registry::factors::{
     FactorChange, FactorEdit, FactorKeep, FactorStore, FactorTimedEdit, validate_factor_key,
 };
@@ -109,7 +109,7 @@ fn update_factor(
     validate_factor_key(key)?;
     registry.write(|tx, revision| {
         let now = if clock {
-            database_time(registry, tx)?
+            tx.now()?
         } else {
             0.0
         };
@@ -150,17 +150,3 @@ fn update_factor(
     })
 }
 
-/// The database's own clock in Unix seconds, read inside `tx`: the SQL server's for PostgreSQL,
-/// the host's for SQLite.
-fn database_time(registry: &SqlRegistry, tx: &mut Tx<'_>) -> io::Result<f64> {
-    let sql = match registry.db.dialect() {
-        #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => "SELECT (julianday('now') - 2440587.5) * 86400.0",
-        #[cfg(feature = "postgres")]
-        Dialect::Postgres => "SELECT extract(epoch from clock_timestamp())::float8",
-    };
-    tx.query_opt(sql, &[])?
-        .map(|row| row.real(0))
-        .transpose()?
-        .ok_or_else(|| invalid_data("the database gave no time"))
-}

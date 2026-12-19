@@ -1425,7 +1425,7 @@ mod tests {
         }
 
         // A writer outside AI6 that skips the checks: the row lands, the revision moves.
-        let db = Database::open(location, "a SQL location", &SqlOptions::default()).unwrap();
+        let db = Database::open(location, &SqlOptions::default()).unwrap();
         db.write(Clock::Config, |tx, revision| {
             tx.execute(
                 "INSERT INTO ai6_config_agent (key, definition, revision) VALUES ($1, $2, $3)",

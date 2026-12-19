@@ -169,11 +169,7 @@ impl SqlOptions {
     /// As [`SqlOptions::open_sql_registry`].
     pub fn open_sql_config(&self, location: &str) -> io::Result<SqlProvider> {
         Ok(SqlProvider {
-            db: Database::open(
-                location,
-                "a SQL configuration location starts with sqlite: or postgres://",
-                self,
-            )?,
+            db: Database::open(location, self)?,
         })
     }
 }

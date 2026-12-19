@@ -245,11 +245,7 @@ impl SqlOptions {
     /// it cannot be reached or its certificate is not trusted.
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry> {
         Ok(SqlRegistry {
-            db: Database::open(
-                location,
-                "a SQL Registry location starts with sqlite: or postgres://",
-                self,
-            )?,
+            db: Database::open(location, self)?,
             limits: LiveLimits::new(self.limits.clone()),
         })
     }

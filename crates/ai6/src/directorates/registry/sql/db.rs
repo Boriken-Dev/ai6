@@ -241,22 +241,6 @@ impl<E: From<io::Error>> Stop<E> {
 #[cfg(all(test, any(feature = "sqlite", feature = "postgres")))]
 pub(crate) type Tally = coqui_db::Stats;
 
-/// The location `text` names; `refused` is said when it is neither a SQLite file nor a
-/// PostgreSQL URL.
-#[cfg_attr(
-    not(any(feature = "sqlite", feature = "postgres")),
-    allow(dead_code, reason = "no database can be opened")
-)]
-fn location(text: &str, refused: &str) -> io::Result<coqui_db::Location> {
-    let known = ["sqlite:", "postgres://", "postgresql://"]
-        .iter()
-        .any(|scheme| text.starts_with(scheme));
-    if !known {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, refused));
-    }
-    Ok(coqui_db::Location::parse(text)?)
-}
-
 /// The schema: the files, the clock's seed, version 1. `dialect` names the file a refusal sends
 /// the reader to.
 #[cfg_attr(
@@ -313,14 +297,10 @@ impl std::fmt::Debug for Database {
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 impl Database {
-    /// Opens the database at `location_text` and brings its schema up to date. `refused` is
-    /// the message for a location that is neither a SQLite file nor a PostgreSQL URL.
-    pub(crate) fn open(
-        location_text: &str,
-        refused: &str,
-        options: &SqlOptions,
-    ) -> io::Result<Self> {
-        let location = location(location_text, refused)?;
+    /// Opens the database at `location_text` and brings its schema up to date; a location that
+    /// is neither a SQLite file nor a PostgreSQL URL is refused in coqui-db's words.
+    pub(crate) fn open(location_text: &str, options: &SqlOptions) -> io::Result<Self> {
+        let location = coqui_db::Location::parse(location_text)?;
         let schema = schema_of(location.dialect())?;
         let mut builder = coqui_db::Database::builder(location)
             .settings(options.settings())
