@@ -1704,6 +1704,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `checked_steps` | 64 | **Steps checked at once.** Steps one `check_approval` call may ask about. |
 | `validate_targets` | `true` | **Refuse step targets that name no decidable object.** Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed. A weakening. |
 | `enact_on_expiry_for_green_ink` | `false` | **Enact a recommendation when a green ink request expires.** Whether a request for a step that needs green ink may ask, with its `on_expiry` of `enact_recommendation`, to have its recommended option taken as approved when it expires undecided. The expiry then signs it, never a person. The shipped `default` profile asks for `false`; `open` accepts `true`. Checked when the request is filed and again when it expires. |
+| `re_asks` | 3 | **Times an expired request is asked again before it parks.** How many times a request with `on_expiry` of `re_ask` is asked again by its expiry before it parks for a person to re-arm. The shipped `default` profile accepts up to 3; `open` accepts any value. |
 <!-- schema:record.station.approvals:end -->
 
 `[harness]`: a working directory's harness configuration under `harness.project_settings =

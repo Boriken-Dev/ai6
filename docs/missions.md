@@ -775,6 +775,23 @@ authorisation's `ID KINDS PATTERN`), never the Agent's reason or form answers:
 | `class_authorization.created`, `class_authorization.revoked` | the person | A class authorisation is granted or withdrawn |
 | `class_authorization.used` | `class:<id>` | A class authorisation approves a request |
 
+### What a step names
+
+A `merge`, `push` or `delete` step is also compared with what its Mission is linked to, in the same
+check as an issue step's (`check_issue_links` in the Operation's
+[green ink policy](operations.md#green-ink)): a `merge` must name a pull or merge request among the
+Mission's active links, a `push` or `delete` a branch among the branches its links and its safe house
+name. A request that names another is refused before it is filed, naming the target and what it was
+compared with. A Mission linked to nothing of that kind has nothing the target could contradict,
+and a `release` names a tag, which no link holds.
+
+For a `merge`, the Station also asks the tracker where its provider can say (GitHub and GitLab can,
+through `Tracker::target`): a pull request the tracker does not find, or one opened from a branch the
+Mission does not hold, is refused naming both. A step the tracker could not be asked about (a
+provider that cannot say, a Station that holds no tracker credential, a `push`, `release` or `delete`)
+is listed on the request as `unchecked`: it passed the shape of a target and the Mission's links, and
+nothing more.
+
 ### When a request expires
 
 A request may carry the option its Agent recommends (`recommended`, the `id` of one of its `options`) and
@@ -784,7 +801,7 @@ shown beside the deadline in Outer Office and in `ai6ctl green-ink list`.
 | `on_expiry` | At expiry |
 | --- | --- |
 | `park` | The request stays expired, parked for a person to re-arm. Nothing is refused and nothing is taken; the Agent is told it is parked, not refused, and must not take the step. |
-| `re_ask` | The Station opens the same request again with a new deadline, as a person's re-arm would (`rearmed.by` is `expiry`), and tells the Agent it waits again. |
+| `re_ask` | The Station opens the same request again with a new deadline, as a person's re-arm would (`rearmed.by` is `expiry`), and tells the Agent it waits again. It does so at most `[approvals] re_asks` times (3); after that the request parks as `park` does. The shipped `default` profile accepts up to 3, `open` any number. |
 | `enact_recommendation` | The recommended option is approved: the approval is signed `expiry`, never by a person, covers only that option's step, and the Agent is told its recommendation was enacted. |
 
 A request that names no mode takes its Operation's charge's `default_on_expiry` (`park`; see

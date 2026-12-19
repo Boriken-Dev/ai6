@@ -4406,8 +4406,9 @@ pub struct TrackerUpdate { pub item: String, pub add_labels: Vec<String>, pub re
 pub struct IssueSpec { pub title: String, pub body: String, pub labels: Vec<String>,
     pub issue_type: Option<String>, pub priority: Option<String>, pub parent: Option<String> }
 pub struct TrackerLink { pub from: String, pub to: Option<String>, pub relation: String, pub url: Option<String> }
-pub struct TargetLookup { pub kind: String /* merge, push, release, delete */, pub target: String /* merge: the pull request item ID; else the ref */ }
-pub struct TargetAnswer { pub answered: bool /* false: not looked at */, pub resolves: bool, pub head: String /* a pull request's branch; empty when unknown */ }
+pub enum TargetKind { Merge, Push, Release, Delete }   // snake_case on the wire; TargetKind::of_step("merge") -> Some(Merge), None for any other step
+pub struct TargetLookup { pub kind: TargetKind, pub target: String /* merge: the pull request item ID; else the ref */ }
+pub struct TargetAnswer { pub answered: bool /* false: not looked at */, pub resolves: bool, pub head: Option<String> /* a pull request's branch, when known */ }
 #[guatiao::kind(name = "ai6_tracker")]
 pub trait Tracker: Send + Sync {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;
