@@ -97,6 +97,15 @@ fn cases() -> Vec<Case> {
             &["approvals.enact_on_expiry_for_green_ink"],
             |s| s.approvals.enact_on_expiry_for_green_ink = true,
         ),
+        ("re_asks 4", &["approvals.re_asks"], |s| {
+            s.approvals.re_asks = Limit::at(4)
+        }),
+        ("re_asks 3 as shipped", &[], |s| {
+            s.approvals.re_asks = Limit::at(3)
+        }),
+        ("re_asks unbounded", &["approvals.re_asks"], |s| {
+            s.approvals.re_asks = Limit::UNBOUNDED
+        }),
         ("audit_reads off", &["api.audit_reads"], |s| {
             s.api.audit_reads = false
         }),
@@ -237,6 +246,7 @@ fn cases() -> Vec<Case> {
                 "accounts.host_secret_lookups",
                 "api.audit_reads",
                 "approvals.enact_on_expiry_for_green_ink",
+                "approvals.re_asks",
                 "approvals.validate_targets",
                 "ledger.redact_issued_secrets",
                 "peers.device_ttl",
@@ -259,6 +269,7 @@ fn cases() -> Vec<Case> {
             |s| {
                 s.approvals.validate_targets = false;
                 s.approvals.enact_on_expiry_for_green_ink = true;
+                s.approvals.re_asks = Limit::UNBOUNDED;
                 s.api.audit_reads = false;
                 s.ledger.redact_issued_secrets = false;
                 s.secrets.redact_retained = false;

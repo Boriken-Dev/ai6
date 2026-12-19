@@ -209,6 +209,17 @@ pub struct ApprovalRequest {
     /// What becomes of the request if no one decides it before it expires.
     #[serde(default, skip_serializing_if = "OnExpiry::is_park")]
     pub on_expiry: OnExpiry,
+    /// The step targets the tracker could not be asked about, each as `KIND TARGET`: they passed
+    /// the Mission's links and the shape of a target, and nothing more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<String>,
+    /// How many times the expiry asked the request again; at `[approvals] re_asks` it parks.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub re_asks: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// What the Station does with a request nobody decided before it expired.
@@ -654,6 +665,13 @@ impl ApprovalRequest {
         self
     }
 
+    /// Notes the step targets the tracker could not be asked about.
+    #[must_use]
+    pub fn unchecked(mut self, unchecked: Vec<String>) -> Self {
+        self.unchecked = unchecked;
+        self
+    }
+
     /// Names the role a proposed Mission asks for.
     #[must_use]
     pub fn proposing_role(mut self, role: Option<String>) -> Self {
@@ -721,6 +739,8 @@ impl ApprovalRequest {
             form: None,
             recommended: None,
             on_expiry: OnExpiry::Park,
+            unchecked: Vec::new(),
+            re_asks: 0,
         };
         request.validate_fields(limits)?;
         Ok(request)
@@ -2550,6 +2570,9 @@ pub(super) fn rearmed(
     expires_at: f64,
 ) -> ApprovalRequest {
     request.expires_at = expires_at;
+    if rearming.by == EXPIRY_SIGNER {
+        request.re_asks = request.re_asks.saturating_add(1);
+    }
     request.rearmed = Some(rearming.clone());
     request
 }

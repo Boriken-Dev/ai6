@@ -6,8 +6,8 @@ use std::sync::Once;
 
 use ai6::guatiao::Status;
 use ai6::{
-    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, Tracker, TrackerLink, TrackerPost,
-    TrackerUpdate,
+    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, TargetAnswer, TargetKind, TargetLookup,
+    Tracker, TrackerLink, TrackerPost, TrackerUpdate,
 };
 use ai6_source_github::Github;
 
@@ -1251,4 +1251,45 @@ fn a_landing_check_of_a_foreign_item_is_refused() {
         .unwrap_err();
     assert!(format!("{error:?}").contains("foreign item"), "{error:?}");
     assert!(fake.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_merge_target_is_looked_up_as_a_pull_with_its_head() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, r#"{"number": 14, "head": {"ref": "G/work"}}"#),
+            canned(404, "{}"),
+        ]
+    });
+    let github = provider(&fake.base, "");
+    let lookup = |kind: TargetKind, target: &str| TargetLookup {
+        kind,
+        target: target.to_owned(),
+    };
+    assert_eq!(
+        github.target(lookup(TargetKind::Merge, "o/r#14")).unwrap(),
+        TargetAnswer {
+            answered: true,
+            resolves: true,
+            head: Some("G/work".to_owned())
+        }
+    );
+    assert_eq!(
+        github.target(lookup(TargetKind::Merge, "o/r#15")).unwrap(),
+        TargetAnswer {
+            answered: true,
+            resolves: false,
+            head: None
+        }
+    );
+    assert!(
+        !github
+            .target(lookup(TargetKind::Push, "origin:refs/heads/main"))
+            .unwrap()
+            .answered,
+        "only a pull request is looked up"
+    );
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2, "a push asks nothing");
+    assert!(requests[0].target.starts_with("/repos/o/r/pulls/14"));
 }

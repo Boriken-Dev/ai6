@@ -1025,6 +1025,13 @@ pub struct ApprovalLimits {
     #[schema(title = "Enact a recommendation when a green ink request expires")]
     #[map(default = ApprovalLimits::default().enact_on_expiry_for_green_ink)]
     pub enact_on_expiry_for_green_ink: bool,
+    /// How many times a request with `on_expiry` of `re_ask` is asked again by its expiry before
+    /// it parks for a person to re-arm. The shipped `default` profile accepts up to 3; `open`
+    /// accepts any value.
+    #[schema(title = "Times an expired request is asked again before it parks")]
+    #[map(default = ApprovalLimits::default().re_asks)]
+    #[builder(rank = "descending")]
+    pub re_asks: Limit,
 }
 
 impl Default for ApprovalLimits {
@@ -1036,6 +1043,7 @@ impl Default for ApprovalLimits {
             checked_steps: Limit::at(64),
             validate_targets: true,
             enact_on_expiry_for_green_ink: false,
+            re_asks: Limit::at(3),
         }
     }
 }

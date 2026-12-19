@@ -259,6 +259,57 @@ pub struct LandedAnswer {
     /// nothing either way.
     pub unchecked: Vec<String>,
 }
+/// The kind of step whose target a tracker is asked about: [`TargetLookup::kind`].
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+#[map(crate = ::guatiao, rename_all = "snake_case")]
+pub enum TargetKind {
+    /// A pull or merge request is merged.
+    Merge,
+    /// A ref is pushed.
+    Push,
+    /// A tag is released.
+    Release,
+    /// A ref is deleted.
+    Delete,
+}
+
+impl TargetKind {
+    /// The kind a step's `kind` word names; `None` for a step that has no target to look up.
+    pub fn of_step(kind: &str) -> Option<Self> {
+        match kind {
+            "merge" => Some(Self::Merge),
+            "push" => Some(Self::Push),
+            "release" => Some(Self::Release),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+
+/// A question of what a step target names in the instance's repository or project.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct TargetLookup {
+    /// The step kind.
+    pub kind: TargetKind,
+    /// What the step names: for `merge` the pull or merge request's item ID (`owner/repo#9`),
+    /// otherwise the ref or tag name.
+    pub target: String,
+}
+
+/// What a tracker found of a step target: [`Tracker::target`].
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct TargetAnswer {
+    /// Whether the instance could look at the target at all; `false` leaves the target
+    /// unchecked, and the other fields mean nothing.
+    pub answered: bool,
+    /// Whether the target exists in the instance.
+    pub resolves: bool,
+    /// For a pull or merge request, the branch it is opened from, when it is known.
+    pub head: Option<String>,
+}
+
 /// An issue tracker that is read, commented on and written to on demand.
 ///
 /// A call the instance cannot make fails with `GUATIAO_ERR_UNSUPPORTED` and a message
@@ -293,6 +344,14 @@ pub trait Tracker: Send + Sync {
 
     /// Links two issues, or an issue and an address elsewhere.
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError>;
+
+    /// Whether the target of a step (a pull request to merge, a ref to push, release or delete)
+    /// exists in this instance, and for a pull request the branch it comes from. The default
+    /// looks at nothing and answers `answered: false`, which leaves the target unchecked.
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError> {
+        let _ = lookup;
+        Ok(TargetAnswer::default())
+    }
 
     /// What proves that the change `request.item` asks for is already on `request.branch`: the
     /// issue closed as completed, a pull or merge request linked to it and merged into the
@@ -488,7 +547,7 @@ mod tests {
     // A changed required signature affects every built tracker provider.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(TrackerVtable::FLOOR_HASH, 3919605350);
+        assert_eq!(TrackerVtable::FLOOR_HASH, 2039774394);
     }
 
     #[test]

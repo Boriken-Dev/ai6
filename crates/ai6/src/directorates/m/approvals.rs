@@ -44,6 +44,17 @@ pub const ISSUE_CREATE: &str = "issue-create";
 /// The kind of step that closes or reopens an issue, or moves it into a done status; its
 /// target names the issue as `TRACKER:ITEM`.
 pub const ISSUE_CLOSE: &str = "issue-close";
+
+/// What a Mission is linked to that a step may name, read from its active issue links and its
+/// safe house.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkedResources {
+    /// The links as `TRACKER:ITEM`: issues and the pull or merge requests of the Mission's
+    /// branch.
+    pub items: Vec<String>,
+    /// The Mission's branches: the links' and its safe house's.
+    pub branches: Vec<String>,
+}
 /// The kind of step that changes an issue's assignees; its target names the issue.
 pub const ISSUE_ASSIGN: &str = "issue-assign";
 /// The kind of step that posts on an issue an exposed Run may not post on directly; its
@@ -245,6 +256,78 @@ impl ActionScope {
             "a {} step names {target:?}, which is not among the Mission's issue links: {links}",
             self.kind
         )))
+    }
+
+    /// Checks that a `merge`, `push` or `delete` step names something its Mission is linked to,
+    /// where the Mission is linked to anything of that kind: a `merge` a pull or merge request
+    /// among `linked.items`, a `push` or `delete` a branch among `linked.branches`. A Mission
+    /// linked to no such thing has nothing the target could contradict, and every other kind
+    /// passes; a `release` names a tag, which no link holds.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` naming the target and what the Mission is linked to.
+    pub fn check_resource_link(&self, linked: &LinkedResources) -> io::Result<()> {
+        match self.kind.as_str() {
+            "merge" if !linked.items.is_empty() => {
+                if self.linked_pull(linked).is_some() {
+                    return Ok(());
+                }
+                Err(invalid(&format!(
+                    "a merge step names {:?}, which is not among the Mission's links: {}",
+                    self.target.trim(),
+                    linked.items.join(", ")
+                )))
+            }
+            "push" | "delete" if !linked.branches.is_empty() => {
+                let reference = self.pushed_ref();
+                let held = linked.branches.iter().any(|branch| {
+                    let branch = branch.trim();
+                    reference == branch || reference == format!("refs/heads/{branch}")
+                });
+                if held {
+                    return Ok(());
+                }
+                Err(invalid(&format!(
+                    "a {} step names {reference:?}, which is not among the Mission's branches: {}",
+                    self.kind,
+                    linked.branches.join(", ")
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The one of `linked.items` (`TRACKER:ITEM`) a `merge` target names, by its number and, when
+    /// both name a repository, by it. `None` for any other kind, a target that names no number
+    /// and a pull request the Mission is not linked to.
+    pub fn linked_pull<'a>(&self, linked: &'a LinkedResources) -> Option<&'a str> {
+        if self.kind != "merge" {
+            return None;
+        }
+        let target = self.target.trim();
+        let (repository, id) = if target.starts_with("http://") || target.starts_with("https://") {
+            let id = target.trim_end_matches('/').rsplit('/').next()?;
+            (None, id)
+        } else {
+            let rest = target
+                .strip_prefix("PR ")
+                .or_else(|| target.strip_prefix("pr "))?
+                .trim();
+            match rest.rsplit_once('#') {
+                Some((repository, id)) => ((!repository.is_empty()).then_some(repository), id),
+                None => (None, rest),
+            }
+        };
+        linked.items.iter().map(String::as_str).find(|item| {
+            let held = item.split_once(':').map_or(*item, |(_, held)| held).trim();
+            let (held_repository, held_id) = held.rsplit_once('#').unwrap_or(("", held));
+            held_id == id
+                && match (repository, held_repository.is_empty()) {
+                    (Some(asked), false) => asked.eq_ignore_ascii_case(held_repository),
+                    _ => true,
+                }
+        })
     }
 
     /// The ref a `push` target names: the part after `REMOTE:`, with a bare branch name
@@ -858,6 +941,52 @@ mod tests {
             "the `default` profile names the setting and itself: {refusal}"
         );
         assert_eq!(enact_on_expiry_refusal(&open, &limits), None);
+    }
+
+    #[test]
+    fn a_target_is_compared_with_what_its_mission_is_linked_to() {
+        let linked = LinkedResources {
+            items: vec!["gh:o/r#14".to_owned()],
+            branches: vec!["G/work".to_owned()],
+        };
+        let nothing = LinkedResources::default();
+        for (kind, target, accepted) in [
+            ("merge", "PR 14", true),
+            ("merge", "PR o/r#14", true),
+            ("merge", "https://github.com/o/r/pull/14", true),
+            ("merge", "PR 15", false),
+            ("merge", "PR other/repo#14", false),
+            ("push", "origin:refs/heads/G/work", true),
+            ("push", "origin:G/work", true),
+            ("push", "origin:refs/heads/main", false),
+            ("delete", "origin:refs/heads/main", false),
+            ("release", "tag v1.2", true),
+            ("issue-close", "gh:o/r#9", true),
+        ] {
+            let scope = scope(kind, target);
+            assert_eq!(
+                scope.check_resource_link(&linked).is_ok(),
+                accepted,
+                "{kind} {target}"
+            );
+            assert!(
+                scope.check_resource_link(&nothing).is_ok(),
+                "nothing is linked, so nothing contradicts {kind} {target}"
+            );
+        }
+        let refused = scope("push", "origin:refs/heads/main")
+            .check_resource_link(&linked)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("refs/heads/main") && refused.contains("G/work"),
+            "{refused}"
+        );
+        assert_eq!(
+            scope("merge", "PR 14").linked_pull(&linked),
+            Some("gh:o/r#14")
+        );
+        assert_eq!(scope("push", "origin:G/work").linked_pull(&linked), None);
     }
 
     #[test]

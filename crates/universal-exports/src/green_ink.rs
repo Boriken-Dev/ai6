@@ -251,6 +251,8 @@ pub(crate) async fn document(
         .with("proposed_role", request.proposed_role.clone())
         .with("recommended", request.recommended.clone())
         .with("on_expiry", request.on_expiry.as_str().to_owned())
+        .with("re_asks", u64::from(request.re_asks))
+        .serialized("unchecked", &request.unchecked)
         .serialized("rearmed", &request.rearmed)
         .serialized("links", &request.links);
     let mut body = request.reason.clone();

@@ -24,8 +24,8 @@ use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
     LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
-    SourceFacts, SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink,
-    TrackerPost, TrackerUpdate, settled_cursor,
+    SourceFacts, SourceItem, SourcePoll, TargetAnswer, TargetKind, TargetLookup, Tracker,
+    TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate, settled_cursor,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -979,6 +979,30 @@ impl Tracker for Github {
             .map(|pull| format!("{}#{}", self.settings.repo, pull.number)))
     }
 
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError> {
+        if lookup.kind != TargetKind::Merge {
+            return Ok(TargetAnswer::default());
+        }
+        let number = self.number(&lookup.target)?;
+        let url = self.endpoint(&format!("/repos/{}/pulls/{number}", self.settings.repo));
+        let response = self.send("GET", &url, &[], None::<&()>)?;
+        // Without a token a private repository answers 404 too, so it says nothing.
+        if response.status().as_u16() == 404 {
+            return Ok(TargetAnswer {
+                answered: self.token().is_some(),
+                resolves: false,
+                head: None,
+            });
+        }
+        self.check(&response)?;
+        let pull: PullHeadDto = read_json(response)?;
+        Ok(TargetAnswer {
+            answered: true,
+            resolves: true,
+            head: Some(pull.head.name),
+        })
+    }
+
     fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
         let number = self.number(&request.item)?;
         let repo = self.settings.repo.clone();
@@ -1283,6 +1307,17 @@ struct PostedCommentDto {
 #[derive(Deserialize)]
 struct PullSummaryDto {
     number: u64,
+}
+
+#[derive(Deserialize)]
+struct PullHeadDto {
+    head: PullHeadRefDto,
+}
+
+#[derive(Deserialize)]
+struct PullHeadRefDto {
+    #[serde(rename = "ref")]
+    name: String,
 }
 
 #[derive(Deserialize)]

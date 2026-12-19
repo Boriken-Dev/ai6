@@ -12665,6 +12665,26 @@
               "title": "Enact a recommendation when a green ink request expires",
               "description": "Whether a request for a step that needs green ink may ask, with its `on_expiry` of `enact_recommendation`, to have its recommended option taken as approved when it expires undecided. The expiry then signs it, never a person. The shipped `default` profile asks for `false`; `open` accepts `true`. Checked when the request is filed and again when it expires.",
               "default": false
+            },
+            "re_asks": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Times an expired request is asked again before it parks",
+              "description": "How many times a request with `on_expiry` of `re_ask` is asked again by its expiry before it parks for a person to re-arm. The shipped `default` profile accepts up to 3; `open` accepts any value.",
+              "default": 3
             }
           },
           "additionalProperties": false,
@@ -12676,7 +12696,8 @@
             "classify_nesting": 4,
             "checked_steps": 64,
             "validate_targets": true,
-            "enact_on_expiry_for_green_ink": false
+            "enact_on_expiry_for_green_ink": false,
+            "re_asks": 3
           }
         },
         "harness": {

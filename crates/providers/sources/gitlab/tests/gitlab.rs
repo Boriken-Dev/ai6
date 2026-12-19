@@ -6,8 +6,8 @@ use std::sync::Once;
 
 use ai6::guatiao::Status;
 use ai6::{
-    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, Tracker, TrackerLink, TrackerPost,
-    TrackerUpdate,
+    IssueSpec, ReplyPoll, Source, SourceBatch, SourcePoll, TargetAnswer, TargetKind, TargetLookup,
+    Tracker, TrackerLink, TrackerPost, TrackerUpdate,
 };
 use ai6_source_gitlab::Gitlab;
 
@@ -1267,4 +1267,50 @@ fn a_rate_limit_wait_of_zero_is_refused() {
         "project = \"o/r\"\ntoken_env = \"{TOKEN_VAR}\"\nrate_limit_wait_secs = 0\n"
     ));
     assert!(refused.is_err());
+}
+
+#[test]
+fn a_merge_target_is_looked_up_as_a_merge_request_with_its_source_branch() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, r#"{"iid": 3, "source_branch": "G/work"}"#),
+            canned(404, "{}"),
+        ]
+    });
+    let gitlab = provider(&fake.base, "");
+    let lookup = |kind: TargetKind, target: &str| TargetLookup {
+        kind,
+        target: target.to_owned(),
+    };
+    assert_eq!(
+        gitlab.target(lookup(TargetKind::Merge, "o/r#3")).unwrap(),
+        TargetAnswer {
+            answered: true,
+            resolves: true,
+            head: Some("G/work".to_owned())
+        }
+    );
+    assert_eq!(
+        gitlab.target(lookup(TargetKind::Merge, "o/r#4")).unwrap(),
+        TargetAnswer {
+            answered: true,
+            resolves: false,
+            head: None
+        }
+    );
+    assert!(
+        !gitlab
+            .target(lookup(TargetKind::Delete, "origin:refs/heads/x"))
+            .unwrap()
+            .answered
+    );
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0]
+            .target
+            .starts_with("/api/v4/projects/o%2Fr/merge_requests/3"),
+        "{}",
+        requests[0].target
+    );
 }

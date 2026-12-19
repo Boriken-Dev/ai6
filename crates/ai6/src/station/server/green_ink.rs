@@ -363,8 +363,17 @@ impl Desk {
         let policy = &operation.green_ink;
         let (scope, req, mut parked) =
             check_step(policy, limits, &clearance, &asked.kind, &asked.target)?;
+        let tracker = |name: &str, lookup| ask_tracker(state, operation, name, lookup);
+        let mut unchecked = Vec::new();
         if mission.is_some() {
             check_links(state, policy, &asked.mission, &scope)?;
+            unchecked.extend(check_targets(
+                state,
+                policy,
+                &asked.mission,
+                &scope,
+                &tracker,
+            )?);
         }
         let mut needs_ink = req == Requirement::GreenInk;
         for option in &asked.options {
@@ -372,6 +381,13 @@ impl Desk {
                 check_step(policy, limits, &clearance, &asked.kind, &option.target)?;
             if mission.is_some() {
                 check_links(state, policy, &asked.mission, &option_scope)?;
+                unchecked.extend(check_targets(
+                    state,
+                    policy,
+                    &asked.mission,
+                    &option_scope,
+                    &tracker,
+                )?);
             }
             parked |= opt_parked;
             needs_ink |= opt_req == Requirement::GreenInk;
@@ -439,6 +455,7 @@ impl Desk {
         .links(asked.links)
         .options(asked.options)
         .recommending(asked.recommended, on_expiry)
+        .unchecked(unchecked)
         .expiring(now, policy.request_ttl());
         if let Some(form) = asked.form {
             request = request.form(form);
@@ -817,6 +834,9 @@ impl Desk {
                 .and_then(|scope| checked_scope(scope, &state.station.limits().approvals))
                 .map_err(|e| e.to_string())?;
             check_links(state, policy, &checked.mission, &scope)?;
+            check_targets(state, policy, &checked.mission, &scope, &|name, lookup| {
+                ask_tracker(state, operation, name, lookup)
+            })?;
             let rule = policy.rule(&scope);
             let (mut status, mut request_id, mut message) =
                 match policy.requirement(&clearance, &scope) {
@@ -1270,6 +1290,16 @@ fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64)
     let Ok(operation) = state.roster.operation(&request.operation) else {
         return false;
     };
+    let asks = state.station.limits().approvals.re_asks;
+    if !asks.allows(u64::from(request.re_asks) + 1) {
+        tracing::info!(
+            "green ink request {:?} expired after being asked again {} times ([approvals] \
+             re_asks is {asks}), so it stays parked",
+            request.id,
+            request.re_asks
+        );
+        return false;
+    }
     let rearming = Rearming::new(
         EXPIRY_SIGNER,
         now,
@@ -1963,6 +1993,108 @@ fn check_links(
         .map(|link| link.name())
         .collect();
     scope.check_issue_link(&linked).map_err(|e| e.to_string())
+}
+
+/// What `mission` is linked to: its active links and the branches they and its safe house name.
+fn linked_resources(
+    state: &DaemonState,
+    mission: &str,
+) -> Result<crate::directorates::m::approvals::LinkedResources, String> {
+    use crate::directorates::registry::mission_issues::LinkState;
+    let links = state
+        .intake
+        .issue_links(mission)
+        .map_err(|error| format!("the Mission's links could not be read: {error}"))?;
+    let active = links.iter().filter(|link| link.state == LinkState::Active);
+    let mut linked = crate::directorates::m::approvals::LinkedResources::default();
+    for link in active {
+        linked.items.push(link.name());
+        linked.branches.extend(link.branch.clone());
+    }
+    let own = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.get(mission).cloned())
+        .and_then(|mission| mission.safe_house.and_then(|house| house.branch));
+    linked.branches.extend(own);
+    linked.branches.sort();
+    linked.branches.dedup();
+    Ok(linked)
+}
+
+/// Checks the target of a `merge`, `push`, `release` or `delete` step against what `mission` is
+/// linked to, and where `tracker` answers, against the tracker. Refused naming the target and
+/// what it was compared with. Otherwise the step as `KIND TARGET` when the tracker could not be
+/// asked about it (so the request says it was not checked there), or `None` when it was.
+fn check_targets(
+    state: &DaemonState,
+    policy: &crate::GreenInkPolicy,
+    mission: &str,
+    scope: &ActionScope,
+    tracker: &dyn Fn(&str, crate::TargetLookup) -> Option<crate::TargetAnswer>,
+) -> Result<Option<String>, String> {
+    let Some(kind) = crate::TargetKind::of_step(&scope.kind) else {
+        return Ok(None);
+    };
+    let unchecked = Some(format!("{} {}", scope.kind, scope.target.trim()));
+    if !policy.check_issue_links() {
+        return Ok(unchecked);
+    }
+    let linked = linked_resources(state, mission)?;
+    scope
+        .check_resource_link(&linked)
+        .map_err(|error| error.to_string())?;
+    let Some((name, item)) = scope
+        .linked_pull(&linked)
+        .and_then(|held| held.split_once(':'))
+    else {
+        return Ok(unchecked);
+    };
+    let lookup = crate::TargetLookup {
+        kind,
+        target: item.to_owned(),
+    };
+    let Some(answer) = tracker(name, lookup).filter(|answer| answer.answered) else {
+        return Ok(unchecked);
+    };
+    if !answer.resolves {
+        return Err(format!(
+            "a merge step names {:?}, which {name} does not find as {item:?}",
+            scope.target.trim()
+        ));
+    }
+    if let Some(head) = answer
+        .head
+        .filter(|head| !linked.branches.is_empty() && !linked.branches.contains(head))
+    {
+        return Err(format!(
+            "a merge step names {:?}, which {name} says is opened from {:?}, and the Mission's \
+             branches are {}",
+            scope.target.trim(),
+            head,
+            linked.branches.join(", ")
+        ));
+    }
+    Ok(None)
+}
+
+/// The tracker of `operation`'s source `name` asked about a step target; `None` when there is no
+/// such source, its provider cannot be built here, or the call fails.
+fn ask_tracker(
+    state: &DaemonState,
+    operation: &crate::directorates::m::roster::Operation,
+    name: &str,
+    lookup: crate::TargetLookup,
+) -> Option<crate::TargetAnswer> {
+    use crate::station::sources::{build_tracker, source_setups};
+    let setup = source_setups(operation, &crate::station::limits::SourceLimits::default())
+        .into_iter()
+        .find_map(|setup| setup.ok().filter(|setup| setup.name == name))?;
+    build_tracker(&state.plugins, &setup.provider, &setup.settings)
+        .ok()?
+        .target(lookup)
+        .ok()
 }
 
 #[cfg(test)]
@@ -3545,6 +3677,75 @@ mod tests {
         state.stopping.store(true, Ordering::Release);
     }
 
+    #[tokio::test]
+    async fn an_expired_request_is_asked_again_only_up_to_the_re_ask_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mission_id) = station(root.path(), "re-ask-cap");
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_state(&state, &mission_id, MissionState::Blocked).await;
+        let mut limits = state.station.limits().clone();
+        limits.approvals.re_asks = crate::Limit::at(2);
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        let expire_again = |request: &ApprovalRequest, times: usize| {
+            for _ in 0..times {
+                // Reading it records that it expired, which a re-arm needs.
+                state
+                    .intake
+                    .approval(&request.operation, &request.id, now(&state))
+                    .unwrap();
+                let rearming = Rearming::new(crate::EXPIRY_SIGNER, now(&state) - 120.0, None);
+                state
+                    .intake
+                    .rearm_approval(
+                        &request.operation,
+                        &request.id,
+                        &rearming,
+                        now(&state) - 60.0,
+                    )
+                    .unwrap();
+            }
+        };
+        let status = |id: &str| {
+            state
+                .intake
+                .approval("G", id, now(&state))
+                .unwrap()
+                .unwrap()
+        };
+
+        // Asked again once, so it has one more ask before it parks.
+        let first = expired_with_mode(&state, &mission_id, "cap-first", OnExpiry::ReAsk);
+        expire_again(&first, 1);
+        // Asked again twice already: the limit is spent.
+        let spent = expired_with_mode(&state, &mission_id, "cap-spent", OnExpiry::ReAsk);
+        expire_again(&spent, 2);
+        deliver_decisions(&state).await;
+
+        let ApprovalStatus::Pending(again) = status(&first.id) else {
+            panic!("a request under the limit is asked again");
+        };
+        assert_eq!(again.re_asks, 2);
+        let ApprovalStatus::Decided(parked) = status(&spent.id) else {
+            panic!("a request at the limit stays expired");
+        };
+        assert_eq!(parked.decision, Decision::Expired);
+        assert_eq!(parked.request.re_asks, 2, "no third ask was made");
+        let audited = state
+            .intake
+            .audit_records()
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.action == "approval.expired.re_ask")
+            .count();
+        assert_eq!(audited, 1, "only the request under the limit was asked");
+        assert!(
+            is_told(&spent.id, "parked, not refused").await,
+            "{:?}",
+            told_about(&spent.id).await
+        );
+        state.stopping.store(true, Ordering::Release);
+    }
+
     fn asked(mission_id: &str, agent: &str, kind: &str, target: &str) -> Asked {
         Asked {
             operation: "G".to_owned(),
@@ -4268,6 +4469,142 @@ mod tests {
                 branch: None,
             })
             .unwrap();
+    }
+
+    fn link_pull(state: &DaemonState, mission_id: &str, item: &str, branch: &str) {
+        use crate::directorates::registry::mission_issues::{IssueLink, LinkRelation};
+        state
+            .intake
+            .link_issue(&IssueLink {
+                operation: "G".to_owned(),
+                mission_id: mission_id.to_owned(),
+                tracker: "gh".to_owned(),
+                item: item.to_owned(),
+                url: None,
+                relation: LinkRelation::Related,
+                state: LinkState::Active,
+                linked_by: "m".to_owned(),
+                linked_at: 1.0,
+                status_comment: None,
+                phase: None,
+                snapshot: None,
+                branch: Some(branch.to_owned()),
+            })
+            .unwrap();
+    }
+
+    fn unchecked_of(
+        state: &DaemonState,
+        mission_id: &str,
+        kind: &str,
+        target: &str,
+        tracker: &dyn Fn(&str, crate::TargetLookup) -> Option<crate::TargetAnswer>,
+    ) -> Result<Option<String>, String> {
+        let operation = state.roster.operation("G").unwrap();
+        let scope = ActionScope::try_new(kind, target).unwrap();
+        check_targets(state, &operation.green_ink, mission_id, &scope, tracker)
+    }
+
+    #[test]
+    fn a_push_target_outside_the_missions_links_is_refused_naming_both() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "push-link");
+        let silent = |_: &str, _: crate::TargetLookup| None;
+        // Nothing is linked, so there is nothing a target could contradict.
+        assert!(
+            unchecked_of(
+                &state,
+                &mission_id,
+                "push",
+                "origin:refs/heads/main",
+                &silent
+            )
+            .is_ok()
+        );
+
+        link_pull(&state, &mission_id, "o/r#14", "G/work");
+        let refused = unchecked_of(
+            &state,
+            &mission_id,
+            "push",
+            "origin:refs/heads/main",
+            &silent,
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains("refs/heads/main") && refused.contains("G/work"),
+            "{refused}"
+        );
+        assert!(
+            unchecked_of(&state, &mission_id, "push", "origin:G/work", &silent).is_ok(),
+            "the Mission's own branch is named"
+        );
+        let refused = unchecked_of(&state, &mission_id, "merge", "PR 99", &silent).unwrap_err();
+        assert!(
+            refused.contains("PR 99") && refused.contains("o/r#14"),
+            "{refused}"
+        );
+        assert!(unchecked_of(&state, &mission_id, "merge", "PR o/r#14", &silent).is_ok());
+        let refused = unchecked_of(
+            &state,
+            &mission_id,
+            "delete",
+            "origin:refs/heads/main",
+            &silent,
+        )
+        .unwrap_err();
+        assert!(refused.contains("G/work"), "{refused}");
+    }
+
+    #[test]
+    fn a_tracker_that_cannot_answer_marks_the_target_unchecked() {
+        use crate::{TargetAnswer, TargetLookup};
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "tracker-target");
+        link_pull(&state, &mission_id, "o/r#14", "G/work");
+
+        let cannot = |_: &str, _: TargetLookup| Some(TargetAnswer::default());
+        assert_eq!(
+            unchecked_of(&state, &mission_id, "merge", "PR 14", &cannot).unwrap(),
+            Some("merge PR 14".to_owned())
+        );
+        let absent = |_: &str, _: TargetLookup| None;
+        assert_eq!(
+            unchecked_of(&state, &mission_id, "merge", "PR 14", &absent).unwrap(),
+            Some("merge PR 14".to_owned()),
+            "no tracker to ask leaves it unchecked too"
+        );
+
+        let from = |head: &'static str| {
+            move |tracker: &str, lookup: TargetLookup| {
+                assert_eq!((tracker, lookup.target.as_str()), ("gh", "o/r#14"));
+                Some(TargetAnswer {
+                    answered: true,
+                    resolves: true,
+                    head: Some(head.to_owned()),
+                })
+            }
+        };
+        assert_eq!(
+            unchecked_of(&state, &mission_id, "merge", "PR 14", &from("G/work")).unwrap(),
+            None,
+            "answered and matching: checked"
+        );
+        let mismatched =
+            unchecked_of(&state, &mission_id, "merge", "PR 14", &from("other")).unwrap_err();
+        assert!(
+            mismatched.contains("other") && mismatched.contains("G/work"),
+            "{mismatched}"
+        );
+        let missing = |_: &str, _: TargetLookup| {
+            Some(TargetAnswer {
+                answered: true,
+                resolves: false,
+                head: None,
+            })
+        };
+        let unresolved = unchecked_of(&state, &mission_id, "merge", "PR 14", &missing).unwrap_err();
+        assert!(unresolved.contains("PR 14"), "{unresolved}");
     }
 
     #[test]

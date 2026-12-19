@@ -3967,10 +3967,13 @@ pub const DEFAULT_REQUEST_TTL: Duration;   // 24 h: an undecided request then ex
 pub const DEFAULT_APPROVAL_TTL: Duration;  // 1 h: an approval whose signer chose no lifetime
 pub const GREEN_INK_REASON: &str;          // "green-ink", the blocked_reason of a waiting Mission
 #[non_exhaustive] pub struct ActionScope { pub kind: String /* a-z0-9-_ */, pub target: String /* no controls */ }
+#[derive(Default)] pub struct LinkedResources { pub items: Vec<String> /* active links as TRACKER:ITEM */, pub branches: Vec<String> /* of the links and the safe house */ }
 impl ActionScope {
     pub fn try_new(kind, target) -> io::Result<Self>;   // InvalidInput: empty, or other characters
     pub fn check_size(&self, limits: &ApprovalLimits) -> io::Result<()>;   // [approvals] kind_bytes, target_bytes
     pub fn check_issue_link(&self, linked: &[String]) -> io::Result<()>;   // issue-close/assign/comment: the target is one of `linked` (TRACKER:ITEM); InvalidInput names them
+    pub fn check_resource_link(&self, linked: &LinkedResources) -> io::Result<()>;   // merge: a pull among `linked.items`; push/delete: a branch among `linked.branches`; a Mission linked to none of that kind, release and other kinds pass; InvalidInput names both
+    pub fn linked_pull<'a>(&self, linked: &'a LinkedResources) -> Option<&'a str>;   // the `TRACKER:ITEM` a merge target names, by number (and repository when both name one)
     pub fn pushed_ref(&self) -> String;                 // "[REMOTE:]REF"; bare name -> refs/heads/NAME
     pub fn remote(&self) -> Option<&str>;               // the REMOTE before the last ':'
     pub fn covers(&self, attempted: &ActionScope) -> bool;   // same kind; push/delete: same ref and
@@ -4091,7 +4094,9 @@ pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::
     pub awaiting: Awaiting, pub options: Vec<ApprovalOption>, pub question: bool, pub title: Option<String>,
     pub form: Option<ApprovalForm> /* validated by validate_form_schema */,
     pub recommended: Option<String> /* serde default: the `id` of one of `options`; refused otherwise */,
-    pub on_expiry: OnExpiry /* serde default Park, omitted when Park; EnactRecommendation needs `recommended` */ }
+    pub on_expiry: OnExpiry /* serde default Park, omitted when Park; EnactRecommendation needs `recommended` */,
+    pub unchecked: Vec<String> /* serde default, omitted when empty: step targets (`KIND TARGET`) the tracker could not be asked about; `unchecked(Vec<String>)` sets it */,
+    pub re_asks: u32 /* serde default, omitted at 0: times the expiry asked it again, which only a re-arm signed `expiry` adds to */ }
 impl ApprovalRequest { pub fn links(self, Vec<ApprovalLink>) -> Self; }
 #[non_exhaustive] pub struct ApprovalLink { pub label: String, pub url: String }   // new(label, url);
     // https with a host and no credentials, whitespace, control characters or backslashes
@@ -4401,12 +4406,15 @@ pub struct TrackerUpdate { pub item: String, pub add_labels: Vec<String>, pub re
 pub struct IssueSpec { pub title: String, pub body: String, pub labels: Vec<String>,
     pub issue_type: Option<String>, pub priority: Option<String>, pub parent: Option<String> }
 pub struct TrackerLink { pub from: String, pub to: Option<String>, pub relation: String, pub url: Option<String> }
+pub struct TargetLookup { pub kind: String /* merge, push, release, delete */, pub target: String /* merge: the pull request item ID; else the ref */ }
+pub struct TargetAnswer { pub answered: bool /* false: not looked at */, pub resolves: bool, pub head: String /* a pull request's branch; empty when unknown */ }
 #[guatiao::kind(name = "ai6_tracker")]
 pub trait Tracker: Send + Sync {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
     fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // optional (default None): the open pull request whose head is the branch, as an item ID
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError>;   // optional (default `answered: false`: not looked at): for kind `merge`, whether the pull or merge request item exists and the branch it is opened from (`head`)
     fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // optional (default: nothing looked at): what proves the issue's change is on `request.branch` (empty: the default branch): `landings` (closed_completed, merged_pull, commit), `unchecked` (what the instance cannot answer)
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
@@ -7011,7 +7019,8 @@ recommended option, signed `expiry` and never as a person (audited `approval.exp
 needs green ink the Station's `[approvals] enact_on_expiry_for_green_ink` (false) must be on and the effective
 policy accept it (the shipped `default` profile asks for `false`, `open` accepts anything); the request is refused
 when it asks for it, and the policy is read again at expiry. A request left expired is parked, not refused (audited
-`approval.expired.park` when told), and a person may still re-arm it.
+`approval.expired.park` when told), and a person may still re-arm it. `re_ask` asks again at most `[approvals] re_asks` (3, a Limit compared by the profile: `default` accepts up to 3, `open` any) times, counted in `ApprovalRequest::re_asks`, then parks.
+A `merge`, `push` or `delete` step is compared with the Mission's links (`ActionScope::check_resource_link`; off with `check_issue_links`), and a `merge` with the tracker where it answers `Tracker::target`; a target the tracker could not be asked about is listed in the request's `unchecked`.
 Station tools: the Station's charge (`station:<id>`, kept by an Agent) lists `station_report`,
 `file_report`, `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request` on its
 endpoint (`head_of_station::Desk`); any other Run's endpoint has none, so a call is an MCP error.

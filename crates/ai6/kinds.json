@@ -716,7 +716,7 @@
     },
     {
       "name": "ai6_tracker",
-      "floor_hash": 3919605350,
+      "floor_hash": 2039774394,
       "object": false,
       "doc": "An issue tracker that is read, commented on and written to on demand.\n\nA call the instance cannot make fails with `GUATIAO_ERR_UNSUPPORTED` and a message\nnaming what it can do; an item outside the instance's repository or project fails with\n`GUATIAO_ERR_BAD_VALUE` and a message that starts `foreign item`.",
       "slots": [
@@ -841,6 +841,22 @@
             }
           ],
           "doc": "Links two issues, or an issue and an address elsewhere."
+        },
+        {
+          "name": "target",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "lookup",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the target of a step (a pull request to merge, a ref to push, release or delete)\nexists in this instance, and for a pull request the branch it comes from. The default\nlooks at nothing and answers `answered: false`, which leaves the target unchecked."
         },
         {
           "name": "landed",

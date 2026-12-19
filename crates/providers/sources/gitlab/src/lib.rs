@@ -24,8 +24,8 @@ use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
     LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
-    SourceFacts, SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink,
-    TrackerPost, TrackerUpdate, settled_cursor,
+    SourceFacts, SourceItem, SourcePoll, TargetAnswer, TargetKind, TargetLookup, Tracker,
+    TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate, settled_cursor,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -865,6 +865,30 @@ impl Tracker for Gitlab {
         Ok(ReplyBatch { replies, cursor })
     }
 
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError> {
+        if lookup.kind != TargetKind::Merge {
+            return Ok(TargetAnswer::default());
+        }
+        let iid = self.iid(&lookup.target)?;
+        let url = format!("{}/merge_requests/{iid}", self.project_url());
+        let response = self.send("GET", &url, &[], None::<&()>)?;
+        // Without a token a private project answers 404 too, so it says nothing.
+        if response.status().as_u16() == 404 {
+            return Ok(TargetAnswer {
+                answered: self.token().is_some(),
+                resolves: false,
+                head: None,
+            });
+        }
+        self.check(&response)?;
+        let request: MergeRequestHeadDto = read_json(response)?;
+        Ok(TargetAnswer {
+            answered: true,
+            resolves: true,
+            head: Some(request.source_branch),
+        })
+    }
+
     fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError> {
         let iid = self.iid(&request.item)?;
         let project = self.settings.project.clone();
@@ -1173,6 +1197,11 @@ struct LandedIssueDto {
 #[derive(Deserialize)]
 struct DefaultBranchDto {
     default_branch: String,
+}
+
+#[derive(Deserialize)]
+struct MergeRequestHeadDto {
+    source_branch: String,
 }
 
 #[derive(Deserialize)]
