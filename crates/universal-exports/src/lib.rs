@@ -8314,6 +8314,26 @@ fn read_sequence(map: &Map) -> Result<u64, GatewayError> {
 mod tests {
     use super::*;
 
+    /// What the gateway keeps of a stored credential is looked up by these digests, so a token,
+    /// cookie or ticket issued before secrets were 43 base64url characters (64 hexadecimal ones)
+    /// must digest as it always did, or every stored sign-in, token and relay key is refused.
+    #[test]
+    fn stored_credential_digests_keep_their_format() {
+        let earlier = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            access_token_digest(earlier),
+            "dd6a2949d50b8dcf297221a95444cd85c5c23759be8651c3f15150e993649de8"
+        );
+        assert_eq!(
+            session_cookie_digest(earlier),
+            "ecda923fdd00811ce1c7580c9c4d71f84806cccdad637a91c29260161ba8e63c"
+        );
+        assert_eq!(
+            crate::run_share::digest(earlier),
+            "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e"
+        );
+    }
+
     const PROXY_TEST_SECRET: &str = "proxy-secret-that-is-long-enough-for-tests";
     use ai6::{FileRegistry, RoleAuthorizer};
     use ai6_diptel::{
