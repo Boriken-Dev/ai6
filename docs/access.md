@@ -516,6 +516,50 @@ takes it as an argument). Outer Office
 asks for the code after the password and has a **Second factor** section beside Keys that shows the
 QR code and the recovery codes once; it copies the recovery codes only when the button is pressed.
 
+### Passkeys
+
+With `[unex.passkey] enabled = true` people sign in with a passkey (WebAuthn), alone or after another
+step, and keep their own. The provider is coqui-access's passkey provider, built over the Registry's
+tables, so every gateway sharing the Registry finishes a ceremony another began; what it keeps of a
+passkey (the credential's key, a registration's or a challenge's state) is sealed with
+`[unex] factor_key` as a one-time code secret is, so without a usable key the gateway does not start
+with passkeys enabled. The table's settings (`rp_id`, `rp_name`, `origins`, `user_verification`,
+`resident_key`, `attestation`, `algorithms`, `reject_synced`, `enrol_seconds`, `ceremony_seconds`,
+`max_credentials`, `ceremonies_per_source`, `ceremonies_total` and `counter_regression`) are listed in
+[the settings reference](configuration.md); every one has the provider's own default, and `rp_id` and
+`origins` come from `public_origin` when left out. A synced passkey (one the platform copies between
+devices) is accepted unless `reject_synced` says otherwise. A passkey names its own person, so it is
+a first step; a policy lists it as `passkey`, by the ID `coqui_access_passkey` in a `providers`
+condition:
+
+```toml
+# unex.toml. A password or a passkey from the office network; from anywhere else a passkey alone,
+# or a password and then a passkey.
+[[sign_in_policy.config.rule]]
+networks = ["10.0.0.0/8"]
+allow = [["password"], ["passkey"]]
+
+[[sign_in_policy.config.rule]]
+allow = [["passkey"], ["password", "passkey"]]
+```
+
+With no `sign_in_policy` a passkey alone is enough from anywhere, as a password alone is.
+
+| Route | Needs |
+| --- | --- |
+| `POST /v1/auth/passkey/challenge` | the policy offers `passkey` for the request (`403` otherwise, counting nothing); body `{}` for a first step, or `{ "pending" }` for the next step of a waiting sign-in, the challenge then being that person's. Answers `{ "challenge", "options", "expires_in" }`; `options` is the provider's JSON text for `navigator.credentials.get`, passed on unread. Each challenge costs the address one sign-in try (`429`) |
+| `POST /v1/auth/login` | `{ "method": "passkey", "challenge", "secret" }` with the browser's answer (`PublicKeyCredential.toJSON()` as text) in `secret`; with `pending` it is the next step. A challenge is taken once: a second answer to it, or to one nobody made, is `401`. Each answer costs the address one try |
+| `GET /v1/user/passkeys` | a sign-in; `{ configured, may_register, passkeys: [{ id, label, made_unix, used_unix, disabled, synced }] }` |
+| `POST /v1/user/passkeys/begin` | a sign-in the policy still allows from here (as a renewal asks); answers `{ "options" }` for `navigator.credentials.create` |
+| `POST /v1/user/passkeys/finish` | the same, and `{ "answer", "label" }`; audited `passkey.registered` before it is kept, and answers the list |
+| `PATCH /v1/user/passkeys/{id}` | the same, `{ "label" }`; one of the person's own, else `404` |
+| `DELETE /v1/user/passkeys/{id}` | the same; audited `passkey.removed` before it goes, and answers the list |
+
+A person registers several, each named, and a passkey a person removes signs nobody in from then on;
+a person who removes their last one signs in by another method the policy offers. Every challenge
+and every answer is counted in the login limits, so a client that guesses is held off with `429` as
+one that guesses passwords is.
+
 ## Signing in from a browser
 
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
