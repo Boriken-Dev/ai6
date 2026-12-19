@@ -1470,6 +1470,7 @@ pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout
     scheduler, publisher, sources, transports, recovery, vetting, accounts, approvals, harness,
     provision, secrets, terminal_output, green_ink, detached, runner, api, audit, theaters,
     theater_tools, head_of_station, probes, peers,
+    assistant_tools_url: Option<String>,   // where Moneypenny's harness reaches her tools; None: the gateway's published address
     providers: BTreeMap<String, ChosenSettings> }   // [providers.<id>], each a table
 impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // includes StationLimits::validate
     pub fn limits(&self) -> StationLimits;                             // the tables and providers
@@ -1515,7 +1516,12 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
     gateway: UnexGatewayLimits, controls: ControlLimits, timeline: UnexTimelineLimits,
     search: UnexSearchLimits /* page 25, max_page 200, scan 20000, filter_bytes 256 */,
     login: LoginTable /* ... enrol_fresh_seconds 300, max_pins 4: pins and map entries an account holds, no floor */,
-    text: TextLimits }          // [gateway] [controls] [timeline] [search] [login] [text]
+    passkey: UnexPasskey /* [passkey]: off unless enabled */,
+    text: TextLimits }          // [gateway] [controls] [timeline] [search] [login] [passkey] [text]
+// UnexPasskey (Deserialize + Serialize, every key optional; setters UnexPasskeySetters): enabled (false), rp_id (the host of
+//   public_origin), rp_name (rp_id), origins (public_origin), user_verification ("required"), resident_key ("required"),
+//   attestation ("none"), algorithms (es256, es384, rs256), reject_synced (false), enrol_seconds (600), ceremony_seconds (300),
+//   max_credentials (16), ceremonies_per_source (8), ceremonies_total (1024), counter_regression ("disable"); needs factor_key.
 // UnexGatewayLimits::mcp_requests_per_minute: Option<u64>. When set, it overrides the
 // assistant record's fallback for the per-person request ceiling at /v1/mcp.
 // feature `daemon`: ai6::directorates::m::access::{CertificateDirectory, RegistryPins}. CertificateDirectory::new(inner: Arc<dyn Directory>,
@@ -3458,6 +3464,15 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
     // None once a Station finished it; else `expired_undelivered` (still queued: names the Station and its last check-in)
     // or `expired_unanswered` (delivered, never answered). Call it inside the `update_control` edit, so what the
     // Registry holds when the write is made decides which.
+// ai6::wire::controls (the gateway's bodies, no feature): ENDED_RUN ("the Run it was for has ended"),
+//   EXPIRED_UNDELIVERED / EXPIRED_UNANSWERED (the two expiry statuses); ControlStatus gains delivered_at, applied_at,
+//   passed_over: Vec<PassedOver> (omitted when empty) and is_expired(); PassedOver { family, key: Option, position: Option }
+//   (Display, Error: a stored record a cancel was routed past because it could not be read; never its text);
+//   ProbeRequest { run: Option<String> } (the `?run=` of a probe); VerdictRequest and VerifyRequest gain run: Option<String>.
+// ai6::wire::login: LoginRequest gains challenge: Option<String> (method "passkey"); PasskeyChallengeRequest { pending },
+//   PasskeyChallenge { challenge, options, expires_in }, PasskeyBegun { options }, PasskeyFinish { answer, label },
+//   PasskeyLabel { label }, PasskeyList { configured, may_register, passkeys: Vec<PasskeyView> },
+//   PasskeyView { id, label, made_unix, used_unix, disabled, synced } (options and answers are WebAuthn JSON as text).
 pub trait ControlStore {   // part of RegistryBackend; `controls/CONTROL_ID.json`, table ai6_controls; the gateway's queue of operator controls
     fn put_control(&self, control: &ControlRecord) -> io::Result<()>;   // replaces the same control_id
     fn open_controls(&self, station: &str) -> io::Result<Vec<ControlRecord>>;   // queued or delivered, oldest first

@@ -46,6 +46,8 @@ A Station sets them in `[providers.codex]` of its `station` record.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]   // + guatiao ToValue, FromValue, Schema; snake_case
 pub enum CodexLimitKind { UsageQuota, RateLimit, Credit, ContextWindow }
+impl CodexLimitKind { pub const DEFAULT: [Self; 4];   // all four, the default of limit_kinds
+    pub const fn name(self) -> &'static str; }       // the setting's spelling
 
 // ai6_agent_codex::EscalationUnderSandbox: the type of CodexConfig::escalation_under_sandbox
 #[non_exhaustive]

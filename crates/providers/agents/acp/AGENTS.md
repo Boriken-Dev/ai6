@@ -43,6 +43,8 @@ pub struct AcpSettings {
 }
 pub struct AcpHandler;                           // AgentHandler provider id "acp"; stdio() = Json (pipe);
                                                  // program() = the settings' `command`, None without settings
+                                                 // assistant_tool_limit() = why its settings declare no tool limit
+                                                 // (neither tools_limited nor tool_profile_flag), None when they do
 ```
 
 - `TryFrom<AcpSettings>`: settings with no `command` build a handler whose `start` fails naming
