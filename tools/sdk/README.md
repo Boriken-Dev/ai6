@@ -192,3 +192,12 @@ lacks, so a new dependency cannot land ahead of a refreshed branch.
 
 The build containers, for when installing on the machine is not what you want, are on the `deps`
 branch in `containers/`, with instructions.
+
+## Library pins of the app and the workspace
+
+`check_lock.py` also compares the revision of each library the Flutter app's `pubspec.yaml` pins from a git
+repository with the revision `Cargo.toml` pins of the same repository, so the two ends of a wire are built from
+one. A difference is an error unless `tools/sdk/library_pins.txt` lists that exact pair
+(`<repository> <Dart revision> <Rust revision>`); a listed pair whose revisions now agree is an error too, so
+a line there is a fact about the tree and is removed when the pins meet. `python3 -m unittest discover tools/sdk`
+runs the check's tests.

@@ -6204,7 +6204,7 @@ pub struct AssistantMode { pub mcp_servers: Vec<McpServerRef>,
                            pub context_file: Option<String> /* serde default; absolute, outside the working directory */ }
 pub struct McpServerRef { pub name: String /* moneypenny */,
                           pub env_prefix: String /* AI6_MONEYPENNY_MCP: <prefix>_URL, <prefix>_TOKEN */ }
-pub struct RunNetwork { pub policy: String /* denied (default) | limited | open */,
+pub struct RunNetwork { pub policy: NetworkPolicy /* denied (default) | limited | open; other text is refused */,
                               pub allowed_hosts: Vec<String>,
                               pub denied: Vec<String> /* serde default; denied::DenyEntry
                                                          strings; empty denies nothing */ }
