@@ -71,6 +71,11 @@ struct RepairBody {
 }
 
 #[derive(Serialize)]
+struct LogsBody {
+    lines: Option<u32>,
+}
+
+#[derive(Serialize)]
 struct DecideBody {
     approve: bool,
     note: Option<String>,
@@ -188,7 +193,7 @@ pub(crate) async fn run_host(
         }
         HostCommand::Logs { lines } => {
             let target = host_url(server, station, &["logs"])?;
-            let body = serde_json::json!({ "lines": lines });
+            let body = LogsBody { lines };
             let outcome: Outcome = exchange_typed_or(
                 client,
                 token,

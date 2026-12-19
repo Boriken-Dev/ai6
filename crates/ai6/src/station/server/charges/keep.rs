@@ -1027,12 +1027,10 @@ impl AreaDesk {
         agent.clone_into(&mut settings.agent);
         let record = guatiao::ToValue::to_value(&settings)
             .map_err(|error| format!("the record could not be written: {error}"))
-            .and_then(|value| crate::directorates::m::config::StoredRecord::from_value(&value))
-            .and_then(|record| serde_json::to_string(&record).map_err(|error| error.to_string()))?;
+            .and_then(|value| crate::directorates::m::config::StoredRecord::from_value(&value))?;
         let proposal = serde_json::to_string(&ChargeProposal {
             charge: &name,
-            record: serde_json::from_str::<serde_json::Value>(&record)
-                .map_err(|error| error.to_string())?,
+            record,
         })
         .map_err(|error| error.to_string())?;
         let filing = ReportFiling {
@@ -1206,7 +1204,7 @@ struct Restarted<'a> {
 #[derive(Serialize)]
 struct ChargeProposal<'a> {
     charge: &'a str,
-    record: serde_json::Value,
+    record: crate::directorates::m::config::StoredRecord,
 }
 
 /// A charge asked to look.
