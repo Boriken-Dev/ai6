@@ -905,7 +905,8 @@ pub fn config_dir() -> Result<PathBuf, RosterError>;
 
 // ai6::directorates::m::assistant, re-exported at the crate root
 #[derive(Default, Serialize, Deserialize)] // serde: unknown keys refused
-pub struct AssistantSettings;   // keys: personal_repo, shared.<group> {repo, write}, org {repo, write}, allow_elevated,
+pub struct AssistantSettings;   // keys: personal_repo, shared.<group> {repo, write}, org {repo, write}, conversations_private (true),
+                                // allow_elevated,
                                 // interpreters (["python3"]), network ("limited"), allowed_hosts ([]),
                                 // denied_networks ([]: nothing denied, under open too),
                                 // unsandboxed_scripts (false), skills (each "overlay/skill"),
@@ -980,6 +981,7 @@ impl AssistantSettings {
     pub fn personal_repo(&self) -> Option<&str>;
     pub fn shared(&self) -> &BTreeMap<String, SharedRepo>;
     pub fn org(&self) -> Option<&SharedRepo>;
+    pub fn conversations_private(&self) -> bool; // true: a route that trains on its input is never chosen for her conversations
     pub fn allow_elevated(&self) -> bool;
     pub fn interpreters(&self) -> &[String];
     pub fn network(&self) -> NetworkPolicy;
@@ -1012,6 +1014,7 @@ impl AssistantSettingsBuilder {   // build() -> AssistantSettings
     pub fn personal_repo(self, template: impl Into<String>) -> Self; // {person} | {person_digest}
     pub fn shared(self, group: impl Into<String>, repo: SharedRepo) -> Self;
     pub fn org(self, repo: SharedRepo) -> Self;       // checked out as "org"
+    pub fn conversations_private(self, private: bool) -> Self; // default true
     pub fn allow_elevated(self, allow: bool) -> Self; // a weakening
     pub fn interpreters(self, interpreters: Vec<String>) -> Self;  // empty: no scripts
     pub fn network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open, and Limited with hosts: a weakening
@@ -1233,7 +1236,8 @@ pub struct EffectivePolicy; impl EffectivePolicy {
     judge_bootstrap(&keys); judge_unex_bootstrap(&keys); judge_plugin_scan(&keys); judge_facts(&facts); judge_assistant(&settings);
     // moments: judge_beside_local_missions, judge_charge_keeper, judge_address_login, judge_peer, judge_certificate_dates,
     //   judge_runner_build(what) (`facts.runner.other_build`: a runner of another build on the same wire; reported by the shipped default, a runner on another wire is refused whatever the policy says),
-    //   judge_route_ambient_login(login) (`facts.route.ambient_login`: a route with no account on the login its harness keeps; reported by the shipped default)
+    //   judge_route_ambient_login(login) (`facts.route.ambient_login`: a route with no account on the login its harness keeps; reported by the shipped default),
+    //   judge_assistant_tool_limit(entry) (`facts.assistant.without_tool_limit`: a conversation with Moneypenny on a handler whose settings declare no tool limit; reported by the shipped default)
     shipped_default() -> &'static Self }
 pub struct PolicyHandle; impl PolicyHandle { new(Arc<EffectivePolicy>); get(); set(policy) } // Default: the shipped `default`
 pub struct Findings { found: Vec<SettingFinding> }  // refused(), places(), to_wire(policy, notices)
@@ -6068,6 +6072,10 @@ allows, else why not; the default answers that it cannot, so a Station starts Mo
 a handler only when her network is `open`. Claude, Codex and Antigravity answer `None`; `acp`
 keeps the default. The slot moved the handler kind's floor hash to 50925675 (later moved again by `loadout_support`; pinned in a
 test), so every handler library is rebuilt.
+`AgentHandler::assistant_tool_limit(&self) -> Result<Option<String>, ProviderError>` says why the
+handler's own settings do not hold its agent to an assistant's tools (default `None`; `acp` answers
+it unless `tools_limited` or `tool_profile_flag` is set); it moved the handler kind's floor hash, so
+every handler library is rebuilt.
 `AgentHandler::assistant_scripts(&self, environment: BTreeMap<String, String>) ->
 Result<Option<String>, ProviderError>` is another appended slot: `None` when the harness,
 started with `environment`, can run an assistant's interpreters inside its own sandbox on this
@@ -6086,7 +6094,7 @@ build; a field runner logs them at each launch.
 ProviderError>`, a further appended slot: asks the model one short line with the account behind `environment` and
 answers `None` when it answered, else why not in a sentence that carries no credential and nothing the other end
 said. The default answers that the handler cannot, which a Station counts as the model being missing; Claude's runs
-one `--max-turns 1` turn. A Station calls it for a route whose `model_check` is `completion`. The slot moved the handler kind's floor hash to 3530023424 (pinned in a test).
+one `--max-turns 1` turn. A Station calls it for a route whose `model_check` is `completion`. The slot moved the handler kind's floor hash to 3630239796 (pinned in a test).
 `AgentStart`, `AgentResume`, `AgentMessage`,
 `AgentEvent` is also serde `Serialize` and `Deserialize`
 (field names as declared): a runner's API carries them as JSON.

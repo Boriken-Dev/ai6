@@ -110,6 +110,11 @@ provider = "file"
 key = "/etc/ai6/litellm.key"
 ```
 
+- **Her conversations are private work.** `[assistant] conversations_private` (default `true`) keeps
+  every conversation off a route marked `trains_on_input` ([Agents](agents.md#routes)), as a
+  private Operation does: such a route is passed over, with the reason in the route list, and an
+  Agent with only such routes answers that it has none. A person who sets it `false` lets
+  those routes carry her conversations, and the default profile lists the value as outside it.
 - **A limit moves her to the next route, within the same turn, if the turn did nothing yet.** When a
   harness reports a limit the route's account is marked for every Station. If the harness had
   shown no text and started no tool call for that message, the Station closes it, starts the next
@@ -2232,6 +2237,8 @@ person's or everyone's for someone who holds both actions.
 | What one save of her work commits | 16 MiB; past it nothing is saved and she is told | `[assistant.desk] save_bytes` |
 | Personal repositories | none: no workspace | `[assistant] personal_repo` in the `assistant` record |
 | Shared repositories | none | `[assistant.shared.<group>]`, `[assistant.org]` (`write = false`) |
+| Her conversations on a route that trains on its input | never (`conversations_private`) | `[assistant] conversations_private` |
+| A conversation on an `acp` agent whose settings declare no tool limit | reported as outside the default profile | `tools_limited`, `tool_profile_flag` in the Agent's `handler_settings` ([ACP](acp.md#grok)) |
 | Run on an elevated Station | no | `[assistant] allow_elevated` |
 | Run beside Missions on the Station's own host | no | `[assistant] allow_beside_local_missions` |
 | Interpreters her scripts may run | `python3`, in the harness's sandbox | `[assistant] interpreters` |

@@ -417,7 +417,8 @@ sent (a route marked `trains_on_input`, [Agents](agents.md#routes)). Such a rout
 for its Runs, with the reason in the Mission's record; an Agent whose routes are all marked waits.
 It is off by default, and a subordinate Operation that sets `private = false`, or `inherit =
 false`, lifts it from its parent. A watch (charge) of an Operation follows its mark; Moneypenny's
-conversations name no Operation, so they are not held back. An Operation that is not marked uses those routes; a private
+conversations name no Operation, so `[assistant] conversations_private` keeps them off those routes
+([Moneypenny](assistant.md#routes-and-quota)). An Operation that is not marked uses those routes; a private
 [overlay](agents.md#overlays) does the same for the Runs that carry it.
 
 ## Harness project settings

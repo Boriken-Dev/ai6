@@ -21,7 +21,8 @@ handler_settings = { command = "npx", args = ["-y", "@agentclientprotocol/claude
 `session/new._meta`, for an adapter's options), `model_option` and `effort_option` (config option
 ids), `protocol` (`"v1"`), and the timeouts `initialize_timeout_ms` (20000), `request_timeout_ms`
 (30000), `start_timeout_ms` (60000) and `close_grace_ms` (2000), `abort_wait_ms` (5000), `diagnostic_lines` (20),
-`exit_wait_ms` (1000) and `poll_ms` (200), `unconfined_desk` (false), `client_tools` (false), and `limit_phrases` (the words
+`exit_wait_ms` (1000) and `poll_ms` (200), `unconfined_desk` (false), `client_tools` (false), `tools_limited` (false), `tool_profile_flag` and the lists `tool_profile_mcp`, `tool_profile_files`,
+`tool_profile_commands` and `tool_profile_web` (a profile of her tools written for an assistant Session), and `limit_phrases` (the words
 that mark a failed turn as a provider's limit). Unknown keys are refused when the handler loads.
 
 ## Behaviour

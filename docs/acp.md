@@ -72,6 +72,9 @@ key; every number is a setting. They can also be set for every Agent in `[provid
 | `poll_ms` | `200` | How often a silent agent's output is checked for a stop request. |
 | `unconfined_desk` | `false` | Starts a `desk` Run with whatever tools the agent has, in place of refusing it. A weakening. |
 | `client_tools` | `false` | Says the agent does its file and shell work through the client's `fs/*` and `terminal/*` requests when the client offers them, never itself. A Run on a remote Theater (remote hands) starts only with it: the Station answers those requests from the Theater, and cannot tell such an agent from one that works on the Station's own machine. A weakening. See [A remote Theater](#a-remote-theater). |
+| `tools_limited` | `false` | Says the agent's own settings hold it to the tools an assistant is given, as an agent profile named in `args` does. An assistant Session on an agent that sets neither this nor `tool_profile_flag` is reported as outside the profile the person chose (`assistant.without_tool_limit`). See [Grok](#grok). |
+| `tool_profile_flag` | none | The flag that hands the agent a profile of its tools (Grok: `--agent-profile`). For an assistant Session, started or resumed, the handler writes a profile file listing only the tools her loadout allows and passes the flag and the file's path after the agent's subcommand (the first argument of `args` that does not start with `-`), or last. The file is markdown with a `tools:` front matter, mode 0600 in the temporary directory, and is removed when the Session ends. |
+| `tool_profile_mcp`, `tool_profile_files`, `tool_profile_commands`, `tool_profile_web` | `[]` | The agent's own names for the tools that reach her MCP servers (always listed), that write files (listed when her loadout lets her write a directory), that run commands (when it lets her run an interpreter) and that fetch from the web (when it lets her reach a host). |
 | `limit_phrases` | Grok's words and those other agents commonly use | What marks a failed turn as a limit; see [Grok](#grok). |
 | `text_flush_bytes` | `65536` | UTF-8 bytes of agent text gathered before they are delivered mid-message. |
 | `max_tool_kinds` | `4096` | Tool calls whose kind is kept, by which a later request that does not say its kind is judged. Past it the oldest is forgotten, said once as a `notice`, and such a request is of unknown kind. |
@@ -197,8 +200,24 @@ that error without regard to case; its default names Grok's and those other agen
 a Run stops as limited rather than failed, so [its route](agents.md#routes) or account is passed
 over. An agent that dies is never limited, whatever it last wrote: its Run fails.
 
-`--no-auto-update` and `--disable-web-search` go before `agent`. AI6 cannot tell whether a profile
-is set, so nothing warns of an Agent without one. xAI's server-side search for this model is not in
+`--no-auto-update` and `--disable-web-search` go before `agent`. AI6 cannot see the tools Grok offers
+its model, so an assistant Session on an `acp` agent declares its tool limit in the handler's
+settings, or is reported: the default profile lists `assistant.without_tool_limit` as outside the
+profile, naming the Agent, and a profile a person chooses may refuse it. `tools_limited = true` says a
+profile in `args` holds it. `tool_profile_flag = "--agent-profile"` has AI6 write the profile
+itself, one file for each Session and on `session/resume` too, listing only what her loadout
+allows:
+
+```toml
+[agent.moneypenny.handler_settings]
+command = "/var/lib/ai6/.grok/bin/grok"
+args = ["--no-auto-update", "--disable-web-search", "agent", "stdio"]
+tool_profile_flag = "--agent-profile"
+tool_profile_mcp = ["search_tool", "use_tool"]
+tool_profile_files = ["write", "search_replace"]
+tool_profile_commands = ["run_terminal_command"]
+tool_profile_web = ["web_search"]
+``` xAI's server-side search for this model is not in
 that list and is not settled here: a turn's text goes to xAI either way.
 
 ### What an external agent cannot give

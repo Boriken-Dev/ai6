@@ -2091,8 +2091,12 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
 - **A route that trains on its input**: `trains_on_input = true` marks a route whose source may
   train on what it is sent, a free tier for one. A route so marked is passed over, and says why,
   for a Run of an Operation with `private = true` and for a Run that carries an overlay that is
-  private, whether its loadout or its Operation issues it; an Agent with only marked routes waits
-  with those reasons. Unmark the route, the Operation or the overlay to lift it.
+  private, whether its loadout or its Operation issues it, or an overlay one of those `requires` does;
+  an Agent with only marked routes waits with those reasons. The choice reads the `requires` of
+  what the Station already holds, and a Run is checked again against everything it is issued once
+  its overlays are fetched: a private one ends the start, naming it. Moneypenny's conversations are
+  kept off such a route by `[assistant] conversations_private`. Unmark the route, the Operation or the
+  overlay to lift it.
 - **A route's model check**: a gateway or a host may list models it has not loaded (a GPU that
   keeps one at a time), and a Run sent there fails at its first turn. A route may name how the
   Station learns the model is there, `model_check = "models"`, `"readiness"` or `"completion"`:
@@ -2281,7 +2285,8 @@ overlays = ["rust"]
   `overlay`, `system`, `user`, `project`, `project-root` and Windows device names are refused.
 - **`private`** marks an overlay whose text must not reach a route that trains on its input
   (`trains_on_input`, [Routes](#routes)); an overlay fetched with `secrets` counts as private too.
-  A Run that carries a private overlay is never placed on such a route.
+  A Run that carries a private overlay, one an overlay it names `requires` among them, is never
+  placed on such a route.
 - **`overlays`** on a loadout and on an Operation name records by identity, each once. A
   loadout's must name records its document defines.
 - **Order.** A Run gets the loadout's list, then the Operation's. Each overlay's `requires`

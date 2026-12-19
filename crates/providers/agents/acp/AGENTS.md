@@ -25,6 +25,12 @@ pub struct AcpSettings {
     pub poll_ms: i64,                           // 200
     pub unconfined_desk: bool,                  // false
     pub client_tools: bool,                     // false: the agent works through the client's fs/terminal requests; a Run on a remote Theater starts only with it
+    pub tools_limited: bool,                    // false: the agent's own settings hold it to an assistant's tools; without this or `tool_profile_flag` an assistant Session is reported (`assistant.without_tool_limit`)
+    pub tool_profile_flag: Option<String>,      // none; Grok `--agent-profile`: an assistant Session, started or resumed, gets a profile file of only her loadout's tools, the flag and its path after the subcommand
+    pub tool_profile_mcp: Vec<String>,          // [] the agent's tools that reach her MCP servers (always listed)
+    pub tool_profile_files: Vec<String>,        // [] listed when her loadout lets her write a directory
+    pub tool_profile_commands: Vec<String>,     // [] listed when it lets her run an interpreter
+    pub tool_profile_web: Vec<String>,          // [] listed when it lets her reach a host
     pub limit_phrases: Vec<String>,             // "rate limited", "rate limit exceeded", "usage-exhausted", "usage limit", "quota exceeded", "spending-limit", "run out of credits", "402 payment required"
     pub text_flush_bytes: usize,                // 65536: agent text delivered mid-message
     pub max_tool_kinds: usize,                  // 4096: tool calls whose kind is kept
