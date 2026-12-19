@@ -21,7 +21,6 @@ use rmcp::transport::streamable_http_server::{
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -201,7 +200,7 @@ impl Endpoint {
         let triage_desk = Arc::new(OnceLock::new());
         let context_instructions = Arc::new(OnceLock::new());
         let answered = Arc::new(AtomicU64::new(0));
-        let token = Uuid::new_v4().to_string();
+        let token = coqui_access_kit::secret::generate("").map_err(std::io::Error::other)?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let service = StreamableHttpService::<CableTools, LocalSessionManager>::new(
@@ -2146,7 +2145,7 @@ pub(super) async fn authorize(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if supplied.len() != token.len() || !bool::from(supplied.as_bytes().ct_eq(token.as_bytes())) {
+    if !coqui_access_kit::secret::same(supplied, &token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(request).await
@@ -3752,7 +3751,7 @@ impl AssistantEndpoint {
             report,
             gate,
         });
-        let token = Uuid::new_v4().to_string();
+        let token = coqui_access_kit::secret::generate("").map_err(std::io::Error::other)?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let service = StreamableHttpService::<AssistantCableTools, LocalSessionManager>::new(

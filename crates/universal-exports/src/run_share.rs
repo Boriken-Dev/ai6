@@ -30,7 +30,6 @@ use ai6_diptel::{MissionId, OperationId, RunId};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -75,10 +74,7 @@ fn post_of(instance: &str) -> String {
 
 /// The key a credential is kept under: the secret itself is never written.
 pub(crate) fn digest(secret: &str) -> String {
-    Sha256::digest(secret.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    coqui_access_kit::secret::hash(secret, None)
 }
 
 /// The key of a brief's document.

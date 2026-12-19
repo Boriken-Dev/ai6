@@ -416,17 +416,19 @@ fn base64url(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+/// 32 random bytes as base64url: a capability token or a page ID suffix.
+fn random_token() -> String {
+    crate::new_secret()
+}
+
 /// 32 random bytes.
 fn random_bytes() -> [u8; 32] {
     let mut bytes = [0u8; 32];
-    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    match URL_SAFE_NO_PAD.decode(random_token().as_bytes()) {
+        Ok(random) if random.len() == 32 => bytes.copy_from_slice(&random),
+        _ => unreachable!("a secret is 32 bytes of base64url"),
+    }
     bytes
-}
-
-/// 32 random bytes as base64url: a capability token or a page ID suffix.
-fn random_token() -> String {
-    base64url(&random_bytes())
 }
 
 /// The HMAC-SHA256 under `key` of `parts`, each ended by a NUL so no two lists run together.
@@ -661,7 +663,7 @@ impl PageStore {
             _ => return Err("a view token that is none"),
         };
         let expected = self.keyed_text(&["view", page, viewer, network.as_str(), expires]);
-        if !crate::constant_time_eq(expected.as_bytes(), mark.as_bytes()) {
+        if !coqui_access_kit::secret::same(&expected, mark) {
             return Err("a view token that is not this viewer's for this page");
         }
         match expires.parse::<f64>() {
@@ -673,11 +675,7 @@ impl PageStore {
     /// Makes a single-use token for `handoff`, keeping only its digest. A person past `most`
     /// unused ones loses their oldest.
     pub(crate) fn hand_off(&self, handoff: Handoff, most: usize) -> String {
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
+        let token = crate::new_secret();
         let mut inner = self.state();
         let at = now();
         inner.handoffs.retain(|_, held| held.expires > at);

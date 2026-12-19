@@ -11,16 +11,15 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use agent_client_protocol::UntypedMessage;
+use coqui_access_kit::secret;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
@@ -153,7 +152,7 @@ impl CableProxy {
         route: Arc<dyn Route>,
         limits: &RunnerLimits,
     ) -> std::io::Result<Self> {
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = secret::generate("").map_err(std::io::Error::other)?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let router = axum::Router::new()
@@ -232,7 +231,7 @@ async fn relay(State(shared): State<Shared>, request: HttpRequest) -> Response {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !bool::from(presented.as_bytes().ct_eq(shared.token.as_bytes())) {
+    if !secret::same(presented, &shared.token) {
         return refuse(StatusCode::UNAUTHORIZED, "a valid bearer token is required");
     }
     let mut headers = Vec::new();
@@ -372,7 +371,8 @@ struct TunnelShared {
     url: String,
     token: String,
     request_bytes: usize,
-    connect_timeout: Duration,
+    /// One agent for every request relayed, so its connection to the endpoint is reused.
+    agent: ureq::Agent,
     streams: usize,
     open: AtomicUsize,
     /// The requests being answered, each with whether the harness stopped reading it.
@@ -396,7 +396,12 @@ impl CableTunnel {
                 url: url.to_owned(),
                 token: token.to_owned(),
                 request_bytes: limits.cable_request_bytes.or_max(),
-                connect_timeout: limits.cable_connect_timeout.0,
+                agent: ureq::Agent::config_builder()
+                    .http_status_as_error(false)
+                    .max_redirects(0)
+                    .timeout_connect(Some(limits.cable_connect_timeout.0))
+                    .build()
+                    .into(),
                 streams: limits.cable_streams.or_max(),
                 open: AtomicUsize::new(0),
                 reading: Mutex::new(BTreeMap::new()),
@@ -517,12 +522,7 @@ fn answer(
             forward = forward.header(name.as_str(), value.as_str());
         }
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_connect(Some(shared.connect_timeout))
-        .build()
-        .into();
+    let agent = &shared.agent;
     let response = if body.is_empty() {
         forward.body(()).map(|built| agent.run(built))
     } else {

@@ -190,7 +190,7 @@ impl Assistant {
         let settings = self.config().external.clone();
         let at = now();
         let expires_at = at + settings.session_token_ttl.0.as_secs_f64();
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let token = crate::new_secret();
         let session = Session {
             digest: digest(&token),
             person: person_id.to_owned(),

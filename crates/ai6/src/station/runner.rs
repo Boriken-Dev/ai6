@@ -639,18 +639,14 @@ pub(crate) fn ensure_token_at(path: &Path) -> io::Result<String> {
     {
         return Ok(token.trim().to_owned());
     }
-    let token = new_token();
+    let token = new_token()?;
     write_token(path, &token)?;
     Ok(token)
 }
 
 /// A new bearer token: 256 random bits.
-fn new_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
+fn new_token() -> io::Result<String> {
+    coqui_access_kit::secret::generate("").map_err(io::Error::other)
 }
 
 /// Writes `token` to `path`, replacing any file there, with no access but this user's.
@@ -666,7 +662,7 @@ fn write_token(path: &Path, token: &str) -> io::Result<()> {
 ///
 /// When the directory cannot be written.
 pub fn rotate_token_at(path: &Path) -> io::Result<()> {
-    write_token(path, &new_token())
+    write_token(path, &new_token()?)
 }
 
 fn valid_key(key: &str) -> bool {
@@ -952,7 +948,6 @@ impl Bearer {
     /// Whether `supplied` is the token now, compared in constant time. A file that cannot be read,
     /// or holds nothing, leaves the token as it was: rotation never opens the API.
     pub(crate) fn admits(&self, supplied: &str) -> bool {
-        use subtle::ConstantTimeEq as _;
         let mut held = lock_of(&self.held);
         if let Some(path) = &self.file {
             let mark = FileMark::of(path);
@@ -965,8 +960,7 @@ impl Bearer {
                 held.seen = mark;
             }
         }
-        supplied.len() == held.token.len()
-            && bool::from(supplied.as_bytes().ct_eq(held.token.as_bytes()))
+        coqui_access_kit::secret::same(supplied, &held.token)
     }
 
     /// The drain size, which whoever holds it may change for the requests that follow.

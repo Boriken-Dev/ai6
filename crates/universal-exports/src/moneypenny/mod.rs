@@ -74,10 +74,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
+use crate::run_share::digest;
 use crate::{
     ApiError, Gateway, GatewayError, authorize_resource_action, bearer, resolve_signed_in,
     unix_timestamp,
@@ -373,7 +373,7 @@ fn control_job(
         context: Vec::new(),
         recap: None,
         // Never accepted anywhere: a control starts no harness.
-        mcp_token: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+        mcp_token: crate::new_secret(),
         token_expires_at: now() + 60.0,
         run_id: conversation.run_id.clone(),
         continues: None,
@@ -561,13 +561,6 @@ impl fmt::Debug for Assistant {
             .field("config", &self.config())
             .finish_non_exhaustive()
     }
-}
-
-fn digest(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// What a confirmed request came to.
@@ -1371,7 +1364,7 @@ impl Assistant {
         let (token, expires_at) = match reuse {
             Some((token, _, expires_at)) => (token, expires_at),
             None => (
-                format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+                crate::new_secret(),
                 now + ttl.as_secs_f64(),
             ),
         };

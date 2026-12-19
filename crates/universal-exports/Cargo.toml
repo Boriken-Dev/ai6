@@ -79,7 +79,6 @@ hmac = { workspace = true }
 ring = "0.17.14"
 coqui-peer = { workspace = true }
 # Constant-time comparison of secrets.
-subtle = { workspace = true }
 base64 = { workspace = true }
 hyper = { workspace = true }
 icu_properties = { workspace = true }

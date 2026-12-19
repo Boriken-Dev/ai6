@@ -17,7 +17,6 @@ use std::collections::BTreeSet;
 
 use bohio::policy::Grant;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{NodeError, grant, settings};
 
@@ -83,10 +82,7 @@ impl LocalGrant {
     #[must_use]
     pub fn digest(&self) -> String {
         let bytes = serde_json::to_vec(self).unwrap_or_default();
-        Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        coqui_access_kit::secret::hash_bytes(&bytes)
     }
 
     /// Whether the grant still holds at `now`.

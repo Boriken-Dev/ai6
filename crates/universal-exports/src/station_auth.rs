@@ -21,7 +21,9 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::{ApiError, Gateway, bearer, constant_time_eq};
+use coqui_access_kit::secret;
+
+use crate::{ApiError, Gateway, bearer};
 
 /// Whether the shared Station token is accepted, set by `AI6_EXPORTS_SHARED_STATION_TOKEN`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -380,7 +382,7 @@ impl Gateway {
             });
         }
         let presented = bearer(headers)?;
-        if !constant_time_eq(self.config.station_token.as_bytes(), presented.as_bytes()) {
+        if !secret::same(&self.config.station_token, presented) {
             return Err(ApiError::unauthorized());
         }
         if !self.shared_station_token_accepted() {

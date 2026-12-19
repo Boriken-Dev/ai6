@@ -134,6 +134,7 @@ use ai6::wire::login::{IssuedAccessToken, LoginRequest};
 use ai6::wire::missions::{
     CreateMission, MissionCreated, NewMissionIssue, RenameMission, RenamedMission,
 };
+use coqui_access_kit::secret;
 use core::future::Future;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -182,7 +183,6 @@ use futures_util::{SinkExt, StreamExt};
 use guatiao::{Map, TryAsRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq as _;
 use tokio::sync::{Mutex, broadcast};
 use tree::{OperationTree, operation_request, resource_request};
 use uuid::Uuid;
@@ -1729,7 +1729,7 @@ impl Gateway {
 
     /// Checks whether a presented secret is the configured Station channel credential.
     pub fn authenticate_station(&self, presented: &str) -> Result<(), GatewayError> {
-        if constant_time_eq(self.config.station_token.as_bytes(), presented.as_bytes()) {
+        if secret::same(&self.config.station_token, presented) {
             Ok(())
         } else {
             Err(GatewayError::Unauthorized)
@@ -2171,7 +2171,7 @@ impl Gateway {
         {
             return Err(GatewayError::Conflict);
         }
-        let token = Uuid::new_v4().simple().to_string();
+        let token = new_secret();
         inner.attach_tokens.insert(
             token.clone(),
             TimedGrant {
@@ -2198,7 +2198,7 @@ impl Gateway {
             .attach_tokens
             .remove(token)
             .ok_or(GatewayError::InvalidCredential)?;
-        let ticket = Uuid::new_v4().simple().to_string();
+        let ticket = new_secret();
         inner.connection_tickets.insert(ticket.clone(), timed);
         Ok(ticket)
     }
@@ -5620,12 +5620,12 @@ async fn proxy_person(
     require_login_origin(gateway, headers)?;
     let sent = headers
         .get(PROXY_SECRET_HEADER)
-        .map(|value| value.as_bytes())
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
         .unwrap_or_default();
     let proven = proxy
         .secret
         .as_ref()
-        .is_some_and(|secret| constant_time_eq(secret.as_bytes(), sent));
+        .is_some_and(|secret| secret::same(secret, sent));
     if !proven {
         journal_login_refusal(LoginCheck::ProxySecret);
         return Err(ApiError::unauthorized());
@@ -6019,9 +6019,13 @@ struct Times {
     idle: Option<f64>,
 }
 
-/// A new secret. Two independent UUIDs provide 256 random bits without a separate token crate.
-fn new_secret() -> String {
-    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+/// A new secret: 256 random bits as URL-safe base64.
+///
+/// # Panics
+///
+/// When the operating system has no random source, as a random UUID does.
+pub(crate) fn new_secret() -> String {
+    secret::generate("").expect("the operating system's random source")
 }
 
 /// Stores a new bearer token, of the sign-in holding the session cookie `sign_in` when one is
@@ -8192,13 +8196,6 @@ fn client_slots_or_max(limits: GatewayLimits) -> usize {
     limits.max_runs.saturating_mul(limits.max_clients_per_run)
 }
 
-/// Whether `left` and `right` are equal, in time that does not depend on where they differ.
-/// A different length is refused at once: the length of a stored secret or digest is fixed by
-/// its format and is not itself secret.
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len() && bool::from(left.ct_eq(right))
-}
-
 fn validate_input_frame(run_id: &RunId, frame: &[u8]) -> Result<u64, GatewayError> {
     let template = TerminalData::new(run_id.clone(), 1, TerminalDirection::Input, Vec::new())
         .map_err(|_| GatewayError::InvalidFrame)?;
@@ -8316,15 +8313,6 @@ fn read_sequence(map: &Map) -> Result<u64, GatewayError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn secrets_compare_equal_only_when_every_byte_and_the_length_match() {
-        assert!(constant_time_eq(b"", b""));
-        assert!(constant_time_eq(b"station-token", b"station-token"));
-        assert!(!constant_time_eq(b"station-token", b"station-tokeN"));
-        assert!(!constant_time_eq(b"station-token", b"station-toke"));
-        assert!(!constant_time_eq(b"station-toke", b"station-token"));
-        assert!(!constant_time_eq(b"", b"x"));
-    }
 
     const PROXY_TEST_SECRET: &str = "proxy-secret-that-is-long-enough-for-tests";
     use ai6::{FileRegistry, RoleAuthorizer};
@@ -9585,7 +9573,7 @@ mod tests {
 
         /// A token of Alice's with these times, returning its value.
         fn token(&self, issued_at: f64, expires_at: f64) -> String {
-            let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+            let token = new_secret();
             let record = AccessTokenRecord::try_builder(
                 Uuid::new_v4().to_string(),
                 access_token_digest(&token),
@@ -9912,7 +9900,7 @@ mod tests {
         let mut parts = set.split("; ");
         let (name, value) = parts.next().unwrap().split_once('=').unwrap();
         assert_eq!(name, "ai6_session");
-        assert_eq!(value.len(), 64, "{set}");
+        assert_eq!(value.len(), secret::SECRET_CHARS, "{set}");
         assert_eq!(
             parts.collect::<Vec<_>>(),
             [

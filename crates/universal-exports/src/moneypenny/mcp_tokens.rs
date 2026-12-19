@@ -51,7 +51,7 @@ impl Assistant {
             let (oldest, _) = held.remove(0);
             desk.tokens.remove(&oldest);
         }
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let token = crate::new_secret();
         let key = digest(&token);
         let id = key[..ID_LEN].to_owned();
         desk.tokens.insert(

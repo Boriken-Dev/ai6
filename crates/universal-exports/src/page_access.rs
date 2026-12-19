@@ -20,7 +20,7 @@ use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
 
 use crate::tls::ClientCertificates;
-use crate::{Gateway, constant_time_eq, named_cookie, person_by_id};
+use crate::{Gateway, named_cookie, person_by_id};
 
 /// The cookie that names a sign-in to the page routes.
 pub(crate) const PAGE_COOKIE: &str = "ai6_pages";
@@ -205,7 +205,7 @@ fn mark(gateway: &Gateway, sign_in: &str) -> Option<String> {
 fn signed_in(gateway: &Gateway, value: &str) -> Option<String> {
     let (sign_in, presented) = value.rsplit_once('.')?;
     let expected = mark(gateway, sign_in)?;
-    constant_time_eq(expected.as_bytes(), presented.as_bytes()).then(|| sign_in.to_owned())
+    coqui_access_kit::secret::same(&expected, presented).then(|| sign_in.to_owned())
 }
 
 /// The path the page cookie is sent to: the pages' base on the API's own origin; `None` when

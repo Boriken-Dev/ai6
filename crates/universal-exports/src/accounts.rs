@@ -16,7 +16,9 @@ use axum::http::HeaderMap;
 use uuid::Uuid;
 
 use crate::access_admin::{AdminError, live};
-use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user, unix_timestamp};
+use crate::{
+    ApiError, Gateway, authorize_resource_action, bearer, new_secret, resolve_user, unix_timestamp,
+};
 
 pub(crate) fn provider(gateway: &Gateway) -> Result<Arc<dyn Accounts>, AdminError> {
     gateway
@@ -108,13 +110,6 @@ pub(crate) async fn form(
     form.form()
         .map(Json)
         .map_err(|_| ApiError::internal().into())
-}
-
-/// A password for an account: 48 hex characters from the generator the access tokens use.
-fn new_secret() -> String {
-    let mut secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    secret.truncate(48);
-    secret
 }
 
 /// The person an account is: its ID and name, in the groups it has.

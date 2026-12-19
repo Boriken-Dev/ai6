@@ -770,7 +770,7 @@ async fn accounts_are_made_disabled_and_reset_with_the_secret_shown_once() {
     .await;
     assert_eq!(status, StatusCode::OK, "{made}");
     let first = made["secret"].as_str().unwrap().to_owned();
-    assert_eq!(first.len(), 48);
+    assert_eq!(first.len(), coqui_access_kit::secret::SECRET_CHARS);
     let (status, _) = call(&h, &aud, Method::GET, "/v1/user/accounts", None, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (_, listed) = call(&h, &acc, Method::GET, "/v1/user/accounts", None, None).await;

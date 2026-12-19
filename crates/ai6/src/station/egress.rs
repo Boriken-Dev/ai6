@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use subtle::ConstantTimeEq as _;
+use coqui_access_kit::secret;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -369,11 +369,7 @@ impl RunProxy {
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
+        let token = secret::generate("").map_err(io::Error::other)?;
         let shared = Arc::new(Shared {
             policy,
             limits,
@@ -588,7 +584,7 @@ fn authorized(head: &Head, token: &str) -> bool {
     let Some(at) = credentials.iter().position(|byte| *byte == b':') else {
         return false;
     };
-    credentials[at + 1..].ct_eq(token.as_bytes()).into()
+    std::str::from_utf8(&credentials[at + 1..]).is_ok_and(|presented| secret::same(presented, token))
 }
 
 async fn serve(mut stream: TcpStream, shared: &Shared) {

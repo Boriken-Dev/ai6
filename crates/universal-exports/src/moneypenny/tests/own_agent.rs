@@ -979,7 +979,7 @@ async fn security_pending_link_token_death_audit_refusal_and_non_mcp_silence() {
     let token_start = reply.find("Bearer ").expect("mcp bearer in reply") + "Bearer ".len();
     let mcp_token: String = reply[token_start..]
         .chars()
-        .take_while(|c| c.is_ascii_alphanumeric())
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
     assert!(!mcp_token.is_empty());
 

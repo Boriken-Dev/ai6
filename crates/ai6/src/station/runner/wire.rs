@@ -16,7 +16,6 @@ use agent_client_protocol::{
     on_receive_request,
 };
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq;
 
 use super::{CableProbed, Hosted, Launch, RunReport, Runner, RunnerIdentity, cable, lock_of};
 use crate::directorates::section_00::acp::{
@@ -495,13 +494,7 @@ fn authenticate(
                         .ok()
                     })
                     .is_some_and(|credential| {
-                        credential.token.len() == connection.token.len()
-                            && bool::from(
-                                credential
-                                    .token
-                                    .as_bytes()
-                                    .ct_eq(connection.token.as_bytes()),
-                            )
+                        coqui_access_kit::secret::same(&credential.token, &connection.token)
                     })
         });
     if right {
