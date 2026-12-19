@@ -72,8 +72,9 @@ is the variant. The variant's name is compared with its case and underscores rem
 the turn goes on as the harness reports it. The two variants that are no allowance are not governed by the setting:
 `unauthorized` is a limit whose kind is `sign_in_needed` (`ai6::needs_sign_in`), which marks the pool account as
 needing a sign-in instead of limited (it does not return after the fallback wait; the Mission moves as for a limit),
-and `serverOverloaded`, `flexUnavailable` and `policyCapacityUnavailable` fail the turn with the server's words, so
-the Mission's retry policy applies and no account is marked:
+and `serverOverloaded`, `flexUnavailable` and `policyCapacityUnavailable` fail the turn with the server's words once
+Codex gives up on them (an `error` with `willRetry: true` is left to Codex's own retry), so the Mission's retry policy
+applies and no account is marked:
 
 | `codexErrorInfo` | `kind` | `continuable` |
 | --- | --- | --- |
@@ -83,7 +84,7 @@ the Mission's retry policy applies and no account is marked:
 | `sessionBudgetExceeded` | `credit` | `false` |
 | `contextWindowExceeded` | `context_window` | `false` |
 | `unauthorized` | `sign_in_needed` (no allowance) | `true` |
-| `serverOverloaded`, `flexUnavailable`, `policyCapacityUnavailable` | none: a `failed` event with the error's `message` | |
+| `serverOverloaded`, `flexUnavailable`, `policyCapacityUnavailable` | none: a `failed` event with the error's `message`, unless `willRetry` is true | |
 | any other variant that carries `httpStatusCode` 429 | `rate_limit` | `true` |
 | any other name containing `spendlimit` or `budget` | `credit` | `true` |
 | any other name containing `usagelimit` | `usage_quota` | `true` |

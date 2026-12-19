@@ -109,8 +109,9 @@ fn variant(error: &Value) -> Option<String> {
 
 /// Reads `message`, with `exhausted` the window the account last reported used up, against
 /// `kinds`: an allowance of a listed kind is the account's limit, a refused login is its need of a
-/// sign-in, an overloaded or capacity-short server fails the turn with its words, and any other
-/// error is none of these (the turn goes on as the harness reports it).
+/// sign-in, an overloaded or capacity-short server fails the turn with its words once Codex no
+/// longer retries it, and any other error is none of these (the turn goes on as the harness
+/// reports it).
 #[must_use]
 pub fn read(message: &Value, exhausted: Option<&LimitHit>, kinds: &[LimitKind]) -> Reading {
     let Some(hit) = coqui_acp_codex::limit_of_message(message, exhausted) else {
@@ -135,6 +136,15 @@ pub fn read(message: &Value, exhausted: Option<&LimitHit>, kinds: &[LimitKind]) 
             limit: Some(ai6::sign_in_needed_hit(hit.observed_at, hit.text)),
             failure: None,
         };
+    }
+    // An `error` Codex says it will retry is left to Codex: only the overload it gives up on
+    // (`willRetry` false, or the failed turn) ends the turn.
+    if message
+        .pointer("/params/willRetry")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return Reading::default();
     }
     Reading {
         limit: None,

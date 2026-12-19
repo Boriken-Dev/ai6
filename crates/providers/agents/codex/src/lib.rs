@@ -5490,6 +5490,36 @@ mod tests {
     }
 
     #[test]
+    fn an_overload_codex_will_retry_is_left_to_codex_and_only_the_last_fails_the_turn() {
+        for info in [
+            "serverOverloaded",
+            "flexUnavailable",
+            "policyCapacityUnavailable",
+        ] {
+            let retrying = json!({
+                "method": "error",
+                "params": {
+                    "error": { "message": "words of the server", "codexErrorInfo": info },
+                    "willRetry": true
+                }
+            });
+            let event = decoded(&retrying, None).unwrap();
+            assert_eq!(event.kind, "error", "{info}: Codex retries it itself");
+            assert_eq!(event.limit, None, "{info}");
+            let last = json!({
+                "method": "error",
+                "params": {
+                    "error": { "message": "words of the server", "codexErrorInfo": info },
+                    "willRetry": false
+                }
+            });
+            let event = decoded(&last, None).unwrap();
+            assert_eq!(event.kind, "failed", "{info}");
+            assert_eq!(event.text.as_deref(), Some("words of the server"), "{info}");
+        }
+    }
+
+    #[test]
     fn only_the_kinds_the_setting_lists_limit_the_account() {
         let usage = error_with("usageLimitExceeded");
         let rate = error_with("rateLimitExceeded");
