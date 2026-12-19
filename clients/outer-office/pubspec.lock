@@ -50,6 +50,15 @@ packages:
       url: "https://github.com/Boriken-Dev/cabuya.git"
     source: git
     version: "0.0.0-alpha.0"
+  caney:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: "3e6b8dabc35b5619f10d9374f2fa5743243acc0b"
+      resolved-ref: "3e6b8dabc35b5619f10d9374f2fa5743243acc0b"
+      url: "https://github.com/Boriken-Dev/caney.git"
+    source: git
+    version: "0.0.0-alpha.0"
   characters:
     dependency: transitive
     description:

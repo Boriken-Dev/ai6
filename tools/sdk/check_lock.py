@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -281,7 +282,7 @@ class Checker:
             elif package.source == "git":
                 repo = package.url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
                 root = f"pub/git/{repo}-{package.resolved_ref}"
-                where = f"{root}/{package.path}/pubspec.yaml".replace("//", "/")
+                where = posixpath.normpath(f"{root}/{package.path}/pubspec.yaml")
                 found = self.tree_holds(deps.version, where)
             else:
                 continue

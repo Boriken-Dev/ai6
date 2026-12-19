@@ -17,6 +17,11 @@ dependencies:
       url: https://github.com/Boriken-Dev/cabuya.git
       ref: 5fb2a34cb2b3fb5b289b6958c145a5f124ff5879
       path: bindings/dart/cabuya
+  # The shared sign-in screen of the Boriken Dev apps.
+  caney:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 3e6b8dabc35b5619f10d9374f2fa5743243acc0b
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
   coqui_acp:
