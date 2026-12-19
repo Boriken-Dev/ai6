@@ -37,13 +37,13 @@ stderr: ""
 $ green-ink rearm req-1 --operation G
 sent: POST /v1/user/operations/G/green-ink/req-1/rearm {}
 ok: true
-stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpush it\n"
+stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpark\t-\tpush it\n"
 stderr: ""
 
 $ green-ink rearm req-1 --operation G --expires-in 30 --note again
 sent: POST /v1/user/operations/G/green-ink/req-1/rearm {"expires_in_secs":30,"note":"again"}
 ok: true
-stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpush it\n"
+stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpark\t-\tpush it\n"
 stderr: ""
 
 $ class-authorizations grant G push --target origin:* --expires-in 60
