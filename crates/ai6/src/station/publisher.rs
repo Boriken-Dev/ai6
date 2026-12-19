@@ -19,6 +19,7 @@ use ureq::tls::TlsConfig;
 use url::{Host, Url};
 
 use crate::MissionId;
+use crate::backoff::Backoff;
 use crate::directorates::m::identity::RunId;
 use crate::directorates::q::sealing::{STATION_PROOF_HEADER, StationCredential};
 use crate::directorates::q::terminal::TerminalInputTarget;
@@ -1185,35 +1186,29 @@ impl Drop for RunTelemetry {
 
 /// Pauses between tries that double up to `retry_max_delay`.
 pub(crate) struct Retry {
-    first: Duration,
-    pause: Duration,
-    longest: Duration,
+    backoff: Backoff,
 }
 
 impl Retry {
     pub(crate) fn new(limits: &PublisherLimits) -> Self {
         Self {
-            first: limits.input_retry_delay.0,
-            pause: limits.input_retry_delay.0,
-            longest: limits.retry_max_delay.0,
+            backoff: Backoff::doubling(limits.input_retry_delay.0, limits.retry_max_delay.0),
         }
     }
 
     /// Follows `limits` from the next pause on.
     pub(crate) fn tune(&mut self, limits: &PublisherLimits) {
-        self.first = limits.input_retry_delay.0;
-        self.longest = limits.retry_max_delay.0;
-        self.pause = self.pause.min(self.longest);
+        self.backoff
+            .retune(limits.input_retry_delay.0, limits.retry_max_delay.0);
     }
 
     pub(crate) fn reset(&mut self) {
-        self.pause = self.first;
+        self.backoff.reset();
     }
 
-    /// Waits the current pause, or until the Station stops, and doubles it.
+    /// Waits the next pause, or until the Station stops; the one after is longer.
     pub(crate) fn pause(&mut self, running: &AtomicBool) {
-        sleep_while_running(self.pause, running);
-        self.pause = self.pause.saturating_mul(2).min(self.longest);
+        sleep_while_running(self.backoff.next_wait(), running);
     }
 }
 

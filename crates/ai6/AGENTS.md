@@ -1267,6 +1267,22 @@ local Missions), judge with the policy in force through a `PolicyHandle` the pro
 (`check::PolicyCheck`, `station::config_check::check_station`): see Command line. Every rule of `default.toml` is listed in
 `crates/ai6/policies/default_rules.txt` and tripped by a fixture; a rule added or deleted without both fails a test.
 
+## Backoff (`ai6::backoff`, no feature)
+
+The one doubling wait; each caller keeps its own typed settings and passes the values.
+
+```rust
+pub struct Backoff;   // Debug, Clone, Copy, PartialEq
+impl Backoff {
+    pub const fn doubling(first: Duration, longest: Duration) -> Self;
+    pub const fn new(first: Duration, factor: f64, longest: Duration) -> Self;   // factor finite, not negative
+    pub fn wait_after(&self, failures: u32) -> Duration;   // first, then first * factor^(failures - 1), never past longest; pure
+    pub fn next_wait(&mut self) -> Duration;               // counts a failure, returns wait_after of the count
+    pub fn reset(&mut self);                               // after a success
+    pub fn retune(&mut self, first: Duration, longest: Duration);   // new bounds from the next wait, failures kept
+}
+```
+
 ## Bootstrap files (`ai6::bootstrap`, no feature)
 
 One file, `ai6.cfg`, holds only what a process needs before it reaches its configuration
@@ -1340,7 +1356,7 @@ impl ProviderSettings { pub fn poll(&self) -> Duration;                    // DE
 // How `ai6 serve` waits when its provider or Registry is unreachable; only an unreachable server is
 // retried (a SQL open reports it as ErrorKind::ConnectionRefused), never a bad location, password or certificate.
 pub struct StartRetry;   // new(first, factor, longest, keep_trying_for: Option<Duration>) -> Result<Self, String>
-impl StartRetry { pub fn next_wait(&self, last: Option<Duration>, waited: Duration) -> Option<Duration>; }  // None when spent
+impl StartRetry { pub fn wait_after(&self, failures: u32, waited: Duration) -> Option<Duration>; }  // None when spent; the wait is `Backoff::wait_after(failures)`, cut to the time left
 impl RegistrySettings { pub fn headquarters_lease(&self) -> Duration;      // DEFAULT_LEASE
                         pub fn sqlite_busy_timeout(&self) -> Duration; }   // 30 s
 

@@ -27,6 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::pools::{Account, AccountKind, AccountPool};
 use super::sealing::{Recipient, Vault, VaultError};
 use super::sign_in::SignedIn;
+use crate::backoff::Backoff;
 use crate::bounds::Limit;
 use crate::directorates::registry::accounts::{AccountRef, LoginState, RenewalLease};
 use crate::directorates::registry::backend::RegistryBackend;
@@ -1371,9 +1372,9 @@ fn settle(
 /// The wait after the `failures`th failure: `renew_backoff`, doubled each time, up to
 /// `renew_backoff_max`.
 fn backoff(failures: u32, limits: &AccountLimits) -> f64 {
-    let first = limits.renew_backoff.0.as_secs_f64();
-    let most = limits.renew_backoff_max.0.as_secs_f64();
-    (first * 2f64.powi(i32::try_from(failures.saturating_sub(1)).unwrap_or(i32::MAX))).min(most)
+    Backoff::doubling(limits.renew_backoff.0, limits.renew_backoff_max.0)
+        .wait_after(failures)
+        .as_secs_f64()
 }
 
 #[cfg(test)]

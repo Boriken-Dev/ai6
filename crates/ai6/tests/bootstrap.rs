@@ -953,12 +953,10 @@ fn the_start_retry_settings_default_to_a_growing_wait_with_no_end() {
     use std::time::Duration;
     let retry = read("").unwrap().provider.start_retry().unwrap();
     let mut waits = Vec::new();
-    let mut last = None;
     let mut waited = Duration::ZERO;
-    for _ in 0..9 {
-        let wait = retry.next_wait(last, waited).expect("never gives up");
+    for failures in 1..=9 {
+        let wait = retry.wait_after(failures, waited).expect("never gives up");
         waits.push(wait.as_secs());
-        last = Some(wait);
         waited += wait;
     }
     assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
@@ -967,24 +965,22 @@ fn the_start_retry_settings_default_to_a_growing_wait_with_no_end() {
 #[test]
 fn the_start_retry_settings_have_no_floor_and_a_time_to_give_up() {
     use std::time::Duration;
-    let read = read(
-        "[provider]\nretry_first = 0\nretry_factor = 1.5\nretry_longest = 10\nretry_for = 3\n",
-    )
-    .unwrap();
-    let retry = read.provider.start_retry().unwrap();
-    assert_eq!(retry.next_wait(None, Duration::ZERO), Some(Duration::ZERO));
+    let retry =
+        read_provider("retry_first = 0\nretry_factor = 1.5\nretry_longest = 10\nretry_for = 3");
+    assert_eq!(retry.wait_after(1, Duration::ZERO), Some(Duration::ZERO));
+    assert_eq!(retry.wait_after(2, Duration::ZERO), Some(Duration::ZERO));
+    let retry =
+        read_provider("retry_first = 1\nretry_factor = 1.5\nretry_longest = 10\nretry_for = 3");
+    let first = retry.wait_after(1, Duration::ZERO).unwrap();
+    assert_eq!(first, Duration::from_secs(1));
+    let second = retry.wait_after(2, first).unwrap();
+    assert_eq!(second, Duration::from_secs_f64(1.5));
     // The last wait stops at the limit, then there is none.
-    let wait = retry
-        .next_wait(Some(Duration::from_secs(4)), Duration::from_secs(2))
-        .unwrap();
-    assert_eq!(wait, Duration::from_secs(1));
-    assert_eq!(
-        retry.next_wait(Some(wait), Duration::from_secs(3)),
-        None,
-        "spent"
-    );
+    let last = retry.wait_after(3, first + second).unwrap();
+    assert_eq!(last, Duration::from_secs_f64(0.5));
+    assert_eq!(retry.wait_after(4, first + second + last), None, "spent");
     let now = read_provider("retry_for = 0");
-    assert_eq!(now.next_wait(None, Duration::ZERO), None);
+    assert_eq!(now.wait_after(1, Duration::ZERO), None);
 }
 
 fn read_provider(lines: &str) -> ai6::bootstrap::StartRetry {

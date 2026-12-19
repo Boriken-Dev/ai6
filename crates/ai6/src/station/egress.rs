@@ -36,6 +36,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::backoff::Backoff;
 use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::agent::RunNetwork;
 use crate::directorates::section_00::denied::DenyList;
@@ -425,24 +426,23 @@ impl Drop for RunProxy {
 async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     let slots = Arc::new(Semaphore::new(permits(shared.limits.connections)));
     let mut tasks = JoinSet::new();
-    let (first, longest) = (
+    let mut backoff = Backoff::doubling(
         shared.limits.accept_backoff.0,
         shared.limits.accept_backoff_max.0,
     );
-    let mut backoff = first;
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (stream, peer) = match accepted {
                     Ok(accepted) => {
-                        backoff = first;
+                        backoff.reset();
                         accepted
                     }
                     Err(error) => {
                         // Out of file handles, most likely: wait, longer each time, not spin.
-                        tracing::warn!("a Run's web proxy could not accept ({error}); waiting {backoff:?}");
-                        tokio::time::sleep(backoff).await;
-                        backoff = (backoff * 2).min(longest);
+                        let wait = backoff.next_wait();
+                        tracing::warn!("a Run's web proxy could not accept ({error}); waiting {wait:?}");
+                        tokio::time::sleep(wait).await;
                         continue;
                     }
                 };

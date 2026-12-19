@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+pub mod backoff;
 pub mod bootstrap;
 pub mod bounds;
 #[cfg(test)]

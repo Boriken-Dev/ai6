@@ -34,6 +34,7 @@ use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use zeroize::Zeroizing;
 
+use crate::backoff::Backoff;
 use crate::bounds::Seconds;
 use crate::directorates::q::secret_kind::{self, SecretFields, SecretSource};
 use crate::directorates::registry::bona_fides::PluginProfile;
@@ -370,9 +371,7 @@ pub struct ProviderSettings {
 /// How a Station keeps trying to open its configuration provider and Registry at start.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StartRetry {
-    first: Duration,
-    factor: f64,
-    longest: Duration,
+    waits: Backoff,
     keep_trying_for: Option<Duration>,
 }
 
@@ -398,22 +397,15 @@ impl StartRetry {
             ));
         }
         Ok(Self {
-            first,
-            factor,
-            longest,
+            waits: Backoff::new(first, factor, longest),
             keep_trying_for,
         })
     }
 
-    /// The wait before the next attempt after `waited` of waiting so far and a wait of `last` just
-    /// made (`None` before the first), or `None` when the time to keep trying is spent.
-    pub fn next_wait(&self, last: Option<Duration>, waited: Duration) -> Option<Duration> {
-        let wait = match last {
-            None => self.first,
-            Some(last) => Duration::try_from_secs_f64(last.as_secs_f64() * self.factor)
-                .unwrap_or(Duration::MAX),
-        }
-        .min(self.longest);
+    /// The wait before the next attempt after `failures` failed attempts and `waited` of waiting
+    /// so far, or `None` when the time to keep trying is spent.
+    pub fn wait_after(&self, failures: u32, waited: Duration) -> Option<Duration> {
+        let wait = self.waits.wait_after(failures);
         match self.keep_trying_for {
             Some(limit) if waited >= limit => None,
             // The last wait ends at the limit, not past it.

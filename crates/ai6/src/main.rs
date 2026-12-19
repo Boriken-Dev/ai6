@@ -1409,16 +1409,15 @@ async fn retrying<T>(
     stop: &mut (impl Future<Output = ()> + Unpin),
     mut open: impl FnMut() -> Result<T, OpenFailure>,
 ) -> Result<T, String> {
-    let mut last = None;
     let mut waited = Duration::ZERO;
-    let mut attempt = 1_u64;
+    let mut attempt = 1_u32;
     loop {
         let failure = match open() {
             Ok(opened) => return Ok(opened),
             Err(failure) if !failure.retryable => return Err(failure.message),
             Err(failure) => failure.message,
         };
-        let Some(wait) = retry.next_wait(last, waited) else {
+        let Some(wait) = retry.wait_after(attempt, waited) else {
             return Err(failure);
         };
         eprintln!(
@@ -1429,9 +1428,8 @@ async fn retrying<T>(
             () = tokio::time::sleep(wait) => {}
             () = &mut *stop => return Err(format!("stopped while waiting to open the {what}: {failure}")),
         }
-        last = Some(wait);
         waited = waited.saturating_add(wait);
-        attempt += 1;
+        attempt = attempt.saturating_add(1);
     }
 }
 
