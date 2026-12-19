@@ -222,16 +222,56 @@ fn table_or_empty(value: Value) -> Value {
 /// error.
 pub fn parse(path: &Path, text: &str) -> Result<Value, FormatError> {
     Format::for_path(path)?;
-    let name = format!(
+    formats()?
+        .from_str(text, options().name(&document_name(path)))
+        .map(table_or_empty)
+        .map_err(|error| FormatError::of(&error))
+}
+
+/// The name anycfg selects a format by: only the extension of `path` is read.
+fn document_name(path: &Path) -> String {
+    format!(
         "document.{}",
         path.extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or("")
-    );
-    formats()?
-        .from_str(text, options().name(&name))
-        .map(table_or_empty)
-        .map_err(|error| FormatError::of(&error))
+    )
+}
+
+/// The format a document is read as, and whether its first line named it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Detected {
+    /// The format `text` is read as.
+    pub format: Format,
+    /// The first line (`#!json`, `#!yaml`, `#!toml`) named it; [`parse`] takes that line away.
+    pub named: bool,
+}
+
+/// How [`parse`] reads `text` of a file named `path`, without reading it.
+///
+/// # Errors
+///
+/// As [`parse`] for an extension or a first line that names no format.
+pub fn detect(path: &Path, text: &str) -> Result<Detected, FormatError> {
+    Format::for_path(path)?;
+    let found = formats()?
+        .detect(text.as_bytes(), options().name(&document_name(path)))
+        .map_err(|error| FormatError::of(&error))?;
+    let format = Format::for_extension(found.format)
+        .ok_or_else(|| FormatError(format!("{}: no such format", found.format)))?;
+    Ok(Detected {
+        format,
+        named: found.lines_removed > 0,
+    })
+}
+
+/// A serde `T` from the document `text` of a file named `path` ([`parse`]).
+///
+/// # Errors
+///
+/// As [`parse`], and a [`FormatError`] when the document does not have `T`'s shape.
+pub fn deserialize<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, FormatError> {
+    guatiao_serde::adapt::from_value(&parse(path, text)?).map_err(|error| FormatError::of(&error))
 }
 
 /// A `T` from the document `text` of a file named `path` ([`parse`]).

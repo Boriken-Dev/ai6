@@ -13,7 +13,7 @@ use super::{
     Layer, RENAMED_FILES, StoredRecord, assemble, assemble_loading, check_placement, conflict,
     merged, provider_limits, unknown_table,
 };
-use crate::bootstrap::format::{self, EXTENSIONS, Format};
+use crate::bootstrap::format::{self, EXTENSIONS};
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::store::replace_file;
 use crate::provider_settings::in_key_order;
@@ -324,19 +324,13 @@ impl FileProvider {
         let same = |candidate: &str| {
             read(candidate).is_ok_and(|document| without_empty_families(&document) == wanted)
         };
-        let format = Format::for_path(path).map_err(|reason| in_file(&reason))?;
         // A `.cfg` file may name its format on its first line, which stays where it is.
-        let (first, named) = match text.split_once('\n') {
-            Some((first, _)) if first.starts_with("#!") => (
-                format!("{first}\n"),
-                first
-                    .rsplit(|c: char| !c.is_ascii_alphanumeric())
-                    .next()
-                    .and_then(Format::for_extension),
-            ),
-            _ => (String::new(), None),
+        let detected = format::detect(path, text).map_err(|reason| in_file(&reason))?;
+        let format = detected.format;
+        let first = match text.split_once('\n') {
+            Some((first, _)) if detected.named => format!("{first}\n"),
+            _ => String::new(),
         };
-        let format = named.unwrap_or(format);
         let document =
             StoredRecord::from_value(&wanted.clone().into()).map_err(|reason| in_file(&reason))?;
         let rewritten = format::to_string(format, &document).map_err(|reason| in_file(&reason))?;

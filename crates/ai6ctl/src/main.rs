@@ -4687,7 +4687,7 @@ fn read_answers(
     path: &std::path::Path,
     explicit: Option<ai6::bootstrap::format::Format>,
 ) -> Result<ai6::ApprovalAnswers, String> {
-    use ai6::bootstrap::format::{Format, from_str};
+    use ai6::bootstrap::format::{deserialize, from_str};
 
     let raw = if path == std::path::Path::new("-") {
         std::io::read_to_string(std::io::stdin()).map_err(|error| format!("stdin: {error}"))?
@@ -4695,46 +4695,27 @@ fn read_answers(
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?
     };
     let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    let (format, body) = match explicit {
-        Some(format) => (format, text),
-        None => {
-            let is_cfg = path == std::path::Path::new("-")
-                || path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cfg"));
-            if is_cfg {
-                let first_line = text.lines().next().unwrap_or("").trim();
-                if let Some(directive) = first_line.strip_prefix("#!") {
-                    let rest = text.split_once('\n').map_or("", |(_, tail)| tail);
-                    match directive.trim().to_ascii_lowercase().as_str() {
-                        "json" => (Format::Json, rest),
-                        "yaml" | "yml" => (Format::Yaml, rest),
-                        "toml" => (Format::Toml, rest),
-                        other => {
-                            return Err(format!(
-                                "{}: unknown `#!{other}` directive (expected json, toml, or yaml)",
-                                path.display()
-                            ));
-                        }
-                    }
-                } else if first_line.starts_with("%YAML") {
-                    (Format::Yaml, text)
-                } else {
-                    (Format::Toml, text)
-                }
-            } else {
-                (
-                    Format::for_path(path).map_err(|error| error.to_string())?,
-                    text,
-                )
-            }
-        }
-    };
-    if body.trim().is_empty() {
+    if text.trim().is_empty() {
         return Ok(ai6::ApprovalAnswers::default());
     }
-    from_str(format, body).map_err(|error| format!("{}: {error}", path.display()))
+    // Standard input is read as a `.cfg` document: its first line may name the format.
+    let named = if path == std::path::Path::new("-") {
+        std::path::Path::new("answers.cfg")
+    } else {
+        path
+    };
+    let read = match explicit {
+        Some(format) => from_str(format, text),
+        None => deserialize(named, text),
+    };
+    read.map_err(|error| {
+        let words = error.to_string();
+        if words.starts_with(&path.display().to_string()) {
+            words
+        } else {
+            format!("{}: {words}", path.display())
+        }
+    })
 }
 
 /// Reads `file` as the JSON of a `T`, naming the file in a refusal.
