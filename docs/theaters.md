@@ -383,7 +383,7 @@ to the Station attached to the Run (`_ai6/cable_probe`); for a wrapped harness (
 endpoint and then posts to it through the forwarded port on the Theater, with `curl` or else `nc` under POSIX `sh`;
 a Theater with neither is `gate-unprobeable`, which is refused like a gate that is down, since the gate was not seen to
 answer, and `[recovery] gate_check_tries = 0` goes on without the check (reported); for a Run in this process, on
-its own endpoint. The runner answers the probe only for the Station its Run is bound to. A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
+its own endpoint. The runner answers the probe only for the Station its Run is bound to. A wrapped harness whose forward the probe finds closed has it opened again once, on the port the harness holds, before the gate is called down (`gate-renewed` on the timeline, with the cause; a forward that cannot be opened again, or still does not answer, is `gate-unavailable` with that cause, and no gated step runs meanwhile). A `run` event `gate-checked` on the Mission's timeline says it answered, and one that
 does not (`gate-unavailable`) gives the Run up and says why. The check runs once the Run is being read, since a
 runner's relay is answered by the Station only while it reads the Run. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
 quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`

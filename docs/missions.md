@@ -389,7 +389,9 @@ whether it took effect, whatever the Station's heartbeat says. One no Station ac
 `expired_undelivered` when none took it (its reason names the Station and when it last checked in) and
 `expired_unanswered` when a Station took it and never answered; the Registry's record decides which when the expiry is written, so
 a control another gateway handed over is never called undelivered. A Station that cannot be reached for control delivery is
-reported on the control this way, not in worker health. The queue is kept in the Registry, so a gateway that restarts takes it up where it stood. Repeating a request with the same `idempotency_key` returns the first one.
+reported on the control this way, not in worker health. A cancel does not depend on a record it can do without: a Run record, lease, Station record or Headquarters record it cannot decode is passed over, and the control's answer lists each as `passed_over` (`family`, `key` when the read names it, and `position`, where decoding stopped, never a value). The records stay stored unchanged; repair is only the in-place migration of known shapes (`ai6 config check` lists what a Station would leave out). Any other action still refuses, naming the source.
+
+The queue is kept in the Registry, so a gateway that restarts takes it up where it stood. Repeating a request with the same `idempotency_key` returns the first one.
 
 `ai6ctl mission cancel|retry|resume`, `ai6ctl exec` and `ai6ctl run interrupt` do the same and wait for
 the outcome; Outer Office offers them in each Mission card's menu, with the reason any action

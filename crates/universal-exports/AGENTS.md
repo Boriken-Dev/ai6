@@ -617,6 +617,7 @@ pub struct ControlStatus {
     pub expires_at: f64,             // requested_at + [controls] ttl
     pub station_seen: Option<f64>,   // the Station's last check-in; None once settled
     pub queued_ahead: usize,         // controls queued before this one for its Station
+    pub passed_over: Vec<ai6::wire::controls::PassedOver>, // records a cancel was routed past (omitted when none): family, key?, position?
 }
 ```
 

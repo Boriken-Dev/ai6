@@ -431,7 +431,7 @@ Output: a header `CONTROL\tACTION\tMISSION\tSTATION\tSTATUS\tSTATE\tREASON` and 
 `expired_unanswered` (a Station took it and never answered), `STATE` the Mission state the Station reported and
 `REASON` why it rejected or expired (an expired control names the Station and, when none took it, its last check-in);
 `-` for empty values. A control a Station has taken is followed by `delivered: N s after it was asked, applied: ...`
-(`never` until it applies), and an open one by its `waiting:` line.
+(`never` until it applies), a cancel routed past unreadable records by one `passed over, unreadable: FAMILY "KEY" (POSITION)` line each, and an open one by its `waiting:` line.
 Exit `1` when the control was rejected or expired (the message says whether a Station took it), or the request was refused.
 
 ### Green ink and class authorisations
