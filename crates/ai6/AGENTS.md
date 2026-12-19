@@ -1346,15 +1346,17 @@ pub struct NodeBootstrap { headquarters: Vec<String>, in_process: bool }   // [s
 pub struct AccessSettings { chief: Vec<String> }   // [unex.access] chief: always-chief subjects
 pub struct PagesSettings { dir: Option<PathBuf>, origin: Option<String>, listen: Option<SocketAddr> }
 pub struct UnexTlsSettings { certificate: Option<PathBuf>, key: Option<PathBuf> }   // [unex.tls]: PEM files; both or neither
-pub struct LiaisonSettings { listen: Option<SocketAddr>, identity: Option<PathBuf>, poll: Option<f64>,
+pub struct LiaisonSettings { listen: Option<SocketAddr>, identity: Option<SecretRef>, poll: Option<f64>,
     max_links: Option<u64>, plain_beyond_loopback: Option<bool>, peer: BTreeMap<String, LiaisonPeerSettings> }  // [unex.liaison]; defaults off, 1 s, 64, false; plain_beyond_loopback is a weakening
 pub struct LiaisonPeerSettings { id: Option<String>, principal: Option<String>, addressees: Vec<String>,
     a2a: Option<bool>, url: Option<String> }   // [unex.liaison.peer.<name>]; universal_exports::liaison::LiaisonConfig::from_settings checks them
+pub const PAGES_KEY_FILE: &str;   // ".key", the pages directory's key file when [unex] pages_key names none
+pub struct GatewayKey { reference: SecretRef, named: bool }   // a key the gateway keeps: the secret that holds it, and whether ai6.cfg names it (unnamed: the file earlier releases kept it in, read by the file provider); GatewayKey::{named(SecretRef), unnamed_file(path), file() -> Option<PathBuf>}
 pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_cert: Option<String>,
     station_token: Option<SecretRef>, listen: Option<SocketAddr>, public_origin: Option<String>,
     proxy_secret: Option<SecretRef>, proxy_secret_min_bytes: Option<u64>, factor_key: Option<SecretRef>,
-    factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<PathBuf>,
-    relay_key: Option<PathBuf>, browser_link_identity: Option<PathBuf>, webtransport: bool,
+    factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<SecretRef>,
+    relay_key: Option<PathBuf>, browser_link_identity: Option<SecretRef>, pages_key: Option<SecretRef>, webtransport: bool,
     webtransport_listen: Option<SocketAddr>, plugins: PluginSettings, access: AccessSettings,
     pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token; client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
 pub struct Bootstrap { provider: ProviderSettings, registry: RegistrySettings, unex: UnexSettings,
@@ -1399,8 +1401,10 @@ impl Located<Bootstrap> {
     pub fn proxy_secret_min_bytes(&self) -> u64;                         // [unex] proxy_secret_min_bytes, else 32
     pub fn pages_dir(&self) -> Result<PathBuf, BootstrapError>;          // [unex.pages] dir, else pages/ in unex_state_dir()
     pub fn pages_listen(&self) -> SocketAddr;                            // [unex.pages] listen
-    pub fn liaison_identity(&self) -> Result<PathBuf, BootstrapError>;   // [unex.liaison] identity, else liaison/identity in unex_state_dir()
-    pub fn agent_link_identity(&self) -> Result<PathBuf, BootstrapError>;   // [unex] agent_link_identity (gateways serving the agent link behind one address share one), else moneypenny/agent-link-identity in unex_state_dir()
+    pub fn liaison_identity(&self) -> Result<GatewayKey, BootstrapError>;   // [unex.liaison] identity (a SecretRef), else the file liaison/identity in unex_state_dir()
+    pub fn agent_link_identity(&self) -> Result<GatewayKey, BootstrapError>;   // [unex] agent_link_identity (gateways serving the agent link behind one address share one), else the file moneypenny/agent-link-identity in unex_state_dir()
+    pub fn browser_link_identity(&self) -> Result<GatewayKey, BootstrapError>;   // [unex] browser_link_identity, else the file browser-link-identity in unex_state_dir()
+    pub fn pages_key(&self) -> Result<GatewayKey, BootstrapError>;   // [unex] pages_key (32 bytes as base64 text), else the raw file PAGES_KEY_FILE (".key") in pages_dir()
     pub fn relay_key(&self) -> Result<PathBuf, BootstrapError>;   // [unex] relay_key (every gateway sharing a Registry holds the same key), else relay-key in unex_state_dir()
     pub fn unex_weakenings(&self) -> Vec<String>;
 }

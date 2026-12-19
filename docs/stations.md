@@ -838,10 +838,10 @@ The input typed into a Run goes to the Station that registered the Run, whicheve
 polls (`GET /v1/station/inputs/next` names the Station: a certified one by its certificate, one that
 holds the shared token by `station=`).
 
-**Several gateways behind one origin.** Each keeps its own copy of three files, owner-only, with the
-same key in all: `[unex] browser_link_identity` (the key a Station pins from the answer to its
-enrolment, which another gateway then answers with), the `.key` of Moneypenny's pages directory (page
-cookies and view tokens must verify at any of them) and `[unex] agent_link_identity` (a relay pins it).
+**Several gateways behind one origin.** Each names the same three secrets in `ai6.cfg`
+([The gateway's keys](configuration.md#the-gateways-keys)): `[unex] browser_link_identity` (the key a
+Station pins from the answer to its enrolment, which another gateway then answers with), `[unex] pages_key`
+(page cookies and view tokens must verify at any of them) and `[unex] agent_link_identity` (a relay pins it).
 At start each gateway records its link key in the Registry; one that finds another host's gateway has
 recorded a different key reports a `gateway-link-key` degradation.
 

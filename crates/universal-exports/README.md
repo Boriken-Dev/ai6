@@ -69,7 +69,7 @@ universal-exports --config /etc/ai6/ai6.cfg
 
 What it needs before it reaches the configuration provider is in the bootstrap file,
 `ai6.cfg` ([Configuration](https://boriken-dev.github.io/ai6/configuration/)): its loopback listener, the public
-origin, the Stations' token and the reverse proxy's secret as secret references, and the
+origin, the Stations' token, the reverse proxy's secret and the gateway's keys (`agent_link_identity`, `browser_link_identity`, `[unex.liaison] identity`, `pages_key`) as secret references, and the
 provider, Registry and provider libraries. Everything else is a record of the provider the
 Stations read: the `unex` record holds sign-in, login limits, the access cache and the
 assistant, and the `access` record the role policy, which applies without a restart.

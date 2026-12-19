@@ -1613,9 +1613,9 @@ be audited is revoked at once; a revoke, which cuts access off, goes first.
 
 Several gateways may serve the link route over one Registry. They share the codes and the links, and a
 revoke made on one reaches a connection held by another within about a second. Each proves itself with its
-own key unless they share one: set `[unex] agent_link_identity` in `ai6.cfg` to one key file on all of them,
-or have each relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID will refuse
-another's. Keep one owner-only copy of the file on each gateway.
+own key unless they share one: set `[unex] agent_link_identity` in `ai6.cfg` to the same secret on all of them
+(a reference to the key in a secret provider, or to one file kept owner-only on each gateway), or have each
+relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID will refuse another's.
 
 | Setting | Default | `[assistant.own_agent]` |
 | --- | --- | --- |

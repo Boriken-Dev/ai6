@@ -107,6 +107,9 @@ public_origin = "https://ai6.example" # required
 proxy_secret = { provider = "file", key = "proxy-secret" }     # what a trusted reverse proxy sends in X-AI6-Proxy-Secret
 factor_key = { provider = "file", key = "factor-key" }         # seals one-time code secrets; every gateway sharing a Registry names the same
 state_dir = "/var/lib/unex"           # verified provider libraries, pages, and a default Registry
+agent_link_identity = { provider = "file", key = "/var/lib/unex/moneypenny/agent-link-identity" }   # the key relays of people's own agents pin
+browser_link_identity = { provider = "file", key = "/var/lib/unex/browser-link-identity" }          # the key browsers and Stations pin
+pages_key = { provider = "file", key = "/var/lib/unex/pages-key" }                                  # signs page cookies and view tokens (base64 text)
 
 [unex.plugins]                        # the gateway's provider libraries, as [station.plugins]
 
@@ -124,7 +127,7 @@ key = "unex-key.pem"
 
 [unex.liaison]                        # A2A for agents outside AI6, as Cables (liaison.md)
 listen = "0.0.0.0:7084"               # the link listener: wss:// with [unex.tls]; omit for /v1/a2a only
-identity = "/var/lib/unex/liaison/identity"   # the gateway's link key, made the first time
+identity = { provider = "file", key = "/var/lib/unex/liaison/identity" }   # the gateway's link key, a secret reference
 poll = 1                              # seconds between looks for replies and outgoing Cables
 
 [unex.liaison.peer.acme]              # one peer: a link key, a principal, what it may write to
@@ -1262,9 +1265,37 @@ audited (`browser_link.evict`, as is each new key, `browser_link.pair`, resource
 Run and chat routes.
 
 Replicas behind a single origin share the Registry, so that pairing and Station enrolments survive
-reconnects, and each keeps its own owner-only copy of the same key in `browser_link_identity`; so do
-Moneypenny's pages `.key` and `agent_link_identity`. A gateway that finds another host's gateway has
-recorded a different link key reports a `gateway-link-key` degradation.
+reconnects, and each holds the same key as `browser_link_identity`; so it holds the same `pages_key` and
+`agent_link_identity`. A gateway that finds another host's gateway has recorded a different link key
+reports a `gateway-link-key` degradation.
+
+#### The gateway's keys
+
+The gateway's `browser_link_identity`, `agent_link_identity`, `[unex.liaison] identity` and `pages_key` are
+references to secrets, written as `station_token` and `proxy_secret` are: `{ provider = "NAME", key = "KEY" }`
+with the provider's own fields beside them. A link key is the PEM text of a PKCS#8 key, which is how the file
+provider already holds the files earlier releases made; `pages_key` is 32 bytes written as base64 text. Any
+provider that can read a secret holds one: `file`, `env`, `system` (the Windows Credential Manager or the Linux
+Secret Service), `bitwarden` and the providers a library gives the gateway (`[unex.plugins]`). Replicas behind
+one origin name the same secret.
+
+The gateway reads each key at start and stops, naming the setting, when it does not find one, whether
+`ai6.cfg` names it or not. It never makes a key at start: a gateway that came up with a new key would be a
+different gateway to every relay and Station that pinned the old one, and two gateways given a mistyped
+reference would each make their own. `universal-exports config make-keys` makes each key that `ai6.cfg` names
+and its provider does not hold yet, stores it there and prints `made <setting> in ...` (`held ...` for one
+already there); run it once, on one gateway, before the first start. Only a provider that can store takes a
+made key, and for another the key is stored by hand.
+
+**An existing deployment moves with no change** while the files earlier releases made are at their places: a key
+that `ai6.cfg` does not name is the file at `moneypenny/agent-link-identity`, `browser-link-identity` and
+`liaison/identity` in the state directory, and `.key` in the pages directory, and is used as it is. To move a key
+into a secret provider, store the file's contents there (for `pages_key`, `base64 -w0 .key`, which is the
+32 bytes as text), set the key in `ai6.cfg` to that secret, check it with `universal-exports config check` and
+restart; only then remove the file. `config check` prints a line for each key (`key <setting>: not named; the
+secret file ... is used as it is`, with what to store and which setting to set, or `named, held by ...`) and
+an `error` line for a key that is neither named nor present, so a deployment runs it before it restarts the
+gateway. A new deployment names where each key is kept and runs `universal-exports config make-keys` once.
 
 Gateways that share a Registry also share `[unex] relay_key`, the file they seal what they mail each other
 with (a person's bearer never enters the Registry in the clear). The first gateway to start makes it, readable by its

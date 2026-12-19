@@ -77,7 +77,7 @@ pub struct LoginLimits {
 ```
 
 `Gateway::browser_links(path: &Path, webtransport: bool)` enables the
-browser pairing and WebSocket routes with a persistent Noise identity.
+browser pairing and WebSocket routes with a persistent Noise identity; `Gateway::browser_links_with(identity: cabuya::auth::Identity, webtransport)` takes a key the caller holds (a secret's), and `Gateway::agent_links_with(identity)` and `liaison::LinkListener::start_with(liaison, address, tls, identity)` do the same for the agent link and Liaison.
 `Gateway::start_browser_webtransport(address, tls)` starts the optional UDP
 listener and returns a `BrowserWebTransport` guard. Its `local_addr()` reports
 the bound address. Dropping it stops the listener.
@@ -200,9 +200,21 @@ document, not as frames. A note naming a gateway (`ingest`, a lease) counts only
 (per gateway), and `next_sequence` after a re-registration at a gateway that did not ingest the latest terminal
 frames (only the lifecycle sequence is in the document).
 
-`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` (and `.relay_key(path)`) names the key files the gateway keeps
-(`[unex] relay_key`, `[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
-in the pages directory); `keep_private()` takes every access but the owner's off those that have
+The gateway's keys are secrets `ai6.cfg` references (`ai6::bootstrap::GatewayKey`: the reference, and whether the
+file names it): `[unex] agent_link_identity`, `[unex] browser_link_identity`, `[unex.liaison] identity` (the PEM text of
+a PKCS#8 key) and `[unex] pages_key` (32 bytes as base64 text; `PagesKey::{generate, parse, from_bytes, text}`).
+`gateway_keys::{link_key, pages_key}(&dyn KeySecrets, setting, &GatewayKey, .., making: bool) -> Result<HeldKey<T>, String>`
+reads one and stops with a message naming the setting when it is not found (a key not named is the file earlier
+releases kept it in, read as it is: for the pages key its 32 raw bytes). The gateway's start passes `making = false`,
+so it makes no key; `universal-exports config make-keys` passes `true`: a named key its provider does not hold is made,
+stored through `KeySecrets::store_new` (the first gateway's wins) and reported in `HeldKey::made`. `KeySecrets` is read and store-if-absent; `BuiltInSecrets` is
+`file` (made owner-only) and `env`; the command adds the providers its libraries give. `standing` and
+`describe_standing` are the lines `universal-exports config check` prints for each key (how an existing deployment moves
+a key file into a provider, and an `error` for a missing key, `KeyStanding::Missing` or `NamedMissing`). `identity_from_text`/`identity_text` convert a link key
+and its PEM text.
+
+`KeyFiles::new().file(path)` names the key files the gateway keeps in the `file` provider (`[unex] relay_key` and the
+files the key references name); `keep_private()` takes every access but the owner's off those that have
 more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `weakenings()`). The
 `universal-exports` command calls it before it opens a key, prints `universal-exports: info: private
 files = ...: made readable by their owner alone` when it changed any, and reports a file it
@@ -1100,7 +1112,7 @@ read when a socket opens from the config the gateway already holds.
 
 ### Pages she publishes
 
-`Gateway::pages(PagesConfig { dir, origin, listen })` keeps pages (`{dir}/{id}/meta.json`
+`Gateway::pages(PagesConfig::new(dir)[.origin(origin, listen)][.key(PagesKey)])` keeps pages (`{dir}/{id}/meta.json`
 and `files/`) and serves them; `Gateway::pages_router()` is the router of the pages' own
 listener (page routes only, `None` without an `origin`) and `serve_pages(address, shutdown)`
 runs it. Without an origin the routes are `/pages/p/{id}/…` on the API router. Quotas and
@@ -1596,6 +1608,10 @@ The optional `cli` feature builds the service command:
   beyond loopback with no `[unex.tls]`, no `public_origin`, no `station_token`, no policy can be built),
   `refuse ...`, `report ...` and `N refused, M reported, K errors`. Exit 1 on an unreadable record, a refusal or an
   error; the check to run against production before a restart.
+- `universal-exports config make-keys [--config <PATH>] ...` makes each key `ai6.cfg` names that its provider does
+  not hold yet (Liaison's only when it listens), stores it there and prints `made <setting> in <secret>` or `held
+  <setting> in <secret>` per key, and `error ...` for one it cannot make or a key not named and absent. Exit 1 on an
+  error. The gateway's start makes no key.
 
 ### Second factors (`second_factor.rs`, `totp_store.rs`)
 
