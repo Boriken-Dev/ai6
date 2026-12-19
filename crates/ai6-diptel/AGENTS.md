@@ -52,10 +52,7 @@ identifies one operator control request.
 pub enum RunState {
     Queued, Working, Blocked, Stalled, Parked, Quarantined, Held, Done, Failed, Abandoned,
 }
-impl RunState {
-    pub const fn as_str(self) -> &'static str;   // "queued", "working", ...
-    pub fn parse(state: &str) -> Option<Self>;   // None for an unknown spelling
-}
+// ToValue, FromValue, Schema: the wire spelling is the snake_case variant name ("queued", "working", ...)
 pub struct RunSnapshot {
     pub operation_id: OperationId,
     pub mission_id: MissionId,
@@ -90,11 +87,9 @@ another.
 
 ```rust
 pub enum ControlAction { Cancel, Retry, Resume, Interrupt }
-impl ControlAction {
-    pub const ALL: [Self; 4];
-    pub const fn as_str(self) -> &'static str;   // "cancel", "retry", "resume", "interrupt"
-    pub fn parse(action: &str) -> Option<Self>;
-}
+// ToValue, FromValue, Schema: "cancel", "retry", "resume", "interrupt"
+pub fn from_word<T: FromValue>(text: &str) -> Option<T>;   // the vocabulary word `text` spells
+pub fn word_of<T: ToValue>(value: &T) -> String;           // the word that spells `value`
 
 pub struct MissionControl { /* fields are private */ }
 impl MissionControl {

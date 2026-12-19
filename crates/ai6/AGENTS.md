@@ -5414,7 +5414,7 @@ impl AccountKind {
 pub struct ProvidedAccount;   // ProvidedAccount::new(provider, kind) .settings(ChosenSettings) .credential(key, secret) .credentials_from(CredentialsSource)
 /// Where a provided account's credentials come from: `secret` (loadout secrets, the default) or `sign-in` (what the
 /// provider's own sign-in made, sealed in the Registry as the one file `SIGN_IN_FILE`, `sign-in.json`, of the account's login).
-pub enum CredentialsSource { Secret, SignIn }   // #[non_exhaustive], Default Secret; as_str() "secret"|"sign-in", parse(&str)
+pub enum CredentialsSource { Secret, SignIn }   // #[non_exhaustive], Default Secret; ToValue/FromValue: "secret" | "sign-in"
 pub const SIGN_IN_FILE: &str = "sign-in.json";
 impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) -> &str;
     pub fn credentials_source(&self) -> CredentialsSource;
@@ -5437,7 +5437,7 @@ pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Rep
 // account is applied as the standard it provides that the handler's catalog accepts (`anthropic-api` for `claude`, `openai-api` for `codex`);
 // any other handler refuses one.
 pub static CREDENTIAL_VARIABLES: LazyLock<Vec<String>>;   // the providers' secret variables and the directories their logins are kept in, which a pooled Run is stripped of; no endpoint or cloud switch
-#[non_exhaustive] pub enum PoolStrategy { Headroom /* default */, RoundRobin, Priority }   // "headroom" | "round_robin" | "priority"
+#[non_exhaustive] pub enum PoolStrategy { Headroom /* default */, RoundRobin, Priority }   // ToValue/FromValue: "headroom" | "round_robin" | "priority"; From<PoolStrategy> for coqui_acp_pool::Strategy
 pub struct Account;   // Account::new(name, kind) .secret(name) .dir(path) .env(var) .priority(i64) .max_concurrent(n) .label(k, v)
                       // Account::from_provider(name, ProvidedAccount): a kind an account provider defines
                       // HarnessLogin only: .files(paths in a home) .renew_command(argv) .renew_env(k, v)
