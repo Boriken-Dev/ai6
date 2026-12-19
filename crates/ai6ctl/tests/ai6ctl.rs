@@ -1331,7 +1331,7 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
     let waiting = lines(&run(words("green-ink list --operation operation-01")).await);
     assert_eq!(
         waiting[0],
-        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON"
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON"
     );
     assert_eq!(waiting.len(), 3, "{waiting:?}");
     let main_row = waiting
@@ -1342,8 +1342,8 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
         main_row.starts_with(&format!(
             "{}\tmission-007\t007\tpush\torigin:refs/heads/main\t",
             main.id
-        )) && main_row.ends_with("\tthe release branch is green"),
-        "{main_row}"
+        )) && main_row.ends_with("\tpark\t-\tthe release branch is green"),
+        "a request that names no mode is parked, with nothing recommended: {main_row}"
     );
 
     let approved = lines(

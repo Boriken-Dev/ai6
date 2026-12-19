@@ -249,6 +249,8 @@ pub(crate) async fn document(
         .with("requested_at", request.requested_at)
         .with("expires_at", request.expires_at)
         .with("proposed_role", request.proposed_role.clone())
+        .with("recommended", request.recommended.clone())
+        .with("on_expiry", request.on_expiry.as_str().to_owned())
         .serialized("rearmed", &request.rearmed)
         .serialized("links", &request.links);
     let mut body = request.reason.clone();

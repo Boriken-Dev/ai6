@@ -8,7 +8,7 @@ use super::{SqlRegistry, bounded_json, from_json};
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
-    Decision, Reading, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
+    Decision, Reading, Rearming, Revocation, Ruling, amended, enacted, expired, expired_undecided,
     first_open_decision, match_class_approval, never_used, newest_expired, newest_rejected,
     pending_for_amendment, rearmed, ruled, still_unused, validate_note, validate_rearming,
     validate_ruling,
@@ -621,6 +621,39 @@ impl ApprovalStore for SqlRegistry {
             put_pending(tx, &request, revision, &self.current_limits().approvals)?;
             Ok(request)
         })
+    }
+
+    fn enact_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        at: f64,
+        expires_at: f64,
+    ) -> io::Result<Approval> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        let limits = &self.current_limits().approvals;
+        // A request found expired is recorded as expired even though enacting it is refused.
+        self.write(|tx, revision| {
+            Ok::<_, io::Error>(match status_in(tx, operation, id, at, revision, limits)? {
+                None => Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no such green ink request",
+                )),
+                Some(ApprovalStatus::Pending(_)) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "the request is still waiting",
+                )),
+                Some(ApprovalStatus::Decided(approval)) => {
+                    enacted(approval.clone(), at, expires_at).and_then(|enacted| {
+                        if enacted != approval {
+                            settle(tx, &enacted, revision, limits)?;
+                        }
+                        Ok(enacted)
+                    })
+                }
+            })
+        })?
     }
 
     fn amend_approval(

@@ -54,7 +54,9 @@ use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::medical::exposure::{
     BRIEF_COMPARTMENT, ExposureGate, Restriction, cable_source,
 };
-use crate::directorates::registry::approvals::{ApprovalForm, ApprovalLink, ApprovalOption};
+use crate::directorates::registry::approvals::{
+    ApprovalForm, ApprovalLink, ApprovalOption, OnExpiry,
+};
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::cables::{
@@ -523,7 +525,7 @@ mod tests {
         let report = size(CableTools::report_router(), "file_report");
         let approval = size(CableTools::tool_router(), "request_approval");
         assert!(report < 4_400, "file_report is {report} bytes");
-        assert!(approval < 2_650, "request_approval is {approval} bytes");
+        assert!(approval < 2_850, "request_approval is {approval} bytes");
     }
 
     /// A Run whose context carries the instructions is not told them by the server too; every
@@ -2559,6 +2561,13 @@ struct RequestApprovalArgs {
     /// JSON Schema object for questions the signer answers when approving; never mark fields x-sensitive or writeOnly.
     #[serde(default)]
     form: Option<ApprovalForm>,
+    /// The `id` of the option you recommend.
+    #[serde(default)]
+    recommended: Option<String>,
+    /// If no one decides in time: `park` (it waits for a person), `re_ask` (asked again) or `enact_recommendation` (`recommended` is approved by the expiry, never as green ink, where policy allows). Omit for the charge's default.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    on_expiry: Option<OnExpiry>,
     /// The request_id of a request a person sent back with notes: asks it again as its next revision. The kind stays.
     #[serde(default)]
     revises: Option<String>,
@@ -2916,6 +2925,8 @@ impl CableTools {
                 })
                 .collect(),
             form: args.form,
+            recommended: args.recommended,
+            on_expiry: args.on_expiry,
             idempotency_key: args.idempotency_key,
             exposed: self.exposure.restricts(Restriction::Approvals),
         };

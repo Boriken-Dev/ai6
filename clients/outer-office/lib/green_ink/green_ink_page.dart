@@ -130,6 +130,8 @@ class GreenInkRequestSummary {
     this.question = false,
     this.title,
     this.form,
+    this.recommended,
+    this.onExpiry = 'park',
   });
 
   final String id;
@@ -149,8 +151,15 @@ class GreenInkRequestSummary {
   final List<GreenInkLink> links;
   final double requestedAt;
 
-  /// When the request expires as refused.
+  /// When the request expires undecided.
   final double expiresAt;
+
+  /// The ID of the offered option the Agent recommends, if any.
+  final String? recommended;
+
+  /// What becomes of the request if no one decides it in time: `park`, `re_ask` or
+  /// `enact_recommendation`.
+  final String onExpiry;
   final int revision;
   final List<GreenInkRevision> earlier;
   final List<GreenInkThreadEntry> thread;
@@ -199,7 +208,22 @@ class GreenInkRequestSummary {
       form: rawForm is Map
           ? Map<String, Object?>.from(rawForm.cast<String, Object?>())
           : null,
+      recommended: json['recommended'] as String?,
+      onExpiry: json['on_expiry'] as String? ?? 'park',
     );
+  }
+
+  /// What the signer is told happens when the deadline passes, in words.
+  String get onExpiryText {
+    final option = recommended;
+    return switch (onExpiry) {
+      're_ask' => 'asked again',
+      'enact_recommendation' =>
+        option == null
+            ? 'its recommendation is enacted'
+            : 'option $option is enacted',
+      _ => 'parked, not refused',
+    };
   }
 }
 
@@ -1163,6 +1187,9 @@ class _GreenInkCardState extends State<_GreenInkCard> {
                   prefix: 'expires ',
                   style: DefaultTextStyle.of(context).style,
                 ),
+                Text(' · on expiry: ${request.onExpiryText}'),
+                if (request.recommended != null)
+                  Text(' · recommended: ${request.recommended}'),
               ],
             ),
             if (_showDiff && request.earlier.isNotEmpty) ...[

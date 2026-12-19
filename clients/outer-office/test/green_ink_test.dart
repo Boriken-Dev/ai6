@@ -670,6 +670,47 @@ void main() {
     expect(find.text('Waiting for Agent'), findsOneWidget);
   });
 
+  testWidgets(
+    'the deadline shows what the expiry does and what is recommended',
+    (tester) async {
+      final gateway = FakeGreenInk()
+        ..customRequest = {
+          ...pendingRequest(),
+          'options': [
+            {
+              'id': 'staging',
+              'title': 'Push staging',
+              'target': 'origin:refs/heads/staging',
+            },
+            {
+              'id': 'main',
+              'title': 'Push main',
+              'target': 'origin:refs/heads/main',
+            },
+          ],
+          'recommended': 'staging',
+          'on_expiry': 'enact_recommendation',
+        };
+      final board = await signedIn(
+        gateway,
+        actions: const ['mission.read', 'approval.decide'],
+      );
+      addTearDown(board.dispose);
+      await openAdministration(tester, board);
+
+      expect(
+        find.textContaining('on expiry: option staging is enacted'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('recommended: staging'), findsOneWidget);
+      // A request that names no mode is parked, and says so.
+      expect(
+        GreenInkRequestSummary.fromJson(pendingRequest()).onExpiryText,
+        'parked, not refused',
+      );
+    },
+  );
+
   testWidgets('picking an offered option approves only that option', (
     tester,
   ) async {

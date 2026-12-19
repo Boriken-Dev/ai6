@@ -4071,13 +4071,15 @@ IDs, at most `[registry.limits.approvals] mission_requests`, 64), `class-authori
 pub const EXPIRY_SIGNER: &str;   // "expiry"
 pub const QUESTION_KIND: &str;   // "question"
 #[non_exhaustive] pub enum Awaiting { Person, Agent }   // serde snake_case
+#[non_exhaustive] pub enum OnExpiry { Park /* default */, ReAsk, EnactRecommendation }   // serde snake_case; as_str(); what becomes of a request no one decides in time
 #[non_exhaustive] pub enum ThreadKind { Rework, Say, Reply }   // serde snake_case
 #[non_exhaustive] pub struct ApprovalOption { pub id: String, pub title: String, pub detail: String, pub target: String }
 pub struct ApprovalForm;  // From<guatiao::schema::SchemaDoc>; schema() borrows the document
 pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::Map
 #[non_exhaustive] pub struct Revision { pub revision: u32, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>, pub at: f64 }
 #[non_exhaustive] pub struct ThreadEntry { pub kind: ThreadKind, pub by: String, pub at: f64, pub text: String, pub revision: u32, pub told_at: Option<f64> }
-#[non_exhaustive] pub struct Revising { pub run: RunId, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>, pub at: f64, pub expires_at: f64 }
+#[non_exhaustive] pub struct Revising { pub run: RunId, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>,
+    pub recommended: Option<String>, pub on_expiry: OnExpiry, pub at: f64, pub expires_at: f64 }   // new(..).options(..).form(..).recommending(Option<String>, OnExpiry)
 #[non_exhaustive] pub enum Amendment { Rework { by, note, at }, Say { by, text, at }, Reply { by, text, at }, Revise(Revising), Told { at } }
 #[non_exhaustive] pub struct ApprovalRequest { pub id: String /* green-ink-<sha256> */, pub operation: String,
     pub mission: MissionId, pub run: RunId, pub agent: String, pub scope: ActionScope,
@@ -4087,7 +4089,9 @@ pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::
     pub links: Vec<ApprovalLink> /* serde default: what it is about, at most `links` (8) */,
     pub revision: u32 /* starts at 1 */, pub earlier: Vec<Revision>, pub thread: Vec<ThreadEntry>,
     pub awaiting: Awaiting, pub options: Vec<ApprovalOption>, pub question: bool, pub title: Option<String>,
-    pub form: Option<ApprovalForm> /* validated by validate_form_schema */ }
+    pub form: Option<ApprovalForm> /* validated by validate_form_schema */,
+    pub recommended: Option<String> /* serde default: the `id` of one of `options`; refused otherwise */,
+    pub on_expiry: OnExpiry /* serde default Park, omitted when Park; EnactRecommendation needs `recommended` */ }
 impl ApprovalRequest { pub fn links(self, Vec<ApprovalLink>) -> Self; }
 #[non_exhaustive] pub struct ApprovalLink { pub label: String, pub url: String }   // new(label, url);
     // https with a host and no credentials, whitespace, control characters or backslashes
@@ -4099,10 +4103,11 @@ impl ApprovalRequest {
     pub fn expiring(self, requested_at: f64, ttl: Duration) -> Self;   // required before storing
     pub fn proposing_role(self, Option<String>) -> Self;
     pub fn form(self, ApprovalForm) -> Self;
+    pub fn recommending(self, id: Option<String>, on_expiry: OnExpiry) -> Self;   // validated with the request
 }
 pub fn validate_form_schema(form: &ApprovalForm, limits: &ApprovalLimits) -> io::Result<()>;
 pub fn validate_form_answers(form: &ApprovalForm, answers: &ApprovalAnswers) -> io::Result<()>;
-#[non_exhaustive] pub enum Decision { Approved, Rejected, Expired }   // serde snake_case; as_str()
+#[non_exhaustive] pub enum Decision { Approved, Rejected, Expired }   // serde snake_case; as_str(); Expired is not a refusal: the request's OnExpiry says what the Station does
 pub struct Revocation { pub by: String, pub at: f64, pub note: Option<String> }   // new(by, at, note)
 #[non_exhaustive] pub struct Approval { pub request: ApprovalRequest, pub decision: Decision,
     pub signer: String /* person, "class:ID" or "expiry" */, pub at: f64, pub expires_at: Option<f64>,
@@ -4111,7 +4116,10 @@ pub struct Revocation { pub by: String, pub at: f64, pub note: Option<String> } 
     pub spent_at: Option<f64> /* a green ink credential was leased against it */,
     pub used_at: Option<f64> /* a gate first found it covering a step; unset at lapse = never used */,
     pub superseded_by: Option<String> /* the Run that resolved the Mission before the approval lapsed unused; never used_at */ }
-impl Approval { pub fn is_live(&self, now: f64) -> bool }   // approved, not revoked, not expired
+impl Approval { pub fn is_live(&self, now: f64) -> bool;   // approved, not revoked, not expired
+                pub fn refused(&self) -> bool;   // a person rejected it; an expiry never does
+                pub fn parked(&self) -> bool;   // expired undecided under OnExpiry::Park
+                pub fn enacted_on_expiry(&self) -> bool }   // approved by the expiry (signer "expiry"), never a person
 #[non_exhaustive] pub struct Ruling { pub decision, pub signer, pub at, pub expires_at, pub note,
     pub option: Option<String>, pub answers: Option<ApprovalAnswers> }
 impl Ruling { pub fn approve(signer, at, expires_at) -> Self; pub fn reject(signer, at, note: Option<String>) -> Self;
@@ -4158,6 +4166,11 @@ pub trait ApprovalStore {
     fn rearm_approval(&self, operation, id, rearming: &Rearming, expires_at: f64) -> io::Result<ApprovalRequest>;
         // only an expired or rejected request (a rejection stands until this reopens it);
         // AlreadyExists otherwise
+    fn enact_expired_approval(&self, operation, id, at: f64, expires_at: f64) -> io::Result<Approval>;
+        // an expired request that asked for OnExpiry::EnactRecommendation becomes an approval of its
+        // `recommended` option signed "expiry" until expires_at (the Agent is still to be told); again returns it;
+        // AlreadyExists while waiting or decided otherwise, InvalidInput when it did not ask for it.
+        // The caller decides whether it may: the Registry only checks the request asked
     fn rejected_approvals(&self, operation, since: f64) -> io::Result<Vec<Approval>>;   // rejected at since or later, newest first, at most expired_listed
     fn step_requests(&self, operation, kind: &str) -> io::Result<Vec<ApprovalStatus>>;
         // every request of the kind, pending or decided, in no order (the dedupe reads this)
@@ -4789,6 +4802,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub stuck_queued_after: TimeLimit,    // 900; queued this long with no Station taking it
     pub stuck_blocked_after: TimeLimit,   // 3600; blocked or held this long
     pub stuck_charge_after: TimeLimit,    // 600; M's charge: another charge whose lease lapsed, or whose last turn did not run, this long
+    pub default_on_expiry: OnExpiry, // park; an Operation's charge: what a request its Agents file without `on_expiry` becomes when no one decides it (enact_recommendation needs a recommendation and, on a green ink step, a profile that accepts it; else park)
     pub approval_unconsumed_wakes: Limit, // 2; an Operation's charge: a decided, unused approval that stood through this many of its turns is told again (`approval-unconsumed`); none: never
     pub max_reports_per_turn: Limit,      // 10; open Reports an M or Operation charge is given to assess in a turn, oldest first; none: all
     pub failing_after: Limit,             // 3; turns in a row that fail before the Station is degraded naming the charge; 0: the first; none: never
@@ -6989,6 +7003,15 @@ The Station audits `green_ink.requested` (actor `agent:CODENAME`) for each new p
 request, `green_ink.expired` (actor `expiry`) when it tells the Agent a request expired, and
 `class_authorization.used` (actor `class:ID`); each target is `REQUEST_ID KIND TARGET`, never
 the reason.
+`request_approval` also takes `recommended` (the `id` of one of its `options`) and `on_expiry`
+(`park`, `re_ask`, `enact_recommendation`; the Operation charge's `default_on_expiry` when absent). Each
+scheduler pass acts on a request that expired undecided before it tells the Agent: `re_ask` opens it again with
+a new deadline (audited `approval.expired.re_ask`, by `expiry`), and `enact_recommendation` approves the
+recommended option, signed `expiry` and never as a person (audited `approval.expired.enacted`). For a step that
+needs green ink the Station's `[approvals] enact_on_expiry_for_green_ink` (false) must be on and the effective
+policy accept it (the shipped `default` profile asks for `false`, `open` accepts anything); the request is refused
+when it asks for it, and the policy is read again at expiry. A request left expired is parked, not refused (audited
+`approval.expired.park` when told), and a person may still re-arm it.
 Station tools: the Station's charge (`station:<id>`, kept by an Agent) lists `station_report`,
 `file_report`, `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request` on its
 endpoint (`head_of_station::Desk`); any other Run's endpoint has none, so a call is an MCP error.

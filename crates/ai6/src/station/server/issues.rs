@@ -1562,6 +1562,8 @@ impl IssueDesk {
             links: Vec::new(),
             options: Vec::new(),
             form: None,
+            recommended: None,
+            on_expiry: None,
             idempotency_key: key[..key.len().min(64)].to_owned(),
             exposed: always,
         };

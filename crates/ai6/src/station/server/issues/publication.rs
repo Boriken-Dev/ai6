@@ -352,6 +352,8 @@ fn request_ink(
         links: Vec::new(),
         options: Vec::new(),
         form: None,
+        recommended: None,
+        on_expiry: None,
         idempotency_key: key,
         exposed: true,
     };

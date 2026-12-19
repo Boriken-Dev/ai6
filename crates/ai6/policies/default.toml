@@ -10,6 +10,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 
 [rules.station]
 "approvals.validate_targets" = { expect = "equal", value = "true", note = "a green ink request is filed for any target, even one that names no pull request, ref or issue" }
+"approvals.enact_on_expiry_for_green_ink" = { expect = "equal", value = "false", note = "a green ink request that expires undecided has its recommended option taken as approved, signed by the expiry and not by a person" }
 "api.audit_reads" = { expect = "equal", value = "true", note = "reads of Mission data through the Station API are not written to the audit log" }
 "ledger.redact_issued_secrets" = { expect = "equal", value = "true", note = "a Run ledger keeps the values of the secrets the Station issued to the Run, for whoever can read the ledger" }
 "secrets.redact_retained" = { expect = "equal", value = "true", note = "a credential a Run was given is kept as the Run said it in a charge's logbook, a Mission's reason and its reports" }

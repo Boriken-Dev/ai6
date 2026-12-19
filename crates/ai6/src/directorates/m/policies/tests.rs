@@ -92,6 +92,11 @@ fn cases() -> Vec<Case> {
             &["approvals.validate_targets"],
             |s| s.approvals.validate_targets = false,
         ),
+        (
+            "enact_on_expiry_for_green_ink on",
+            &["approvals.enact_on_expiry_for_green_ink"],
+            |s| s.approvals.enact_on_expiry_for_green_ink = true,
+        ),
         ("audit_reads off", &["api.audit_reads"], |s| {
             s.api.audit_reads = false
         }),
@@ -231,6 +236,7 @@ fn cases() -> Vec<Case> {
                 "accounts.host_refusals_audited",
                 "accounts.host_secret_lookups",
                 "api.audit_reads",
+                "approvals.enact_on_expiry_for_green_ink",
                 "approvals.validate_targets",
                 "ledger.redact_issued_secrets",
                 "peers.device_ttl",
@@ -252,6 +258,7 @@ fn cases() -> Vec<Case> {
             ],
             |s| {
                 s.approvals.validate_targets = false;
+                s.approvals.enact_on_expiry_for_green_ink = true;
                 s.api.audit_reads = false;
                 s.ledger.redact_issued_secrets = false;
                 s.secrets.redact_retained = false;

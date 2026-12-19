@@ -18,14 +18,14 @@ use super::{
     DaemonState, ResumeMission, publish_lifecycle, queue_event, resume_mission, sync_run_record,
 };
 use crate::directorates::m::approvals::{
-    ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, StepRule,
+    ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, StepRule, enact_on_expiry_refusal,
 };
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::registry::agent_records::AgentOutcome;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalOption,
-    ApprovalRequest, ApprovalStatus, Awaiting, Decision, QUESTION_KIND, Revising, ThreadKind,
-    first_open_decision,
+    ApprovalRequest, ApprovalStatus, Awaiting, Decision, EXPIRY_SIGNER, OnExpiry, QUESTION_KIND,
+    Rearming, Revising, ThreadKind, first_open_decision,
 };
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::ReportFiler;
@@ -52,6 +52,10 @@ pub(super) struct Asked {
     pub(super) links: Vec<ApprovalLink>,
     pub(super) options: Vec<ApprovalOption>,
     pub(super) form: Option<ApprovalForm>,
+    /// The ID of the option the Agent recommends.
+    pub(super) recommended: Option<String>,
+    /// What the Agent asks to happen if no one decides in time; the charge's default when absent.
+    pub(super) on_expiry: Option<OnExpiry>,
     pub(super) idempotency_key: String,
     /// Whether the Run's exposure keeps it from class authorisations.
     pub(super) exposed: bool,
@@ -189,6 +193,14 @@ impl Desk {
         .map_err(|e| e.to_string())?
         .asking_question(asked.title)
         .form(asked.form)
+        .recommending(
+            None,
+            match self.default_on_expiry(&asked.operation) {
+                // A question offers no option to enact.
+                OnExpiry::EnactRecommendation => OnExpiry::Park,
+                mode => mode,
+            },
+        )
         .expiring(now, operation.green_ink.request_ttl());
         let registry = &state.intake;
         let unavailable = |error: std::io::Error| format!("the question was not recorded: {error}");
@@ -307,6 +319,16 @@ impl Desk {
         }
     }
 
+    /// What becomes of a request of `operation` that names no mode and expires undecided: its
+    /// charge's `default_on_expiry`.
+    fn default_on_expiry(&self, operation: &str) -> OnExpiry {
+        let scope = crate::directorates::m::charges::ChargeScope::Operation(operation.to_owned());
+        self.state.roster.charges().get(&scope.to_string()).map_or(
+            crate::directorates::m::charges::ChargeDefinition::DEFAULTS.default_on_expiry,
+            |charge| charge.settings.default_on_expiry,
+        )
+    }
+
     fn ask(
         &self,
         asked: Asked,
@@ -366,8 +388,42 @@ impl Desk {
                 answers: None,
             });
         }
+        let enact_refusal = || {
+            needs_ink
+                .then(|| enact_on_expiry_refusal(&state.config.effective_policy(), limits))
+                .flatten()
+        };
+        let on_expiry = match asked.on_expiry {
+            Some(OnExpiry::EnactRecommendation) => match enact_refusal() {
+                Some(refusal) => {
+                    return Err(format!(
+                        "on_expiry enact_recommendation is not accepted for a step that needs \
+                         green ink: {refusal}"
+                    ));
+                }
+                None => OnExpiry::EnactRecommendation,
+            },
+            Some(mode) => mode,
+            // The charge's default is an offer to every request: one with no recommendation, or
+            // one the policy does not let be enacted, is parked instead.
+            None => match self.default_on_expiry(&asked.operation) {
+                OnExpiry::EnactRecommendation
+                    if asked.recommended.is_none() || enact_refusal().is_some() =>
+                {
+                    OnExpiry::Park
+                }
+                mode => mode,
+            },
+        };
         if let Some(request_id) = revises {
-            return self.revise_pending(&asked, scope, request_id, policy.request_ttl(), now);
+            return self.revise_pending(
+                &asked,
+                scope,
+                request_id,
+                on_expiry,
+                policy.request_ttl(),
+                now,
+            );
         }
         let mut request = ApprovalRequest::try_new(
             &asked.operation,
@@ -382,6 +438,7 @@ impl Desk {
         .map_err(|e| e.to_string())?
         .links(asked.links)
         .options(asked.options)
+        .recommending(asked.recommended, on_expiry)
         .expiring(now, policy.request_ttl());
         if let Some(form) = asked.form {
             request = request.form(form);
@@ -467,6 +524,7 @@ impl Desk {
         asked: &Asked,
         scope: ActionScope,
         request_id: &str,
+        on_expiry: OnExpiry,
         ttl: std::time::Duration,
         now: f64,
     ) -> Result<Answer, String> {
@@ -488,6 +546,8 @@ impl Desk {
             && current.links == asked.links
             && current.options == asked.options
             && current.form == asked.form
+            && current.recommended == asked.recommended
+            && current.on_expiry == on_expiry
         {
             // The same revision asked twice, as a retry does, is the one already filed.
             return Ok(answer(&ApprovalStatus::Pending(current)));
@@ -501,7 +561,8 @@ impl Desk {
             now + ttl.as_secs_f64(),
         )
         .options(asked.options.clone())
-        .form(asked.form.clone());
+        .form(asked.form.clone())
+        .recommending(asked.recommended.clone(), on_expiry);
         let revised = state
             .intake
             .amend_approval(
@@ -817,6 +878,8 @@ impl Desk {
                         links: Vec::new(),
                         options: Vec::new(),
                         form: None,
+                        recommended: None,
+                        on_expiry: None,
                         // A fresh key each time: an earlier request for the step that no longer stands
                         // (revoked, spent, lapsed) must not be answered in place of a new one.
                         idempotency_key: format!(
@@ -1096,12 +1159,21 @@ pub(super) async fn deliver_decisions(state: &DaemonState) {
             continue;
         };
         let mission_id = mission.mission_id.as_str();
-        let Ok(statuses) = state
+        let Ok(mut statuses) = state
             .intake
             .mission_approvals(operation_id, mission_id, now)
         else {
             continue;
         };
+        if settle_expired(state, &statuses, now) {
+            let Ok(settled) = state
+                .intake
+                .mission_approvals(operation_id, mission_id, now)
+            else {
+                continue;
+            };
+            statuses = settled;
+        }
         let pending = statuses.iter().any(
             |status| matches!(status, ApprovalStatus::Pending(request) if request.awaiting == Awaiting::Person),
         );
@@ -1166,6 +1238,151 @@ pub(super) async fn deliver_decisions(state: &DaemonState) {
             None => {}
         }
     }
+}
+
+/// Acts on what each request of `statuses` that expired undecided, and whose Agent is not yet
+/// told, asked to become of it: `re_ask` opens it again for a new deadline, and
+/// `enact_recommendation` approves its recommended option, signed by the expiry. A request that
+/// asked for `park`, or whose mode cannot be carried out (a policy that does not accept enacting
+/// it, a Registry that refuses), stays expired and parked for a person to re-arm. Whether any
+/// record changed.
+fn settle_expired(state: &DaemonState, statuses: &[ApprovalStatus], now: f64) -> bool {
+    let mut changed = false;
+    for status in statuses {
+        let ApprovalStatus::Decided(approval) = status else {
+            continue;
+        };
+        if approval.decision != Decision::Expired || approval.notified_at.is_some() {
+            continue;
+        }
+        let request = &approval.request;
+        changed |= match request.on_expiry {
+            OnExpiry::Park => false,
+            OnExpiry::ReAsk => ask_again_on_expiry(state, request, now),
+            OnExpiry::EnactRecommendation => enact_on_expiry(state, request, now),
+        };
+    }
+    changed
+}
+
+/// Opens an expired request again, as the same request with a new deadline.
+fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64) -> bool {
+    let Ok(operation) = state.roster.operation(&request.operation) else {
+        return false;
+    };
+    let rearming = Rearming::new(
+        EXPIRY_SIGNER,
+        now,
+        Some("it expired undecided, so it is asked again".to_owned()),
+    );
+    let expires_at = now + operation.green_ink.request_ttl().as_secs_f64();
+    match state
+        .intake
+        .rearm_approval(&request.operation, &request.id, &rearming, expires_at)
+    {
+        Ok(_) => {
+            audit(
+                state,
+                &format!("approval.expired.{}", OnExpiry::ReAsk.as_str()),
+                EXPIRY_SIGNER,
+                request,
+                now,
+            );
+            record_event(state, request, "re_asked", EXPIRY_SIGNER);
+            true
+        }
+        Err(error) => {
+            tracing::warn!(
+                "green ink request {:?} expired but was not asked again, so it stays parked: {error}",
+                request.id
+            );
+            false
+        }
+    }
+}
+
+/// Approves the recommended option of an expired request, as the expiry and never as a person. A
+/// step that needs green ink is enacted only where the policy in force accepts it, read now and
+/// not as it was when the request was filed.
+fn enact_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64) -> bool {
+    let Ok(operation) = state.roster.operation(&request.operation) else {
+        return false;
+    };
+    if gates_green_ink(state, request)
+        && let Some(refusal) = enact_on_expiry_refusal(
+            &state.config.effective_policy(),
+            &state.station.limits().approvals,
+        )
+    {
+        tracing::info!(
+            "green ink request {:?} expired; its recommendation is not enacted, so it stays \
+             parked: {refusal}",
+            request.id
+        );
+        return false;
+    }
+    let expires_at = now + operation.green_ink.approval_ttl().as_secs_f64();
+    match state
+        .intake
+        .enact_expired_approval(&request.operation, &request.id, now, expires_at)
+    {
+        Ok(approval) => {
+            audit(
+                state,
+                "approval.expired.enacted",
+                EXPIRY_SIGNER,
+                &approval.request,
+                now,
+            );
+            record_event(state, &approval.request, "enacted", EXPIRY_SIGNER);
+            true
+        }
+        Err(error) => {
+            tracing::warn!(
+                "green ink request {:?} expired but its recommendation was not enacted, so it \
+                 stays parked: {error}",
+                request.id
+            );
+            false
+        }
+    }
+}
+
+/// Whether any step `request` offers needs green ink under the Operation's policy now. A step
+/// the policy cannot be read for counts as needing it.
+fn gates_green_ink(state: &DaemonState, request: &ApprovalRequest) -> bool {
+    if request.question {
+        return false;
+    }
+    let Ok(operation) = state.roster.operation(&request.operation) else {
+        return true;
+    };
+    let Ok(agent) = super::agents::effective(state, Some(&request.operation), &request.agent)
+    else {
+        return true;
+    };
+    let limits = &state.station.limits().approvals;
+    let targets: Vec<&str> = if request.options.is_empty() {
+        vec![request.scope.target.as_str()]
+    } else {
+        request
+            .options
+            .iter()
+            .map(|option| option.target.as_str())
+            .collect()
+    };
+    targets.into_iter().any(|target| {
+        match check_step(
+            &operation.green_ink,
+            limits,
+            &agent.clearance,
+            &request.scope.kind,
+            target,
+        ) {
+            Ok((_, requirement, _)) => requirement == Requirement::GreenInk,
+            Err(_) => true,
+        }
+    })
 }
 
 /// `at` (Unix seconds) as RFC 3339 UTC, or `-` for none.
@@ -1469,6 +1686,14 @@ fn told(state: &DaemonState, approval: &Approval, now: f64) {
     record_event(state, request, approval.decision.as_str(), &approval.signer);
     if approval.decision == Decision::Expired {
         audit(state, "green_ink.expired", &approval.signer, request, now);
+        // Told as expired, a request is parked, whatever mode it asked for and could not be given.
+        audit(
+            state,
+            &format!("approval.expired.{}", OnExpiry::Park.as_str()),
+            &approval.signer,
+            request,
+            now,
+        );
     }
     if !request.question && approval.decision == Decision::Rejected {
         super::agents::count(
@@ -1621,6 +1846,14 @@ fn decision_text(approval: &Approval, now: f64) -> String {
                 .as_deref()
                 .map(|option| format!(" (option {option:?})"))
                 .unwrap_or_default();
+            if approval.enacted_on_expiry() {
+                return format!(
+                    "{step}{picked} expired with no decision, so its recommendation was enacted: \
+                     the expiry approved it, and no person did. Take exactly that step within \
+                     {minutes:.0} minutes; the approval does not cover anything else.{}",
+                    answers_block.unwrap_or_default()
+                );
+            }
             format!(
                 "{step}{picked} was approved by {}. Take exactly that step within {minutes:.0} minutes; \
                  the approval does not cover anything else.{}",
@@ -1637,7 +1870,10 @@ fn decision_text(approval: &Approval, now: f64) -> String {
                 .map(|note| format!(": {note}"))
                 .unwrap_or_default()
         ),
-        _ => format!("{step} expired without a decision. Treat it as rejected."),
+        _ => format!(
+            "{step} expired without a decision. It is parked, not refused: do not take the step; \
+             a person may still re-arm it, and the decision then arrives as a message."
+        ),
     }
 }
 
@@ -3162,6 +3398,153 @@ mod tests {
         state.stopping.store(true, Ordering::Release);
     }
 
+    /// A request that expired a minute ago, offering two pushes and recommending the first.
+    fn expired_with_mode(
+        state: &DaemonState,
+        mission_id: &str,
+        key: &str,
+        mode: OnExpiry,
+    ) -> ApprovalRequest {
+        let options = vec![
+            ApprovalOption::new("a", "Push main", "to main", "origin:refs/heads/main"),
+            ApprovalOption::new("b", "Push other", "to other", "origin:refs/heads/other"),
+        ];
+        let request = ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new(mission_id).unwrap(),
+            RunId::try_new("provider-id-remote").unwrap(),
+            "007",
+            ActionScope::try_new("push", "origin:refs/heads/main").unwrap(),
+            "the reason",
+            key,
+            &Default::default(),
+        )
+        .unwrap()
+        .options(options)
+        .recommending(Some("a".to_owned()), mode)
+        .expiring(now(state) - 120.0, Duration::from_secs(60));
+        state.intake.request_approval(&request).unwrap();
+        request
+    }
+
+    #[tokio::test]
+    async fn an_expired_request_acts_on_its_mode_and_enacts_a_green_ink_step_only_where_the_profile_accepts_it()
+     {
+        use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mission_id) = station(root.path(), "expiry-modes");
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_state(&state, &mission_id, MissionState::Blocked).await;
+        let status = |state: &DaemonState, id: &str| {
+            state
+                .intake
+                .approval("G", id, now(state))
+                .unwrap()
+                .expect("the request is recorded")
+        };
+        let audited = |state: &DaemonState, action: &str| {
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .into_iter()
+                .filter(|record| record.action == action)
+                .count()
+        };
+
+        // As it ships, nothing enacts: the setting is off, then the `default` profile refuses it on.
+        let parked = expired_with_mode(&state, &mission_id, "mode-park", OnExpiry::Park);
+        let off = expired_with_mode(
+            &state,
+            &mission_id,
+            "mode-off",
+            OnExpiry::EnactRecommendation,
+        );
+        deliver_decisions(&state).await;
+        for id in [&parked.id, &off.id] {
+            let ApprovalStatus::Decided(approval) = status(&state, id) else {
+                panic!("{id} is decided by its expiry");
+            };
+            assert_eq!(approval.decision, Decision::Expired, "{id}");
+        }
+        assert!(
+            told_about(&off.id)
+                .await
+                .iter()
+                .any(|(_, text)| text.contains("parked, not refused")),
+            "the Agent is told it is parked"
+        );
+        assert_eq!(audited(&state, "approval.expired.enacted"), 0);
+        assert_eq!(audited(&state, "approval.expired.park"), 2);
+
+        let mut limits = state.station.limits().clone();
+        limits.approvals.enact_on_expiry_for_green_ink = true;
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        let refused = expired_with_mode(
+            &state,
+            &mission_id,
+            "mode-default-profile",
+            OnExpiry::EnactRecommendation,
+        );
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Decided(approval) = status(&state, &refused.id) else {
+            panic!("decided by its expiry");
+        };
+        assert_eq!(
+            approval.decision,
+            Decision::Expired,
+            "the default profile does not accept enacting a green ink step"
+        );
+
+        // Under a profile that accepts it, the expiry approves the recommendation.
+        state.config.use_policy(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: "open".to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        );
+        let enacts = expired_with_mode(
+            &state,
+            &mission_id,
+            "mode-open",
+            OnExpiry::EnactRecommendation,
+        );
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Decided(approval) = status(&state, &enacts.id) else {
+            panic!("decided");
+        };
+        assert!(approval.enacted_on_expiry(), "{approval:?}");
+        assert_eq!(approval.option.as_deref(), Some("a"));
+        assert_eq!(audited(&state, "approval.expired.enacted"), 1);
+        assert!(
+            is_told(&enacts.id, "its recommendation was enacted").await,
+            "{:?}",
+            told_about(&enacts.id).await
+        );
+
+        // Asked again, the same request is waiting for a person with a new deadline.
+        let again = expired_with_mode(&state, &mission_id, "mode-again", OnExpiry::ReAsk);
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Pending(request) = status(&state, &again.id) else {
+            panic!("asked again");
+        };
+        assert!(request.expires_at > now(&state));
+        assert_eq!(
+            request
+                .rearmed
+                .as_ref()
+                .map(|rearming| rearming.by.as_str()),
+            Some(crate::EXPIRY_SIGNER)
+        );
+        assert_eq!(audited(&state, "approval.expired.re_ask"), 1);
+        state.stopping.store(true, Ordering::Release);
+    }
+
     fn asked(mission_id: &str, agent: &str, kind: &str, target: &str) -> Asked {
         Asked {
             operation: "G".to_owned(),
@@ -3174,6 +3557,8 @@ mod tests {
             links: Vec::new(),
             options: Vec::new(),
             form: None,
+            recommended: None,
+            on_expiry: None,
             idempotency_key: format!("{kind}-{target}"),
             exposed: false,
         }

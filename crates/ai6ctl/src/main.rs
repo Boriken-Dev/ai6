@@ -1806,6 +1806,12 @@ struct WaitingStep {
     question: bool,
     #[serde(default)]
     title: Option<String>,
+    /// The offered option the Agent recommends.
+    #[serde(default)]
+    recommended: Option<String>,
+    /// `park`, `re_ask` or `enact_recommendation`; absent is `park`.
+    #[serde(default)]
+    on_expiry: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5747,7 +5753,7 @@ fn unix_now() -> f64 {
 }
 
 fn print_waiting(steps: &[WaitingStep]) {
-    println!("REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON");
+    println!("REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON");
     for step in steps {
         let kind = if step.revision > 1 {
             format!("{}#r{}", plain(&step.scope.kind), step.revision)
@@ -5765,11 +5771,15 @@ fn print_waiting(steps: &[WaitingStep]) {
             plain(&step.reason)
         };
         println!(
-            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{reason}",
+            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{}\t{}\t{reason}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
             step.expires_at,
+            plain(step.on_expiry.as_deref().unwrap_or("park")),
+            step.recommended
+                .as_deref()
+                .map_or_else(|| "-".to_owned(), plain),
         );
     }
 }

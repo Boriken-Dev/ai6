@@ -1017,6 +1017,14 @@ pub struct ApprovalLimits {
     #[schema(title = "Refuse step targets that name no decidable object")]
     #[map(default = ApprovalLimits::default().validate_targets)]
     pub validate_targets: bool,
+    /// Whether a request for a step that needs green ink may ask, with its `on_expiry` of
+    /// `enact_recommendation`, to have its recommended option taken as approved when it expires
+    /// undecided. The expiry then signs it, never a person. The shipped `default` profile asks for
+    /// `false`; `open` accepts `true`. Checked when the request is filed and again when it
+    /// expires.
+    #[schema(title = "Enact a recommendation when a green ink request expires")]
+    #[map(default = ApprovalLimits::default().enact_on_expiry_for_green_ink)]
+    pub enact_on_expiry_for_green_ink: bool,
 }
 
 impl Default for ApprovalLimits {
@@ -1027,6 +1035,7 @@ impl Default for ApprovalLimits {
             classify_nesting: 4,
             checked_steps: Limit::at(64),
             validate_targets: true,
+            enact_on_expiry_for_green_ink: false,
         }
     }
 }

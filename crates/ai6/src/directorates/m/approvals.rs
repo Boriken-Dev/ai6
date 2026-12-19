@@ -784,12 +784,80 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+/// Why a request for a step that needs green ink may not ask to enact its recommendation on
+/// expiry, or `None` when it may.
+///
+/// The Station's `[approvals] enact_on_expiry_for_green_ink` must be on, and the effective policy
+/// must accept its value: the shipped `default` profile asks for `false`, so a Station with it on
+/// is outside that profile and enacts nothing, and `open` accepts it. A step that needs no green
+/// ink is not asked about. The answer is read again at expiry, with whatever policy is then in
+/// force.
+pub fn enact_on_expiry_refusal(
+    policy: &crate::directorates::m::policies::EffectivePolicy,
+    approvals: &crate::station::limits::ApprovalLimits,
+) -> Option<String> {
+    const KEY: &str = "approvals.enact_on_expiry_for_green_ink";
+    if !approvals.enact_on_expiry_for_green_ink {
+        return Some(format!(
+            "this Station does not enact a recommendation on a green ink step when its request \
+             expires ({KEY} is false)"
+        ));
+    }
+    let runtime = crate::directorates::m::config::StationRuntime {
+        approvals: approvals.clone(),
+        ..Default::default()
+    };
+    match policy.judge_section("station", &runtime) {
+        Ok(findings) => findings
+            .found
+            .iter()
+            .find(|finding| finding.key == KEY)
+            .map(|finding| finding.line()),
+        Err(error) => Some(format!(
+            "{KEY} could not be judged against the policy: {error}"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn scope(kind: &str, target: &str) -> ActionScope {
         ActionScope::try_new(kind, target).unwrap()
+    }
+
+    #[test]
+    fn an_expired_green_ink_step_enacts_a_recommendation_only_under_a_profile_that_accepts_it() {
+        use crate::directorates::m::policies::{EffectivePolicy, PoliciesRecord, PolicyLayers};
+        let open = PolicyLayers::fresh()
+            .unwrap()
+            .with_record(PoliciesRecord {
+                using: "open".to_owned(),
+                ..PoliciesRecord::default()
+            })
+            .unwrap()
+            .effective()
+            .unwrap();
+        let default = EffectivePolicy::shipped_default();
+        let mut limits = crate::station::limits::ApprovalLimits::default();
+
+        // Left off, as it ships, no profile enacts.
+        assert!(!limits.enact_on_expiry_for_green_ink);
+        for policy in [default, &open] {
+            let refusal = enact_on_expiry_refusal(policy, &limits).unwrap();
+            assert!(refusal.contains("is false"), "{refusal}");
+        }
+
+        // Turned on, the profile the person chose decides.
+        limits.enact_on_expiry_for_green_ink = true;
+        let refusal = enact_on_expiry_refusal(default, &limits).unwrap();
+        assert!(
+            refusal.contains("approvals.enact_on_expiry_for_green_ink")
+                && refusal.contains(default.name()),
+            "the `default` profile names the setting and itself: {refusal}"
+        );
+        assert_eq!(enact_on_expiry_refusal(&open, &limits), None);
     }
 
     #[test]

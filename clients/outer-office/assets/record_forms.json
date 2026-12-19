@@ -7199,6 +7199,22 @@
           "description": "For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one.",
           "default": 2
         },
+        "default_on_expiry": {
+          "type": "string",
+          "enum": [
+            "park",
+            "re_ask",
+            "enact_recommendation"
+          ],
+          "x-enum-labels": {
+            "park": "Park it",
+            "re_ask": "Ask again",
+            "enact_recommendation": "Enact the recommendation"
+          },
+          "title": "Default on expiry of a request",
+          "description": "For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`).",
+          "default": "park"
+        },
         "max_reports_per_turn": {
           "anyOf": [
             {
@@ -12643,6 +12659,12 @@
               "title": "Refuse step targets that name no decidable object",
               "description": "Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed. A weakening.",
               "default": true
+            },
+            "enact_on_expiry_for_green_ink": {
+              "type": "boolean",
+              "title": "Enact a recommendation when a green ink request expires",
+              "description": "Whether a request for a step that needs green ink may ask, with its `on_expiry` of `enact_recommendation`, to have its recommended option taken as approved when it expires undecided. The expiry then signs it, never a person. The shipped `default` profile asks for `false`; `open` accepts `true`. Checked when the request is filed and again when it expires.",
+              "default": false
             }
           },
           "additionalProperties": false,
@@ -12653,7 +12675,8 @@
             "target_bytes": 256,
             "classify_nesting": 4,
             "checked_steps": 64,
-            "validate_targets": true
+            "validate_targets": true,
+            "enact_on_expiry_for_green_ink": false
           }
         },
         "harness": {

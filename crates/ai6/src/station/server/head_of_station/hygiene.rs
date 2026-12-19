@@ -346,6 +346,8 @@ fn remove_with_green_ink(
                 links: Vec::new(),
                 options: Vec::new(),
                 form: None,
+                recommended: None,
+                on_expiry: None,
                 idempotency_key: scope.target.clone(),
                 // Never a class authorisation: a person of the owning Operation decides.
                 exposed: true,

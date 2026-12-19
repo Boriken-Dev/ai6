@@ -15,6 +15,7 @@ use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 
 use crate::bounds::{Limit, Seconds, TimeLimit};
+use crate::directorates::registry::approvals::OnExpiry;
 
 /// The scope of M's charge.
 pub const M_SCOPE: &str = "m";
@@ -248,6 +249,14 @@ pub struct ChargeDefinition {
     #[schema(title = "Approval unconsumed after wakes")]
     #[map(default = ChargeDefinition::DEFAULTS.approval_unconsumed_wakes)]
     pub approval_unconsumed_wakes: Limit,
+    /// For an Operation's charge: what becomes of a request its Agents file for a person when it
+    /// names no `on_expiry` and expires undecided. `park` leaves it expired for a person to
+    /// re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its
+    /// recommended option, which for a step that needs green ink the effective policy must accept
+    /// (`approvals.enact_on_expiry_for_green_ink`).
+    #[schema(title = "Default on expiry of a request")]
+    #[map(default = ChargeDefinition::DEFAULTS.default_on_expiry)]
+    pub default_on_expiry: OnExpiry,
     /// Open Reports a charge is given to assess in one turn, oldest first; it decides each with
     /// `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report.
     #[schema(title = "Reports assessed a turn")]
@@ -295,6 +304,7 @@ impl ChargeDefinition {
         stuck_blocked_after: TimeLimit::secs(3_600),
         stuck_charge_after: TimeLimit::secs(600),
         approval_unconsumed_wakes: Limit::at(2),
+        default_on_expiry: OnExpiry::Park,
         max_reports_per_turn: Limit::at(10),
         failing_after: Limit::at(3),
         max_text_chars: Limit::at(500),

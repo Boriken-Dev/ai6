@@ -165,7 +165,7 @@ pub struct ApprovalRequest {
     pub reason: String,
     /// When it asked, as Unix seconds.
     pub requested_at: f64,
-    /// When the request expires as refused, as Unix seconds.
+    /// When the request expires undecided, as Unix seconds.
     pub expires_at: f64,
     /// For a Mission proposal (kind `proposal`), the role the proposed work asks for; a class
     /// authorisation covers it only when it is the parent Mission's role or one the class
@@ -203,6 +203,67 @@ pub struct ApprovalRequest {
     /// A JSON Schema (`guatiao-intake` form) asking questions to be answered by the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<ApprovalForm>,
+    /// The ID of the one of `options` the asker recommends; what `on_expiry` enacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<String>,
+    /// What becomes of the request if no one decides it before it expires.
+    #[serde(default, skip_serializing_if = "OnExpiry::is_park")]
+    pub on_expiry: OnExpiry,
+}
+
+/// What the Station does with a request nobody decided before it expired.
+///
+/// A mode is the asker's request; a request for [`OnExpiry::EnactRecommendation`] on a step that
+/// needs green ink is carried out only where the effective policy accepts it
+/// (`approvals.enact_on_expiry_for_green_ink`).
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    coqui_builder::Describe,
+)]
+#[cfg_attr(feature = "cables-mcp", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OnExpiry {
+    /// The request stays expired, parked for a person to re-arm; nothing is refused and nothing is
+    /// taken. The default.
+    #[default]
+    #[map(rename = "park")]
+    #[schema(label = "Park it")]
+    Park,
+    /// The request is asked again, as the same request with a new deadline.
+    #[map(rename = "re_ask")]
+    #[schema(label = "Ask again")]
+    ReAsk,
+    /// The recommended option is taken as if approved, by the expiry and never as a person's
+    /// green ink.
+    #[map(rename = "enact_recommendation")]
+    #[schema(label = "Enact the recommendation")]
+    EnactRecommendation,
+}
+
+impl OnExpiry {
+    /// The wire spelling, which names the audit action `approval.expired.<mode>`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Park => "park",
+            Self::ReAsk => "re_ask",
+            Self::EnactRecommendation => "enact_recommendation",
+        }
+    }
+
+    fn is_park(&self) -> bool {
+        *self == Self::Park
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -357,9 +418,13 @@ pub struct Revising {
     pub options: Vec<ApprovalOption>,
     /// The new form schema, if any.
     pub form: Option<ApprovalForm>,
+    /// The option now recommended, if any.
+    pub recommended: Option<String>,
+    /// What becomes of the revision if no one decides it before it expires.
+    pub on_expiry: OnExpiry,
     /// When it asks, as Unix seconds.
     pub at: f64,
-    /// When the revision expires as refused, as Unix seconds.
+    /// When the revision expires, as Unix seconds.
     pub expires_at: f64,
 }
 
@@ -380,9 +445,20 @@ impl Revising {
             links,
             options: Vec::new(),
             form: None,
+            recommended: None,
+            on_expiry: OnExpiry::Park,
             at,
             expires_at,
         }
+    }
+
+    /// Recommends the option `id` on the revised request, and sets what becomes of it if no one
+    /// decides it before it expires.
+    #[must_use]
+    pub fn recommending(mut self, id: Option<String>, on_expiry: OnExpiry) -> Self {
+        self.recommended = id;
+        self.on_expiry = on_expiry;
+        self
     }
 
     /// Sets the options offered on the revised request.
@@ -569,6 +645,15 @@ impl ApprovalRequest {
         self
     }
 
+    /// Recommends the option `id` of `options`, and what becomes of the request if no one
+    /// decides it before it expires.
+    #[must_use]
+    pub fn recommending(mut self, id: Option<String>, on_expiry: OnExpiry) -> Self {
+        self.recommended = id;
+        self.on_expiry = on_expiry;
+        self
+    }
+
     /// Names the role a proposed Mission asks for.
     #[must_use]
     pub fn proposing_role(mut self, role: Option<String>) -> Self {
@@ -634,6 +719,8 @@ impl ApprovalRequest {
             question: false,
             title: None,
             form: None,
+            recommended: None,
+            on_expiry: OnExpiry::Park,
         };
         request.validate_fields(limits)?;
         Ok(request)
@@ -701,6 +788,19 @@ impl ApprovalRequest {
         if let Some(form) = &self.form {
             validate_form_schema(form, limits)?;
         }
+        match &self.recommended {
+            Some(id) if !self.options.iter().any(|option| &option.id == id) => {
+                return Err(invalid_input(&format!(
+                    "the recommended option {id:?} is not one the request offers"
+                )));
+            }
+            None if self.on_expiry == OnExpiry::EnactRecommendation => {
+                return Err(invalid_input(
+                    "enacting a recommendation on expiry needs a recommended option",
+                ));
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -728,7 +828,9 @@ pub enum Decision {
     Approved,
     /// A person refused it.
     Rejected,
-    /// No one decided before the request expired; it counts as refused.
+    /// No one decided before the request expired. The step is not approved, and nothing is
+    /// refused: the request's [`OnExpiry`] says what the Station does with it (parked by
+    /// default), and a person may re-arm it.
     Expired,
 }
 
@@ -819,6 +921,22 @@ impl Approval {
         self.decision == Decision::Approved
             && self.revoked.is_none()
             && self.expires_at.is_some_and(|expires| expires > now)
+    }
+
+    /// Whether a person refused the step. A request that expired is not refused.
+    pub fn refused(&self) -> bool {
+        self.decision == Decision::Rejected
+    }
+
+    /// Whether the request expired undecided under [`OnExpiry::Park`]: nothing was refused and
+    /// nothing is taken, and a person may re-arm it.
+    pub fn parked(&self) -> bool {
+        self.decision == Decision::Expired && self.request.on_expiry == OnExpiry::Park
+    }
+
+    /// Whether the expiry, and no person, approved the step by enacting the recommendation.
+    pub fn enacted_on_expiry(&self) -> bool {
+        self.decision == Decision::Approved && self.signer == EXPIRY_SIGNER
     }
 }
 
@@ -1626,6 +1744,27 @@ pub trait ApprovalStore {
         expires_at: f64,
     ) -> io::Result<ApprovalRequest>;
 
+    /// Resolves a request that expired undecided to its recommended option, as
+    /// [`OnExpiry::EnactRecommendation`] asks: it becomes an approval of that option signed by
+    /// [`EXPIRY_SIGNER`], covering the step until `expires_at`, and the Agent is told of it as of
+    /// any decision. Never a person's ruling. Enacting again returns the record.
+    ///
+    /// The caller decides whether the request may be enacted; the Registry only checks that it
+    /// asked to be.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown request; `AlreadyExists` when it is still waiting or was decided
+    /// otherwise; `InvalidInput` when it did not ask to enact a recommendation, for an expiry not
+    /// after `at`, or when its form cannot be answered with no answers.
+    fn enact_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        at: f64,
+        expires_at: f64,
+    ) -> io::Result<Approval>;
+
     /// Changes a pending request: a person's notes or message, the Agent's answer or its next
     /// revision, or the mark that the Agent was told. The request stays pending, and its expiry
     /// is its own (a revision sets a new one). Returns the request as it now stands.
@@ -2033,6 +2172,43 @@ impl ApprovalStore for FileRegistry {
         Ok(request)
     }
 
+    fn enact_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        at: f64,
+        expires_at: f64,
+    ) -> io::Result<Approval> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        let _lock = self.lock()?;
+        let approval = match self.status_locked(operation, id, at)? {
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no such green ink request",
+                ));
+            }
+            Some(ApprovalStatus::Pending(_)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "the request is still waiting",
+                ));
+            }
+            Some(ApprovalStatus::Decided(approval)) => approval,
+        };
+        let enacted = enacted(approval.clone(), at, expires_at)?;
+        if enacted != approval {
+            self.write_json(
+                &self
+                    .approvals_dir("decided", operation)
+                    .join(format!("{id}.json")),
+                &enacted,
+            )?;
+        }
+        Ok(enacted)
+    }
+
     fn amend_approval(
         &self,
         operation: &str,
@@ -2313,6 +2489,8 @@ pub(super) fn amended(
                 form: std::mem::replace(&mut request.form, revising.form.clone()),
                 at: request.requested_at,
             });
+            request.recommended = revising.recommended.clone();
+            request.on_expiry = revising.on_expiry;
             request.revision += 1;
             request.run = revising.run.clone();
             request.requested_at = revising.at;
@@ -2531,6 +2709,40 @@ pub(super) fn expired(request: &ApprovalRequest) -> Approval {
         option: None,
         answers: None,
     }
+}
+
+/// What an expired request becomes when its recommended option is enacted at `at`: approved,
+/// signed by [`EXPIRY_SIGNER`] and never by a person, until `expires_at`. Enacting twice returns
+/// the record.
+pub(super) fn enacted(approval: Approval, at: f64, expires_at: f64) -> io::Result<Approval> {
+    if approval.enacted_on_expiry() {
+        return Ok(approval);
+    }
+    if approval.decision != Decision::Expired {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("the request was {}", approval.decision.as_str()),
+        ));
+    }
+    let request = approval.request;
+    let (OnExpiry::EnactRecommendation, Some(option)) =
+        (request.on_expiry, request.recommended.clone())
+    else {
+        return Err(invalid_input(
+            "the request did not ask to enact its recommendation on expiry",
+        ));
+    };
+    if !(at.is_finite() && expires_at.is_finite() && expires_at > at) {
+        return Err(invalid_input(
+            "enacting needs a time and an approval expiry after it",
+        ));
+    }
+    ruled(
+        request,
+        &Ruling::approve(EXPIRY_SIGNER, at, expires_at)
+            .option(option)
+            .note("the request expired undecided; its recommendation was enacted"),
+    )
 }
 
 /// The record of a person's ruling on a pending request.
@@ -2875,6 +3087,8 @@ mod tests {
         a_request_is_approved_and_then_found_by_its_scope,
         expired_and_revoked_approvals_do_not_match,
         an_undecided_request_expires_as_refused,
+        an_expired_request_with_park_is_parked_not_refused,
+        an_expired_referral_with_enact_recommendation_resolves_to_its_recommendation,
         a_class_authorisation_matches_by_kind_glob_and_agent_and_stops_at_max_uses,
         a_class_authorisation_covers_roles_and_stops_when_revoked_or_expired,
         requests_are_bounded,
@@ -3982,6 +4196,170 @@ mod tests {
             panic!("still decided");
         };
         assert_eq!(told.notified_at, Some(later));
+    }
+
+    fn two_options() -> Vec<ApprovalOption> {
+        vec![
+            ApprovalOption::new(
+                "a",
+                "Push main",
+                "Push directly to **main**.",
+                "origin:refs/heads/main",
+            ),
+            ApprovalOption::new(
+                "b",
+                "Push release",
+                "Push to **release** instead.",
+                "origin:refs/heads/release",
+            ),
+        ]
+    }
+
+    fn an_expired_request_with_park_is_parked_not_refused(store: &dyn Store) {
+        let registry = store.handle();
+        let parked = request("park-1", "delete", "origin:refs/heads/old");
+        let asking_again = request("park-2", "delete", "origin:refs/heads/older")
+            .options(two_options())
+            .recommending(Some("a".to_owned()), OnExpiry::ReAsk);
+        assert_eq!(parked.on_expiry, OnExpiry::Park, "park is the default");
+        for asked in [&parked, &asking_again] {
+            registry.request_approval(asked).unwrap();
+        }
+        let later = NOW + HOUR.as_secs_f64();
+        let expired = |id: &str| match registry.approval("G", id, later).unwrap() {
+            Some(ApprovalStatus::Decided(approval)) => approval,
+            other => panic!("the request is decided by its expiry: {other:?}"),
+        };
+        let parked = expired(&parked.id);
+        assert_eq!(parked.decision, Decision::Expired);
+        assert!(parked.parked() && !parked.refused(), "{parked:?}");
+        // A request that asked for another mode is not parked: the Station acts on its mode.
+        let asking_again = expired(&asking_again.id);
+        assert!(!asking_again.parked() && !asking_again.refused());
+        // A person's refusal is the refusal.
+        let rejected = request("park-3", "delete", "origin:refs/heads/oldest");
+        registry.request_approval(&rejected).unwrap();
+        let rejected = registry
+            .decide_approval("G", &rejected.id, &Ruling::reject("ana", NOW + 1.0, None))
+            .unwrap();
+        assert!(rejected.refused() && !rejected.parked());
+        // Parked, it can be re-armed like any expired request.
+        registry
+            .rearm_approval(
+                "G",
+                &parked.request.id,
+                &Rearming::new("ana", later + 1.0, None),
+                later + 600.0,
+            )
+            .unwrap();
+    }
+
+    fn an_expired_referral_with_enact_recommendation_resolves_to_its_recommendation(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let asked = request("enact-1", "push", "origin:refs/heads/main")
+            .options(two_options())
+            .recommending(Some("b".to_owned()), OnExpiry::EnactRecommendation);
+        let parking = request("enact-2", "push", "origin:refs/heads/main")
+            .options(two_options())
+            .recommending(Some("b".to_owned()), OnExpiry::Park);
+        for filed in [&asked, &parking] {
+            registry.request_approval(filed).unwrap();
+        }
+        // Still waiting: nothing to enact.
+        assert_eq!(
+            registry
+                .enact_expired_approval("G", &asked.id, NOW + 1.0, NOW + 600.0)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let later = NOW + HOUR.as_secs_f64();
+        // A request that did not ask for it is not enacted.
+        assert_eq!(
+            registry
+                .enact_expired_approval("G", &parking.id, later, later + 600.0)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let enacted = registry
+            .enact_expired_approval("G", &asked.id, later, later + 600.0)
+            .unwrap();
+        assert_eq!(enacted.decision, Decision::Approved);
+        assert_eq!(enacted.option.as_deref(), Some("b"));
+        assert_eq!(enacted.signer, EXPIRY_SIGNER, "never a person's signature");
+        assert!(enacted.enacted_on_expiry() && !enacted.refused() && !enacted.parked());
+        assert_eq!(enacted.request.scope.target, "origin:refs/heads/release");
+        assert_eq!(enacted.notified_at, None, "the Agent is still to be told");
+        let covers = ActionScope::try_new("push", "origin:refs/heads/release").unwrap();
+        assert_eq!(
+            registry
+                .live_approval("G", "mission-1", &covers, later + 1.0)
+                .unwrap()
+                .map(|approval| approval.request.id),
+            Some(asked.id.clone())
+        );
+        // Enacting again returns the record, and a person cannot decide it afterwards.
+        assert_eq!(
+            registry
+                .enact_expired_approval("G", &asked.id, later + 5.0, later + 900.0)
+                .unwrap(),
+            enacted
+        );
+        assert_eq!(
+            registry
+                .decide_approval("G", &asked.id, &Ruling::reject("ana", later + 6.0, None))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+    }
+
+    #[test]
+    fn a_recommendation_names_an_option_the_request_offers() {
+        let limits = ApprovalLimits::default();
+        let asked = request("recommend-1", "push", "origin:refs/heads/main");
+        let no_options = asked
+            .clone()
+            .recommending(Some("a".to_owned()), OnExpiry::Park);
+        assert_eq!(
+            no_options.validate(&limits).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let unknown = asked
+            .clone()
+            .options(two_options())
+            .recommending(Some("z".to_owned()), OnExpiry::Park);
+        assert_eq!(
+            unknown.validate(&limits).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let nothing_to_enact = asked
+            .clone()
+            .options(two_options())
+            .recommending(None, OnExpiry::EnactRecommendation);
+        assert_eq!(
+            nothing_to_enact.validate(&limits).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let json = serde_json::to_value(&asked).unwrap();
+        assert!(
+            json.get("on_expiry").is_none() && json.get("recommended").is_none(),
+            "a request with no recommendation keeps its stored shape: {json}"
+        );
+        let recommended = asked
+            .options(two_options())
+            .recommending(Some("b".to_owned()), OnExpiry::EnactRecommendation);
+        recommended.validate(&limits).unwrap();
+        let json = serde_json::to_value(&recommended).unwrap();
+        assert_eq!(json["recommended"], "b");
+        assert_eq!(json["on_expiry"], "enact_recommendation");
+        assert_eq!(
+            serde_json::from_value::<ApprovalRequest>(json).unwrap(),
+            recommended
+        );
     }
 
     fn a_class_authorisation_matches_by_kind_glob_and_agent_and_stops_at_max_uses(
