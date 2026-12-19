@@ -30,6 +30,8 @@ FLOATING = re.compile(r"^(stable|beta|nightly|latest|lts|main|master|head|dev)$"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 PUBSPEC_LOCK = ROOT / "clients/outer-office/pubspec.lock"
+PUBSPEC = ROOT / "clients/outer-office/pubspec.yaml"
+LIBRARY_PINS = ROOT / "tools/sdk/library_pins.txt"
 MAX_BYTES = 20 * 1024
 
 
@@ -71,6 +73,51 @@ def locked_packages(text: str) -> list[Package]:
     if current:
         packages.append(Package(**current))
     return packages
+
+
+GIT_PIN = re.compile(r"github\.com/([\w.-]+/[\w-]+?)(?:\.git)?[\"']?\s*,?\s*(?:#.*)?\n\s*ref:\s*([0-9a-f]{40})")
+CARGO_PIN = re.compile(r"git\s*=\s*\"https://github\.com/([\w.-]+/[\w-]+?)(?:\.git)?\"\s*,\s*rev\s*=\s*\"([0-9a-f]{40})\"")
+
+
+def library_pin_errors(pubspec: str, cargo: str, allowed: str) -> list[str]:
+    """What differs between the revisions the app's Dart packages and the Rust workspace use of one library.
+
+    A library both name must have the same revision, unless `allowed` (library_pins.txt) lists the
+    exact pair; a listed pair that no longer differs is stale.
+    """
+    dart: dict[str, set[str]] = {}
+    for repo, rev in GIT_PIN.findall(pubspec):
+        dart.setdefault(repo, set()).add(rev)
+    rust: dict[str, set[str]] = {}
+    for repo, rev in CARGO_PIN.findall(cargo):
+        rust.setdefault(repo, set()).add(rev)
+    named: dict[str, tuple[str, str]] = {}
+    errors = []
+    for number, text in enumerate(allowed.split("\n"), 1):
+        text = text.strip()
+        if not text or text.startswith("#"):
+            continue
+        fields = text.split()
+        if len(fields) != 3 or not all(HEX40.match(f) for f in fields[1:]):
+            errors.append(f"{LIBRARY_PINS.name}:{number}: expected <repository> <dart revision> <rust revision>")
+        else:
+            named[fields[0]] = (fields[1], fields[2])
+    for repo in sorted(dart.keys() & rust.keys()):
+        if len(dart[repo]) > 1:
+            errors.append(f"pubspec.yaml pins {repo} at {len(dart[repo])} revisions; its packages must share one")
+            continue
+        (have,), wanted = tuple(dart[repo]), rust[repo]
+        if wanted == {have}:
+            if repo in named:
+                errors.append(f"{LIBRARY_PINS.name} lists {repo}, whose pins now agree: remove the line")
+        elif named.get(repo) != (have, *sorted(wanted)):
+            errors.append(
+                f"{repo}: the app's Dart packages use {have} and Cargo.toml {', '.join(sorted(wanted))}; "
+                f"move them together, or list the pair in {LIBRARY_PINS.name}"
+            )
+    for repo in sorted(named.keys() - (dart.keys() & rust.keys())):
+        errors.append(f"{LIBRARY_PINS.name} lists {repo}, which the app and the workspace do not both pin")
+    return errors
 
 
 class Checker:
@@ -258,6 +305,14 @@ class Checker:
             return any(entry.startswith(name[:-1]) for entry in self.trees[parent])
         return name in self.trees[parent]
 
+    def check_library_pins(self) -> None:
+        """The app and the workspace build each library from one revision (library_pins.txt names the exceptions)."""
+        allowed = LIBRARY_PINS.read_text(encoding="utf-8") if LIBRARY_PINS.exists() else ""
+        for message in library_pin_errors(
+            PUBSPEC.read_text(encoding="utf-8"), (ROOT / "Cargo.toml").read_text(encoding="utf-8"), allowed
+        ):
+            self.error(message)
+
     def check_crates(self) -> None:
         """The deps commit the lock names holds what Cargo.lock names, and only text and images.
 
@@ -400,6 +455,7 @@ def main() -> int:
     checker.check_nightly()
     checker.check_flutter()
     checker.check_crates()
+    checker.check_library_pins()
     checker.check_docs()
     checker.check_postgres()
     checker.check_containers(args.deps_ref)
