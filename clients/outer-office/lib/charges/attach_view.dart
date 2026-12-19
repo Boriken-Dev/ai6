@@ -142,6 +142,7 @@ class _AttachViewState extends State<AttachView> {
                 entries: ooChatEntries(
                   attachEntries(attachment, me: widget.me),
                   busy: attachment.busy,
+                  byReads: false,
                 ),
                 working: attachment.busy,
                 agentName: label,

@@ -151,7 +151,18 @@ void main() {
       final entries = ooChatEntries(
         [
           _entry('person', 'status?', 1),
-          _entry('tools', 'board, board', 2),
+          const AssistantEntry(
+            role: 'tools',
+            text: 'board',
+            at: 2,
+            data: {'source': 'board', 'scope': <String, String>{}, 'ok': true},
+          ),
+          const AssistantEntry(
+            role: 'tools',
+            text: 'board',
+            at: 2,
+            data: {'source': 'board', 'scope': <String, String>{}, 'ok': true},
+          ),
           _entry('moneypenny', 'fine', 3),
         ],
         busy: false,
@@ -164,7 +175,7 @@ void main() {
         OoSources,
       ], reason: 'the answer leads, the sources follow it');
       expect(entries.first.text, '7 earlier entries are not shown.');
-      expect((entries.last as OoSources).item.tools, ['board', 'board']);
+      expect((entries.last as OoSources).item.count, 2);
     });
 
     test('only a view takes the whole width', () {

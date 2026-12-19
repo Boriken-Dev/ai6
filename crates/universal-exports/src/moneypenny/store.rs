@@ -101,10 +101,28 @@ pub(crate) struct Entry {
     pub(crate) data: Option<EntryData>,
 }
 
+/// One read of a source by one of her read tools, which the app counts as "Sources checked"
+/// when it succeeded and lists as a gap when it did not. The entry's `at` is when it was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SourceEntry {
+    /// The read tool: what was read.
+    pub(crate) source: String,
+    /// The identifiers the call named (`operation_id`, `station_id`, ...); none reads every
+    /// Operation the person may read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) scope: BTreeMap<String, String>,
+    /// Whether the read answered. A refused or failed one reached nothing.
+    pub(crate) ok: bool,
+    /// Why a read did not answer, cut short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+}
+
 /// The data of a visible entry. The enclosing role is its wire tag.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum EntryData {
+    Source(SourceEntry),
     Person(PersonEntry),
     Notice(NoticeEntry),
     Proposal(Box<ProposalCard>),
@@ -117,7 +135,7 @@ pub(crate) enum EntryData {
 impl EntryData {
     pub(crate) fn id(&self) -> Option<&str> {
         match self {
-            Self::Person(_) | Self::Notice(_) => None,
+            Self::Person(_) | Self::Notice(_) | Self::Source(_) => None,
             Self::Proposal(card) => Some(&card.id),
             Self::Permission(card) => Some(&card.id),
             Self::View(card) => Some(&card.id),
@@ -130,6 +148,7 @@ impl EntryData {
 impl Role {
     fn log_event(self, data: Option<&EntryData>) -> AssistantLogEvent {
         match data {
+            Some(EntryData::Source(_)) => AssistantLogEvent::Tools,
             Some(EntryData::Person(data)) => AssistantLogEvent::Person(Some(data.clone())),
             Some(EntryData::Notice(data)) => AssistantLogEvent::Notice(Some(data.clone())),
             Some(EntryData::Proposal(card)) => AssistantLogEvent::Proposal(Some(card.clone())),
@@ -567,7 +586,8 @@ impl Conversation {
     /// Adds an entry, keeping the newest that fit `bounds`, and tells the app.
     pub(crate) fn push(&mut self, entry: Entry, bounds: Bounds) {
         self.updated_at = entry.at;
-        if self.log.is_some() {
+        // A read of a source is the tool call and result already logged.
+        if self.log.is_some() && !matches!(entry.data, Some(EntryData::Source(_))) {
             // The person's own words, and what the gateway says of itself, ran on no turn.
             let harness = self.reporting.is_some()
                 || !matches!(entry.role, Role::Person | Role::Error | Role::Notice);

@@ -56,7 +56,7 @@ final class OoSources implements ChatEntryData {
   MessageRole get role => MessageRole.notice;
 
   @override
-  String get text => 'Sources checked (${item.tools.length})';
+  String get text => 'Sources checked (${item.count})';
 
   @override
   ToolCall? get tool => null;
@@ -91,6 +91,7 @@ List<ChatEntryData> ooChatEntries(
   List<AssistantEntry> entries, {
   required bool busy,
   int earlier = 0,
+  bool byReads = true,
 }) {
   final first = entries.isEmpty ? 0.0 : entries.first.at;
   return [
@@ -102,7 +103,7 @@ List<ChatEntryData> ooChatEntries(
           isUtc: true,
         ),
       ),
-    for (final item in turnsOf(entries, busy: busy))
+    for (final item in turnsOf(entries, busy: busy, byReads: byReads))
       switch (item) {
         EntryItem(:final entry) => OoEntry(entry),
         SourcesItem() => OoSources(

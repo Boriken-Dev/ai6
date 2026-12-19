@@ -2041,6 +2041,53 @@ impl Assistant {
             .or_else(|| healthy.into_iter().next())
     }
 
+    /// Records that a read tool read `source`, as an entry the app counts as a source checked
+    /// when it answered and lists as a gap when it did not. Her reference pages are not a
+    /// source of the deployment and are not recorded.
+    pub(crate) fn note_source(
+        &self,
+        granted: &Granted,
+        source: &str,
+        scope: std::collections::BTreeMap<String, String>,
+        outcome: &tools::Outcome,
+    ) {
+        if NOT_A_SOURCE.contains(&source) {
+            return;
+        }
+        let reason = outcome.is_error.then(|| {
+            tools::cut_chars(
+                &outcome.text,
+                ai6::Limit::at(self.config().views.short_bytes as u64),
+            )
+        });
+        let max_entries = self.config().bounds();
+        let mut desk = self.desk();
+        let Some(conversation) = desk
+            .store
+            .owned(&granted.conversation_id, &granted.person_id)
+        else {
+            return;
+        };
+        conversation.push(
+            Entry {
+                role: Role::Tools,
+                text: source.to_owned(),
+                at: now(),
+                data: Some(EntryData::Source(store::SourceEntry {
+                    source: source.to_owned(),
+                    scope,
+                    ok: !outcome.is_error,
+                    reason,
+                })),
+            },
+            max_entries,
+        );
+        desk.store.trim_person(
+            &granted.person_id,
+            self.config().gateway.person_bytes.or_max(),
+        );
+    }
+
     /// Records a read tool call of the turn, which a proposal then lists.
     pub(crate) fn note_read(
         &self,
@@ -2745,6 +2792,9 @@ pub(crate) struct Granted {
     /// The person's access token, with which the tools run.
     pub(crate) bearer: String,
 }
+
+/// The read tools that are not a source of the deployment: her reference pages are compiled in.
+const NOT_A_SOURCE: [&str; 1] = ["field_guide"];
 
 /// Marks proposals older than `[assistant.gateway] proposal_ttl` expired.
 fn expire_proposals(conversation: &mut Conversation, limits: &AssistantGatewayLimits) {

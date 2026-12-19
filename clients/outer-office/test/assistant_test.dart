@@ -781,7 +781,12 @@ void main() {
       ..answer({'type': 'busy', 'busy': true})
       ..answer({
         'type': 'entry',
-        'entry': {'role': 'tools', 'text': 'mcp__moneypenny__board', 'at': 2.0},
+        'entry': {
+          'role': 'tools',
+          'text': 'board',
+          'at': 2.0,
+          'data': {'source': 'board', 'scope': <String, String>{}, 'ok': true},
+        },
       })
       ..answer({
         'type': 'entry',
@@ -799,7 +804,10 @@ void main() {
     expect(find.text('Checking sources… (1)'), findsOneWidget);
     await tester.tap(find.text('Checking sources… (1)'));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('board'), findsOneWidget);
+    expect(
+      find.textContaining('board · all accessible Operations'),
+      findsOneWidget,
+    );
     expect(find.textContaining('is busy: 4 of 4.'), findsOneWidget);
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

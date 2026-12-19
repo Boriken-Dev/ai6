@@ -1017,6 +1017,7 @@ async fn which_stations_are_busy_is_answered_through_the_board_tool() {
         entries,
         [
             ("person", "Which Stations are busy?"),
+            ("tools", "board"),
             ("tools", "mcp__moneypenny__board"),
             ("moneypenny", answer.as_str()),
         ],
@@ -1062,7 +1063,7 @@ async fn which_stations_are_busy_is_answered_through_the_board_tool() {
     let resumed = receive(&mut again).await;
     assert_eq!(resumed["conversation"], json!(job.conversation_id));
     assert_eq!(resumed["busy"], true);
-    assert_eq!(resumed["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(resumed["entries"].as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -7285,4 +7286,41 @@ async fn a_turn_in_flight_at_the_restart_is_shown_ended_with_a_notice() {
         )),
         "{ready}"
     );
+}
+
+#[tokio::test]
+async fn each_read_is_an_entry_that_says_whether_it_answered() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, _) = open(&served, &served.viewer).await;
+    say(&mut app, "Who changed the roster?", None).await;
+    let job = take(&served, "hq").await;
+    let token = &job.mcp_token;
+    call_tool(&served, token, "audit", json!({"operation_id": "G"})).await;
+    call_tool(&served, token, "missions", json!({"operation_id": "G"})).await;
+    // Her reference pages are no source of the deployment.
+    call_tool(&served, token, "field_guide", json!({})).await;
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "entry" && frame["entry"]["data"]["source"] == "missions"
+    })
+    .await;
+    let reads: Vec<&Value> = frames
+        .iter()
+        .filter(|frame| frame["type"] == "entry" && frame["entry"]["role"] == "tools")
+        .map(|frame| &frame["entry"])
+        .collect();
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert_eq!(reads[0]["data"]["source"], "audit");
+    assert_eq!(reads[0]["data"]["ok"], false);
+    assert_eq!(reads[0]["data"]["scope"]["operation_id"], "G");
+    assert!(
+        reads[0]["data"]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Refused"),
+        "{reads:?}"
+    );
+    assert_eq!(reads[1]["data"]["source"], "missions");
+    assert_eq!(reads[1]["data"]["ok"], true);
+    assert!(reads[1]["data"].get("reason").is_none());
+    assert!(reads[1]["at"].as_f64().unwrap() > 0.0);
 }

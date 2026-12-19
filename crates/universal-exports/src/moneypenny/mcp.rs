@@ -815,6 +815,7 @@ pub(crate) async fn endpoint(
             } else if is_read_tool {
                 let outcome = tools::run(&gateway, &granted.bearer, &call).await;
                 assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
+                assistant.note_source(&granted, name, tools::identifiers(&call), &outcome);
                 outcome
             } else if matches!(
                 name,

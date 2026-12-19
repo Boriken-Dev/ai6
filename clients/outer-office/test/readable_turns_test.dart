@@ -18,14 +18,32 @@ import 'shell_navigation.dart';
 AssistantEntry entry(String role, String text, [double at = 1]) =>
     AssistantEntry(role: role, text: text, at: at);
 
+/// A read the gateway tagged: [source], whether it [ok]ed, and what it covered.
+AssistantEntry read(
+  String source, {
+  bool ok = true,
+  Map<String, String> scope = const {},
+  double at = 1,
+  String? reason,
+}) => AssistantEntry(
+  role: 'tools',
+  text: source,
+  at: at,
+  data: {'source': source, 'scope': scope, 'ok': ok, 'reason': ?reason},
+);
+
 /// The entries of a finished turn that looked up [lookups] things before answering.
 List<Map<String, Object?>> turn(int lookups) => [
   {'role': 'person', 'text': 'What needs my attention?', 'at': 1.0},
   for (var call = 0; call < lookups; call++)
     {
       'role': 'tools',
-      'text':
-          'mcp__moneypenny__${const ['missions', 'held_briefs', 'board'][call % 3]}',
+      'text': const ['missions', 'held_briefs', 'board'][call % 3],
+      'data': {
+        'source': const ['missions', 'held_briefs', 'board'][call % 3],
+        'scope': <String, String>{},
+        'ok': true,
+      },
       'at': 2.0 + call,
     },
   {
@@ -65,9 +83,10 @@ void main() {
       () {
         final items = turnsOf([
           entry('person', 'a'),
-          entry('tools', 'mcp__moneypenny__board'),
+          read('board'),
           entry('error', 'the audit tool was refused'),
-          entry('tools', 'mcp__moneypenny__missions, mcp__moneypenny__board'),
+          read('missions'),
+          read('board'),
           entry('moneypenny', 'answer'),
         ], busy: false);
         expect(items.map((item) => item.runtimeType.toString()), [
@@ -81,7 +100,7 @@ void main() {
           ['person', 'error', 'moneypenny'],
           reason: 'a failure stays inline, in its place',
         );
-        expect((items.last as SourcesItem).tools, hasLength(3));
+        expect((items.last as SourcesItem).count, equals(3));
         expect((items.last as SourcesItem).live, isFalse);
       },
     );
@@ -89,13 +108,13 @@ void main() {
     test('the turn being answered keeps its row where the first call was', () {
       final items = turnsOf([
         entry('person', 'a'),
-        entry('tools', 'mcp__moneypenny__board'),
+        read('board'),
         entry('moneypenny', 'so far'),
-        entry('tools', 'mcp__moneypenny__missions'),
+        read('missions'),
       ], busy: true);
       expect(items[1], isA<SourcesItem>());
       expect((items[1] as SourcesItem).live, isTrue);
-      expect((items[1] as SourcesItem).tools, hasLength(2));
+      expect((items[1] as SourcesItem).count, equals(2));
       expect(items, hasLength(3));
     });
 
@@ -104,10 +123,10 @@ void main() {
       () {
         final items = turnsOf([
           entry('person', 'one'),
-          entry('tools', 'mcp__moneypenny__board'),
+          read('board'),
           entry('moneypenny', 'first'),
           entry('person', 'two'),
-          entry('tools', 'mcp__moneypenny__missions'),
+          read('missions'),
         ], busy: true);
         final rows = items.whereType<SourcesItem>().toList();
         expect(rows.map((row) => row.live), [false, true]);
@@ -154,9 +173,12 @@ void main() {
       );
       await tester.tap(find.text('Sources checked (14)'));
       await tester.pumpAndSettle();
-      expect(find.text('missions ×5'), findsOneWidget);
-      expect(find.text('held briefs ×5'), findsOneWidget);
-      expect(find.text('board ×4'), findsOneWidget);
+      expect(
+        find.textContaining('missions · all accessible Operations · '),
+        findsNWidgets(5),
+      );
+      expect(find.textContaining('held briefs · all'), findsNWidgets(5));
+      expect(find.textContaining('board · all'), findsNWidgets(4));
       semantics.dispose();
     });
   }
@@ -166,7 +188,23 @@ void main() {
     (tester) async {
       await openChat(tester, FakeChannel(), [
         {'role': 'person', 'text': 'q', 'at': 1.0},
-        {'role': 'tools', 'text': 'mcp__moneypenny__audit', 'at': 2.0},
+        {
+          'role': 'tools',
+          'text': 'audit',
+          'data': {
+            'source': 'audit',
+            'scope': {'operation_id': 'G'},
+            'ok': false,
+            'reason': 'Refused: you may not read the audit log',
+          },
+          'at': 2.0,
+        },
+        {
+          'role': 'tools',
+          'text': 'board',
+          'data': {'source': 'board', 'scope': <String, String>{}, 'ok': true},
+          'at': 2.5,
+        },
         {
           'role': 'error',
           'text': 'Refused: you may not read the audit log',
@@ -184,8 +222,43 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Sources checked (1)'), findsOneWidget);
+      await tester.tap(find.text('Sources checked (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coverage gaps (1)'), findsOneWidget);
+      expect(
+        find.textContaining('audit · operation id G · not read'),
+        findsOneWidget,
+      );
     },
   );
+
+  test('a_failed_lookup_is_not_a_source_checked', () {
+    final items = turnsOf([
+      entry('person', 'a'),
+      read('board'),
+      read('audit', ok: false, scope: {'operation_id': 'G'}, reason: 'Refused'),
+      entry('tools', 'shell'),
+      entry('moneypenny', 'answer'),
+    ], busy: false);
+    final row = items.whereType<SourcesItem>().single;
+    expect(
+      row.count,
+      1,
+      reason: 'a refused read and a shell call are not sources',
+    );
+    expect(row.gaps.map((gap) => gap.source), ['audit']);
+    expect(items.whereType<EntryItem>().map((item) => item.entry.role), [
+      'person',
+      'moneypenny',
+    ], reason: 'a row that only names a tool is folded away');
+    expect(
+      turnsOf([
+        entry('person', 'a'),
+        entry('tools', 'shell'),
+      ], busy: false).whereType<SourcesItem>(),
+      isEmpty,
+    );
+  });
 
   group('scope', () {
     test('the label names what the route is about', () {
