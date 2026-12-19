@@ -1214,3 +1214,35 @@ fn a_landing_check_with_no_branch_asks_the_default_and_names_a_failed_read() {
     let seen = fake.requests.lock().unwrap();
     assert!(seen[3].target.contains("ref_name=trunk"));
 }
+
+#[test]
+fn the_template_listing_asks_for_the_configured_page_size_and_pages_by_it() {
+    let full = r#"[
+        {"name":"a.md","path":".gitlab/issue_templates/a.md","type":"blob"},
+        {"name":"b.md","path":".gitlab/issue_templates/b.md","type":"blob"}
+    ]"#;
+    let last = r#"[{"name":"c.md","path":".gitlab/issue_templates/c.md","type":"blob"}]"#;
+    let fake = serve(|_| {
+        vec![
+            canned(200, full),
+            canned(200, last),
+            canned(200, "A"),
+            canned(200, "B"),
+            canned(200, "C"),
+        ]
+    });
+    let templates = provider(&fake.base, "page_size = 2\n")
+        .issue_templates()
+        .unwrap();
+    assert_eq!(templates, ["A", "B", "C"]);
+    let requests = fake.requests.lock().unwrap();
+    for (index, request) in requests[..2].iter().enumerate() {
+        assert!(
+            request.target.contains("per_page=2"),
+            "page {}: {}",
+            index + 1,
+            request.target
+        );
+    }
+    assert!(requests[1].target.contains("page=2"), "{}", requests[1].target);
+}

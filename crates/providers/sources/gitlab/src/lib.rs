@@ -644,7 +644,7 @@ impl Gitlab {
         for page in 1_u32.. {
             let query = [
                 ("path", directory.to_owned()),
-                ("per_page", "100".to_owned()),
+                ("per_page", self.settings.page_size.to_string()),
                 ("page", page.to_string()),
             ];
             let response = self.send("GET", &url, &query, None::<&()>)?;
@@ -658,7 +658,7 @@ impl Gitlab {
                 (entry.kind == "blob" && entry.path.to_ascii_lowercase().ends_with(".md"))
                     .then_some(entry.path)
             }));
-            if count < 100 {
+            if count < self.settings.page_size as usize {
                 break;
             }
         }
