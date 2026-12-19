@@ -1380,8 +1380,8 @@ impl SourceStore for SqlRegistry {
             )?);
             brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
             let key = brief.key();
-            if super::purge::tombstoned(tx, &key)? {
-                return Ok(Ingest::Finished);
+            if let Some(reason) = super::purge::retirement(tx, &key)? {
+                return Ok(Ingest::Retired(reason));
             }
             let Some(row) = tx.query_opt(
                 "SELECT state, brief FROM ai6_briefs WHERE key = $1",

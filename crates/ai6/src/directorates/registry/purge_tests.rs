@@ -592,13 +592,14 @@ fn a_deleted_mission_is_not_entered_again_by_what_entered_it(store: &dyn Store) 
     registry.delete_mission(&uid, None).unwrap();
     assert!(registry.filed_brief(&uid).unwrap().is_none());
 
-    // Polling the same item again creates no Mission.
-    assert_eq!(
-        registry
-            .ingest_source_item("G", "github", &item, "hq")
-            .unwrap(),
-        Ingest::Finished
-    );
+    // Polling the same item again creates no Mission, and says its Mission was deleted.
+    let Ingest::Retired(reason) = registry
+        .ingest_source_item("G", "github", &item, "hq")
+        .unwrap()
+    else {
+        panic!("the item's Mission was deleted");
+    };
+    assert!(reason.contains(&uid), "{reason}");
     assert!(registry.filed_brief(&uid).unwrap().is_none());
     assert!(registry.list_new().unwrap().is_empty());
 

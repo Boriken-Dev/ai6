@@ -721,3 +721,145 @@ fn a_retry_untold_every_of_none_leaves_the_failed_notice_for_the_next_change() {
     assert_eq!(told.lock().unwrap().len(), 1);
     assert_eq!(reports(&registry)[0].untold, None);
 }
+
+/// Polls `item` as a charge's `mission` decision, queues it, runs its Mission to a failure and
+/// deletes it, and returns the Mission's key and its Report's ID.
+fn retire(registry: &FileRegistry, source: &Items, intake: &Intake<'_>) -> (String, String) {
+    poll(registry, source, intake);
+    let id = reports(registry)[0].id.clone();
+    decide(registry, &id, ItemVerdict::Mission, "charge:operation:G");
+    assert_eq!(
+        settle_items(registry, "station-a", "G", &[&setup()], intake),
+        1
+    );
+    let key = registry.list_new().unwrap()[0].key();
+    run_to_the_end(registry, false);
+    registry.delete_mission(&key, None).unwrap();
+    (key, id)
+}
+
+#[test]
+fn a_follow_up_of_a_retired_item_gets_a_new_key() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let intake = Intake {
+        mode: SourceIntake::Charge,
+        notify: None,
+        role: None,
+        events: &[],
+    };
+    let source = Items::of(vec![item("o/r#1", "It fails.")]);
+    let (key, report) = retire(&registry, &source, &intake);
+
+    // The item changes after its Mission was deleted: that is said, once, and nothing is queued.
+    source.set(vec![item("o/r#1", "It fails again.")]);
+    for _ in 0..2 {
+        let polled = poll(&registry, &source, &intake);
+        assert_eq!((polled.retired, polled.queued, polled.reopened), (1, 0, 0));
+    }
+    assert!(registry.list_new().unwrap().is_empty());
+    let marks = |registry: &FileRegistry| {
+        registry
+            .report(&report)
+            .unwrap()
+            .unwrap()
+            .links
+            .iter()
+            .filter(|link| link.id == format!("retired:{key}"))
+            .count()
+    };
+    assert_eq!(marks(&registry), 1, "the Report says it, once");
+
+    // A follow-up is a Mission of its own on the say of someone, and never the deleted one.
+    let changed = item("o/r#1", "It fails again.");
+    let ids = ("G", "github");
+    let new =
+        source_items::follow_up_retired(&registry, "station-a", ids, &changed, "person-1").unwrap();
+    assert_ne!(new, key);
+    let queued = registry.list_new().unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].key(), new);
+    assert!(
+        queued[0].shown_handle().ends_with("-2"),
+        "{}",
+        queued[0].shown_handle()
+    );
+    assert!(registry.mission_deleted(&key).unwrap());
+    assert!(registry.filed_brief(&key).unwrap().is_none());
+    assert!(
+        registry
+            .report(&report)
+            .unwrap()
+            .unwrap()
+            .about_mission(&new)
+    );
+    assert!(
+        registry
+            .audit_records()
+            .unwrap()
+            .iter()
+            .any(|record| record.action == "mission.followed_up"
+                && record.actor == "person-1"
+                && record.target.starts_with(&new)),
+    );
+    let polled = poll(&registry, &source, &intake);
+    assert_eq!(polled.retired, 1, "the tombstone is not revived");
+
+    // Only a deleted Mission is followed up this way.
+    let live = item("o/r#2", "Another.");
+    let error = source_items::follow_up_retired(&registry, "station-a", ids, &live, "person-1")
+        .unwrap_err();
+    assert!(error.contains("no Mission to follow up"), "{error}");
+}
+
+#[test]
+fn a_decided_item_whose_mission_was_deleted_is_not_claimed_as_dispatched() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let intake = Intake {
+        mode: SourceIntake::Charge,
+        notify: None,
+        role: None,
+        events: &[],
+    };
+    let second = item("o/r#2", "It fails.");
+    let source = Items::of(vec![second.clone()]);
+    poll(&registry, &source, &intake);
+    let report = reports(&registry)[0].id.clone();
+    decide(
+        &registry,
+        &report,
+        ItemVerdict::Mission,
+        "charge:operation:G",
+    );
+    // The item's Mission was made and deleted before the desk got to the decision.
+    registry
+        .ingest_source_item_as("G", "github", &second, "station-a", IntakeRoles::default())
+        .unwrap();
+    run_to_the_end(&registry, false);
+    let key = registry
+        .entered_mission_id(&crate::directorates::registry::sources::source_entry(
+            "G", "github", &second,
+        ))
+        .unwrap()
+        .unwrap();
+    registry.delete_mission(&key, None).unwrap();
+
+    assert_eq!(
+        settle_items(&registry, "station-a", "G", &[&setup()], &intake),
+        0
+    );
+    let waiting = source_items::awaiting_queue(&registry, "G").unwrap();
+    assert_eq!(
+        waiting.len(),
+        1,
+        "no Mission is claimed for it: {waiting:?}"
+    );
+    assert!(!waiting[0].about_mission(&key));
+    assert!(
+        waiting[0]
+            .links
+            .iter()
+            .any(|link| link.id == format!("retired:{key}"))
+    );
+}

@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use super::assessments::{self, Assessment, Context, Verdict, assess};
 use super::backend::RegistryBackend;
 use super::logbook::Severity;
+use super::mission_issues::{IssueLink, IssueSnapshot, LinkRelation, LinkState};
 use super::reports::{
     Report, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope, ReportState,
 };
@@ -387,6 +388,108 @@ pub fn awaiting_queue(store: &dyn RegistryBackend, operation: &str) -> io::Resul
                     .any(|link| link.kind == ReportLinkKind::Mission)
         })
         .collect())
+}
+
+/// Queues follow-up work on `item`, whose Mission was deleted, as a Mission of its own with a new
+/// key, on the say of `by`, and audits it as `mission.followed_up`. The deleted key stays
+/// retired. The item's Report, when it has one, is tied to the new Mission. Returns the new
+/// Mission's key.
+///
+/// # Errors
+///
+/// Says why: the item has no Mission to follow up, or its Mission is not deleted (it is reopened
+/// instead), or the Registry refused.
+pub fn follow_up_retired(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    (operation, provider): (&str, &str),
+    item: &SourceItem,
+    by: &str,
+) -> Result<String, String> {
+    use super::mission_ids::MissionEntry;
+    use super::sources::{source_brief, source_entry};
+    let own = source_entry(operation, provider, item);
+    let retired = registry
+        .entered_mission_id(&own)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("item {:?} has no Mission to follow up", item.id))?;
+    if !registry
+        .mission_deleted(&retired)
+        .map_err(|error| error.to_string())?
+    {
+        return Err(format!(
+            "Mission {retired} of item {:?} is not deleted: reopen it instead",
+            item.id
+        ));
+    }
+    let mut brief = source_brief(operation, provider, item, &registry.limits().sources);
+    let entered = registry
+        .allot_mission_id(&MissionEntry::follow_up(operation, provider, &item.id))
+        .map_err(|error| error.to_string())?;
+    brief.id = entered.mission_id.clone();
+    brief.mission_id = Some(entered.mission_id);
+    brief.handle = Some(entered.handle);
+    let key = brief.key();
+    // The provenance is of the brief as filed, so it comes after the Mission's identity.
+    brief.provenance = Some(
+        crate::Provenance::new(
+            crate::Origin::Source,
+            &brief,
+            station,
+            super::bona_fides::now_secs(),
+        )
+        .principal(provider)
+        .reference(item.id.clone())
+        .item_url(item.url.clone()),
+    );
+    registry
+        .submit_brief(&brief)
+        .map_err(|error| error.to_string())?;
+    let now = super::bona_fides::now_secs() as f64;
+    let audit = AuditRecord {
+        id: format!("source-followed-up-{}", uuid::Uuid::new_v4().simple()),
+        actor: by.to_owned(),
+        action: "mission.followed_up".to_owned(),
+        operation: operation.to_owned(),
+        resource: None,
+        target: format!("{key} {provider}:{} (retired {retired})", item.id),
+        at: now,
+    };
+    registry
+        .record_audit(&audit)
+        .map_err(|error| format!("the follow-up was queued but not audited: {error}"))?;
+    let link = IssueLink {
+        operation: operation.to_owned(),
+        mission_id: key.clone(),
+        tracker: provider.to_owned(),
+        item: item.id.clone(),
+        url: item.url.clone(),
+        relation: LinkRelation::Related,
+        state: LinkState::Active,
+        linked_by: by.to_owned(),
+        linked_at: now,
+        status_comment: None,
+        phase: None,
+        snapshot: Some(IssueSnapshot {
+            title: item.title.clone(),
+            body: item.body.clone(),
+            state: Some("open".to_owned()),
+            labels: item.labels.clone(),
+            priority: None,
+        }),
+        branch: None,
+    };
+    if let Err(error) = registry.link_issue(&link) {
+        tracing::warn!("source {provider}: follow-up {key} not linked to its item: {error}");
+    }
+    let report = report_id(operation, provider, &item.id);
+    let _ = registry.change_report(&report, &mut |report| {
+        if !report.about_mission(&key) {
+            report.links.push(ReportLink::mission(key.clone()));
+        }
+        Ok(())
+    });
+    Ok(key)
 }
 
 /// Whether the Report's item was decided `mission`: from then on polling it takes the path an

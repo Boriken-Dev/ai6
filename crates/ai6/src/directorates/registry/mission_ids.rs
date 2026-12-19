@@ -533,6 +533,7 @@ mod tests {
         a_renamed_item_keeps_its_new_handle_when_polled_again,
         run_handles_follow_the_current_handle_only_for_new_runs,
         follow_ups_take_the_items_handle_and_a_number_from_two,
+        an_item_of_a_retired_mission_reports_retired,
         a_reopened_item_has_its_own_count_of_lapses,
         a_brief_never_reentered_keeps_its_count_of_lapses,
     );
@@ -818,6 +819,51 @@ mod tests {
             )
             .unwrap();
         assert_eq!(person(registry.as_ref(), Some("G")), "G-4");
+    }
+
+    fn an_item_of_a_retired_mission_reports_retired(store: &dyn Store) {
+        let registry = store.handle();
+        let item = source_item("o/r#64", Some("64"), Some("gh"));
+        let ingest = || {
+            registry
+                .ingest_source_item("ai6", "github", &item, "station-a")
+                .unwrap()
+        };
+        assert_eq!(ingest(), Ingest::Queued);
+        let key = registry.list_new().unwrap().remove(0).key();
+        let lease = registry
+            .claim_with_lease(
+                Some(&key),
+                "station-a",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+        registry
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(false),
+                false,
+                None,
+                Some("station-a"),
+            )
+            .unwrap();
+        assert_eq!(ingest(), Ingest::Failed, "a failed Mission is not retired");
+
+        registry.delete_mission(&key, None).unwrap();
+        // The item is told apart from one whose Mission finished: nothing is filed, and the
+        // reason names the Mission and where it was.
+        let Ingest::Retired(reason) = ingest() else {
+            panic!("a deleted Mission's item is retired");
+        };
+        assert!(
+            reason.contains(&key) && reason.contains("ai6-gh-64") && reason.contains("ai6"),
+            "{reason}"
+        );
+        assert!(registry.list_new().unwrap().is_empty());
+        assert!(registry.filed_brief(&key).unwrap().is_none());
     }
 
     fn a_re_polled_item_keeps_its_mission_and_creates_nothing(store: &dyn Store) {

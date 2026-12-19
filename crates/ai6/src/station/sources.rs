@@ -115,6 +115,8 @@ pub(crate) struct PollSummary {
     pub skipped: usize,
     /// Settled items queued again as their Mission's next run.
     pub reopened: usize,
+    /// Items whose Mission was deleted: none was queued, and each stays open for a follow-up.
+    pub retired: usize,
     /// Items that reported an event a Sleeper waits for.
     pub fired: usize,
     /// Items the Registry could not take; the cursor stays where it was while any remains.
@@ -728,16 +730,18 @@ fn take_batch(
                 tell(registry, intake, provider, "changed", &report);
                 if source_items::is_mission(&report) {
                     let roles = assessed_roles(&report, intake);
-                    queue_item(registry, station, ids, item, reopening, roles, &mut summary);
-                    tie_mission(registry, ids, &report);
+                    if queue_item(registry, station, ids, item, reopening, roles, &mut summary) {
+                        tie_mission(registry, ids, &report);
+                    }
                 }
             }
             Ok(Offered::Unchanged(report)) => {
                 summary.unchanged += 1;
                 if source_items::is_mission(&report) {
                     let roles = assessed_roles(&report, intake);
-                    queue_item(registry, station, ids, item, reopening, roles, &mut summary);
-                    tie_mission(registry, ids, &report);
+                    if queue_item(registry, station, ids, item, reopening, roles, &mut summary) {
+                        tie_mission(registry, ids, &report);
+                    }
                 }
             }
             Err(error) => {
@@ -777,7 +781,9 @@ fn assessed_roles<'a>(report: &'a Report, intake: &Intake<'a>) -> IntakeRoles<'a
 }
 
 /// Queues `item` as its Mission's brief, or updates the queued brief, and ties the issue it
-/// came from to the Mission.
+/// came from to the Mission. Whether a brief of the item is queued, running or ended, so that
+/// work is dispatched; `false` when the item's Mission was deleted or the Registry could not take
+/// it, and nothing was.
 fn queue_item(
     registry: &dyn RegistryBackend,
     station: &str,
@@ -786,7 +792,7 @@ fn queue_item(
     reopening: &Reopening,
     roles: IntakeRoles<'_>,
     summary: &mut PollSummary,
-) {
+) -> bool {
     match registry.ingest_source_item_as(operation, provider, item, station, roles) {
         Ok(Ingest::Queued) => {
             summary.queued += 1;
@@ -799,6 +805,11 @@ fn queue_item(
         Ok(Ingest::Unchanged) => {
             summary.unchanged += 1;
             link_source(registry, operation, provider, item);
+        }
+        Ok(Ingest::Retired(reason)) => {
+            summary.retired += 1;
+            note_retired(registry, (operation, provider), item, &reason);
+            return false;
         }
         Ok(Ingest::Finished)
             if reopen_on_labels(registry, station, (operation, provider), item, reopening) =>
@@ -828,8 +839,63 @@ fn queue_item(
         Err(error) => {
             tracing::warn!("source {provider}: item {:?} not queued: {error}", item.id);
             summary.item_failed(format!("item {:?} not queued: {error}", item.id));
+            return false;
         }
     }
+    true
+}
+
+/// The `evidence` link a retired item's Report carries, naming the deleted Mission.
+const RETIRED_LINK: &str = "retired:";
+
+/// Says on the Report of `item` that its Mission was deleted (`reason`) and nothing was queued,
+/// once: in the log, on the timeline and as a link on the Report, which stays untied to any
+/// Mission so it is still an item to dispatch. Later work on it is a follow-up
+/// ([`source_items::follow_up_retired`]).
+fn note_retired(
+    registry: &dyn RegistryBackend,
+    (operation, provider): (&str, &str),
+    item: &crate::directorates::registry::sources::SourceItem,
+    reason: &str,
+) {
+    use crate::directorates::registry::reports::ReportLinkKind;
+    let entry = crate::directorates::registry::sources::source_entry(operation, provider, item);
+    let mission = registry
+        .entered_mission_id(&entry)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| item.id.clone());
+    let link = format!("{RETIRED_LINK}{mission}");
+    let report = source_items::report_id(operation, provider, &item.id);
+    let mut added = false;
+    let result = registry.change_report(&report, &mut |report| {
+        added = !report
+            .links
+            .iter()
+            .any(|have| have.kind == ReportLinkKind::Evidence && have.id == link);
+        if added {
+            report
+                .links
+                .push(ReportLink::new(ReportLinkKind::Evidence, link.clone()));
+        }
+        Ok(())
+    });
+    if matches!(&result, Err(error) if error.kind() != std::io::ErrorKind::NotFound) {
+        tracing::warn!("source {provider}: item {:?} not marked retired", item.id);
+    }
+    if !(added && result.is_ok()) {
+        return;
+    }
+    tracing::warn!(
+        "source {provider}: item {:?} was not queued: {reason}; a follow-up is a Mission of its own",
+        item.id
+    );
+    let event = TimelineEvent::new("source", "retired", operation, unix_seconds() as f64)
+        .mission(mission)
+        .detail(TimelineDetailKey::Tracker, provider.to_owned())
+        .detail(TimelineDetailKey::Item, item.id.clone())
+        .detail(TimelineDetailKey::Reason, reason.to_owned());
+    let _ = registry.record_event(&event);
 }
 
 /// Ties the Report of an item decided `mission` to the Mission its brief became.
@@ -899,7 +965,7 @@ pub(crate) fn settle_items(
             continue;
         };
         let mut summary = PollSummary::default();
-        queue_item(
+        let dispatched = queue_item(
             registry,
             station,
             (operation, source),
@@ -908,7 +974,9 @@ pub(crate) fn settle_items(
             assessed_roles(&report, intake),
             &mut summary,
         );
-        tie_mission(registry, (operation, source), &report);
+        if dispatched {
+            tie_mission(registry, (operation, source), &report);
+        }
         queued += summary.queued + summary.updated;
     }
     queued

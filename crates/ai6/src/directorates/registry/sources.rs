@@ -28,7 +28,7 @@ pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 pub use ai6_api::source::{Source, SourceBatch, SourceFacts, SourceItem, SourcePoll};
 
 /// What happened to one item when it was offered to the Registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ingest {
     /// A new brief was queued.
     Queued,
@@ -42,6 +42,9 @@ pub enum Ingest {
     Finished,
     /// The brief already finished and failed; it is not queued again by an ingest.
     Failed,
+    /// The item's Mission was deleted, so nothing is filed under its key again; the reason says
+    /// which Mission it was. Later work on the item is a follow-up, a Mission of its own.
+    Retired(String),
 }
 
 /// A source brief whose Mission ended, with the outcome the Station filed.
@@ -506,8 +509,8 @@ impl SourceStore for FileRegistry {
         brief.enter_as(self.allot_locked(&source_entry(operation, provider, item))?);
         brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
         let name = format!("{}.json", brief.key());
-        if self.tombstoned_locked(&brief.key())? {
-            return Ok(Ingest::Finished);
+        if let Some(reason) = self.retirement_locked(&brief.key())? {
+            return Ok(Ingest::Retired(reason));
         }
         for (state, ingest) in [("done", Ingest::Finished), ("failed", Ingest::Failed)] {
             if self.root.join(state).join(&name).exists() {

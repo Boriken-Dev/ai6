@@ -189,6 +189,23 @@ impl PurgeStore for SqlRegistry {
     }
 }
 
+/// What the tombstone of the Mission `key` says, inside the caller's transaction; `None` when
+/// there is none.
+pub(super) fn retirement(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<String>> {
+    let Some(row) = tx.query_opt(
+        "SELECT operation, handle FROM ai6_mission_tombstones WHERE mission_id = $1",
+        &[key.into()],
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(super::super::store::retirement(
+        key,
+        Some(row.text(0)?),
+        Some(row.text(1)?),
+    )))
+}
+
 /// Whether the Mission `key` was deleted, inside the caller's transaction.
 pub(super) fn tombstoned(tx: &mut Tx<'_>, key: &str) -> io::Result<bool> {
     Ok(tx

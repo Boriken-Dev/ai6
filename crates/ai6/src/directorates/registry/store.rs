@@ -1239,13 +1239,40 @@ impl FileRegistry {
     /// Whether the Mission `key` was deleted: `false` only when the Registry says it has no
     /// tombstone; a record it cannot read is an error.
     pub(super) fn tombstoned_locked(&self, key: &str) -> io::Result<bool> {
+        self.retirement_locked(key).map(|found| found.is_some())
+    }
+
+    /// What the tombstone of the Mission `key` says, as [`retirement`] words it; `None` when it
+    /// has no tombstone.
+    pub(super) fn retirement_locked(&self, key: &str) -> io::Result<Option<String>> {
         match fs::read(self.tombstone_path(key)) {
-            Ok(bytes) => serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)
-                .map(|_| true)
+            Ok(bytes) => serde_json::from_slice::<StoredTombstone>(&bytes)
+                .map(|stored| Some(retirement(key, stored.operation, stored.handle)))
                 .map_err(|error| invalid_data(format!("invalid Mission tombstone: {error}"))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// What a Mission's tombstone holds, as read back.
+#[derive(Deserialize)]
+struct StoredTombstone {
+    operation: Option<String>,
+    handle: Option<String>,
+}
+
+/// Why a brief is not filed under the deleted Mission `key`: where it was and the handle it
+/// held, when the tombstone kept them.
+pub(super) fn retirement(key: &str, operation: Option<String>, handle: Option<String>) -> String {
+    let keep = |text: Option<String>| text.filter(|text| !text.is_empty());
+    match (keep(handle), keep(operation)) {
+        (Some(handle), Some(operation)) => {
+            format!("Mission {handle} ({key}) of Operation {operation} was deleted")
+        }
+        (Some(handle), None) => format!("Mission {handle} ({key}) was deleted"),
+        (None, Some(operation)) => format!("Mission {key} of Operation {operation} was deleted"),
+        (None, None) => format!("Mission {key} was deleted"),
     }
 }
 
