@@ -1387,3 +1387,33 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
         untripped.len()
     );
 }
+
+#[test]
+fn conversations_private_false_is_reported_outside_the_default_profile() {
+    use crate::directorates::m::assistant::AssistantSettings;
+    let default = layers(PoliciesRecord::default()).effective().unwrap();
+    let open = layers(using("open")).effective().unwrap();
+    let key = ConfigRecord::SINGLETON_KEY;
+    let kept = AssistantSettings::default().to_value().unwrap();
+    assert!(AssistantSettings::default().conversations_private());
+    assert_eq!(
+        producers::found(&default, ConfigRecord::Assistant, key, &kept),
+        Vec::<String>::new(),
+        "private conversations are what the default profile accepts"
+    );
+    let off = AssistantSettings::builder()
+        .conversations_private(false)
+        .build()
+        .to_value()
+        .unwrap();
+    assert_eq!(
+        producers::found(&default, ConfigRecord::Assistant, key, &off),
+        ["conversations_private"]
+    );
+    // A person who chose the open profile is not told.
+    assert!(
+        open.judge_record(ConfigRecord::Assistant, key, None, &off)
+            .unwrap()
+            .is_empty()
+    );
+}

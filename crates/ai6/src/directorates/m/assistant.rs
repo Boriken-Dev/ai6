@@ -106,6 +106,11 @@ pub struct AssistantSettings {
     #[schema(title = "Repository everyone shares", section = "work", advanced)]
     #[form(form = SharedRepo)]
     org: Option<SharedRepo>,
+    /// Keep every conversation with her private work: a route whose source trains on what it is
+    /// sent is never chosen for one. Default: on.
+    #[schema(title = "Keep conversations private", section = "work")]
+    #[map(default = AssistantSettings::default().conversations_private)]
+    conversations_private: bool,
     /// Let her run on a Station that runs as an administrator. A weakening.
     #[schema(title = "Run on an elevated Station", section = "reach", advanced)]
     #[map(default)]
@@ -201,6 +206,7 @@ impl Default for AssistantSettings {
             personal_repo: None,
             shared: BTreeMap::new(),
             org: None,
+            conversations_private: true,
             allow_elevated: false,
             interpreters: vec![DEFAULT_INTERPRETER.to_owned()],
             network: NetworkPolicy::Denied,
@@ -961,6 +967,12 @@ impl AssistantSettings {
         self.org.as_ref()
     }
 
+    /// Whether every conversation with her is private work, which a route that trains on its
+    /// input is never chosen for.
+    pub fn conversations_private(&self) -> bool {
+        self.conversations_private
+    }
+
     /// Whether an elevated Station may run Moneypenny's harness.
     pub fn allow_elevated(&self) -> bool {
         self.allow_elevated
@@ -1324,6 +1336,12 @@ impl AssistantSettingsBuilder {
     /// Shares `repo` with everyone, checked out as [`ORG_SHARED`].
     pub fn org(mut self, repo: SharedRepo) -> Self {
         self.0.org = Some(repo);
+        self
+    }
+
+    /// Whether her conversations are private work (default on).
+    pub fn conversations_private(mut self, private: bool) -> Self {
+        self.0.conversations_private = private;
         self
     }
 

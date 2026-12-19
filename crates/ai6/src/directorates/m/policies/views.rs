@@ -757,6 +757,10 @@ impl CableKeys {
     Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe,
 )]
 pub struct AssistantKeys {
+    /// Whether every conversation with her is private work.
+    #[schema(title = "Keep conversations private")]
+    #[map(default = true)]
+    pub conversations_private: bool,
     /// Whether her harness runs on a Station running elevated or as root.
     #[schema(title = "Run on an elevated Station")]
     #[map(default)]
@@ -800,6 +804,7 @@ impl AssistantKeys {
     #[must_use]
     pub fn of(assistant: &crate::directorates::m::assistant::AssistantSettings) -> Self {
         Self {
+            conversations_private: assistant.conversations_private(),
             allow_elevated: assistant.allow_elevated(),
             unsandboxed_scripts: assistant.unsandboxed_scripts(),
             skills_allow_tools: assistant.skills_allow_tools(),

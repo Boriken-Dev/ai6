@@ -476,6 +476,7 @@ mod gateway_tests {
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         }
     }
 

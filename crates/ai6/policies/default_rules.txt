@@ -1,4 +1,5 @@
 assistant allow_elevated
+assistant conversations_private
 assistant desk.clone_bytes
 assistant desk.clone_timeout
 assistant desk.held_cable_ttl

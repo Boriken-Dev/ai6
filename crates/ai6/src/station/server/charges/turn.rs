@@ -400,6 +400,7 @@ fn open(
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         };
         let (route, _) = routes::for_conversation(state, operation, &agent, None, &place)?;
         agent = agent.on_route(&route.route);
@@ -916,6 +917,7 @@ fn route_check(
         clearance: None,
         review: false,
         loadout: None,
+        private: None,
     };
     let (_, stayed) =
         routes::for_conversation(state, operation, &agent, kept.route.as_ref(), &place)?;

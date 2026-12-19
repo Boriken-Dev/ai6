@@ -6342,6 +6342,7 @@ async fn start_mission(
             clearance: (!hosted_by_runner).then_some(clearance),
             review,
             loadout: mission.loadout.as_deref(),
+            private: None,
         };
         match routes::choose_for_start(
             &state,
@@ -7718,6 +7719,7 @@ fn resume_route(
         clearance: (!on_runner).then_some(agent.clearance.as_str()),
         review: vetting::is_review_mission(mission),
         loadout: mission.loadout.as_deref(),
+        private: None,
     };
     let last_account = state
         .intake

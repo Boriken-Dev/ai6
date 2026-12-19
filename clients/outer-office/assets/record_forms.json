@@ -3180,6 +3180,13 @@
           "x-section": "work",
           "x-advanced": true
         },
+        "conversations_private": {
+          "type": "boolean",
+          "title": "Keep conversations private",
+          "description": "Keep every conversation with her private work: a route whose source trains on what it is sent is never chosen for one. Default: on.",
+          "x-section": "work",
+          "default": true
+        },
         "allow_elevated": {
           "type": "boolean",
           "title": "Run on an elevated Station",

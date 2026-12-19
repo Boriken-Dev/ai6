@@ -42,6 +42,10 @@ pub(super) struct Place<'a> {
     /// The catalog loadout its Mission names, whose overlays count as private work too; `None`
     /// for a Run that names none, which has its Agent's.
     pub(super) loadout: Option<&'a str>,
+    /// Why the Run is private work whatever its Operation and overlays are: a person's
+    /// conversation with Moneypenny, which the `assistant` record keeps private. `None` when
+    /// nothing else makes it so.
+    pub(super) private: Option<&'a str>,
 }
 
 /// The route a Run runs on, and what is needed to run on it.
@@ -120,13 +124,17 @@ pub(super) fn implicit_pool_named(pool: &str, handler: &str) -> AccountPool {
         .account(Account::new(IMPLICIT_ACCOUNT, AccountKind::HarnessLogin))
 }
 
-/// Why a Run of `agent` in `operation` is private work, when it is: its Operation is marked
-/// private, or an overlay its loadout or Operation issues is.
+/// Why a Run of `agent` in `operation` is private work, when it is: `reason`, its Operation is
+/// marked private, or an overlay its loadout or Operation issues is.
 fn private_work(
     state: &DaemonState,
     operation: Option<&str>,
     (agent, asked): (&Agent, Option<&str>),
+    reason: Option<&str>,
 ) -> Option<String> {
+    if let Some(reason) = reason {
+        return Some(reason.to_owned());
+    }
     // An Operation that cannot be read is private work: the check fails closed.
     let operation = match operation.map(|id| state.roster.operation(id)) {
         Some(Ok(operation)) => Some(operation),
@@ -175,6 +183,14 @@ fn private_work(
         .map(|name| format!("overlay {name:?} is private"))
 }
 
+/// Why a conversation with Moneypenny is private work, when the `assistant` record keeps her
+/// conversations private. A person's conversation names no Operation, so nothing else says it.
+pub(super) fn conversation_privacy(state: &DaemonState) -> Option<&'static str> {
+    state.roster.assistant().conversations_private().then_some(
+        "it is a conversation with Moneypenny, and assistant.conversations_private keeps those private",
+    )
+}
+
 /// Why a Run on `route`, which trains on what it is sent, may not be issued `overlay`, which is
 /// private.
 pub(super) fn private_overlay_refusal(route: &AgentRoute, overlay: &str) -> String {
@@ -214,7 +230,7 @@ fn standing_of(
         }
     }
     if route.trains_on_input
-        && let Some(why) = private_work(state, operation, (agent, place.loadout))
+        && let Some(why) = private_work(state, operation, (agent, place.loadout), place.private)
     {
         return Err(format!(
             "its source trains on what it is sent, and {why}: unmark the route, or the private work"
@@ -338,6 +354,7 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
         clearance: None,
         review: false,
         loadout: None,
+        private: None,
     };
     for facts in agents {
         let Ok(agent) = state.roster.agent(Some(operation), &facts.id) else {
@@ -487,6 +504,7 @@ pub(super) fn choose_for_start(
             clearance: place.clearance,
             review: place.review,
             loadout: place.loadout,
+            private: place.private,
         };
         if let Ok(on) = choose(state, operation, agent, &avoiding) {
             return Ok(on);
@@ -526,6 +544,7 @@ pub(super) fn hold(state: &DaemonState, operation: Option<&str>, agent: &Agent) 
         clearance: None,
         review: false,
         loadout: None,
+        private: None,
     };
     let found = survey(state, operation, agent, &place);
     found.open.is_empty().then(|| none_open(agent, &found))
@@ -545,6 +564,7 @@ pub(super) fn room_after_limit(
         clearance: None,
         review: false,
         loadout: None,
+        private: None,
     };
     let found = survey(state, operation, agent, &place);
     let carrying = found

@@ -2701,6 +2701,7 @@ pool = "nowhere"
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         };
         let reason = routes::choose(&state, Some("G"), &agent, &place).unwrap_err();
         assert!(
@@ -2740,6 +2741,7 @@ priority = 1
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         };
         routes::choose(&state, Some("G"), &agent, &place).map(|on| on.route.model)
     }
@@ -2754,6 +2756,7 @@ priority = 1
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         };
         let pick = || {
             routes::choose_for_start(&state, Some("G"), &agent, &place, "m-1")
@@ -2875,6 +2878,56 @@ priority = 1
         assert_eq!(
             chosen_model(root.path(), "", &loadouts(""), TRAINING_ROUTES).unwrap(),
             free
+        );
+    }
+
+    /// The model a conversation with Moneypenny runs on for the `[assistant]` table `assistant`.
+    fn conversation_model(root: &Path, assistant: &str) -> Result<Option<String>, String> {
+        let agents = format!("{TRAINING_ROUTES}{assistant}");
+        let (state, _now) = routed_state(root, "", &agents, ROUTE_POOLS);
+        let agent = state.roster.agent(None, "007").unwrap();
+        let place = routes::Place {
+            refuses: &|_| None,
+            clearance: None,
+            review: false,
+            loadout: None,
+            private: routes::conversation_privacy(&state),
+        };
+        routes::for_conversation(&state, None, &agent, None, &place).map(|(on, _)| on.route.model)
+    }
+
+    #[test]
+    fn a_private_conversation_never_takes_a_training_route() {
+        let root = tempfile::tempdir().unwrap();
+        // Nothing is set: her conversations are private, and the free route trains on its input.
+        assert_eq!(
+            conversation_model(root.path(), "").unwrap(),
+            Some("paid".to_owned())
+        );
+        assert_eq!(
+            conversation_model(root.path(), "[assistant]\nconversations_private = true\n").unwrap(),
+            Some("paid".to_owned())
+        );
+        // With nothing else to run on, it says why.
+        let only =
+            "[agent.007]\n[[agent.007.route]]\nhandler = \"mock-pooled\"\ntrains_on_input = true\n";
+        let (state, _now) = routed_state(root.path(), "", only, ROUTE_POOLS);
+        let agent = state.roster.agent(None, "007").unwrap();
+        let place = routes::Place {
+            refuses: &|_| None,
+            clearance: None,
+            review: false,
+            loadout: None,
+            private: routes::conversation_privacy(&state),
+        };
+        let reason = routes::for_conversation(&state, None, &agent, None, &place).unwrap_err();
+        assert!(reason.contains("trains on what it is sent"), "{reason}");
+        assert!(reason.contains("conversations_private"), "{reason}");
+        // A person who turns it off gets the route that trains.
+        assert_eq!(
+            conversation_model(root.path(), "[assistant]\nconversations_private = false\n")
+                .unwrap(),
+            Some("free".to_owned())
         );
     }
 
@@ -3153,6 +3206,7 @@ secret = "history-codex-b"
             clearance: None,
             review: false,
             loadout: None,
+            private: None,
         };
         let one = crate::directorates::m::roster::RouteRef::new(
             "mock-pooled",

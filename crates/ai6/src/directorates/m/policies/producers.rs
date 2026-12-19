@@ -499,6 +499,13 @@ pub(super) fn explicit_cases(policy: &Judges) {
     }
     assistant.case(
         policy,
+        &["conversations_private"],
+        &flag(false),
+        &["conversations_private"],
+    );
+    assistant.case(policy, &["conversations_private"], &flag(true), &[]);
+    assistant.case(
+        policy,
         &["pages", "network"],
         &text("open"),
         &["pages.network"],

@@ -1699,11 +1699,13 @@ impl Desk {
             (!harness.available(&route.handler))
                 .then(|| format!("this Station has no {:?} handler", route.handler))
         };
+        let private = routes::conversation_privacy(state);
         let place = routes::Place {
             refuses: &refuses,
             clearance: None,
             review: false,
             loadout: None,
+            private,
         };
         let (on, same) = routes::for_conversation(state, None, &agent, earlier, &place)?;
         let agent = agent.on_route(&on.route);

@@ -397,6 +397,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "external.tool_calls_per_minute" = { expect = "at_least", value = "120", note = "Tool calls a minute, per key: a value above 120, or no bound, lets more through than the default does" }
 "external.proposals" = { expect = "at_least", value = "16", note = "Proposals waiting per person: a value above 16, or no bound, lets more through than the default does" }
 "external.proposal_ttl" = { expect = "at_least", value = "86400s", note = "An outside proposal waits: a value above 86400s, or no bound, lets more through than the default does" }
+"conversations_private" = { expect = "equal", value = "true", note = "a conversation with Moneypenny may be sent to a route whose source trains on what it is sent" }
 "allow_elevated" = { expect = "equal", value = "false", note = "Moneypenny's harness runs on a Station running elevated or as root" }
 "unsandboxed_scripts" = { expect = "equal", value = "false", note = "on a Station whose harness has no sandbox, Moneypenny's scripts run with no file or network limit" }
 "skills_allow_tools" = { expect = "equal", value = "false", note = "Moneypenny's skills may grant her tools, register hooks and run commands as they load" }
