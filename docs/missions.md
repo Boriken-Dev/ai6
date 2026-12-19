@@ -211,9 +211,14 @@ What stays, so that deleting changes nothing it should not:
 - **That it was handled.** The Mission's handles and the entries that named it (a tracker item, a Sleeper's
   window, a review, an approved proposal) stay in the book, with a tombstone that says the Mission was deleted.
   Intake treats the item as handled: polling the same tracker item, or the same Sleeper window or review,
-  files no new Mission (the item reads as finished), and a handle is never given again. To run an item again on
-  purpose, queue a follow-up: `POST .../missions` with `issue: {tracker, item}` (`ai6ctl missions create --issue
-  TRACKER:ITEM`) gives it a new Mission, `G-gh-31-2`, linked to the item.
+  files no new Mission, and a handle is never given again. A tracker item reads as **retired** (`Ingest::Retired`,
+  naming the deleted Mission, its handle and Operation), not as finished: the Station logs it once, notes it on the
+  item's Report (an `evidence` link `retired:MISSION`) and on the timeline (`source` `retired`), counts it in the
+  poll's `retired`, and does not claim a Mission for an item decided `mission`, so the item stays open to dispatch
+  instead of disappearing from the queue. To run an item again on purpose, queue a follow-up: `POST .../missions` with `issue: {tracker, item}` (`ai6ctl missions create --issue
+  TRACKER:ITEM`) gives it a new Mission, `G-gh-31-2`, linked to the item. The Station's own follow-up of a retired
+  item is the same: `source_items::follow_up_retired`, a new key, audited as `mission.followed_up`, the item's Report tied to it, the deleted key
+  never filed again.
 - The Operation's Mission counter; the audit log, which holds `mission.delete` (or `run.delete`) with the person
   and resource `mission:UID`, written **before** the Registry is touched, so a refused delete is audited too;
   and the Operation's timeline, which gets a `control` `delete.done` event naming the handle and what went.
@@ -619,6 +624,16 @@ it has not seen found read now, and one that is missing (a branch never pushed, 
 step nobody asked green ink for) or whose look failed holds the Mission. The decision is refused as
 "held, not passed" naming each, the Mission stays `verifying`, and the charge can redispatch or fail
 it, or leave it to a person. A kind this Station cannot look at does not hold it.
+
+**Where a finding comes from.** Each finding names the Run that read it (`run`) and the interval it was
+collected over (`collected`: `from`, `to`, Unix seconds), and the Mission's detail shows both beside the run's
+claim, with `evidence_flags` listing every finding that is not fresh coverage of that run: `other-run` (read for
+another Run), `before` (read before the run's window began, or before it was recorded), `unattributed` (no Run is
+named) and `prior` (marked as context carried over on purpose). None of them counts as coverage of a
+deliverable, so a charge's `done` reads the deliverable back for this Run and is held until a finding counts. A
+deliverable written `accepts_prior:` before its kind (`accepts_prior:file:docs/report.md`) takes a finding
+marked `prior` as its coverage; the default does not. `ai6ctl mission` and `ai6ctl missions probe` print `RUN`,
+`COLLECTED` and `FRESHNESS` beside each finding.
 
 A person who gives a verdict on a `verifying` Mission with `ai6ctl missions verdict` settles it the same
 way as `confirmed` or `failed-verification`; only `verify` redispatches. A standing order whose run is

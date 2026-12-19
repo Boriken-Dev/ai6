@@ -148,7 +148,7 @@ WebSocket attachments connect directly. API requests continue to use the person'
   [--run <RUN>] [--operation <ID>]` (`mission.verify`) posts `.../verdict` (`--run`, a Run's UID or handle, judges that Run; a Run that is not the one holding verification is refused, naming it) and prints `MISSION run N: VERDICT by
   PERSON`; a refusal prints the gateway's words. `ai6ctl mission <ID>` also prints a `VERDICT` line under
   a run and, from the Mission's detail, a `FINAL REPORT`, the latest run's `DELIVERABLES` and its
-  `EVIDENCE` (`DELIVERABLE RESULT DETAIL`).
+  `EVIDENCE` (`DELIVERABLE RESULT DETAIL RUN COLLECTED FRESHNESS`: the Run and interval a finding was read for, and `fresh` or why it is not fresh coverage of this run: `other-run`, `before`, `prior`, `unattributed`).
 - `ai6ctl missions probe <MISSION> [--wait <SECS>] [--run <RUN>] [--operation <ID>]` (`mission.verify`, default wait
   60 s) posts `.../probe` (with `?run=`, and waits on that Run), waits for the Station to answer (`probe_requested` clears in the Mission's
   detail) and prints the findings made since; at the end of the wait it says the Station has not

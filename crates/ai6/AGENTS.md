@@ -3182,8 +3182,17 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub enum ProbeResult { Found, Missing, Unprobed, Failed }   // serde kebab-case; as_str()
     // Missing: the place was read and it is not there. Failed: the look failed or timed out, nothing is known.
 #[non_exhaustive] pub struct Evidence { pub deliverable: Deliverable, pub result: ProbeResult,
-    pub detail: String /* one line, data: may quote a tracker or server */, pub at: f64 }
-    // new(deliverable, result, detail, at); detail within evidence_detail_chars
+    pub detail: String /* one line, data: may quote a tracker or server */, pub at: f64,
+    pub run: Option<String> /* the Run (UID) whose look produced it */, pub collected: Option<Collected>,
+    pub prior: bool /* context carried over, marked */ }
+    // new(deliverable, result, detail, at) (no run: Freshness::Unattributed), .produced_by(run, from, to), .reused();
+    // freshness(&RunRecord) -> Freshness; detail within evidence_detail_chars
+#[non_exhaustive] pub struct Collected { pub from: f64, pub to: f64 }   // Unix seconds; Collected::new
+#[non_exhaustive] pub enum Freshness { Fresh, Prior, OtherRun, Before, Unattributed }   // serde kebab-case; as_str(),
+    // counts(accepts_prior) (Fresh always; Prior only when the deliverable accepts it), says(). Before: read before the
+    // Run's coverage_start() (its window's start, else when it was recorded).
+#[non_exhaustive] pub struct EvidenceFlag { pub deliverable: Deliverable, pub freshness: Freshness, pub run: Option<String>, pub at: f64 }
+    // RunRecord::evidence_flags(): the findings that are not Fresh; RunRecord::coverage_start() -> Option<f64>
 #[non_exhaustive] pub struct RunResult { pub state: String /* the Mission state: working, blocked,
     stalled, done, failed, blown, abandoned, parked, quarantined, held, verifying */, pub reason: Option<String>
     /* a blocked Mission's reason (green-ink, issue, budget, interrupted, clearance-lowered), or
@@ -4322,7 +4331,8 @@ pub trait Source: Send + Sync {
 }
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 
-pub enum Ingest { Queued, Updated, Unchanged, InFlight, Finished }
+pub enum Ingest { Queued, Updated, Unchanged, InFlight, Finished, Failed,
+    Retired(String) /* the item's Mission was deleted: which one; nothing is filed under its key again */ }
 pub struct FinishedSourceBrief { pub brief: Brief, pub outcome: MissionOutcome, pub ok: bool }
 pub fn source_brief(operation: &str, provider: &str, item: &SourceItem, limits: &SourceLimits) -> Brief;  // no provenance, no Mission ID; text cut to item_text_bytes, name to name_bytes
 pub fn source_entry(operation: &str, instance: &str, item: &SourceItem) -> MissionEntry;
@@ -6066,7 +6076,7 @@ Guatiao kind `ai6_agent_handler`. The Run a handler returns is the shared agent 
 [`coqui-acp-provider`](https://github.com/Boriken-Dev/coqui-acp) (object kind `agent_run`,
 pinned by revision with `coqui-acp`, on the same Guatiao revision): `AgentSession`, `AgentMessage`,
 `AgentEvent`, `LIMIT_EVENT` and `DENIED_EVENT` are re-exported at the crate root, with the usage model of
-`coqui-acp-api` (`Bucket`, `Coverage`, `Refill`, `Spend`, `LimitHit`, `UsageReport`, `UsageSupport`,
+`coqui-acp-api` (`Bucket`, `Freshness`, `Refill`, `Spend`, `LimitHit`, `UsageReport`, `UsageSupport`,
 `BucketStatus`, `UsageSource`, `infer_limit`, `DEFAULT_LIMIT_PHRASES`); they are re-exported at the crate root as `ai6::AgentSession` and so on; the event kinds `cancelled`
 (`CANCELLED_EVENT`) and `TURN_CANCELLED` are that crate's alone. `AgentSession::run_id`
 answers `Result<Option<String>, ProviderError>`: the Station checks the ID as a `RunId` where
@@ -6693,9 +6703,11 @@ before. A `held` Mission (a role's `require_approval_before_done` unmet) stays `
 ```rust
 #[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, File }
     // ALL, as_str() ("branch", "commit_on", "comment", "artifact", "approval", "file"), from_name()
-#[non_exhaustive] pub struct Deliverable { pub kind: DeliverableKind, pub target: Option<String> }
+#[non_exhaustive] pub struct Deliverable { pub kind: DeliverableKind, pub target: Option<String>, pub accepts_prior: bool }
     // text `kind` or `kind:target` (serde, Display, Deliverable::parse); commit_on, comment, artifact
-    // and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`
+    // and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
+    // `accepts_prior:` before the rest (`accepts_prior:file:out.txt`, .accepting_prior()) lets evidence marked
+    // prior count as its coverage; default false.
 pub fn parse_all(&[String]) -> Result<Vec<Deliverable>, InvalidDeliverable>
 pub fn declared(role: &[String], brief_data: &BriefData)
     -> Result<Vec<Deliverable>, InvalidDeliverable>   // the role's, then the brief's, each once
@@ -6907,6 +6919,8 @@ pub fn item_report(store, operation, id) -> io::Result<Report>;                 
 pub fn reopen_due(store, operation, now) -> io::Result<Vec<Report>>;             // `later` and `awaiting` items whose time came
 pub fn awaiting_queue(store, operation) -> io::Result<Vec<Report>>;              // decided `mission`, tied to no Mission yet
 pub fn is_mission(&Report) -> bool;
+pub fn follow_up_retired(store, station: &str, (operation, provider): (&str, &str), item: &SourceItem, by: &str)
+    -> Result<String, String>;   // follow-up work on an item whose Mission was deleted: a new Mission key (MissionEntry::follow_up), the item's Report tied to it, audited mission.followed_up; the deleted key is never filed again
 ```
 
 `CableRelay::notice(&CablePrincipal /* "source:INSTANCE" */, operation, agent, body, key)` sends a Cable
