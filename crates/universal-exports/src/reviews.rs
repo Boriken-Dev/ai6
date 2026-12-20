@@ -178,11 +178,7 @@ pub(crate) async fn overrule(
     Json(request): Json<OverruleRequest>,
 ) -> Result<Json<ReviewView>, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
-    let gate = match gate.as_str() {
-        "plan" => ReviewGate::Plan,
-        "output" => ReviewGate::Output,
-        _ => return Err(ApiError::bad_request()),
-    };
+    let gate = ai6_diptel::from_word::<ReviewGate>(&gate).ok_or_else(ApiError::bad_request)?;
     let reason = request.reason.trim().to_owned();
     if reason.is_empty() || reason.len() > REASON_BYTES || reason.chars().any(char::is_control) {
         return Err(ApiError::bad_request());

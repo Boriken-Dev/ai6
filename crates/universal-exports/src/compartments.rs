@@ -41,14 +41,16 @@ pub(crate) type AuditMemory = Arc<Mutex<BTreeMap<String, f64>>>;
 
 /// The compartment action a gateway action means; `None` for one no compartment can grant.
 fn granted_by(action: &str) -> Option<CompartmentAction> {
-    match action {
-        "mission.status" => Some(CompartmentAction::MissionStatus),
-        "mission.read" => Some(CompartmentAction::MissionRead),
-        "product.read" => Some(CompartmentAction::ProductRead),
-        "cable.send" => Some(CompartmentAction::CableSend),
-        "cable.read" => Some(CompartmentAction::CableRead),
-        _ => None,
-    }
+    ai6_diptel::from_word::<CompartmentAction>(action).filter(|action| {
+        matches!(
+            action,
+            CompartmentAction::MissionStatus
+                | CompartmentAction::MissionRead
+                | CompartmentAction::ProductRead
+                | CompartmentAction::CableSend
+                | CompartmentAction::CableRead
+        )
+    })
 }
 
 /// Whether a read of `action` is written to the audit log. Her Cables are logged by the relay.
