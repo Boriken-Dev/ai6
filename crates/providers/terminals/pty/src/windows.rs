@@ -159,6 +159,11 @@ pub(crate) fn translate_input(data: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(translated)
 }
 
+/// Windows has no uid to refuse.
+pub(crate) fn refuse_root(_allow_root: bool) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::windows::process::CommandExt;
@@ -213,9 +218,4 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-}
-
-/// Windows has no uid to refuse.
-pub(crate) fn refuse_root(_allow_root: bool) -> Result<(), String> {
-    Ok(())
 }
