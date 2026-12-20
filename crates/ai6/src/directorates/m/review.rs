@@ -1513,7 +1513,7 @@ pub fn panel_brief(
             format!(
                 "- {} voted {}: {}\n",
                 line(agent),
-                ai6_diptel::word_of(&vote),
+                ai6_diptel::word_of(vote),
                 line(reason)
             )
         })
