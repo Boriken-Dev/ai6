@@ -778,7 +778,17 @@ dial an agent at ([Moneypenny](assistant.md#agents-added-by-hand)), is the one l
 credential, a query or a fragment; `[oo.agents] unverified` and `ai6ctl_from_path`, booleans, are carried too. An address holding a credential, a query or a fragment is refused, naming
 its key. Without `--output` it prints to standard output; the
 host's file itself is refused as an output. A web build never bundles a host's file: copy the
-public one beside `index.html` after the build, and a missing one means the defaults.
+public one beside `index.html` after the build, and a missing one (`404`) means the defaults.
+
+A web server that falls back to the app's `index.html` for a path it has no file for answers
+`ai6.cfg` with that page, status `200`, when the public file was not copied. Outer Office takes an
+answer whose content type is `text/html` or `application/xhtml+xml`, or whose text starts with `<`, for
+that page and not for configuration: it logs "the server returned the app page, not the public
+config: check the web server's fallback" and keeps the defaults, so the app opens as it does
+without the file. Its page script, which reads `[oo.assets] cdn` before the app starts, does the same
+and keeps `none`, so the engine and fonts still load from the page's own origin. Any other status
+than `200` and `404`, or a file that does not parse, is also logged and leaves the defaults. Fix the
+server to serve the file, or to answer `404` for it.
 
 ```toml
 [unex]

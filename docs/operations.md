@@ -639,6 +639,31 @@ A tab shows only to a person who may read what it holds (Access needs `access.re
 `roster.read`). Configuration lists each key the Operation resolves with and marks one a parent wrote
 "from" that parent, as `GET /v1/user/roster/operation/{id}/effective` serves it.
 
+### The Overview's Operations
+
+Outer Office's Overview counts the Operations the person may see and lists them with a badge each.
+Before the profile that names them has been read, the Operations tile shows a spinner, never `0`;
+a read that fails after an earlier one keeps the last count and marks it `stale`, and a profile that
+could not be read at all says `Not read`. Zero is shown only after a read that held no Operation.
+
+A badge comes from the disposition of each of the Operation's Missions (`disposition` on
+`GET /v1/missions` and on a Mission's own route: the filed brief's `state`, how it ended as
+`outcome`, the `verdict` a person gave and the Station that holds it as `owner`), not from the state of
+its last Run:
+
+| Mission | Badge it gives |
+| --- | --- |
+| An end is filed for it (any `outcome`) | settled: it counts toward progress, and is never needs attention |
+| Not settled, and `blocked`, `stalled`, `quarantined`, `held` or `verifying` | needs attention |
+| Not settled, and queued or working, or reporting no state while a filed brief or a Station names it | active |
+| Nothing names its state, brief or Station | unknown |
+| Its Run ended and no end is filed | idle |
+
+The Operation shows the first that any of its Missions has, in the order needs attention, active,
+unknown, then idle (also what an Operation with no Mission shows), and the Overview's list filters by
+each. Its progress line reads `N of M settled Missions succeeded`: settled is any filed end, succeeded is
+`done` with a `confirmed` verdict, and `no Mission settled yet` when none ended.
+
 ## Where configuration comes from
 
 A Station's configuration (Operations, Agents, roles, covers, Moneypenny's settings and its

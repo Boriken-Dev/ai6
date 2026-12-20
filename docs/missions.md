@@ -920,9 +920,24 @@ from `GET /v1/user/operations/{operation_id}/timeline` or Outer Office's Timelin
 Each item names its Station, Mission and Run where it has one, so the view filters by
 Mission (`?mission=`). It never holds a prompt, a resume message, a Cable's body or target,
 terminal bytes or a secret, and a Cable shows only in its sender's Operation; live terminal
-output stays on the Run's own stream. Pages hold at most 200 items and follow an opaque
-`cursor`; activity arriving meanwhile goes on top without shifting older pages. The
-Registry keeps the newest 10,000 activity events.
+output stays on the Run's own stream. Pages hold at most `[unex.timeline] max_page` items (200
+by default) and follow an opaque `cursor`; activity arriving meanwhile goes on top without
+shifting older pages. The Registry keeps the newest 10,000 activity events.
+
+The timeline reads the Registry's audit log a page at a time, newest first, for each source on
+its own: the Operation's records, and the records of each Station that hosts it and that the person
+may read (`audit.read` on that Station). A source is asked for its own newest records, so one
+is found however many newer records other Operations wrote, and the `cursor` carries the position
+in every source, so the next page continues without gaps or repeats. One request reads at most
+`[unex.timeline] audit_scan` audit records of a source; when that ends before the page is full, the
+page holds what was read up to there and its `cursor` goes on from that point.
+
+A source that cannot be read in full is named, never passed over: the page's `gaps` lists
+`{source, status}`, where `source` is `events`, `audit:operation:<id>` or `audit:station:<id>`, and
+`status` is `unavailable` (the read failed) or `cut` (the audit log holds more than
+`[registry.limits.audit] records`, and its oldest records were not read). The page then holds what
+the other sources gave, not an error and not an empty page, and `gaps` is left out when every
+source was read.
 
 ## Run context
 
