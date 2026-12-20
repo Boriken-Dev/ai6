@@ -1314,7 +1314,7 @@ fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64)
         Ok(_) => {
             audit(
                 state,
-                &format!("approval.expired.{}", OnExpiry::ReAsk.as_str()),
+                &format!("approval.expired.{}", ai6_diptel::word_of(&OnExpiry::ReAsk)),
                 EXPIRY_SIGNER,
                 request,
                 now,
@@ -1725,7 +1725,7 @@ fn told(state: &DaemonState, approval: &Approval, now: f64) {
         // Told as expired, a request is parked, whatever mode it asked for and could not be given.
         audit(
             state,
-            &format!("approval.expired.{}", OnExpiry::Park.as_str()),
+            &format!("approval.expired.{}", ai6_diptel::word_of(&OnExpiry::Park)),
             &approval.signer,
             request,
             now,

@@ -250,7 +250,7 @@ pub(crate) async fn document(
         .with("expires_at", request.expires_at)
         .with("proposed_role", request.proposed_role.clone())
         .with("recommended", request.recommended.clone())
-        .with("on_expiry", request.on_expiry.as_str().to_owned())
+        .with("on_expiry", ai6_diptel::word_of(&request.on_expiry))
         .with("re_asks", u64::from(request.re_asks))
         .serialized("unchecked", &request.unchecked)
         .serialized("rearmed", &request.rearmed)

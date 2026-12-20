@@ -263,15 +263,6 @@ pub enum OnExpiry {
 }
 
 impl OnExpiry {
-    /// The wire spelling, which names the audit action `approval.expired.<mode>`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Park => "park",
-            Self::ReAsk => "re_ask",
-            Self::EnactRecommendation => "enact_recommendation",
-        }
-    }
-
     fn is_park(&self) -> bool {
         *self == Self::Park
     }
@@ -4794,6 +4785,23 @@ mod tests {
 mod vocabulary_tests {
     use super::*;
     use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn on_expiry_vocabulary() {
+        for (variant, word) in [
+            (OnExpiry::Park, "park"),
+            (OnExpiry::ReAsk, "re_ask"),
+            (OnExpiry::EnactRecommendation, "enact_recommendation"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OnExpiry>(word), Some(variant));
+            assert_eq!(
+                serde_json::to_string(&variant).unwrap(),
+                format!("\"{word}\"")
+            );
+        }
+        assert_eq!(from_word::<OnExpiry>("unknown-word"), None);
+    }
 
     #[test]
     fn awaiting_vocabulary() {
