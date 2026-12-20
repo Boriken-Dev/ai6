@@ -251,6 +251,7 @@ impl HubFrame { pub fn new(at: f64, event: HubEvent) -> Self; pub fn kind(&self)
                               // and order history frames (seq > 0) by seq across gateway retries.
                               // HubEvent covers event, prompt, turn, permission, answered, attached,
                               // detached, interrupted, ready, closed, error, accepted and extensions.
+                              // The open guatiao kind vocabulary keeps unknown tags with their data.
 pub enum HubOp { Attach { after: Option<u64> }, Detach, Prompt { text }, Answer { request: u64, option }, Interrupt }
 pub struct HubCommand { pub target: RunTarget, pub client: String, pub person: String, pub op: HubOp,
     pub id: Option<u64> /* a prompt's order on its socket; answered to that client by an `accepted` frame, or `error` with the same `id` */ }  // gateway -> Station
@@ -1040,7 +1041,7 @@ impl AssistantSettingsBuilder {   // build() -> AssistantSettings
 }
 #[non_exhaustive] #[derive(Default, PartialOrd, Ord)] // serde lowercase; Denied < Limited < Open
 pub enum NetworkPolicy { #[default] Denied, Limited, Open }
-// NetworkPolicy: denied, limited, open.
+// NetworkPolicy: denied, limited, open; ai6_diptel::{from_word, word_of}.
 #[derive(Default, Serialize, Deserialize)] // serde: unknown keys refused; every key optional
 pub struct AssistantNarrowing;  // interpreters, network, allowed_hosts, denied_networks,
                                 // unsandboxed_scripts, skills
@@ -3022,6 +3023,8 @@ impl TimelineEvent {
 }
 ```
 
+`TimelineDetailKey` derives the open guatiao vocabulary, retaining an unknown name as `Other(String)` and ordering keys by their stored spelling.
+
 `record_event` refuses (`InvalidInput`) a kind, action or detail key that is not a bounded
 lowercase name (`a-z0-9._-`, `name_bytes`), an identity or detail value that is blank, over
 `text_bytes` or holds control characters, more than `detail_entries` details, or a
@@ -3238,7 +3241,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     // new(deliverable, result, detail, at) (no run: Freshness::Unattributed), .produced_by(run, from, to), .reused();
     // freshness(&RunRecord) -> Freshness; detail within evidence_detail_chars
 #[non_exhaustive] pub struct Collected { pub from: f64, pub to: f64 }   // Unix seconds; Collected::new
-#[non_exhaustive] pub enum Freshness { Fresh, Prior, OtherRun, Before, Unattributed }   // serde kebab-case; as_str(),
+#[non_exhaustive] pub enum Freshness { Fresh, Prior, OtherRun, Before, Unattributed }   // kebab-case; ai6_diptel::{from_word, word_of},
     // counts(accepts_prior) (Fresh always; Prior only when the deliverable accepts it), says(). Before: read before the
     // Run's coverage_start() (its window's start, else when it was recorded).
 #[non_exhaustive] pub struct EvidenceFlag { pub deliverable: Deliverable, pub freshness: Freshness, pub run: Option<String>, pub at: f64 }
@@ -4133,7 +4136,7 @@ IDs, at most `[registry.limits.approvals] mission_requests`, 64), `class-authori
 pub const EXPIRY_SIGNER: &str;   // "expiry"
 pub const QUESTION_KIND: &str;   // "question"
 #[non_exhaustive] pub enum Awaiting { Person, Agent }   // serde snake_case
-#[non_exhaustive] pub enum OnExpiry { Park /* default */, ReAsk, EnactRecommendation }   // serde snake_case; as_str(); what becomes of a request no one decides in time
+#[non_exhaustive] pub enum OnExpiry { Park /* default */, ReAsk, EnactRecommendation }   // snake_case; ai6_diptel::{from_word, word_of}; what becomes of a request no one decides in time
 #[non_exhaustive] pub enum ThreadKind { Rework, Say, Reply }   // serde snake_case
 #[non_exhaustive] pub struct ApprovalOption { pub id: String, pub title: String, pub detail: String, pub target: String }
 pub struct ApprovalForm;  // From<guatiao::schema::SchemaDoc>; schema() borrows the document
