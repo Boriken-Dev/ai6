@@ -11,6 +11,8 @@ pub mod ephemeral;
 pub mod host;
 pub mod inline_seal;
 #[cfg(feature = "daemon")]
+pub(crate) mod loadout_migration;
+#[cfg(feature = "daemon")]
 pub mod login_admin;
 pub mod login_standing;
 #[cfg(feature = "daemon")]

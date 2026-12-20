@@ -2899,6 +2899,9 @@ reenter_brief(brief: &Brief, entry: &MissionEntry, again: &dyn Fn(&Brief) -> boo
     // the Mission `entry` names, finished and accepted by `again`, queued again as `brief`: same UID
     // and handle; the claim count starts again, so `recover`'s `max_runs` bounds this run's
     // lapses alone; its outcome, report marks and spent provenance dropped; provenance is the brief's own
+BriefStore::append_agent_loadouts(agents: &[String]) -> io::Result<u64>
+    // every queued or claimed brief whose Agent is in `agents`, and whose loadouts no charge assigned (`data.assigned_loadouts` None), gets the
+    // loadout of that name appended to the loadouts it asks for (`BriefData::append_loadout`), once; finished briefs untouched; returns how many changed
 BriefStore::requeue_failed(key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>
     // the brief filed `failed` under `key`, whatever entered it, queued again as the brief `queued` returns (same Mission UID and handle);
     // claims count again, the last run's outcome and report marks are dropped; any other state is `Unchanged`, no such brief `Unknown`

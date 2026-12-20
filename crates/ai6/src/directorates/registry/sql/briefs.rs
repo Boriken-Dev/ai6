@@ -992,6 +992,38 @@ impl BriefStore for SqlRegistry {
         })
     }
 
+    fn append_agent_loadouts(&self, agents: &[String]) -> io::Result<u64> {
+        self.write(|tx, revision| {
+            let rows = tx.query(
+                "SELECT key, brief FROM ai6_briefs WHERE state IN ('new', 'claimed')",
+                &[],
+            )?;
+            let mut changed = 0;
+            for row in rows {
+                let key = row.text(0)?;
+                let Ok(mut brief) = from_json::<Brief>(&row.text(1)?, "brief") else {
+                    continue;
+                };
+                let Some(agent) = brief.agent.clone().filter(|agent| agents.contains(agent)) else {
+                    continue;
+                };
+                if !brief.data.append_loadout(&agent) {
+                    continue;
+                }
+                tx.execute(
+                    "UPDATE ai6_briefs SET brief = $2, revision = $3 WHERE key = $1",
+                    &[
+                        key.into(),
+                        brief_json(&brief, &self.current_limits().briefs)?.into(),
+                        revision.into(),
+                    ],
+                )?;
+                changed += 1;
+            }
+            Ok(changed)
+        })
+    }
+
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>> {
         self.write(|tx, revision| {
             for brief in queued(tx, &self.current_limits().briefs)? {

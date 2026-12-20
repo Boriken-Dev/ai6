@@ -1121,6 +1121,26 @@ where
     if started.settings.registry != crate::directorates::m::config::RegistryRecord::default() {
         started.settings.registry.apply_to(intake.as_ref());
     }
+    // An Agent has no loadout of its own now: the entry named for its codename is written into
+    // the open work of that Agent, so what is running keeps its tools. Records only, and once:
+    // the Registry keeps that it ran.
+    if let Some(catalog) = config.station.credentials.catalog() {
+        let done = crate::directorates::q::loadout_migration::migrate(
+            catalog,
+            intake.as_ref(),
+            &mut missions,
+            config_source.as_ref(),
+            &station_id,
+        );
+        if !done.is_empty() {
+            tracing::info!(
+                briefs = done.briefs,
+                missions = done.missions,
+                charges = done.charges,
+                "loadouts named for an Agent were written into its open work"
+            );
+        }
+    }
     let sealing_dir = config
         .station
         .sealing_dir

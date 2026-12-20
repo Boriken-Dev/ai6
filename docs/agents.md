@@ -1424,7 +1424,8 @@ env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
   within `[provider] loadout_value_chars`, like the rest of the document; the refusal names the
   variable and never its value.
 - A [Chief of Staff review](#chief-of-staff) and [Moneypenny](assistant.md#where-she-runs) keep only
-  what reaches the model of this table too, `PATH` among it.
+  what reaches the model of this table too, `PATH` among it. Moneypenny takes the loadouts her
+  `[assistant] loadouts` names, as a charge takes its own.
 
 ### Loadouts are catalog entries the charge assigns
 
@@ -1459,6 +1460,16 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
   nothing is merged silently. A name no entry is declared under is refused, never swapped for another.
 - **A role restricts.** A role that lists `loadouts` refuses an assignment outside the list, naming
   the role, when the Mission is assigned; the Station checks again when the Run starts.
+- **An entry named for an Agent goes into that Agent's open work, once.** A Station that starts
+  with an entry whose ID is the codename of an Agent (what an Agent was handed when its Mission
+  named none) adds it, after the loadouts they already name, to its queued and claimed briefs, the
+  Missions it holds that are not finished and the charges whose `agent` it is; no Agent default is
+  set, and the entry stays an entry like any other. A brief or Mission whose loadouts a charge
+  assigned (none included) keeps them, a finished Mission is left alone, and the step writes records
+  only, so a Run in progress and its leases are untouched. The step runs once: the Registry keeps
+  that it ran (the briefs and charges the Stations share once, and each Station's Missions once),
+  so work a person creates afterwards with an Agent and no loadouts is never given the entry. A
+  charge kept in files by hand is not rewritten.
 - **A Run records what it was handed.** `loadouts` on a Run record is each entry's `id` and its
   `revision`, a digest of the servers, sandbox profile, accepted parts, overlays, secret names (never
   values) and `env` the Run was given. `ai6ctl missions show` prints a `LOADOUT` line for each beside

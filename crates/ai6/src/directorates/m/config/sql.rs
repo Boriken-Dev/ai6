@@ -541,6 +541,117 @@ mod tests {
         }
     }
 
+    /// A charge that names an Agent is given the loadout named for it, once, after the loadouts
+    /// it already names; a charge of another Agent keeps what it has.
+    fn a_charge_gets_the_loadout_named_for_its_agent_once(location: &str) {
+        use crate::directorates::q::loadout_migration::migrate_charges;
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        // An Agent that keeps a charge holds the clearance it needs.
+        provider
+            .put(
+                ConfigRecord::Agent,
+                &GLOBAL,
+                "007",
+                &json!({
+                    "handler": "mock-agent",
+                    "roles": ["case-officer"],
+                    "priority": 5,
+                    "clearance": "00"
+                }),
+            )
+            .unwrap();
+        for (key, definition) in [
+            (
+                "operation:G",
+                json!({"agent": "007", "loadouts": ["review-tools"]}),
+            ),
+            ("m", json!({"agent": "008"})),
+        ] {
+            provider
+                .put(ConfigRecord::Charge, &GLOBAL, key, &definition)
+                .unwrap();
+        }
+        let loadouts = || {
+            provider
+                .definitions(ConfigRecord::Charge, &GLOBAL)
+                .unwrap()
+                .records
+                .into_iter()
+                .map(|(key, record)| {
+                    let charge = record.read::<crate::ChargeDefinition>().unwrap();
+                    (key, charge.loadouts)
+                })
+                .collect::<Vec<_>>()
+        };
+        let keyed = vec!["007".to_owned()];
+        assert_eq!(migrate_charges(&provider, &keyed).unwrap(), 1);
+        let expected = vec![
+            ("m".to_owned(), Vec::<String>::new()),
+            (
+                "operation:G".to_owned(),
+                vec!["review-tools".to_owned(), "007".to_owned()],
+            ),
+        ];
+        assert_eq!(loadouts(), expected);
+        assert_eq!(
+            migrate_charges(&provider, &keyed).unwrap(),
+            0,
+            "a second pass"
+        );
+        assert_eq!(loadouts(), expected);
+    }
+
+    /// Moneypenny's settings name the loadout named for her codename, once, after the loadouts
+    /// they already name; with no entry named for her, or none of her settings stored yet, nothing
+    /// is written for one that is not there.
+    fn moneypenny_gets_the_loadout_named_for_her_once(location: &str) {
+        use crate::directorates::q::loadout_migration::migrate_assistant;
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        let names = |provider: &SqlProvider| {
+            provider
+                .definitions(ConfigRecord::Assistant, &GLOBAL)
+                .unwrap()
+                .records
+                .into_iter()
+                .map(|(_, record)| {
+                    record
+                        .read::<crate::AssistantSettings>()
+                        .unwrap()
+                        .loadouts()
+                        .to_vec()
+                })
+                .collect::<Vec<_>>()
+        };
+        let other = vec!["007".to_owned()];
+        assert!(!migrate_assistant(&provider, &other).unwrap());
+        assert!(
+            names(&provider).is_empty(),
+            "no entry is hers: nothing is written"
+        );
+
+        // No settings stored yet: the entry makes them.
+        let keyed = vec!["007".to_owned(), "moneypenny".to_owned()];
+        assert!(migrate_assistant(&provider, &keyed).unwrap());
+        assert_eq!(names(&provider), [["moneypenny"]]);
+        assert!(!migrate_assistant(&provider, &keyed).unwrap(), "once");
+
+        // Settings that name others keep them, and hers follows.
+        provider
+            .put(
+                ConfigRecord::Assistant,
+                &GLOBAL,
+                "settings",
+                &json!({"loadouts": ["read-only"]}),
+            )
+            .unwrap();
+        assert!(migrate_assistant(&provider, &keyed).unwrap());
+        assert_eq!(names(&provider), [["read-only", "moneypenny"]]);
+        assert!(!migrate_assistant(&provider, &keyed).unwrap());
+        assert_eq!(names(&provider), [["read-only", "moneypenny"]]);
+    }
+
     fn a_roster_is_built_from_typed_rows_and_shared_by_revision(location: &str) {
         let station_a = SqlProvider::open(location).unwrap();
         let empty = station_a.load("").unwrap();
@@ -1267,6 +1378,16 @@ mod tests {
     #[test]
     fn a_stored_family_a_release_renamed_is_refused_by_name_on_every_database() {
         run(a_stored_family_a_release_renamed_is_refused_by_name);
+    }
+
+    #[test]
+    fn a_stored_charge_gets_the_loadout_named_for_its_agent_once() {
+        run(a_charge_gets_the_loadout_named_for_its_agent_once);
+    }
+
+    #[test]
+    fn a_stored_moneypenny_gets_the_loadout_named_for_her_once() {
+        run(moneypenny_gets_the_loadout_named_for_her_once);
     }
 
     #[test]

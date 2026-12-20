@@ -160,6 +160,21 @@ impl BriefData {
             .unwrap_or_default()
     }
 
+    /// Gives a Mission made from this brief `loadout` as well, after the loadouts it already
+    /// names, a repeat once. A brief whose loadouts a charge assigned is left as it is: what a
+    /// charge chose, including none, stands. Whether the brief changed.
+    pub fn append_loadout(&mut self, loadout: &str) -> bool {
+        if self.assigned_loadouts.is_some() {
+            return false;
+        }
+        let asked = self.loadouts.get_or_insert_with(Vec::new);
+        if asked.iter().any(|name| name == loadout) {
+            return false;
+        }
+        asked.push(loadout.to_owned());
+        true
+    }
+
     /// The tracker item the brief is about: its Source's, else the one it follows up.
     pub fn item(&self) -> Option<&str> {
         self.source

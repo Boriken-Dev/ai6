@@ -1567,6 +1567,17 @@ pub trait BriefStore {
     /// An invalid brief, or Registry I/O failures.
     fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool>;
 
+    /// Gives every open brief (queued or claimed, never a finished one) that names one of
+    /// `agents` as its Agent, and whose loadouts no charge assigned, the loadout of the same
+    /// name, after the loadouts it already names. A brief that already names it is left as it
+    /// is, so a second call changes nothing. Returns how many briefs changed. A Run in progress
+    /// is untouched: this writes the brief record only.
+    ///
+    /// # Errors
+    ///
+    /// Registry I/O failures.
+    fn append_agent_loadouts(&self, agents: &[String]) -> io::Result<u64>;
+
     /// Atomically claims one queued brief, or the highest-priority queued brief. Concurrent
     /// Stations never claim the same brief.
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>>;
@@ -2453,6 +2464,46 @@ impl BriefStore for FileRegistry {
         }
         self.write_brief(&self.root.join("new").join(format!("{key}.json")), &entered)?;
         Ok(true)
+    }
+
+    fn append_agent_loadouts(&self, agents: &[String]) -> io::Result<u64> {
+        let _registry_lock = self.lock()?;
+        let mut changed = 0;
+        for state in ["new", "claimed"] {
+            let entries = match fs::read_dir(self.root.join(state)) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let mut paths = Vec::new();
+            for entry in entries {
+                let path = entry?.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                {
+                    paths.push(path);
+                }
+            }
+            paths.sort();
+            for path in paths {
+                let Ok(bytes) = fs::read(&path) else {
+                    continue;
+                };
+                let Ok(mut brief) = serde_json::from_slice::<Brief>(&bytes) else {
+                    continue;
+                };
+                let Some(agent) = brief.agent.clone().filter(|agent| agents.contains(agent)) else {
+                    continue;
+                };
+                self.attach_provenance(&mut brief);
+                if brief.data.append_loadout(&agent) {
+                    self.write_brief(&path, &brief)?;
+                    changed += 1;
+                }
+            }
+        }
+        Ok(changed)
     }
 
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>> {

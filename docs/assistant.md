@@ -161,8 +161,11 @@ with the recap; `[harness] compaction` chooses where that order begins. Of its A
 [Chief of Staff review](agents.md#chief-of-staff) does.
 
 Her harness's program (`claude`, `codex`) is found on the `PATH` of that environment, not the
-Station's: set it in her Agent's `[agent.moneypenny.env]`, or as [non-secret values on her
-loadout](agents.md#values-that-are-no-secret) (`[loadout.moneypenny] env = { PATH = "..." }`). An
+Station's: set it in her Agent's `[agent.moneypenny.env]`, or as [non-secret values on a
+loadout](agents.md#values-that-are-no-secret) her `[assistant] loadouts` names (`loadouts =
+["moneypenny"]`, with `[loadout.moneypenny] env = { PATH = "..." }`). She is a persona and the
+operator picks her tools, so an entry that is merely named for her codename reaches nothing of hers;
+a Station that had one writes its name into that list when it starts, once. An
 interpreter her scripts run is found the same way, and the sandbox then opens the directory it was
 found in; with no `PATH` there, that lookup alone falls back to the Station's.
 
