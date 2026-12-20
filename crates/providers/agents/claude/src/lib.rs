@@ -4162,7 +4162,7 @@ mod tests {
     #[test]
     fn her_default_network_offers_no_web_tool() {
         let mode = AssistantMode::moneypenny();
-        assert_eq!(mode.network.policy.as_str(), "denied");
+        assert_eq!(mode.network.policy, ai6::NetworkPolicy::Denied);
         let tools = offered_tools(&mode);
         assert!(
             !tools.contains(&"WebFetch") && !tools.contains(&"WebSearch"),

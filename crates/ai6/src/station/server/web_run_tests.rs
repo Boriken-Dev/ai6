@@ -148,7 +148,7 @@ async fn an_operation_that_sets_nothing_gives_its_runs_no_web() {
     start(&state, &mission).await;
     let web = recorded(&mission).web;
     assert!(
-        web.reaches_nothing() && web.policy.as_str() == "denied",
+        web.reaches_nothing() && ai6_diptel::word_of(&web.policy) == "denied",
         "{web:?}"
     );
     assert!(noted(&state).is_empty());
@@ -165,7 +165,7 @@ async fn each_mode_of_the_operation_reaches_the_handler_with_its_hosts_and_denie
         let state = web_state(root.path(), operation, &mission, None);
         start(&state, &mission).await;
         let web = recorded(&mission).web;
-        assert_eq!(web.policy.as_str(), policy);
+        assert_eq!(ai6_diptel::word_of(&web.policy), policy);
         assert_eq!(web.allowed_hosts, hosts);
         assert_eq!(
             web.denied,
@@ -188,7 +188,10 @@ async fn a_brief_wider_than_its_operation_runs_at_the_operations_value_and_the_t
     start(&state, &mission).await;
     let web = recorded(&mission).web;
     assert_eq!(
-        (web.policy.as_str(), web.allowed_hosts.as_slice()),
+        (
+            ai6_diptel::word_of(&web.policy).as_str(),
+            web.allowed_hosts.as_slice()
+        ),
         ("limited", ["docs.example.com".to_owned()].as_slice())
     );
     let told = noted(&state);
@@ -208,7 +211,7 @@ async fn a_narrower_brief_runs_at_its_own_value() {
     );
     start(&state, &mission).await;
     let web = recorded(&mission).web;
-    assert_eq!(web.policy.as_str(), "limited");
+    assert_eq!(ai6_diptel::word_of(&web.policy), "limited");
     assert_eq!(web.allowed_hosts, ["a.example.com"]);
     assert!(noted(&state).is_empty(), "nothing was refused");
 }
@@ -225,7 +228,7 @@ fn a_run_under_a_locked_ancestor_carries_the_ceiling_flag() {
     let roster = Roster::read_dir(root.path()).unwrap();
     let (child, _) = web_run::decide(&roster, Some("C"), None);
     assert!(child.locked);
-    assert_eq!(child.policy.as_str(), "limited");
+    assert_eq!(ai6_diptel::word_of(&child.policy), "limited");
     assert_eq!(child.allowed_hosts, ["docs.example.com"]);
     let (own, _) = web_run::decide(&roster, Some("U"), None);
     assert!(!own.locked, "nothing above U locks web");
@@ -251,7 +254,7 @@ async fn a_brief_that_cannot_be_read_leaves_the_run_the_operations_value() {
     assert!(state.intake.filed_brief(&mission).is_err());
     start(&state, &mission).await;
     let web = recorded(&mission).web;
-    assert_eq!(web.policy.as_str(), "limited");
+    assert_eq!(ai6_diptel::word_of(&web.policy), "limited");
     assert_eq!(web.allowed_hosts, ["docs.example.com"]);
 }
 

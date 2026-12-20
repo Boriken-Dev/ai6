@@ -5092,14 +5092,14 @@ sources = {{ jira = \"GUA\" }}\n",
             ["loopback", "link-local", "metadata", "private"]
         );
         let limited = roster.operation("L").unwrap().web_network();
-        assert_eq!(limited.policy.as_str(), "limited");
+        assert_eq!(ai6_diptel::word_of(&limited.policy), "limited");
         assert_eq!(limited.allowed_hosts, ["docs.example.com", "*.example.org"]);
         assert_eq!(
             limited.denied,
             ["loopback", "link-local", "metadata", "private"]
         );
         assert_eq!(
-            roster.operation("O").unwrap().web_network().policy.as_str(),
+            ai6_diptel::word_of(&roster.operation("O").unwrap().web_network().policy),
             "open"
         );
         assert_eq!(

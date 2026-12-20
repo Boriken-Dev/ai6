@@ -6865,8 +6865,8 @@ mod tests {
     #[test]
     fn her_default_network_is_denied_and_the_handler_keeps_to_it() {
         assert_eq!(
-            AssistantMode::moneypenny().network.policy.as_str(),
-            "denied"
+            AssistantMode::moneypenny().network.policy,
+            ai6::NetworkPolicy::Denied
         );
         let handler = CodexHandler::try_from(CodexConfig {
             executable: "codex".to_owned(),

@@ -419,17 +419,6 @@ pub enum NetworkPolicy {
     Open,
 }
 
-impl NetworkPolicy {
-    /// The policy as `[assistant]` and [`RunNetwork::policy`] spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Denied => "denied",
-            Self::Limited => "limited",
-            Self::Open => "open",
-        }
-    }
-}
-
 /// An `[assistant.group.<group>]` or `[assistant.person.<id>]` table: the same keys as
 /// `[assistant]` for scripts and network, and `skills`, the catalog skills it keeps, each
 /// narrowing the deployment's setting for the members of that group or that person. A key left
@@ -1516,11 +1505,11 @@ mod tests {
             settings.reach_for("007", &[]),
             AssistantReach::default(),
         ] {
-            assert_eq!(reach.network.policy.as_str(), "denied");
+            assert_eq!(ai6_diptel::word_of(&reach.network.policy), "denied");
             assert!(reach.network.reaches_nothing());
             assert!(!reach.network.open());
         }
-        assert_eq!(RunNetwork::default().policy.as_str(), "denied");
+        assert_eq!(ai6_diptel::word_of(&RunNetwork::default().policy), "denied");
         assert!(
             crate::directorates::m::policies::EffectivePolicy::shipped_default()
                 .judge_section(
@@ -1586,12 +1575,12 @@ mod tests {
         assert_eq!(settings.validate(), Ok(()));
         let analyst = settings.reach_for("q", &["analysts".to_owned()]);
         assert_eq!(analyst.interpreters, ["python3"]);
-        assert_eq!(analyst.network.policy.as_str(), "limited");
+        assert_eq!(ai6_diptel::word_of(&analyst.network.policy), "limited");
         assert_eq!(analyst.network.allowed_hosts, ["pypi.org"]);
         assert!(analyst.unsandboxed_scripts);
         let both = settings.reach_for("q", &["analysts".to_owned(), "contractors".to_owned()]);
         assert_eq!(
-            both.network.policy.as_str(),
+            ai6_diptel::word_of(&both.network.policy),
             "denied",
             "the strictest table wins"
         );
@@ -1644,7 +1633,7 @@ mod tests {
         .unwrap();
         assert_eq!(open.validate(), Ok(()));
         let ops = open.reach_for("q", &["ops".to_owned()]);
-        assert_eq!(ops.network.policy.as_str(), "limited");
+        assert_eq!(ai6_diptel::word_of(&ops.network.policy), "limited");
         assert_eq!(ops.network.allowed_hosts, ["a.example"]);
         assert!(
             crate::directorates::m::records::from_toml::<AssistantSettings>(
@@ -2289,7 +2278,10 @@ lives = 1"
                 .reaches_nothing()
         );
         assert_eq!(parsed.skills_for("q", &[]), ["eng/charts"]);
-        assert_eq!(parsed.reach_for("q", &[]).network.policy.as_str(), "open");
+        assert_eq!(
+            ai6_diptel::word_of(&parsed.reach_for("q", &[]).network.policy),
+            "open"
+        );
     }
 
     #[test]
@@ -2331,6 +2323,10 @@ mod vocabulary_tests {
         ] {
             assert_eq!(word_of(&variant), word);
             assert_eq!(from_word::<NetworkPolicy>(word), Some(variant));
+            assert_eq!(
+                serde_json::to_string(&variant).unwrap(),
+                format!("\"{word}\"")
+            );
         }
         assert_eq!(from_word::<NetworkPolicy>("unknown-word"), None);
     }

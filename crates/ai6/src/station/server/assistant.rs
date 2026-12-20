@@ -5639,7 +5639,7 @@ auth_token = { secret = "gateway-key" }
     async fn a_pool_limit_applies_to_its_accounts_runs() {
         let (default, _) = network_on_pool("", false).await;
         assert_eq!(
-            default.policy.as_str(),
+            ai6_diptel::word_of(&default.policy),
             "denied",
             "a pool that sets none leaves the record's"
         );
@@ -5648,10 +5648,10 @@ auth_token = { secret = "gateway-key" }
             false,
         )
         .await;
-        assert_eq!(limited.policy.as_str(), "limited");
+        assert_eq!(ai6_diptel::word_of(&limited.policy), "limited");
         assert_eq!(limited.allowed_hosts, ["docs.example.com"]);
         let (open, _) = network_on_pool("assistant_network = \"open\"", false).await;
-        assert_eq!(open.policy.as_str(), "open");
+        assert_eq!(ai6_diptel::word_of(&open.policy), "open");
     }
 
     #[tokio::test]
@@ -5667,7 +5667,7 @@ auth_token = { secret = "gateway-key" }
             "{rejected:?}"
         );
         let (open, rejected) = network_on_pool("assistant_network = \"open\"", true).await;
-        assert_eq!(open.policy.as_str(), "open", "{rejected:?}");
+        assert_eq!(ai6_diptel::word_of(&open.policy), "open", "{rejected:?}");
     }
 
     #[tokio::test]
@@ -8349,7 +8349,7 @@ event_bytes = 7
         let mode = start.assistant.unwrap();
         assert_eq!(mode.interpreters, ["python3"], "only what both name");
         assert_eq!(
-            mode.network.policy.as_str(),
+            ai6_diptel::word_of(&mode.network.policy),
             "limited",
             "never wider than the roster"
         );
@@ -8460,7 +8460,7 @@ event_bytes = 7
             .unwrap();
         assert_eq!(mode.interpreters, ["python3"]);
         assert!(mode.unsandboxed);
-        assert_eq!(mode.network.policy.as_str(), "open");
+        assert_eq!(ai6_diptel::word_of(&mode.network.policy), "open");
         let risks: Vec<_> = events(&loose, "c-u")
             .into_iter()
             .filter(|event| event.kind == AssistantEventKind::Notice)
@@ -8541,7 +8541,7 @@ event_bytes = 7
             "the group narrows interpreters"
         );
         assert_eq!(
-            mode.network.policy.as_str(),
+            ai6_diptel::word_of(&mode.network.policy),
             "denied",
             "the group denies the network"
         );
@@ -8677,7 +8677,7 @@ event_bytes = 7
             mode.interpreters.is_empty(),
             "the restarted harness runs no script"
         );
-        assert_eq!(mode.network.policy.as_str(), "denied");
+        assert_eq!(ai6_diptel::word_of(&mode.network.policy), "denied");
         drop(asked);
         fixture.desk.close_all();
     }

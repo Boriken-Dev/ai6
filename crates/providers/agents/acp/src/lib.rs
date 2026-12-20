@@ -386,9 +386,9 @@ impl Drop for ProfileFile {
 /// The agent's tools an assistant's loadout allows: those that reach her MCP servers, and each
 /// further set only when `mode` gives her what it needs.
 fn allowed_tools(settings: &AcpSettings, mode: &AssistantMode) -> Vec<String> {
-    let reaches_hosts = match mode.network.policy.as_str() {
-        "open" => true,
-        "limited" => !mode.network.allowed_hosts.is_empty(),
+    let reaches_hosts = match mode.network.policy {
+        ai6::NetworkPolicy::Open => true,
+        ai6::NetworkPolicy::Limited => !mode.network.allowed_hosts.is_empty(),
         _ => false,
     };
     let mut tools: Vec<String> = Vec::new();

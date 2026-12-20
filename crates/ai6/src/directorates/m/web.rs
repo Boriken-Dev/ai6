@@ -197,7 +197,7 @@ mod tests {
             &open,
             Some(&ask(NetworkPolicy::Limited, &["a.example.com"])),
         );
-        assert_eq!(limited.network.policy.as_str(), "limited");
+        assert_eq!(ai6_diptel::word_of(&limited.network.policy), "limited");
         assert_eq!(limited.network.allowed_hosts, ["a.example.com"]);
         assert_eq!(limited.refused, None);
         let none = narrowed(&open, Some(&ask(NetworkPolicy::Denied, &[])));
