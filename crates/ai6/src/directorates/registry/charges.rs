@@ -210,6 +210,12 @@ pub struct ChargeRecord {
     /// operator's acknowledgement, makes it `0`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub failed_turns: u32,
+    /// How its failed turns in a row ended, kept while `failed_turns` counts any: what the last
+    /// one said, when the charge may be woken again, and whether none of its tools answered. A
+    /// Station that takes the record up reads the wait and the reason from it, so a restart keeps
+    /// the charge degraded and backing off. Absent when none failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing: Option<ChargeFailing>,
     /// When the turn under way began, as Unix seconds; absent between turns. Its Station writes
     /// it as the turn starts and clears it as the turn ends, so a reader trusts it only while the
     /// lease is live.
@@ -221,6 +227,52 @@ pub struct ChargeRecord {
     /// The roster revision and route the Run that took its last turn was started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_on: Option<RanOn>,
+}
+
+/// What a charge's run of failed turns left, beside the count ([`ChargeRecord::failed_turns`]).
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeFailing {
+    /// How the last failed turn ended, in words.
+    pub reason: String,
+    /// When the charge may be woken again, as Unix seconds; `0` when it may be at once.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub retry_after: f64,
+    /// Whether the failed turns ended with none of the charge's tools answering a call: a turn
+    /// that ends well while its tools are unproven does not end the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools_unanswered: bool,
+}
+
+impl ChargeFailing {
+    /// A failure that ended `reason`, with no wait and its tools answering.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            retry_after: 0.0,
+            tools_unanswered: false,
+        }
+    }
+
+    /// The charge may be woken again at `at`, as Unix seconds.
+    #[must_use]
+    pub fn retry_after(mut self, at: f64) -> Self {
+        self.retry_after = at;
+        self
+    }
+
+    /// Whether none of the charge's tools answered a call in the failed turns.
+    #[must_use]
+    pub fn tools_unanswered(mut self, unanswered: bool) -> Self {
+        self.tools_unanswered = unanswered;
+        self
+    }
+}
+
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// What the Registry keeps of a charge's triage Agent: its Run, beside the charge's own.
@@ -291,6 +343,8 @@ pub struct ChargeUpdate {
     /// Whether the turn that ended failed (or took no harness): counted, or with `false` reset.
     /// A turn's end also clears [`ChargeRecord::running_since`].
     pub turn_failed: Option<bool>,
+    /// How a failed turn ended, kept with `turn_failed: Some(true)`; a turn that ends well drops it.
+    pub failure: Option<ChargeFailing>,
     /// When a turn began running, as Unix seconds.
     pub running_since: Option<f64>,
     /// Clears [`ChargeRecord::running_since`] without a turn having ended: a Station that finds
@@ -356,6 +410,13 @@ impl ChargeUpdate {
     #[must_use]
     pub fn seen(mut self, seen: Vec<String>) -> Self {
         self.seen = Some(seen);
+        self
+    }
+
+    /// Records how the failed turn ended, for [`ChargeRecord::failing`].
+    #[must_use]
+    pub fn turn_failure(mut self, failure: ChargeFailing) -> Self {
+        self.failure = Some(failure);
         self
     }
 
@@ -623,6 +684,7 @@ pub(super) fn claim(
             seen: Vec::new(),
             controls: Vec::new(),
             failed_turns: 0,
+            failing: None,
             running_since: None,
             triage: ChargeTriage::default(),
             ran_on: None,
@@ -736,6 +798,7 @@ pub(super) fn apply(
         } else {
             0
         };
+        record.failing = if failed { update.failure } else { None };
     }
     append_log(record, update.log, limits);
     if let Some(mut seen) = update.seen {
@@ -762,6 +825,7 @@ pub(super) fn acknowledge(
         return Err(invalid_input("who acknowledged a charge must be 1-256 bytes").into());
     }
     let failed = std::mem::take(&mut record.failed_turns);
+    record.failing = None;
     append_log(
         record,
         vec![ChargeLogEntry::new(

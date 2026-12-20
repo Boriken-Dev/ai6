@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::TOOL_FAILED_EVENT;
 use coqui_acp_provider::{
     AgentMessage, AgentSession, BLOCKED_EVENT, CANCELLED_EVENT, COMPLETED_EVENT, FAILED_EVENT,
     LIMIT_EVENT, TEXT_EVENT, TOOL_EVENT,
@@ -30,6 +31,8 @@ const READ_SLICE_MS: i64 = 250;
 const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
 /// Bytes of what the charge said that its logbook keeps of one turn.
 const SAID_BYTES: usize = 1_024;
+/// Bytes of the first failed tool call's error that a failed turn quotes.
+const TOOL_ERROR_BYTES: usize = 300;
 
 /// Which of a charge's two Agents takes a turn: its own, or the triage Agent that looks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +141,10 @@ pub(super) struct Outcome {
     /// Whether its tools answered at least one call during the turn and it did not end on a
     /// limit: a turn that could not act on what it was woken for did neither.
     pub(super) acted: bool,
+    /// How many of the harness's own tool calls ended failed during the turn.
+    pub(super) tool_failures: u32,
+    /// What the first of them said, cut and on one line; empty when none failed.
+    pub(super) first_tool_error: String,
 }
 
 impl Outcome {
@@ -158,6 +165,8 @@ impl Outcome {
             context_tokens: None,
             ran_on: None,
             acted: false,
+            tool_failures: 0,
+            first_tool_error: String::new(),
         }
     }
 }
@@ -732,6 +741,9 @@ struct Read {
     context: u64,
     /// The turn ended because the conversation filled its model's context window.
     window_full: bool,
+    /// Tool calls of the harness that ended failed, and what the first said.
+    tool_failures: u32,
+    first_tool_error: String,
 }
 
 /// Reads `run` until its turn ends, interrupting it past `timeout`.
@@ -756,6 +768,8 @@ fn read_turn(
         lost: false,
         context: 0,
         window_full: false,
+        tool_failures: 0,
+        first_tool_error: String::new(),
     };
     loop {
         if let Some(at) = interrupted {
@@ -810,6 +824,12 @@ fn read_turn(
                 }
             }
             TOOL_EVENT => read.answered = true,
+            TOOL_FAILED_EVENT => {
+                read.tool_failures = read.tool_failures.saturating_add(1);
+                if read.first_tool_error.is_empty() {
+                    read.first_tool_error = one_line(event.text.as_deref().unwrap_or_default());
+                }
+            }
             COMPLETED_EVENT | BLOCKED_EVENT | CANCELLED_EVENT | LIMIT_EVENT => {
                 read.window_full = interrupted.is_none() && super::super::fills_the_window(&event);
                 read.ended = if interrupted.is_some() {
@@ -923,6 +943,18 @@ fn route_check(
         routes::for_conversation(state, operation, &agent, kept.route.as_ref(), &place)?;
     Ok((!stayed)
         .then(|| "its Agent's route has no room, or its Agent no longer names it".to_owned()))
+}
+
+/// A failed tool call's words on one line, cut to [`TOOL_ERROR_BYTES`].
+fn one_line(text: &str) -> String {
+    let flat: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    cut(flat, TOOL_ERROR_BYTES)
 }
 
 /// `text` cut to `bytes` on a character boundary.
@@ -1201,6 +1233,8 @@ fn take_unmasked(
     Outcome {
         ran: true,
         acted,
+        tool_failures: read.tool_failures,
+        first_tool_error: read.first_tool_error,
         ended: read.ended,
         said: cut(read.said.trim().to_owned(), SAID_BYTES),
         run,

@@ -56,7 +56,7 @@ use crate::directorates::m::roster::Operation;
 use crate::directorates::medical::exposure::ExposureGate;
 use crate::directorates::registry::cables::CablePrincipal;
 use crate::directorates::registry::charges::{
-    ChargeError, ChargeLogEntry, ChargeRecord, ChargeUpdate, TURN_WINDOW_SECS,
+    ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate, TURN_WINDOW_SECS,
 };
 use crate::directorates::registry::runs::RunRecord;
 use crate::directorates::section_00::hub::{HubError, RunTarget};
@@ -175,6 +175,25 @@ impl ChargeDesk {
             .collect()
     }
 
+    /// Seconds from `now` until the charge `scope` may be woken again, `0` when it may be, as the
+    /// tests read the wait a failed turn left.
+    #[cfg(test)]
+    pub(super) fn retry_wait_of(&self, scope: &str) -> Option<f64> {
+        let live = self.get(scope)?;
+        let at = *live.retry_at.lock().ok()?;
+        Some((at - unix_now()).max(0.0))
+    }
+
+    /// Lets the charge `scope` be woken at once, as the tests move past a wait.
+    #[cfg(test)]
+    pub(super) fn end_wait_of(&self, scope: &str) {
+        if let Some(live) = self.get(scope)
+            && let Ok(mut at) = live.retry_at.lock()
+        {
+            *at = 0.0;
+        }
+    }
+
     fn get(&self, scope: &str) -> Option<Arc<Live>> {
         self.live.lock().ok()?.get(scope).cloned()
     }
@@ -268,6 +287,9 @@ pub(super) struct Live {
     retry_at: Mutex<f64>,
     /// Turns in a row that failed or took no harness, as the record has them.
     failed_turns: AtomicU32,
+    /// Whether the failed turns in a row ended with none of the charge's tools answering a call:
+    /// a turn that ends well without one does not end the run.
+    tools_unanswered: AtomicBool,
     /// The wake that retries a failed turn has been given since the last turn that ended well.
     retried: AtomicBool,
     /// How the last failed turn ended.
@@ -714,6 +736,15 @@ async fn post(state: &DaemonState, charge: Charge) {
     if !live.busy.load(Ordering::Acquire) {
         live.failed_turns
             .store(record.failed_turns, Ordering::Release);
+        if let Some(failing) = &record.failing {
+            live.tools_unanswered
+                .store(failing.tools_unanswered, Ordering::Release);
+            if let Ok(mut last) = live.last_failure.lock()
+                && last.is_empty()
+            {
+                last.clone_from(&failing.reason);
+            }
+        }
         if record.failed_turns == 0 {
             live.retried.store(false, Ordering::Release);
         }
@@ -784,10 +815,27 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             sleepers_seen: Mutex::new(BTreeMap::new()),
             approval_wakes: Mutex::new(BTreeMap::new()),
             closing: AtomicBool::new(false),
-            retry_at: Mutex::new(0.0),
+            retry_at: Mutex::new(
+                record
+                    .failing
+                    .as_ref()
+                    .map_or(0.0, |failing| failing.retry_after),
+            ),
             failed_turns: AtomicU32::new(record.failed_turns),
+            tools_unanswered: AtomicBool::new(
+                record
+                    .failing
+                    .as_ref()
+                    .is_some_and(|failing| failing.tools_unanswered),
+            ),
             retried: AtomicBool::new(false),
-            last_failure: Mutex::default(),
+            last_failure: Mutex::new(
+                record
+                    .failing
+                    .as_ref()
+                    .map(|failing| failing.reason.clone())
+                    .unwrap_or_default(),
+            ),
             waiting: Mutex::new(VecDeque::new()),
             told: Mutex::default(),
             answered_mark: AtomicU64::new(0),
@@ -1861,16 +1909,6 @@ async fn run_turn(
             )
             .by(&agent),
         );
-        if let Ok(mut retry) = live.retry_at.lock() {
-            *retry = now
-                + state
-                    .station
-                    .limits()
-                    .scheduler
-                    .retry_backoff
-                    .0
-                    .as_secs_f64();
-        }
         if let Ok(mut waiting) = live.waiting.lock() {
             for event in events.into_iter().rev() {
                 // The Reports duty is worked out afresh for the turn that does run, and what triage
@@ -1888,6 +1926,9 @@ async fn run_turn(
             *note = Some(why);
         }
         note_turn(state, live, true, &outcome.ended);
+        wait_to_retry(state, live, now);
+        live.tools_unanswered.store(false, Ordering::Release);
+        update = update.turn_failure(failing_of(live, &outcome.ended));
         let _ = write(state, live, update.turn_ended(true)).await;
         return;
     }
@@ -1917,7 +1958,7 @@ async fn run_turn(
             .iter()
             .any(|event| NEEDS_A_TOOL.contains(&event.kind));
     let ended = if unacted && !outcome.failed() {
-        format!("{} with none of its tools answering a call", outcome.ended)
+        unacted_ended(&outcome)
     } else {
         outcome.ended.clone()
     };
@@ -1926,8 +1967,13 @@ async fn run_turn(
         update = update.log(
             ChargeLogEntry::new(
                 "unacted",
-                "none of its tools answered a call, or the turn ended on a limit: its verifying, \
-                 stuck and health events wait for the next wake",
+                if outcome.tool_failures > 0 {
+                    "its tool calls failed and none answered: its verifying, stuck and health \
+                     events wait for the next wake"
+                } else {
+                    "none of its tools answered a call, or the turn ended on a limit: its \
+                     verifying, stuck and health events wait for the next wake"
+                },
                 now,
             )
             .by(&agent),
@@ -1962,18 +2008,74 @@ async fn run_turn(
             .collect(),
     );
     live.count_wake(&offered);
+    // A turn that ends well while the charge's tools are still unproven (its failed turns ended
+    // with none answering, and none did now) is no recovery: the run and the degraded state stay
+    // until a tool answers or a person acknowledges.
+    let unproven = tools_unproven(
+        failed,
+        outcome.acted,
+        live.failed_turns.load(Ordering::Acquire),
+        live.tools_unanswered.load(Ordering::Acquire),
+    );
+    if unproven {
+        if let Ok(mut last) = live.last_turn_ended.lock() {
+            *last = Some(unix_now());
+        }
+        let _ = write(state, live, update.idle()).await;
+        return;
+    }
     note_turn(state, live, failed, &ended);
-    if failed && let Ok(mut retry) = live.retry_at.lock() {
-        *retry = now
-            + state
-                .station
-                .limits()
-                .scheduler
-                .retry_backoff
-                .0
-                .as_secs_f64();
+    if failed {
+        wait_to_retry(state, live, now);
+        live.tools_unanswered.store(unacted, Ordering::Release);
+        update = update.turn_failure(failing_of(live, &ended));
     }
     let _ = write(state, live, update.turn_ended(failed)).await;
+}
+
+/// Whether a turn that did not fail leaves the run of `failed_turns` failed turns standing: they
+/// ended with none of the tools answering (`tools_unanswered`), and this turn called none
+/// (`acted` is false) either.
+fn tools_unproven(failed: bool, acted: bool, failed_turns: u32, tools_unanswered: bool) -> bool {
+    !failed && !acted && failed_turns > 0 && tools_unanswered
+}
+
+/// What the record keeps of the run of failures the charge is in: how the last turn ended, the wait
+/// before its next wake, and whether its tools answered.
+fn failing_of(live: &Live, ended: &str) -> ChargeFailing {
+    let retry_after = live.retry_at.lock().map_or(0.0, |at| *at);
+    ChargeFailing::new(ended.chars().take(FAILURE_CHARS).collect::<String>())
+        .retry_after(retry_after)
+        .tools_unanswered(live.tools_unanswered.load(Ordering::Acquire))
+}
+
+/// Characters of how a failed turn ended that the record keeps.
+const FAILURE_CHARS: usize = 1_024;
+
+/// Holds the charge back from its next wake: `retry_backoff`, doubled for each turn it failed in a
+/// row before this one, up to `retry_backoff_max` (as a Mission's start retry waits). Counts the
+/// failure [`note_turn`] just added.
+fn wait_to_retry(state: &DaemonState, live: &Live, now: f64) {
+    let limits = &state.station.limits().scheduler;
+    let wait =
+        crate::backoff::Backoff::doubling(limits.retry_backoff.0, limits.retry_backoff_max.0)
+            .wait_after(live.failed_turns.load(Ordering::Acquire));
+    if let Ok(mut retry) = live.retry_at.lock() {
+        *retry = now + wait.as_secs_f64();
+    }
+}
+
+/// How a turn that acted on nothing ended, in words. When the harness's tool calls were attempted
+/// and failed, the first one's error is quoted; "none of its tools answering a call" is for a turn
+/// that attempted none.
+fn unacted_ended(outcome: &turn::Outcome) -> String {
+    if outcome.tool_failures == 0 {
+        return format!("{} with none of its tools answering a call", outcome.ended);
+    }
+    format!(
+        "{} with {} of its tool calls failing and none answering; the first said: {}",
+        outcome.ended, outcome.tool_failures, outcome.first_tool_error
+    )
 }
 
 /// Counts a turn that ended `ended` in the charge's run of failures, and journals a failed one with
@@ -2224,4 +2326,37 @@ fn held_lanes(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod unacted_words {
+    use super::*;
+
+    #[test]
+    fn a_good_turn_with_no_tool_answering_does_not_end_a_run_that_ended_so() {
+        assert!(tools_unproven(false, false, 3, true));
+        assert!(!tools_unproven(false, true, 3, true), "a tool answered");
+        assert!(!tools_unproven(true, false, 3, true), "the turn failed");
+        assert!(
+            !tools_unproven(false, false, 3, false),
+            "the failures were of another kind"
+        );
+        assert!(!tools_unproven(false, false, 0, true), "no run to keep");
+    }
+
+    /// With no call attempted the words stay "none of its tools answering a call".
+    #[test]
+    fn a_turn_that_attempted_no_call_keeps_the_old_words() {
+        let mut outcome = turn::Outcome::refused("completed".to_owned());
+        assert_eq!(
+            unacted_ended(&outcome),
+            "completed with none of its tools answering a call"
+        );
+        outcome.tool_failures = 2;
+        outcome.first_tool_error = "no host".to_owned();
+        assert_eq!(
+            unacted_ended(&outcome),
+            "completed with 2 of its tool calls failing and none answering; the first said: no host"
+        );
+    }
 }

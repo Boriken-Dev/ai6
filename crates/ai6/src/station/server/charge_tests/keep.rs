@@ -2123,3 +2123,64 @@ async fn a_station_charge_has_neither_restart_nor_propose() {
     assert!(names.contains(&"wake_charge".to_owned()));
     charges::close_all(&state).await;
 }
+
+/// A turn woken for a Mission waiting to be verified whose harness tool calls all failed names the
+/// failure: what the first call said, not "none of its tools answering a call".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_whose_tool_calls_all_failed_names_the_spawn_error() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("q1", "stn-q1");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_verifying_after = 0\nfailing_after = 1\n", true),
+        "",
+    );
+    let m_key = charges::run_key(&ChargeScope::M);
+    listen(&m_key);
+    let spawn = "exec: failed to spawn code-mode host /x/codex-code-mode-host: No such file or \
+                 directory (os error 2)";
+    TOOL_ERRORS
+        .lock()
+        .unwrap()
+        .insert(m_key.clone(), spawn.to_owned());
+    seed(&state, "NOCH", "elsewhere", "v-q1", "verifying");
+    headquarters_until(&state, "M's turn fails naming its tools", || {
+        !charge_degradations(&state).is_empty()
+    })
+    .await;
+    let found = charge_degradations(&state);
+    let reason = &found[0].reason;
+    assert!(
+        reason.contains("failed to spawn code-mode host /x/codex-code-mode-host")
+            && !reason.contains("none of its tools answering a call"),
+        "{reason}"
+    );
+    // The retry turn that follows still carries the Mission's verifying event, so it is unacted again:
+    // the charge stays degraded and its count does not fall.
+    TOOL_ERRORS.lock().unwrap().remove(&m_key);
+    let kept = state.intake.charge("m").unwrap().unwrap();
+    assert!(
+        kept.failing
+            .as_ref()
+            .is_some_and(|failing| failing.tools_unanswered)
+    );
+    let before = kept.failed_turns;
+    state.charges.end_wait_of("m");
+    let turns_of_m = |state: &DaemonState| {
+        state.intake.charge("m").unwrap().map_or(0, |record| {
+            record
+                .logbook
+                .iter()
+                .filter(|entry| entry.kind == "turn")
+                .count()
+        })
+    };
+    let first = turns_of_m(&state);
+    headquarters_until(&state, "M's retry turn", || turns_of_m(&state) > first).await;
+    assert!(state.intake.charge("m").unwrap().unwrap().failed_turns >= before);
+    assert!(!charge_degradations(&state).is_empty());
+    charges::close_all(&state).await;
+}

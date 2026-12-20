@@ -432,6 +432,7 @@ mod tests {
             seen: Vec::new(),
             controls: Vec::new(),
             failed_turns: 2,
+            failing: None,
             running_since: Some(112.0),
             triage: crate::directorates::registry::charges::ChargeTriage::default(),
             ran_on: None,

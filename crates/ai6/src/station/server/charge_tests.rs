@@ -73,6 +73,10 @@ fn act(key: &str, text: &str, environment: &BTreeMap<String, String>) {
 /// The charges, by Run name, whose turns the stand-in ends `failed` while they are listed.
 static FAILING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// What the stand-in of a charge, by Run name, reports as the error of a failed tool call in each
+/// turn while it is listed: the harness's tool host that cannot start, say.
+static TOOL_ERRORS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
 /// The charges, by Run name, whose next turn the stand-in ends at a full context window, once.
 static WINDOW_ONCE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// The charges whose every turn ends at a full context window while they are listed.
@@ -301,10 +305,14 @@ impl ChargeRun {
         environment: BTreeMap<String, String>,
         terminal: Object<dyn AgentTerminal>,
     ) -> Self {
-        let events = echoed(&key, &environment, answer(&key, &run));
+        let mut events = VecDeque::new();
+        if let Some(error) = TOOL_ERRORS.lock().unwrap().get(&key).cloned() {
+            events.push_back(event(crate::TOOL_FAILED_EVENT, Some(error)));
+        }
+        events.extend(echoed(&key, &environment, answer(&key, &run)));
         Self {
             environment,
-            events: Mutex::new(VecDeque::from(events)),
+            events: Mutex::new(events),
             key,
             run,
             holding: Default::default(),
@@ -399,6 +407,12 @@ impl AgentSession for ChargeRun {
         if message.text == "hold" {
             self.holding.store(true, Ordering::Release);
             return Ok(());
+        }
+        if let Some(error) = TOOL_ERRORS.lock().unwrap().get(&self.key).cloned() {
+            self.events
+                .lock()
+                .unwrap()
+                .push_back(event(crate::TOOL_FAILED_EVENT, Some(error)));
         }
         self.events.lock().unwrap().extend(echoed(
             &self.key,
@@ -1156,6 +1170,91 @@ async fn a_retry_that_ends_well_clears_the_failure_and_is_not_followed_by_anothe
     tend_for(&state, 350).await;
     assert_eq!(turns(&state, tag), 2);
     charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consecutive_failed_turns_wait_five_ten_twenty_seconds_up_to_the_maximum_and_a_success_resets_it()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "f5";
+    FAILING.lock().unwrap().insert(key(tag));
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    let waits = |state: &DaemonState| state.charges.retry_wait_of(&scope(tag)).unwrap();
+    let near = |got: f64, want: f64| (want - 2.0..=want).contains(&got);
+    let maximum = state
+        .station
+        .limits()
+        .scheduler
+        .retry_backoff_max
+        .0
+        .as_secs_f64();
+    for (turn, want) in [(1, 5.0_f64), (2, 10.0), (3, 20.0), (4, 40.0)] {
+        control(&state, tag, &format!("turn {turn}"));
+        tend_until(&state, "a failed turn", || turns(&state, tag) == turn).await;
+        let got = waits(&state);
+        assert!(
+            near(got, want.min(maximum)),
+            "turn {turn} waits {got}, wanted {want}"
+        );
+        state.charges.end_wait_of(&scope(tag));
+    }
+    // A turn that ends well resets the wait.
+    FAILING.lock().unwrap().remove(&key(tag));
+    control(&state, tag, "turn 5");
+    tend_until(&state, "a good turn", || turns(&state, tag) == 5).await;
+    assert_eq!(record(&state, tag).failed_turns, 0);
+    FAILING.lock().unwrap().insert(key(tag));
+    state.charges.end_wait_of(&scope(tag));
+    control(&state, tag, "turn 6");
+    tend_until(&state, "a failed turn", || turns(&state, tag) == 6).await;
+    let got = waits(&state);
+    assert!(
+        near(got, 5.0),
+        "after a success the wait starts again: {got}"
+    );
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_failure_count_the_reason_and_the_wait_survive_a_station_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "f6";
+    FAILING.lock().unwrap().insert(key(tag));
+    let before = station(root.path(), tag, "test", "", "");
+    charges::tend(&before, false, true).await;
+    for turn in 1..=3 {
+        control(&before, tag, &format!("turn {turn}"));
+        tend_until(&before, "a failed turn", || turns(&before, tag) == turn).await;
+        before.charges.end_wait_of(&scope(tag));
+    }
+    let wait = before.charges.retry_wait_of(&scope(tag)).unwrap();
+    assert_eq!(wait, 0.0, "the test ended the wait");
+    // The wait the third failure left is in the record, not only in this Station's memory.
+    let kept = record(&before, tag);
+    assert_eq!(kept.failed_turns, 3);
+    let failing = kept
+        .failing
+        .clone()
+        .expect("the record keeps how it failed");
+    assert!(failing.reason.contains("the model refused"), "{failing:?}");
+    assert!(failing.retry_after > 0.0, "{failing:?}");
+    drop(before);
+
+    // Reopened over the same Registry: degraded at once, naming the same failure, and held back.
+    let after = station(root.path(), tag, "test", "", "");
+    charges::tend(&after, false, true).await;
+    let found = charge_degradations(&after);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].reason.contains("3 turns") && found[0].reason.contains("the model refused"),
+        "{}",
+        found[0].reason
+    );
+    assert_eq!(record(&after, tag).failed_turns, 3);
+    let held = after.charges.retry_wait_of(&scope(tag)).unwrap();
+    assert!(held > 0.0, "the restart does not skip the wait: {held}");
+    charges::close_all(&after).await;
 }
 
 fn charge_degradations(state: &DaemonState) -> Vec<crate::directorates::m::placement::Degradation> {
