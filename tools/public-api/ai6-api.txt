@@ -117,6 +117,21 @@ pub fn ai6_api::account::Egress::into_object(self) -> guatiao::library::kind::ob
 impl ai6_api::account::Egress for guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>::fetch(&self, ai6_api::account::HttpRequest) -> core::result::Result<ai6_api::account::HttpResponse, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::Egress> where Self: core::marker::Sized + core::marker::Send + 'static
+pub mod ai6_api::handler_terminal
+pub struct ai6_api::handler_terminal::Link
+pub ai6_api::handler_terminal::Link::last: std::sync::poison::mutex::Mutex<alloc::vec::Vec<u8>>
+pub ai6_api::handler_terminal::Link::rebuilt: core::sync::atomic::AtomicBool
+impl ai6_api::handler_terminal::Link
+pub fn ai6_api::handler_terminal::Link::kill(&self)
+pub struct ai6_api::handler_terminal::TerminalSpawn
+pub ai6_api::handler_terminal::TerminalSpawn::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6_api::handler_terminal::TerminalSpawn::launch_environment: bool
+pub ai6_api::handler_terminal::TerminalSpawn::limits: ai6_api::terminal::TerminalOutputLimits
+pub ai6_api::handler_terminal::TerminalSpawn::link: alloc::sync::Arc<ai6_api::handler_terminal::Link>
+pub ai6_api::handler_terminal::TerminalSpawn::terminal: guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>
+impl coqui_acp_harness::process::Spawn for ai6_api::handler_terminal::TerminalSpawn
+pub fn ai6_api::handler_terminal::TerminalSpawn::spawn(&self, &coqui_acp_harness::process::Launch) -> core::io::error::Result<coqui_acp_harness::process::Spawned>
+pub fn ai6_api::handler_terminal::child_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &coqui_acp_harness::process::Launch) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub mod ai6_api::safehouse
 pub struct ai6_api::safehouse::Change
 pub ai6_api::safehouse::Change::author: alloc::string::String
@@ -264,6 +279,67 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::board
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+pub mod ai6_api::terminal
+pub enum ai6_api::terminal::StreamLine
+pub ai6_api::terminal::StreamLine::Json
+pub ai6_api::terminal::StreamLine::Json::rebuilt: bool
+pub ai6_api::terminal::StreamLine::Json::text: alloc::vec::Vec<u8>
+pub ai6_api::terminal::StreamLine::Json::value: ai6_api::OpaqueJson
+pub ai6_api::terminal::StreamLine::Text(alloc::string::String)
+pub struct ai6_api::terminal::ExitInfo
+pub ai6_api::terminal::ExitInfo::code: core::option::Option<i64>
+pub ai6_api::terminal::ExitInfo::running: bool
+pub ai6_api::terminal::ExitInfo::signal: core::option::Option<i64>
+pub struct ai6_api::terminal::JsonLines
+impl ai6_api::terminal::JsonLines
+pub fn ai6_api::terminal::JsonLines::finish(&mut self) -> core::option::Option<ai6_api::terminal::StreamLine>
+pub fn ai6_api::terminal::JsonLines::new(&ai6_api::terminal::TerminalOutputLimits) -> Self
+pub fn ai6_api::terminal::JsonLines::next_line(&mut self) -> core::option::Option<ai6_api::terminal::StreamLine>
+pub fn ai6_api::terminal::JsonLines::push(&mut self, &[u8])
+pub struct ai6_api::terminal::Spec
+pub ai6_api::terminal::Spec::argv: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::terminal::Spec::cols: u16
+pub ai6_api::terminal::Spec::cwd: core::option::Option<alloc::string::String>
+pub ai6_api::terminal::Spec::env: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
+pub ai6_api::terminal::Spec::rows: u16
+#[non_exhaustive] pub struct ai6_api::terminal::TerminalOutputLimits
+pub ai6_api::terminal::TerminalOutputLimits::csi_bytes: ai6_api::Limit
+pub ai6_api::terminal::TerminalOutputLimits::json_line_bytes: ai6_api::Limit
+impl core::default::Default for ai6_api::terminal::TerminalOutputLimits
+pub fn ai6_api::terminal::TerminalOutputLimits::default() -> Self
+pub const ai6_api::terminal::READ_TIMED_OUT: i64
+pub const ai6_api::terminal::STREAM_COLS: u16
+pub trait ai6_api::terminal::AgentTerminal: core::marker::Send + core::marker::Sync
+pub fn ai6_api::terminal::AgentTerminal::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6_api::terminal::AgentTerminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::AgentTerminal::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+impl ai6_api::terminal::AgentTerminal for guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub trait ai6_api::terminal::TerminalOutputLimitsSetters: coqui_builder::builder::Holds<ai6_api::terminal::TerminalOutputLimits> + core::marker::Sized
+pub fn ai6_api::terminal::TerminalOutputLimitsSetters::csi_bytes(self, impl core::convert::Into<ai6_api::Limit>) -> Self
+pub fn ai6_api::terminal::TerminalOutputLimitsSetters::json_line_bytes(self, impl core::convert::Into<ai6_api::Limit>) -> Self
+pub trait ai6_api::terminal::TerminalRun: core::marker::Send + core::marker::Sync
+pub fn ai6_api::terminal::TerminalRun::exit_status(&self, i64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::exit_status_in(&self, i64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6_api::terminal::TerminalRun::kill(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::pid(&self) -> i64
+pub fn ai6_api::terminal::TerminalRun::read(&self, &mut [u8], i64) -> core::result::Result<i64, guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::resize(&self, i64, i64) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::write(&self, &[u8]) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+impl ai6_api::terminal::TerminalRun for guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::exit_status(&self, i64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::exit_status_in(&self, i64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::kill(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::pid(&self) -> i64
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::read(&self, &mut [u8], i64) -> core::result::Result<i64, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::resize(&self, i64, i64) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::write(&self, &[u8]) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::exit_code_text(i64) -> alloc::string::String
+pub fn ai6_api::terminal::strip_controls(&[u8], ai6_api::Limit) -> alloc::vec::Vec<u8>
 pub mod ai6_api::tracker
 pub enum ai6_api::tracker::TargetKind
 pub ai6_api::tracker::TargetKind::Delete
@@ -439,3 +515,49 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::rep
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::target(&self, ai6_api::tracker::TargetLookup) -> core::result::Result<ai6_api::tracker::TargetAnswer, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::closes_issue(&str, &str, u64) -> bool
+pub struct ai6_api::Limit(_)
+impl ai6_api::Limit
+pub const ai6_api::Limit::UNBOUNDED: Self
+pub fn ai6_api::Limit::allows<N: core::convert::TryInto<u64>>(self, N) -> bool
+pub const fn ai6_api::Limit::at(u64) -> Self
+pub const fn ai6_api::Limit::get(self) -> core::option::Option<u64>
+pub fn ai6_api::Limit::or_max(self) -> usize
+impl coqui_builder::describe::leaf::Leaf for ai6_api::Limit
+pub const ai6_api::Limit::ORDERED: bool
+pub const ai6_api::Limit::TYPE: &'static str
+pub fn ai6_api::Limit::from_text(&str) -> core::result::Result<Self, coqui_builder::describe::leaf::LeafError>
+pub fn ai6_api::Limit::order(&Self, &Self) -> core::option::Option<core::cmp::Ordering>
+pub fn ai6_api::Limit::to_text(&self) -> alloc::string::String
+impl core::fmt::Display for ai6_api::Limit
+pub fn ai6_api::Limit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl guatiao::schema::describe::Schema for ai6_api::Limit
+pub fn ai6_api::Limit::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl guatiao::value::convert::FromValue for ai6_api::Limit
+pub fn ai6_api::Limit::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
+impl guatiao::value::convert::ToValue for ai6_api::Limit
+pub fn ai6_api::Limit::to_value_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+impl serde_core::ser::Serialize for ai6_api::Limit
+pub fn ai6_api::Limit::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6_api::Limit
+pub fn ai6_api::Limit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6_api::OpaqueJson(_)
+impl ai6_api::OpaqueJson
+pub fn ai6_api::OpaqueJson::as_deserializer(&self) -> impl serde_core::de::IntoDeserializer<'_, serde_json::error::Error>
+pub fn ai6_api::OpaqueJson::canonical(&self) -> alloc::string::String
+pub fn ai6_api::OpaqueJson::capture(impl serde_core::ser::Serialize) -> serde_json::error::Result<Self>
+pub fn ai6_api::OpaqueJson::decode<T: serde_core::de::DeserializeOwned>(self) -> serde_json::error::Result<T>
+pub fn ai6_api::OpaqueJson::is_empty_object(&self) -> bool
+pub fn ai6_api::OpaqueJson::is_null(&self) -> bool
+pub fn ai6_api::OpaqueJson::is_object(&self) -> bool
+pub fn ai6_api::OpaqueJson::read<T: serde_core::de::DeserializeOwned>(&self) -> core::option::Option<T>
+pub fn ai6_api::OpaqueJson::rewrite_strings(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
+pub fn ai6_api::OpaqueJson::rewrite_values(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
+impl ai6_api::OpaqueJson
+pub fn ai6_api::OpaqueJson::json(&self) -> serde_json::value::Value
+pub fn ai6_api::OpaqueJson::of(serde_json::value::Value) -> Self
+impl guatiao::schema::describe::Schema for ai6_api::OpaqueJson
+pub fn ai6_api::OpaqueJson::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+pub const ai6_api::NO_BOUND: &str
+pub const ai6_api::NO_BOUND_LABEL: &str
+pub fn ai6_api::is_no_bound(&guatiao::value::value::Value) -> bool
+pub fn ai6_api::unbounded_in(guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>

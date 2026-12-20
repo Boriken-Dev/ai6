@@ -1,5 +1,20 @@
 pub mod ai6_diptel
 pub mod ai6_diptel::station
+pub enum ai6_diptel::station::NoticeKind
+pub ai6_diptel::station::NoticeKind::MadePrivate
+pub ai6_diptel::station::NoticeKind::NonDefault
+pub ai6_diptel::station::NoticeKind::NotApplied
+pub ai6_diptel::station::NoticeKind::OpenToOthers
+pub ai6_diptel::station::NoticeKind::Other(alloc::string::String)
+pub ai6_diptel::station::NoticeKind::PinnedBySha1
+pub ai6_diptel::station::NoticeKind::PluginMismatch
+pub ai6_diptel::station::NoticeKind::PluginUnpinned
+pub ai6_diptel::station::NoticeKind::Unavailable
+pub ai6_diptel::station::NoticeKind::Unencrypted
+pub enum ai6_diptel::station::SettingsClass
+pub ai6_diptel::station::SettingsClass::Configured
+pub ai6_diptel::station::SettingsClass::Fallback
+pub ai6_diptel::station::SettingsClass::RiskStatus
 pub struct ai6_diptel::station::CheckIn
 pub ai6_diptel::station::CheckIn::capacity: usize
 pub ai6_diptel::station::CheckIn::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -63,9 +78,27 @@ pub ai6_diptel::station::SettingFinding::value: alloc::string::String
 impl ai6_diptel::station::SettingFinding
 pub fn ai6_diptel::station::SettingFinding::line(&self) -> alloc::string::String
 pub fn ai6_diptel::station::SettingFinding::refusal_line(&self) -> alloc::string::String
+pub struct ai6_diptel::station::SettingsNotice
+pub ai6_diptel::station::SettingsNotice::class: ai6_diptel::station::SettingsClass
+pub ai6_diptel::station::SettingsNotice::default: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::SettingsNotice::detail: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::SettingsNotice::kind: ai6_diptel::station::NoticeKind
+pub ai6_diptel::station::SettingsNotice::path: alloc::string::String
+pub ai6_diptel::station::SettingsNotice::scope: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::SettingsNotice::value: core::option::Option<alloc::string::String>
+impl ai6_diptel::station::SettingsNotice
+pub fn ai6_diptel::station::SettingsNotice::default_value(self, impl core::fmt::Display) -> Self
+pub fn ai6_diptel::station::SettingsNotice::detail(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::SettingsNotice::fallback(ai6_diptel::station::NoticeKind, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::SettingsNotice::in_scope(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::SettingsNotice::line(&self) -> alloc::string::String
+pub fn ai6_diptel::station::SettingsNotice::new(ai6_diptel::station::SettingsClass, ai6_diptel::station::NoticeKind, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::SettingsNotice::non_default(impl core::convert::Into<alloc::string::String>, impl core::fmt::Display, impl core::fmt::Display) -> Self
+pub fn ai6_diptel::station::SettingsNotice::risk(ai6_diptel::station::NoticeKind, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::SettingsNotice::value(self, impl core::fmt::Display) -> Self
 pub struct ai6_diptel::station::SettingsStatus
 pub ai6_diptel::station::SettingsStatus::findings: alloc::vec::Vec<ai6_diptel::station::SettingFinding>
-pub ai6_diptel::station::SettingsStatus::notices: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::SettingsStatus::notices: alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub ai6_diptel::station::SettingsStatus::policy: alloc::string::String
 pub const ai6_diptel::station::SOURCE_FACTS_KEY: &str
 pub type ai6_diptel::station::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6_diptel::station::PublishedSource>>
@@ -78,8 +111,6 @@ pub ai6_diptel::ControlAction::Resume
 pub ai6_diptel::ControlAction::Retry
 impl ai6_diptel::ControlAction
 pub const ai6_diptel::ControlAction::ALL: [Self; 6]
-pub const fn ai6_diptel::ControlAction::as_str(self) -> &'static str
-pub fn ai6_diptel::ControlAction::parse(&str) -> core::option::Option<Self>
 pub enum ai6_diptel::IncomingFrame
 pub ai6_diptel::IncomingFrame::Closed(u64)
 pub ai6_diptel::IncomingFrame::Control(ai6_diptel::MissionControl)
@@ -99,9 +130,6 @@ pub ai6_diptel::RunState::Queued
 pub ai6_diptel::RunState::Stalled
 pub ai6_diptel::RunState::Verifying
 pub ai6_diptel::RunState::Working
-impl ai6_diptel::RunState
-pub const fn ai6_diptel::RunState::as_str(self) -> &'static str
-pub fn ai6_diptel::RunState::parse(&str) -> core::option::Option<Self>
 #[non_exhaustive] pub enum ai6_diptel::TerminalDirection
 pub ai6_diptel::TerminalDirection::Input
 pub ai6_diptel::TerminalDirection::Output
@@ -218,8 +246,10 @@ pub const ai6_diptel::MAX_ID_BYTES: usize
 pub const ai6_diptel::MAX_REASON_BYTES: usize
 pub const ai6_diptel::MAX_TERMINAL_BYTES: usize
 pub fn ai6_diptel::control_frames(&ai6_diptel::MissionControl) -> core::result::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>), guatiao::value::error::ValueError>
+pub fn ai6_diptel::from_word<T: guatiao::value::convert::FromValue>(&str) -> core::option::Option<T>
 pub fn ai6_diptel::gap_frames(&ai6_diptel::TerminalGap) -> core::result::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>), guatiao::value::error::ValueError>
 pub fn ai6_diptel::lifecycle_frames(&ai6_diptel::LifecycleEvent) -> core::result::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>), guatiao::value::error::ValueError>
 pub fn ai6_diptel::resize_frames(&ai6_diptel::TerminalResize) -> core::result::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>), guatiao::value::error::ValueError>
 pub fn ai6_diptel::terminal_frames(&ai6_diptel::TerminalData) -> core::result::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>), guatiao::value::error::ValueError>
 pub fn ai6_diptel::valid_reason(&str) -> bool
+pub fn ai6_diptel::word_of<T: guatiao::value::convert::ToValue>(&T) -> alloc::string::String

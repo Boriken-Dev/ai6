@@ -14,6 +14,29 @@ pub use universal_exports::LaunchManifest
 pub use universal_exports::MissionRun
 pub use universal_exports::QuestionView
 pub use universal_exports::StationBoard
+pub mod universal_exports::gateway_keys
+pub enum universal_exports::gateway_keys::KeyStanding
+pub universal_exports::gateway_keys::KeyStanding::FileKept
+pub universal_exports::gateway_keys::KeyStanding::Missing
+pub universal_exports::gateway_keys::KeyStanding::Named
+pub universal_exports::gateway_keys::KeyStanding::NamedMissing
+pub struct universal_exports::gateway_keys::BuiltInSecrets
+impl universal_exports::gateway_keys::KeySecrets for universal_exports::gateway_keys::BuiltInSecrets
+pub fn universal_exports::gateway_keys::BuiltInSecrets::read(&self, &ai6::bootstrap::SecretRef) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, alloc::string::String>
+pub fn universal_exports::gateway_keys::BuiltInSecrets::store_new(&self, &ai6::bootstrap::SecretRef, &str) -> core::result::Result<bool, alloc::string::String>
+pub struct universal_exports::gateway_keys::HeldKey<T>
+pub universal_exports::gateway_keys::HeldKey::key: T
+pub universal_exports::gateway_keys::HeldKey::made: bool
+pub trait universal_exports::gateway_keys::KeySecrets
+pub fn universal_exports::gateway_keys::KeySecrets::read(&self, &ai6::bootstrap::SecretRef) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, alloc::string::String>
+pub fn universal_exports::gateway_keys::KeySecrets::store_new(&self, &ai6::bootstrap::SecretRef, &str) -> core::result::Result<bool, alloc::string::String>
+impl universal_exports::gateway_keys::KeySecrets for universal_exports::gateway_keys::BuiltInSecrets
+pub fn universal_exports::gateway_keys::BuiltInSecrets::read(&self, &ai6::bootstrap::SecretRef) -> core::result::Result<core::option::Option<zeroize::Zeroizing<alloc::string::String>>, alloc::string::String>
+pub fn universal_exports::gateway_keys::BuiltInSecrets::store_new(&self, &ai6::bootstrap::SecretRef, &str) -> core::result::Result<bool, alloc::string::String>
+pub fn universal_exports::gateway_keys::describe_standing(&str, &ai6::bootstrap::GatewayKey, &universal_exports::gateway_keys::KeyStanding, &str) -> (alloc::string::String, bool)
+pub fn universal_exports::gateway_keys::link_key(&dyn universal_exports::gateway_keys::KeySecrets, &str, &ai6::bootstrap::GatewayKey, cabuya::auth::Method, bool) -> core::result::Result<universal_exports::gateway_keys::HeldKey<cabuya::auth::Identity>, alloc::string::String>
+pub fn universal_exports::gateway_keys::pages_key(&dyn universal_exports::gateway_keys::KeySecrets, &str, &ai6::bootstrap::GatewayKey, bool) -> core::result::Result<universal_exports::gateway_keys::HeldKey<universal_exports::PagesKey>, alloc::string::String>
+pub fn universal_exports::gateway_keys::standing(&dyn universal_exports::gateway_keys::KeySecrets, &str, &ai6::bootstrap::GatewayKey, bool) -> core::result::Result<universal_exports::gateway_keys::KeyStanding, alloc::string::String>
 pub mod universal_exports::liaison
 pub use universal_exports::liaison::LIAISON_PREFIX
 pub use universal_exports::liaison::LIAISON_STATION
@@ -45,7 +68,7 @@ pub fn universal_exports::liaison::Liaison::subscribe_to_task(&self, &coqui_a2a:
 impl core::fmt::Debug for universal_exports::liaison::Liaison
 pub fn universal_exports::liaison::Liaison::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::liaison::LiaisonConfig
-pub universal_exports::liaison::LiaisonConfig::max_links: ai6::bounds::Limit
+pub universal_exports::liaison::LiaisonConfig::max_links: ai6_api::limit::Limit
 pub universal_exports::liaison::LiaisonConfig::peers: alloc::collections::btree::map::BTreeMap<alloc::string::String, universal_exports::liaison::LiaisonPeer>
 pub universal_exports::liaison::LiaisonConfig::plain_beyond_loopback: bool
 pub universal_exports::liaison::LiaisonConfig::poll: core::time::Duration
@@ -73,6 +96,7 @@ impl universal_exports::liaison::LinkListener
 pub fn universal_exports::liaison::LinkListener::local_addr(&self) -> core::net::socket_addr::SocketAddr
 pub fn universal_exports::liaison::LinkListener::peer_id(&self) -> &str
 pub fn universal_exports::liaison::LinkListener::start(&universal_exports::liaison::Liaison, core::net::socket_addr::SocketAddr, core::option::Option<alloc::sync::Arc<rustls::server::server_conn::ServerConfig>>, &std::path::Path) -> core::result::Result<Self, universal_exports::liaison::LiaisonError>
+pub fn universal_exports::liaison::LinkListener::start_with(&universal_exports::liaison::Liaison, core::net::socket_addr::SocketAddr, core::option::Option<alloc::sync::Arc<rustls::server::server_conn::ServerConfig>>, cabuya::auth::Identity) -> core::result::Result<Self, universal_exports::liaison::LiaisonError>
 impl core::fmt::Debug for universal_exports::liaison::LinkListener
 pub fn universal_exports::liaison::LinkListener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for universal_exports::liaison::LinkListener
@@ -287,7 +311,7 @@ pub universal_exports::AgentView::routes: alloc::vec::Vec<universal_exports::Age
 pub struct universal_exports::AssistantConfig
 impl universal_exports::AssistantConfig
 pub fn universal_exports::AssistantConfig::agent_id(&self) -> &str
-pub fn universal_exports::AssistantConfig::cable_limits(self, ai6::bounds::Limit, ai6::bounds::Seconds) -> Self
+pub fn universal_exports::AssistantConfig::cable_limits(self, ai6_api::limit::Limit, ai6::bounds::Seconds) -> Self
 pub fn universal_exports::AssistantConfig::external_limits(self, ai6::directorates::m::assistant::limits::AssistantExternalLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::gateway_limits(self, ai6::directorates::m::assistant::limits::AssistantGatewayLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::limits(self, ai6::directorates::m::assistant::limits::AssistantLimits) -> core::result::Result<Self, universal_exports::GatewayError>
@@ -409,6 +433,7 @@ pub fn universal_exports::Gateway::access_admin(self, alloc::sync::Arc<universal
 pub fn universal_exports::Gateway::access_providers(self, universal_exports::AccessProviders) -> Self
 pub fn universal_exports::Gateway::accounts(self, alloc::sync::Arc<dyn coqui_access::kind::Accounts>) -> Self
 pub fn universal_exports::Gateway::agent_links(self, impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, universal_exports::GatewayError>
+pub fn universal_exports::Gateway::agent_links_with(self, cabuya::auth::Identity) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::Gateway::assistant_agent(&self) -> core::option::Option<alloc::string::String>
 pub fn universal_exports::Gateway::assistant_config(self, universal_exports::AssistantConfig) -> Self
 pub async fn universal_exports::Gateway::attach(&self, &ai6_diptel::RunId, &str, u64) -> core::result::Result<universal_exports::Attachment, universal_exports::GatewayError>
@@ -444,7 +469,7 @@ pub fn universal_exports::Gateway::relay(&self) -> core::option::Option<&alloc::
 pub fn universal_exports::Gateway::relay_key(self, universal_exports::relay::RelayKey) -> Self
 pub fn universal_exports::Gateway::roster(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
 pub fn universal_exports::Gateway::router(self) -> axum::routing::Router
-pub fn universal_exports::Gateway::secret_prompt_warnings(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn universal_exports::Gateway::secret_prompt_warnings(&self) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn universal_exports::Gateway::secret_requester(self, ai6::directorates::q::sealing::signing::Signer, f64) -> Self
 pub fn universal_exports::Gateway::secret_trust(self, ai6::directorates::q::sealing::signing::Trust) -> Self
 pub async fn universal_exports::Gateway::serve_loopback<F>(self, u16, F) -> core::result::Result<(), core::io::error::Error> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
@@ -457,6 +482,7 @@ pub fn universal_exports::Gateway::terminal_bytes(&self, &ai6_diptel::RunId) -> 
 pub fn universal_exports::Gateway::with_registry(universal_exports::GatewayConfig, alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>) -> Self
 impl universal_exports::Gateway
 pub fn universal_exports::Gateway::browser_links(self, &std::path::Path, bool) -> core::result::Result<Self, cabuya::Error>
+pub fn universal_exports::Gateway::browser_links_with(self, cabuya::auth::Identity, bool) -> core::result::Result<Self, cabuya::Error>
 pub fn universal_exports::Gateway::start_browser_webtransport(&self, core::net::socket_addr::SocketAddr, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>) -> core::io::error::Result<universal_exports::BrowserWebTransport>
 impl universal_exports::Gateway
 pub fn universal_exports::Gateway::record_link_key(&self) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
@@ -476,9 +502,9 @@ pub fn universal_exports::GatewayConfig::attach_token_ttl(&self) -> core::time::
 pub fn universal_exports::GatewayConfig::login_limits(self, universal_exports::LoginLimits) -> Self
 pub fn universal_exports::GatewayConfig::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, universal_exports::GatewayLimits, core::time::Duration, core::time::Duration) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::GatewayConfig::public_origin(&self) -> &str
-pub fn universal_exports::GatewayConfig::secret_limits(&self) -> (usize, ai6::bounds::Limit)
+pub fn universal_exports::GatewayConfig::secret_limits(&self) -> (usize, ai6_api::limit::Limit)
 pub fn universal_exports::GatewayConfig::set_lifetimes(&self, core::time::Duration, core::time::Duration) -> core::result::Result<(), universal_exports::GatewayError>
-pub fn universal_exports::GatewayConfig::set_secret_limits(&self, usize, ai6::bounds::Limit) -> core::result::Result<(), universal_exports::GatewayError>
+pub fn universal_exports::GatewayConfig::set_secret_limits(&self, usize, ai6_api::limit::Limit) -> core::result::Result<(), universal_exports::GatewayError>
 pub fn universal_exports::GatewayConfig::set_unex_limits(&self, ai6::directorates::m::unex_limits::UnexLimits)
 pub fn universal_exports::GatewayConfig::unex(&self) -> alloc::sync::Arc<ai6::directorates::m::unex_limits::UnexLimits>
 pub fn universal_exports::GatewayConfig::unex_limits(self, ai6::directorates::m::unex_limits::UnexLimits) -> Self
@@ -486,15 +512,15 @@ pub fn universal_exports::GatewayConfig::write_lease_ttl(&self) -> core::time::D
 impl core::fmt::Debug for universal_exports::GatewayConfig
 pub fn universal_exports::GatewayConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::GatewayLimits
-pub universal_exports::GatewayLimits::buffer_budget_bytes: ai6::bounds::Limit
-pub universal_exports::GatewayLimits::client_slots: ai6::bounds::Limit
+pub universal_exports::GatewayLimits::buffer_budget_bytes: ai6_api::limit::Limit
+pub universal_exports::GatewayLimits::client_slots: ai6_api::limit::Limit
 pub universal_exports::GatewayLimits::fanout_capacity: usize
 pub universal_exports::GatewayLimits::input_queue_capacity: usize
 pub universal_exports::GatewayLimits::max_clients_per_run: usize
 pub universal_exports::GatewayLimits::max_frame_bytes: usize
 pub universal_exports::GatewayLimits::max_input_frames_per_second: u32
 pub universal_exports::GatewayLimits::max_runs: usize
-pub universal_exports::GatewayLimits::origin_bytes: ai6::bounds::Limit
+pub universal_exports::GatewayLimits::origin_bytes: ai6_api::limit::Limit
 pub universal_exports::GatewayLimits::scrollback_events: usize
 pub universal_exports::GatewayLimits::socket_buffer_bytes: usize
 pub universal_exports::GatewayLimits::station_token_min_bytes: usize
@@ -514,7 +540,7 @@ pub fn universal_exports::GatewayPolicy::judge(&self, core::option::Option<&dyn 
 pub fn universal_exports::GatewayPolicy::limits(&self) -> core::option::Option<ai6::directorates::m::policies::LimitsFile>
 pub fn universal_exports::GatewayPolicy::new(core::option::Option<ai6::directorates::m::policies::SystemFile>) -> Self
 pub fn universal_exports::GatewayPolicy::recheck(&self, &dyn ai6::directorates::m::config::ConfigProvider) -> alloc::vec::Vec<alloc::string::String>
-pub fn universal_exports::GatewayPolicy::status(&self, alloc::vec::Vec<alloc::string::String>) -> ai6_diptel::station::SettingsStatus
+pub fn universal_exports::GatewayPolicy::status(&self, alloc::vec::Vec<ai6_diptel::station::SettingsNotice>) -> ai6_diptel::station::SettingsStatus
 pub fn universal_exports::GatewayPolicy::stored_under(&self, &ai6::directorates::m::policies::PoliciesRecord, &dyn ai6::directorates::m::config::ConfigProvider) -> core::result::Result<ai6::directorates::m::policies::Findings, alloc::string::String>
 pub fn universal_exports::GatewayPolicy::subject(&self, universal_exports::GatewaySubject)
 pub fn universal_exports::GatewayPolicy::with_install(ai6::directorates::m::policies::Install, core::option::Option<ai6::directorates::m::policies::SystemFile>) -> Self
@@ -573,16 +599,11 @@ pub universal_exports::IssueWrite::issue: core::option::Option<alloc::string::St
 pub universal_exports::IssueWrite::proposal: core::option::Option<alloc::string::String>
 pub universal_exports::IssueWrite::state: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::KeyFiles
-pub universal_exports::KeyFiles::agent_link: std::path::PathBuf
-pub universal_exports::KeyFiles::browser_link: std::path::PathBuf
-pub universal_exports::KeyFiles::liaison: std::path::PathBuf
-pub universal_exports::KeyFiles::pages_dir: std::path::PathBuf
-pub universal_exports::KeyFiles::relay_key: core::option::Option<std::path::PathBuf>
 impl universal_exports::KeyFiles
+pub fn universal_exports::KeyFiles::file(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn universal_exports::KeyFiles::keep_private(&self) -> ai6::private_file::Kept
-pub fn universal_exports::KeyFiles::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn universal_exports::KeyFiles::new() -> Self
 pub fn universal_exports::KeyFiles::paths(&self) -> alloc::vec::Vec<std::path::PathBuf>
-pub fn universal_exports::KeyFiles::relay_key(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub struct universal_exports::KeyProvider
 impl universal_exports::KeyProvider
 pub fn universal_exports::KeyProvider::lifetime(self, core::option::Option<f64>) -> Self
@@ -640,8 +661,17 @@ pub universal_exports::PagesConfig::dir: std::path::PathBuf
 pub universal_exports::PagesConfig::listen: core::option::Option<core::net::socket_addr::SocketAddr>
 pub universal_exports::PagesConfig::origin: core::option::Option<alloc::string::String>
 impl universal_exports::PagesConfig
+pub fn universal_exports::PagesConfig::key(self, universal_exports::PagesKey) -> Self
 pub fn universal_exports::PagesConfig::new(impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn universal_exports::PagesConfig::origin(self, impl core::convert::Into<alloc::string::String>, core::net::socket_addr::SocketAddr) -> Self
+pub struct universal_exports::PagesKey(_)
+impl universal_exports::PagesKey
+pub fn universal_exports::PagesKey::from_bytes(&[u8]) -> core::result::Result<Self, alloc::string::String>
+pub fn universal_exports::PagesKey::generate() -> Self
+pub fn universal_exports::PagesKey::parse(&str) -> core::result::Result<Self, alloc::string::String>
+pub fn universal_exports::PagesKey::text(&self) -> alloc::string::String
+impl core::fmt::Debug for universal_exports::PagesKey
+pub fn universal_exports::PagesKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct universal_exports::PlacementPreview
 pub universal_exports::PlacementPreview::choices: alloc::vec::Vec<ai6::directorates::m::placement::PlacementChoice>
 pub universal_exports::PlacementPreview::operation_id: alloc::string::String
@@ -738,6 +768,8 @@ pub const universal_exports::PROXY_SECRET_HEADER: &str
 pub const universal_exports::TOTP_PROVIDER: &str
 pub trait universal_exports::SignInLoader: core::marker::Send + core::marker::Sync
 pub fn universal_exports::SignInLoader::load(&self, &str, core::option::Option<&ai6::directorates::m::config::ProviderConfig>) -> core::result::Result<alloc::sync::Arc<dyn coqui_access::kind::SignInPolicy>, alloc::string::String>
+pub fn universal_exports::identity_from_text(&str, cabuya::auth::Method) -> core::result::Result<cabuya::auth::Identity, cabuya::Error>
+pub fn universal_exports::identity_text(&cabuya::auth::Identity) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, cabuya::Error>
 pub fn universal_exports::nothing_offered(bool) -> &'static str
 pub fn universal_exports::passkey_provider(&alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &ai6::directorates::m::config::UnexPasskey, &str, &alloc::sync::Arc<universal_exports::FactorSealer>) -> core::result::Result<alloc::sync::Arc<coqui_access_passkey::Passkeys>, alloc::string::String>
 pub fn universal_exports::published_source_facts(alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>) -> universal_exports::SourceFactsFn
