@@ -18,15 +18,37 @@ use super::store::{FileRegistry, invalid_data};
 macro_rules! detail_keys {
     ($($variant:ident = $name:literal),* $(,)?) => {
         /// Identifiers and names recorded with an activity event.
-        #[derive(Debug, Clone)]
+        #[derive(Debug, Clone, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
         pub enum TimelineDetailKey {
-            $($variant,)*
+            $(#[map(rename = $name)] $variant,)*
             /// A key already stored by another version or shortened for the viewer.
+            #[map(other)]
             Other(String),
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn timeline_detail_key_vocabulary() {
+            for (variant, word) in [$( (TimelineDetailKey::$variant, $name), )*] {
+                assert_eq!(variant.as_str(), word);
+                assert_eq!(ai6_diptel::word_of(&variant), word);
+                assert_eq!(ai6_diptel::from_word::<TimelineDetailKey>(word), Some(variant.clone()));
+                assert_eq!(TimelineDetailKey::from_name(word.to_owned()), variant);
+                assert_eq!(serde_json::to_string(&variant).unwrap(), format!("\"{word}\""));
+            }
+            let word = "future_key";
+            let other = TimelineDetailKey::from_name(word.to_owned());
+            assert!(matches!(&other, TimelineDetailKey::Other(name) if name == word));
+            assert_eq!(other.as_str(), word);
+            assert_eq!(ai6_diptel::word_of(&other), word);
+            assert_eq!(ai6_diptel::from_word::<TimelineDetailKey>(word), Some(other));
+            assert_eq!(TimelineDetailKey::Other("state".to_owned()), TimelineDetailKey::State);
+            assert!(TimelineDetailKey::State < TimelineDetailKey::Other("zzz".to_owned()));
         }
 
         impl TimelineDetailKey {
             /// The spelling used in stored events and the timeline response.
+            /// The catalogue supplies this borrowed view for allocation-free key ordering.
             pub fn as_str(&self) -> &str {
                 match self {
                     $(Self::$variant => $name,)*
@@ -36,10 +58,7 @@ macro_rules! detail_keys {
 
             /// Reads one stored key.
             pub fn from_name(name: String) -> Self {
-                match name.as_str() {
-                    $($name => Self::$variant,)*
-                    _ => Self::Other(name),
-                }
+                ai6_diptel::from_word(&name).unwrap_or(Self::Other(name))
             }
         }
     };
