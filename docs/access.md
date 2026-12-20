@@ -697,17 +697,29 @@ Neither provider has a default `account` pick: with none, a certificate is answe
 ### Operator CLI client certificates
 
 `ai6ctl --client-cert <SELECTOR>` presents a client certificate whose private key stays in the
-OS keystore (Windows CNG, macOS Keychain or a PKCS#11 token). The flag overrides
-`UNEX_CLIENT_CERT`, then `[unex] client_cert` in `ai6.cfg`. With the default `auto`, the CLI
-answers the TLS server's certificate request only when its CA list has exactly one usable
-match. Several matches fail naming each subject, thumbprint and keystore label.
+OS keystore (Windows CNG, macOS Keychain or a PKCS#11 token), on every HTTPS request and
+WebSocket attachment to Universal Exports. The flag overrides `UNEX_CLIENT_CERT`, which
+overrides `[unex] client_cert` in `ai6.cfg`; with none of them set, the selector is `auto`.
 
-Select a certificate by its SHA-1 or SHA-256 hex thumbprint, or a case-insensitive substring
-of its subject, when the TLS endpoint sends an empty CA list (as the gateway's own listener
-does) or when several certificates match. Use `none` to send no certificate. The configured
-public and additional CA roots still verify the gateway. The API continues to require its
-user bearer token. HTTPS connects directly with `auto` or an explicit certificate to keep
-the private-key proof scoped to the gateway; `none` retains normal HTTP proxy configuration.
+| Selector | What it does |
+| --- | --- |
+| `auto` | Answers the server's certificate request only when the request names certificate authorities and exactly one usable certificate in the keystore was issued under one of them. When several match, the command fails naming each one's subject, thumbprint and keystore label, and sends nothing. With no match, or a request that names no authority, no certificate is sent. |
+| `none` | Sends no certificate. |
+| a thumbprint | A SHA-1 or SHA-256 hex thumbprint (40 or 64 digits; colons and spaces are ignored) selects that certificate. |
+| anything else | A case-insensitive substring of a certificate's subject. |
+
+A thumbprint or subject query must identify exactly one certificate that may sign in as a
+client: the command fails before any request when it names none or several, and in the
+second case it names each. Use one when the server's request names no authority (the
+gateway's own TLS listener, which leaves the decision to its authenticator, does so) or when
+`auto` finds several. Only `https://` origins are offered a certificate; `ai6ctl agent` and
+`ai6ctl liaison` prove themselves by key and do not use one.
+
+The public roots and any `--ca-file` authorities still verify the gateway in every mode, and the
+HTTP proxy of the environment (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) is kept: through an
+`http://` proxy's tunnel the TLS session, certificate included, is end to end with Universal
+Exports. A client certificate does not replace the user bearer token in `UNEX_ACCESS_TOKEN`, which
+every command but `health` still needs.
 
 ### Certificate pins
 
