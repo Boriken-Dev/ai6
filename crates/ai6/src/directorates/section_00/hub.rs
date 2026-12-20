@@ -67,8 +67,19 @@ pub struct HubPermissionDetail {
 }
 
 /// A Run turn's transition.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum HubTurnState {
     Begun,
     Ended,
@@ -89,6 +100,27 @@ macro_rules! hub_events {
             }
         )*
 
+        // The v1 envelope keeps the kind and payload separate. Guatiao's open
+        // vocabulary derive applies to the kind; the payload is decoded below.
+        #[derive(Debug, Clone, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+        enum HubEventKind {
+            $(#[map(rename = $kind)] $variant,)*
+            #[map(other)]
+            Extension(String),
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn hub_event_kind_vocabulary() {
+            for (variant, word) in [$( (HubEventKind::$variant, $kind), )*] {
+                assert_eq!(ai6_diptel::word_of(&variant), word);
+                assert_eq!(ai6_diptel::from_word::<HubEventKind>(word), Some(variant));
+            }
+            let variant = HubEventKind::Extension("future".to_owned());
+            assert_eq!(ai6_diptel::word_of(&variant), "future");
+            assert_eq!(ai6_diptel::from_word::<HubEventKind>("future"), Some(variant));
+        }
+
         /// One event that a Run hub emits or relays.
         #[derive(Debug, Clone, PartialEq)]
         pub enum HubEvent {
@@ -107,11 +139,12 @@ macro_rules! hub_events {
             }
 
             fn from_wire(kind: String, data: OpaqueJson) -> Self {
-                match kind.as_str() {
-                    $($kind => if let Ok(payload) = data.clone().decode() {
+                match ai6_diptel::from_word::<HubEventKind>(&kind) {
+                    $(Some(HubEventKind::$variant) => if let Ok(payload) = data.clone().decode() {
                         return Self::$variant(payload);
                     },)*
-                    _ => {}
+                    Some(HubEventKind::Extension(kind)) => return Self::Extension { kind, data },
+                    None => {}
                 }
                 Self::Extension { kind, data }
             }
@@ -594,6 +627,23 @@ pub trait RunHub: Send + Sync {
 
 #[cfg(test)]
 #[test]
+fn hub_turn_state_vocabulary() {
+    for (variant, word) in [
+        (HubTurnState::Begun, "begun"),
+        (HubTurnState::Ended, "ended"),
+    ] {
+        assert_eq!(ai6_diptel::word_of(&variant), word);
+        assert_eq!(ai6_diptel::from_word::<HubTurnState>(word), Some(variant));
+        assert_eq!(
+            serde_json::to_string(&variant).unwrap(),
+            format!("\"{word}\"")
+        );
+    }
+    assert_eq!(ai6_diptel::from_word::<HubTurnState>("unknown-word"), None);
+}
+
+#[cfg(test)]
+#[test]
 fn version_one_hub_frames_round_trip() {
     for fixture in [
         r#"{"seq":3,"at":1.0,"kind":"event","data":{"kind":"text","text":"Hello","tools":[]}}"#,
@@ -609,11 +659,12 @@ fn version_one_hub_frames_round_trip() {
         r#"{"seq":0,"at":2.0,"kind":"accepted","client":"a","data":{"id":5}}"#,
         r#"{"seq":11,"at":3.0,"kind":"closed","data":{"reason":"finished"}}"#,
         r#"{"seq":12,"at":3.0,"kind":"future","data":{"extension":[1,2]}}"#,
+        r#"{"seq":13,"at":3.0,"kind":"prompt","data":{"new_field":true}}"#,
     ] {
         let frame: HubFrame = serde_json::from_str(fixture).unwrap();
         assert_eq!(
             matches!(frame.event, HubEvent::Extension { .. }),
-            frame.kind() == "future"
+            frame.kind() == "future" || fixture.contains("new_field")
         );
         assert_eq!(serde_json::to_string(&frame).unwrap(), fixture);
     }
