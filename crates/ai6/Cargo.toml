@@ -31,7 +31,7 @@ link-key = ["dep:cabuya"]
 # `ai6::tls`: the system's roots and a deployment's own authorities, as a trust for a TLS client.
 # `ai6::http`: the ureq agents every AI6 component makes its outbound calls with (the system proxy and trust).
 tls-roots = ["dep:coqui-syshttp", "dep:rustls-native-certs"]
-http = ["tls-roots", "dep:ureq"]
+http = ["tls-roots", "dep:ureq", "ai6-api/source-http"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.

@@ -21,6 +21,8 @@ mod limit;
 mod opaque_json;
 pub mod safehouse;
 pub mod source;
+#[cfg(feature = "source-http")]
+pub mod source_http;
 pub mod terminal;
 pub mod tracker;
 

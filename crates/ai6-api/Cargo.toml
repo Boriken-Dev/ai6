@@ -15,6 +15,8 @@ exclude = [".*", "*.local.*"]
 handler-terminal = ["dep:coqui-acp-harness"]
 # `OpaqueJson::of` and `OpaqueJson::json`, for a test that writes JSON by hand.
 test-support = []
+# The `source_http` module: the HTTP layer the GitHub, GitLab and Jira Sources share.
+source-http = ["dep:ureq", "dep:url"]
 
 [dependencies]
 coqui-acp-api.workspace = true
@@ -23,3 +25,5 @@ coqui-builder.workspace = true
 guatiao = { workspace = true, features = ["provider"] }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+ureq = { workspace = true, optional = true }
+url = { workspace = true, optional = true }

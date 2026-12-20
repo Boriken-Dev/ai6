@@ -34,6 +34,9 @@ pub mod wire;
 
 /// The account provider kind AI6 calls, and the host lent to it, declared in `ai6-api`.
 pub use ai6_api::account;
+/// The HTTP layer the GitHub, GitLab and Jira Sources share, declared in `ai6-api`.
+#[cfg(feature = "http")]
+pub use ai6_api::source_http;
 pub use bounds::{Limit, Rate, Seconds, TimeLimit};
 pub use provider_settings::ChosenSettings;
 pub mod directorates;
