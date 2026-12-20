@@ -1426,38 +1426,44 @@ env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
 - A [Chief of Staff review](#chief-of-staff) and [Moneypenny](assistant.md#where-she-runs) keep only
   what reaches the model of this table too, `PATH` among it.
 
-### Loadouts are catalog entries a Mission chooses
+### Loadouts are catalog entries the charge assigns
 
-A `[loadout.<id>]` is an entry of a catalog, named for its purpose (`review-tools`, `read-only`),
-with no Agent field. Its servers, sandbox profile, overlays, secrets and `env` are what a Run
-handed it gets, whichever Agent runs it.
+An Agent is the persona; a loadout is the tools. A `[loadout.<id>]` is an entry of a catalog, named
+for the kind of work it equips (`review-tools`, `read-only`), with no Agent field, and an Agent
+record names no loadout: its servers, sandbox profile, overlays, secrets and `env` are what a Run
+handed it gets, whichever Agent runs it. A `loadout` key left in an Agent record by an earlier
+version is read and ignored, and no entry applies because it is named for an Agent's codename.
 
 ```toml
-[agent.007]
-loadout = "review-tools"                    # the entry its Runs get when their Mission names none
-
 [role.reviewer]
 purpose = "Reads and comments"
 policy = "Comment; change nothing."
-loadouts = ["read-only", "review-tools"]    # the entries its Agents accept; unset accepts any
+loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assigned; unset accepts any
 ```
 
-- **A Mission names its loadout.** Whoever may create the Mission (`mission.create` on its
-  Operation) may name an entry they may read (`config.read` on `config:loadout`):
-  `POST /v1/user/operations/{operation_id}/missions` takes `loadout`, and `ai6ctl missions create
-  --loadout ID` sends it. The brief carries it in its `data`, and the Mission keeps it for every
-  Run, a retry and a resume included. A role that lists `loadouts` refuses another entry when the
-  Mission is made, naming the role; the Station checks again when the Run starts.
-- **A Mission that names none takes its Agent's `loadout`**, and an Agent with none takes the entry
-  declared under its codename, which is what a record keyed by an Agent before entries had names reads
-  as. Such records are not rewritten and no version changes; an Agent's own `loadout` key is what a
-  new setup uses. A name no entry is declared under holds the Mission with the reason, and is never
-  swapped for another entry.
-- **A Run records what it was handed.** `loadout` on a Run record is the entry's `id` and its
+- **The charge chooses both.** The charge that assigns a Mission picks its Agent and its loadouts
+  together: `assess_report` with a `mission` verdict takes `agent` (a codename) and `loadouts` (a
+  list of catalog entries, which may be empty). An empty list gives the Run only its harness's own
+  tools. A charge's own Runs are handed `[charge.<scope>] loadouts`, never the secrets of an entry.
+- **The creator may ask.** Whoever may create the Mission (`mission.create` on its Operation) may
+  name entries they may read (`config.read` on `config:loadout`):
+  `POST /v1/user/operations/{operation_id}/missions` takes `loadouts`, and `ai6ctl missions create
+  --loadout ID` sends it, once for each entry. It is a request: the brief carries it, and it stands
+  when no charge decides. A choice that differs from the request is written on the Mission's
+  timeline as `loadouts-assigned`. The Mission keeps the assigned list for every Run, a retry and a
+  resume included.
+- **Several loadouts combine in the order listed.** Their MCP servers, overlays, secret references
+  and accepted parts are joined, each once, in that order, and their `env` is laid together. Two
+  that give one variable different values (in the same Operation, when it is an Operation's) or
+  set different sandbox profiles are refused at the assignment, naming both loadouts and the item;
+  nothing is merged silently. A name no entry is declared under is refused, never swapped for another.
+- **A role restricts.** A role that lists `loadouts` refuses an assignment outside the list, naming
+  the role, when the Mission is assigned; the Station checks again when the Run starts.
+- **A Run records what it was handed.** `loadouts` on a Run record is each entry's `id` and its
   `revision`, a digest of the servers, sandbox profile, accepted parts, overlays, secret names (never
-  values) and `env` the Run was given. `ai6ctl missions show` prints it as a `LOADOUT` line beside the
-  roster revision, and a later change to the entry does not rewrite it. A harness started again records
-  the entry it was handed then.
+  values) and `env` the Run was given. `ai6ctl missions show` prints a `LOADOUT` line for each beside
+  the roster revision, and a later change to an entry does not rewrite it. A harness started again
+  records the entries it was handed then.
 
 ### MCP servers and a sandbox profile
 

@@ -685,7 +685,6 @@ pub struct Agent {
     pub budget: Budget,                           // layered over the Operation's
     pub max_concurrent: Option<usize>,
     pub pool: Option<String>,                     // pins one account pool; inherited through `extends`
-    pub loadout: Option<String>,                  // the catalog loadout its Runs get when their Mission names none; inherited through `extends`; None takes the entry named for its codename
     pub routes: Vec<AgentRoute>,                  // `[[agent.ID.route]]`, in place of `handler`; empty for one handler
     pub balance: RouteBalance,                    // Headroom (default) | RoundRobin | Priority
     pub retire_on: Option<String>,                // UTC date YYYY-MM-DD the model reaches end of life
@@ -2266,7 +2265,7 @@ every type that implements each family (a blanket impl: nothing to write for it)
 // with their keys in order and written back byte for byte:
 pub struct BriefData { pub trial: Option<Trial> /* "ai6_trial" */, pub asked_at: Option<i64>, pub compartment: Option<String>,
     pub deliverables: Option<Vec<String>>, pub exposure: Option<Vec<String>>, pub follow_up: Option<FollowUp>,
-    pub from_operation: Option<String>, pub loadout: Option<String> /* the catalog loadout the Mission's Runs are handed */, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
+    pub from_operation: Option<String>, pub loadouts: Option<Vec<String>> /* the catalog loadouts the person who made the Mission asked for, in the order they combine: a request */, pub assigned_loadouts: Option<Vec<String>> /* the charge's assignment, which wins; Some(empty) is none */, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
     pub review: Option<ReviewChoice>, pub sleeper: Option<SleeperOrigin>, pub source: Option<SourceOrigin>,
     pub vetting_review: Option<ReviewTarget>, pub extras: BTreeMap<String, Opaque> /* keys of a brief dropped in by hand, never read */ }
                              // Default; is_empty(); item() -> Option<&str>: the tracker item (its Source's, else the one it follows up)
@@ -3200,7 +3199,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
     pub ran_on: Option<RanOn>,               // the roster revision and route (handler, model, pool) the Run started on; absent before it was kept
     pub restrictions: Option<Vec<Restriction>>,   // what its Operation's exposure policy held an exposed Run to at the start (empty: none); absent before it was kept
-    pub loadout: Option<RanLoadout>,              // the catalog entry the Run was handed and its revision then; absent before it was kept, and on a Run handed none
+    pub loadouts: Vec<RanLoadout>,                // each catalog entry the Run was handed, in the order combined, with its revision then; empty before it was kept, and on a Run handed none
     pub brief: Option<BriefGeneration>,   // the brief claim it was launched under; absent for a Mission with no brief
 }
 #[non_exhaustive] pub struct BriefGeneration { pub key: String, pub generation: u32 }
@@ -3268,7 +3267,7 @@ pub struct NewRun   // NewRun::new(run_id, mission_id, station); NewRun::builder
                         //   .provider_id(id) .theater(id) .number(n, predecessor)
                         //   .operation(id)
                         //   .exposure(Vec<Exposure>) .launch(RunLaunch) .account(AccountRef)
-                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>) .loadout(RanLoadout) .brief(BriefGeneration)
+                        //   .window(label) .start(RunStart) .ran_on(RanOn) .restrictions(Vec<Restriction>) .loadouts(Vec<RanLoadout>) .brief(BriefGeneration)
 pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_until(f64) .brief(BriefGeneration)
                           //   .exposed(Vec<Exposure>) (adds sources not yet recorded)
                           //   .launch(RunLaunch) .recent(Vec<String>) .checkpoint(SafeHouseCheckpoint, at)
@@ -5428,7 +5427,8 @@ impl QError {
 }
 pub struct Loadout;
 impl Loadout {
-    pub fn id(&self) -> &str;   // the catalog ID it is declared under; the "pool:<id>/<name>" or "route:<agent>" of one built for an account or route
+    pub fn id(&self) -> &str;   // the catalog ID it is declared under, `A+B` for entries combined; the "pool:<id>/<name>" or "route:<agent>" of one built for an account or route
+    pub fn parts(&self) -> &[String];   // the catalog entries it is made of, in the order combined; itself alone for an entry
     pub fn sandbox_name(&self) -> Option<&str>;
     pub fn mcp_names(&self) -> &[String];
     pub fn overlay_names(&self) -> &[String];   // [overlay.<name>] names, as declared
@@ -5687,10 +5687,14 @@ impl LoadoutCatalog {
     pub fn pools(&self) -> impl Iterator<Item = &AccountPool>;
     pub fn pool(&self, id: &str) -> Option<&AccountPool>;
     pub fn entry(&self, id: &str) -> Result<&Loadout, QError>;   // the catalog entry `[loadout.<id>]`
-    /// The entry a Run is handed: the Mission's (`asked`), else the Agent's `loadout` key, else the entry named for
-    /// the Agent's codename (a record keyed by Agent before entries had purpose names); `None` when none is
-    /// declared; Err for a name asked for or keyed that is not declared, never swapped for another.
-    pub fn resolve(&self, asked: Option<&str>, agent: &str, agent_default: Option<&str>) -> Result<Option<&Loadout>, QError>;
+    /// The entries a Mission's assignment lists, in the order listed, a repeat once. An Agent has no loadout and no
+    /// entry applies for being named for a codename; Err for a name that is not declared, never swapped for another.
+    pub fn resolve(&self, assigned: &[String]) -> Result<Vec<&Loadout>, QError>;
+    /// What a Run is handed: the entries combined in the order listed (servers, overlays, secret references and
+    /// accepted parts joined, each once; `env` laid together), `None` for no list. Err for a name not declared, or two
+    /// entries with different sandbox profiles or different values of one variable (in one Operation, for an
+    /// Operation's): the reason names both entries and the item.
+    pub fn combine(&self, assigned: &[String]) -> Result<Option<Loadout>, QError>;
     /// A 16-hex digest of what a Run handed `loadout` is given (servers, profile, accepted parts, overlays, secret
     /// names, env); another when any, or a server or profile it names, changes.
     pub fn revision(&self, loadout: &Loadout) -> Result<String, QError>;
@@ -6710,8 +6714,8 @@ item, a standing Sleeper's window): the new prompt, the Agent, `Mission.brief_di
 manifest's Run hold and runner let go, so the next start records a run after the last
 (`InvalidTransition` otherwise). `record_brief_digest(id, digest)` records `Mission.brief_digest`
 (`Option<String>`, serde default: the brief the Mission runs from; the same brief claimed
-again is a lapse recovered, not a run). `record_loadout(id, Option<&str>)` records `Mission.loadout` (`Option<String>`, serde default: the catalog
-loadout its brief names, which its Runs are handed in place of its Agent's; a Mission with none takes the Agent's). A
+again is a lapse recovered, not a run). `record_loadouts(id, &[String])` records `Mission.loadouts` (`Vec<String>`, serde default: the catalog
+loadouts its Runs are handed, in the order they combine: its charge's assignment, else what its creator asked for; empty is none, and no Agent default exists). A
 parked Mission leaves `Parked` through `Working`, `Failed`, `Abandoned` or `requeue_for`,
 and any transition clears `parked_until`.
 `quarantined` means Medical or an operator stopped the work because its Agent is
@@ -6991,7 +6995,7 @@ grant on the Operation scope and inbound mode apply; the same `key` is the same 
 Report ID, item, link, title, labels), queues what was decided `mission` (`settle_items`: ingest, link the
 issue, tie the Report to the Mission) and reopens due `later` items. An Operation with no charge Agent gets
 no notice and its items wait open. The charge's Cable endpoint has `source_items`, `source_item(report)` and
-`assess_report(report, assessment, reason, of?, wait_seconds?)`, which decides as `charge:operation:CODENAME`
+`assess_report(report, assessment, reason, of?, wait_seconds?, agent?, loadouts?)` (`agent` and `loadouts` only with a `mission` verdict: the charge picks the Agent and the loadouts together, refused when two loadouts conflict or the role does not accept one; `Assessment::assigned(agent, loadouts)`), which decides as `charge:operation:CODENAME`
 and refuses at `desk` clearance; a person decides with `PUT /v1/reports/{id}/assessment` or `ai6ctl reports
 assess`. Check-in field `intake_non_default` lists Operations with `intake = "direct"`.
 

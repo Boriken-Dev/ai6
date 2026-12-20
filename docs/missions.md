@@ -148,6 +148,16 @@ follows the rename rules above and is refused `400` when malformed and `409` whe
 or former, ever had it, compared without case; it takes no number from the Operation's counter. It
 cannot be asked for beside `issue` or `create_issue`, which number the Mission by its item.
 
+`"loadouts": ["review-tools", "read-only"]` asks for catalog loadouts (the tools of the work: MCP servers,
+sandbox profile, overlays, secrets) in the order they combine, each one the person may read (`config.read` on
+`config:loadout`); `ai6ctl missions create --loadout review-tools --loadout read-only` sends it. It is a
+request: the charge that assigns the Mission chooses its Agent and its loadouts together, a choice that differs
+from the request is written on the Mission's timeline (`loadouts-assigned`), and with no charge deciding the
+request stands. Two loadouts that conflict (a different sandbox profile, a different value of one variable) are
+refused at the assignment, naming both and the item, and a role's `loadouts` list refuses one it does not accept,
+naming the role. An Agent has no loadout of its own; [Loadouts](agents.md#loadouts-are-catalog-entries-the-charge-assigns)
+has the rest.
+
 `"stations": ["ID", ...]` pins the Mission to those Stations. A pin is an exact Station ID (`[station]
 id`, or the `HOST-xxxxxxxx` a Station gives itself), so one that names no Station that ever checked in,
 or one the Operation's own `stations` leaves out, is refused `400` with the reason; an unknown pin is
