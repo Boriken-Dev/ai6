@@ -812,7 +812,7 @@ impl Evidence {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "kebab-case")]
 pub enum Freshness {
     /// Read for this Run, within its interval.
@@ -828,17 +828,6 @@ pub enum Freshness {
 }
 
 impl Freshness {
-    /// The spelling on the wire and in reports.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Prior => "prior",
-            Self::OtherRun => "other-run",
-            Self::Before => "before",
-            Self::Unattributed => "unattributed",
-        }
-    }
-
     /// Whether a finding of this coverage counts as fresh coverage of a deliverable that does
     /// or does not accept prior evidence.
     pub const fn counts(self, accepts_prior: bool) -> bool {
@@ -4215,6 +4204,30 @@ mod tests {
 mod vocabulary_tests {
     use super::*;
     use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn freshness_vocabulary() {
+        for (variant, word) in [
+            (Freshness::Fresh, "fresh"),
+            (Freshness::Prior, "prior"),
+            (Freshness::OtherRun, "other-run"),
+            (Freshness::Before, "before"),
+            (Freshness::Unattributed, "unattributed"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Freshness>(word), Some(variant));
+            assert_eq!(
+                serde_json::to_string(&variant).unwrap(),
+                format!("\"{word}\"")
+            );
+            assert_eq!(
+                serde_json::from_str::<Freshness>(&format!("\"{word}\"")).unwrap(),
+                variant
+            );
+        }
+        assert!(serde_json::from_str::<Freshness>("\"unknown-word\"").is_err());
+        assert_eq!(from_word::<Freshness>("unknown-word"), None);
+    }
 
     #[test]
     fn rollover_cause_vocabulary() {

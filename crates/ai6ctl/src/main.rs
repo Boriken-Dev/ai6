@@ -3612,7 +3612,8 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
                 .evidence_flags
                 .iter()
                 .find(|flag| flag.deliverable == found.deliverable && flag.at == found.at)
-                .map_or("fresh", |flag| flag.freshness.as_str());
+                .map_or(ai6::Freshness::Fresh, |flag| flag.freshness);
+            let freshness = ai6_diptel::word_of(&freshness);
             let collected = found.collected.map_or_else(
                 || "-".to_owned(),
                 |span| format!("{}..{}", span.from, span.to),
